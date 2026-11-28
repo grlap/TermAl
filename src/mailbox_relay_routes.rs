@@ -881,7 +881,16 @@ impl AppState {
             .iter()
             .find(|conversation| conversation.home == locator.home)
             .cloned()
-            .ok_or_else(|| ApiError::not_found("native mailbox home membership not found"))?;
+            .ok_or_else(|| {
+                ApiError::not_found(format!(
+                    "{UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE}: This session has no known relay \
+                     conversation for the message's home. If you have the original relay mailboxId, \
+                     use termal_read_mailbox with that exact ID to verify access. If it succeeds, \
+                     retry with the original messageId. Otherwise ask the original home owner to \
+                     verify the locator."
+                ))
+                .with_kind(ApiErrorKind::UnknownNativeMailboxLocator)
+            })?;
         // Only a remote home can leave the current status unavailable; a
         // local home's errors are this host's own.
         let remote_home = conversation.home.host != actor.host;

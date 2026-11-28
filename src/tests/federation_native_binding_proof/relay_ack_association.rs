@@ -66,6 +66,16 @@ async fn altered_relay_locator_returns_the_same_refusal_without_spending_a_recei
         .native_mailbox_relay_descriptor(&fixture.native)
         .unwrap()
         .principal;
+    let before_recovery = cursors(central, &mailbox.id);
+    let sender_read = read_mailbox_message(
+        AxumPath((proxy.caller.clone(), sent.message_id.clone())),
+        State(central.clone()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(sender_read.id, sent.message_id);
+    assert!(!sender_read.current_status.unwrap().recipient_acknowledged);
     assert!(
         satellite
             .mailbox_store
@@ -79,8 +89,29 @@ async fn altered_relay_locator_returns_the_same_refusal_without_spending_a_recei
     )
     .await
     .unwrap_err();
-    assert_eq!(cold_error.status, StatusCode::NOT_FOUND);
-    assert_eq!(cold_error.kind, None);
+    assert_unknown_relay_locator(&cold_error);
+    assert!(cold_error.message.contains("termal_read_mailbox"));
+    assert!(cold_error.message.contains("mailboxId"));
+
+    let page = read_relay_page(satellite, &fixture.native, &sent.mailbox_id)
+        .await
+        .unwrap();
+    assert!(
+        page.messages
+            .iter()
+            .any(|message| message.id == sent.message_id)
+    );
+    let recovered = read_mailbox_message(
+        AxumPath((fixture.native.clone(), sent.message_id.clone())),
+        State(satellite.clone()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(recovered.id, sent.message_id);
+    assert_eq!(recovered.mailbox_id, sent.mailbox_id);
+    assert!(!recovered.current_status.unwrap().recipient_acknowledged);
+    assert_eq!(cursors(central, &mailbox.id), before_recovery);
 
     let reply = fixture
         .satellite

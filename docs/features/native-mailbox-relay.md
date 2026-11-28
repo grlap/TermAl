@@ -112,8 +112,11 @@ recovers. When a lookup finds no mailbox or message visible to the caller at
 the supplied relay locator, read, acknowledgement and exact message read
 return 404 with `unknown_native_mailbox_locator`. This result describes what
 the caller could see. Copy the locator exactly from the TermAl tool output or
-original host wake. A missing route and confirmed association loss have
-separate refusals.
+original host wake. If the exact-message read says the session has no known
+relay conversation for the message's home, read the original `mailboxId` with
+`termal_read_mailbox` to verify membership and recover the association when
+available. If the page read succeeds, retry with the original `messageId`.
+A missing route and confirmed association loss have separate refusals.
 Recovery accepts only the configured central home and current native membership.
 A busy local association writer retains its separate storage error and
 safe-replay advice.
