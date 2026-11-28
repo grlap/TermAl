@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-greg-no-binary-backup-2026-10-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "946cb3bc95cf469693ebd7dd76ba2df2"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:20:46.008371900Z"
+    }
   }
 }

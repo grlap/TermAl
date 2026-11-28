@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "remote-runner-bundle-transfer-method",
   "head": {
-    "state": "active",
-    "chain": [
-      "8cb031e58c934a0daf15e1050a9aa0d9"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:56:03.360804100Z"
+    }
   }
 }

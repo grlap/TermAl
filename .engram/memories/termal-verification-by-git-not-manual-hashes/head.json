@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-verification-by-git-not-manual-hashes",
   "head": {
-    "state": "active",
-    "chain": [
-      "b3cc8c8d68204a3eaaf732485af67c00"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:49:12.556944900Z"
+    }
   }
 }

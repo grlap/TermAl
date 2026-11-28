@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "closure-shared-target-dir-2026-11-13",
   "head": {
-    "state": "active",
-    "chain": [
-      "558c497549c44a4e84032d76e8131606",
-      "509680e000ab4224ac78309a0472d59a"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:41:34.217383400Z"
+    }
   }
 }

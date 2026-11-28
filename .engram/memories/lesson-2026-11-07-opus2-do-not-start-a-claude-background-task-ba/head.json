@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "lesson-2026-11-07-opus2-do-not-start-a-claude-background-task-ba",
   "head": {
-    "state": "active",
-    "chain": [
-      "1b1645761aee4d768585726a5a1c02f4"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:38.587652Z"
+    }
   }
 }

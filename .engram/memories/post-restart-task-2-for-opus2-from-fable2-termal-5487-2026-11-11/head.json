@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "post-restart-task-2-for-opus2-from-fable2-termal-5487-2026-11-11",
   "head": {
-    "state": "active",
-    "chain": [
-      "32ce78a2638d4dddaecdacefb7052c82"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:28:02.852920700Z"
+    }
   }
 }

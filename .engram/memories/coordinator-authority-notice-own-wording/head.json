@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-authority-notice-own-wording",
   "head": {
-    "state": "active",
-    "chain": [
-      "5a74f24e0c984d64893831ad046113a3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:23:13.648857Z"
+    }
   }
 }

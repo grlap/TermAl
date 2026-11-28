@@ -1,0 +1,33 @@
+{
+  "id": "01a221b7-9c19-7a70-9561-8445176a9f26",
+  "external_ref": null,
+  "title": "Refresh Gemini effort discovery after a model change while its settings picker stays open",
+  "outcome": "An already-open Gemini settings picker can discover the matching effort catalog after its model/runtime changes, while preserving the existing first-open discovery, manual Refresh, and accurate unavailable/fallback state.",
+  "acceptance": [
+    "A model or runtime change while the Gemini picker remains open can trigger discovery for the current model/runtime, without adopting an obsolete catalog.",
+    "First-open discovery and manual Refresh remain available; unsupported or unavailable capabilities are represented accurately.",
+    "Behavioral coverage exercises an open-picker model/runtime change and rejects a stale discovery result."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "preferences",
+    "reasoning-effort",
+    "scope-followup",
+    "ui",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "cancelled",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": "Duplicate created on Central before the already-filed WinB planning item was visible in Central's store. Original author20 #23/messagea825eab1-b7af-4755-bafd-f66447987940 at2026-11-28T10:31:50.9122961Z, independently Coord26#51/ac67d26c-03c5-4e25-bdac-6de32a306598, identify earlier canonical WinB picker auto-rearm follow-up w-725a9cf6d5cc. Central searches before creation found only original feature, and direct reads now confirm WinB ref is not yet imported here. Preserve canonical WinB entry and provenance, do not execute this duplicate; ordinary data sync may import it later. No feature acceptance or C3 waiver. Existing optional relationship imposes no prerequisite.",
+  "completion": null
+}

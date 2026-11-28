@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "remote-test-runs-have-a-no-babysitting-dispatch-shape-coordinato",
   "head": {
-    "state": "active",
-    "chain": [
-      "7a1c865f88ef488f934d3ac230eff7e6",
-      "609b0f100f8d415aa921786f08f09365"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:59:55.831992300Z"
+    }
   }
 }

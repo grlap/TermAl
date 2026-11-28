@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-stale-request-after-outage",
   "head": {
-    "state": "active",
-    "chain": [
-      "cb8e22b34f124a8a97ff558717041207"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:16.165591200Z"
+    }
   }
 }

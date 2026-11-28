@@ -1,0 +1,38 @@
+{
+  "id": "01a222bc-cd1f-77e1-86d1-af72b130322b",
+  "external_ref": null,
+  "title": "Stop Codex recovery bootstrap from enumerating every project memory",
+  "outcome": "Stop Codex recovery bootstrap from enumerating every project memory",
+  "acceptance": [
+    "New Codex Engram recovery instructions use next peek followed by a task-topic current-memory query when a topic is known and relevant current full reads, with context generation only where the route admits recording; unfiltered catalog traversal is optional rather than required and blank queries cannot become catalog reads.",
+    "Behavioral checks drive the real Codex thread-start and compaction instruction path and distinguish fresh-thread coverage from any existing resumed thread that may retain old instructions, without source scans or Markdown wording-pinning tests.",
+    "The bounded automatic next peek remains unchanged, no memory body catalog is automatically injected, and the exact result and any resume limitation are handed back to Engram w-fda929a2565c and TermAl integration."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "area-memory",
+    "codex",
+    "engram-interop",
+    "greg-directed"
+  ],
+  "assigned_to": "Termal::Sol-c593",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

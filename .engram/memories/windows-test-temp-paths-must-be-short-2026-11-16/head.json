@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "windows-test-temp-paths-must-be-short-2026-11-16",
   "head": {
-    "state": "active",
-    "chain": [
-      "fefff3764f07476a92ec2f923f600369"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:00.345034600Z"
+    }
   }
 }

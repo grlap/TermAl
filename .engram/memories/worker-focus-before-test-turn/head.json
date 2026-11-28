@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "worker-focus-before-test-turn",
   "head": {
-    "state": "active",
-    "chain": [
-      "6d7e76d3a19d4211b9520a34bc305ac9"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:43:45.499636900Z"
+    }
   }
 }

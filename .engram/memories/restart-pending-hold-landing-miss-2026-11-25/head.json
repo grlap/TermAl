@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "restart-pending-hold-landing-miss-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "f942f36e7bc441abaf4c717c6ee743ea"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:39:43.589253Z"
+    }
   }
 }

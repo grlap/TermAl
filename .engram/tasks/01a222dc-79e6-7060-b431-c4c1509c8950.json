@@ -1,0 +1,30 @@
+{
+  "id": "01a222dc-79e6-7060-b431-c4c1509c8950",
+  "external_ref": null,
+  "title": "An issued native relay mailbox locator is refused as unknown when acknowledging its unchanged read receipt",
+  "outcome": "A caller can acknowledge a successfully read native relay mailbox page with its unchanged issued locator and receipt after processing and an own send, while foreign or invalid locators remain strictly refused.",
+  "acceptance": [
+    "Triage compares the reporter's original successful read output, subsequent send and exact ACK arguments/error under the same native caller/home; any locator mismatch, authority change or association loss is distinguished rather than assumed.",
+    "For an unchanged authorized mailbox, a valid issued receipt can be acknowledged after an own send and supported association recovery, advancing only the correct cursor; invalid or foreign locators and receipts remain refused without cursor changes.",
+    "Behavioral regression coverage exercises the proven read/send/ACK sequence and relevant ownership/refusal boundary, and the relation to completed fixes w-502cac94fb58 and w-c6efd7be0178 and open w-111c44cc8ae1 is recorded."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "federation",
+    "mailbox",
+    "reported-regression"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

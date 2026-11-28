@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-2026-10-30-01-39z-via-engram-advisor-b9d13887-2669-verbatim",
   "head": {
-    "state": "active",
-    "chain": [
-      "1f5cdfde8716421a820cbbe2791c3627"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:04:56.172782300Z"
+    }
   }
 }

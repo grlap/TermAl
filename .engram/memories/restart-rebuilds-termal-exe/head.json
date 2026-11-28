@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "restart-rebuilds-termal-exe",
   "head": {
-    "state": "active",
-    "chain": [
-      "a54836a94b534c9ead34a925c98216aa",
-      "d5bfa27cfa094712812629a6bd3ceb44"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:48:05.141874Z"
+    }
   }
 }

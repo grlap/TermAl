@@ -1,0 +1,31 @@
+{
+  "id": "01a2242a-90ca-7f12-8784-a417326923ba",
+  "external_ref": null,
+  "title": "Measure and clean WinB TermAl artifacts, then import current Engram memories",
+  "outcome": "A WinB Codex owner records TermAl disk usage/cause, safely removes eligible expired artifacts, and completes ordinary data exchange with current memory readback before heavy work resumes.",
+  "acceptance": [
+    "Record the actual TermAl directory size breakdown and cause, exact eligible or blocked cleanup targets, path/link/ownership/run/retention checks and before/after free space; preserve all active and frozen inputs and unsettled verification roots.",
+    "After cleanup, perform ordinary Engram task/memory exchange through the existing data worktree and supported CLI, with no rebuild/force/reset/partial-import bypass, and report exact source/public tips and imported current memory evidence.",
+    "Send parent14549 actual terminal outcomes and executor identity for cleanup and sync, including any concrete blockers, before any new heavy WinB work."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "sync",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2242a-5cb9-76b0-aedf-d4eb947330f2",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

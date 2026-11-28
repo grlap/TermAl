@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-install-builds-on-central-use-the-shared-cargo-target-dir",
   "head": {
-    "state": "active",
-    "chain": [
-      "a4b019627eb24b7a98b513bf0550e64a"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:48:05.853617500Z"
+    }
   }
 }

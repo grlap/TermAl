@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-no-scope-additions-to-greg-options",
   "head": {
-    "state": "active",
-    "chain": [
-      "572bd122f2d74917881b59dae659e1d4"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:01.064665900Z"
+    }
   }
 }

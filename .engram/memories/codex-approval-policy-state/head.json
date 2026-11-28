@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "codex-approval-policy-state",
   "head": {
-    "state": "active",
-    "chain": [
-      "77f4d2eb33ef42008df06683bdb59510",
-      "daeee0890aff4b849c9adb5151fb1b48"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:41:36.164036400Z"
+    }
   }
 }

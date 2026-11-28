@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-do-not-offer-options-while-a-delegate-is-acting",
   "head": {
-    "state": "active",
-    "chain": [
-      "3a446fde36bc4dbc90b590154d0ce8ec"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:03:58.140597800Z"
+    }
   }
 }

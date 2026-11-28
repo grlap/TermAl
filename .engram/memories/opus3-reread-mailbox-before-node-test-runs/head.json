@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-reread-mailbox-before-node-test-runs",
   "head": {
-    "state": "active",
-    "chain": [
-      "d77cb513449a432aa7f8854eb9ab3232"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:51.684163Z"
+    }
   }
 }

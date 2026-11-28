@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-lane-practice-fable2-2026-10-23-after-a-focused-run-ends",
   "head": {
-    "state": "active",
-    "chain": [
-      "cf8d8339401447e98503f8fc104e296d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:01.233051200Z"
+    }
   }
 }

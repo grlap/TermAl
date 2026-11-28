@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-termal-runner-session3",
   "head": {
-    "state": "active",
-    "chain": [
-      "27b3c00ddc6040b3afab7b09d3879a3b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:56:02.860006600Z"
+    }
   }
 }

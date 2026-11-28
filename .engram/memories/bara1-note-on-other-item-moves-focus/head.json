@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-note-on-other-item-moves-focus",
   "head": {
-    "state": "active",
-    "chain": [
-      "b8ab34aae9ea4fc3a7fea63f1ef5a262"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:16:59.203281900Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "architect-assessment-2026-10-24-gated-control",
   "head": {
-    "state": "active",
-    "chain": [
-      "2761732137a5434da480de4102cab5b0"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:38:54.811155200Z"
+    }
   }
 }

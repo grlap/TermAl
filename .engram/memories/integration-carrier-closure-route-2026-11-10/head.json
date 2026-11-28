@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "integration-carrier-closure-route-2026-11-10",
   "head": {
-    "state": "active",
-    "chain": [
-      "c4b1c517cdbc4af2b1e2f9e169b7862b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:39:43.000568400Z"
+    }
   }
 }

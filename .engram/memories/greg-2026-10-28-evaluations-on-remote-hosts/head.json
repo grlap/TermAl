@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-2026-10-28-evaluations-on-remote-hosts",
   "head": {
-    "state": "active",
-    "chain": [
-      "6fb9c5ac9436425ebd3dc224c8d8b7a9",
-      "6a82c5d2b8b04d42bf7faaf9409233a3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:42:43.040371400Z"
+    }
   }
 }

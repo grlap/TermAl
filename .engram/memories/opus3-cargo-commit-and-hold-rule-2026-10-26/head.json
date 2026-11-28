@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-cargo-commit-and-hold-rule-2026-10-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "d008faf8d88f4d58b521f83ef411be0b",
-      "f79e60522a544d1abb577ed35007eb0b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:43:49.174978200Z"
+    }
   }
 }

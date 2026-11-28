@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-no-log-grep-before-settle",
   "head": {
-    "state": "active",
-    "chain": [
-      "905ba478eb7a47d4a2b8e0cdc7630b5c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:11.477519900Z"
+    }
   }
 }

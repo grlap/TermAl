@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "no-delegation-worktrees-under-termal-home-2026-11-16",
   "head": {
-    "state": "active",
-    "chain": [
-      "16927b3c3708488c885c234f1d25cd2b",
-      "09ea198f2ec942c4aaca90e5c94f0bff"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:00.803921500Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-sync-scan-must-gate-push-2026-11-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "b5cbec1e0a7646aea0e05a7532aea770"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:44.372153200Z"
+    }
   }
 }

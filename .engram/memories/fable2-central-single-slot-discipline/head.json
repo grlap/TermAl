@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-central-single-slot-discipline",
   "head": {
-    "state": "active",
-    "chain": [
-      "52e13115c5d94636a591bfdc8f940c0e",
-      "c2ca3f38b5be47669c0848f6a36f9feb",
-      "12015ef369e34a9793882d1dec71cbff"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:57:50.657142300Z"
+    }
   }
 }

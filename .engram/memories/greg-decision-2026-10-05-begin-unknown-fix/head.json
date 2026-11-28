@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-05-begin-unknown-fix",
   "head": {
-    "state": "active",
-    "chain": [
-      "4161a9161dda4cbc942312fc10940345"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:30:44.048021600Z"
+    }
   }
 }

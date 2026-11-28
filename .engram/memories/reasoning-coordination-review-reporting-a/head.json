@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "reasoning-coordination-review-reporting-a",
   "head": {
-    "state": "active",
-    "chain": [
-      "8c10d2c205a5401b843c4bf716baa5a1"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:21:03.317642500Z"
+    }
   }
 }

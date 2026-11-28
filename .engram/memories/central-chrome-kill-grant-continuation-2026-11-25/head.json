@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-chrome-kill-grant-continuation-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "19cb519c59064e38a88c5ed5108dcde8",
-      "6b3ad7f3affa4d49b8fd7d57ec4128db"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:28:00.995247900Z"
+    }
   }
 }

@@ -3,12 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-author-preflight-lessons-2026-10-30",
   "head": {
-    "state": "active",
-    "chain": [
-      "72fb45322b8f4cfb8417e053826f3bc9",
-      "5917c036a45742a9afb84196cc23faee",
-      "11733948d4604a2ab1e50bf2d3d21cb5",
-      "eb0be7f525e643b795a186397a6fde04"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:22:37.509851600Z"
+    }
   }
 }

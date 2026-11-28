@@ -3,12 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-sync-interim-rebuild-until-w808a-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "16a4eae06a50467b911a9658e55b6409",
-      "8af4ace22c7042ebb5053809e39b045e",
-      "fd817b9948f9406bbe806c47ee3227ac",
-      "8d5f9ffd59434e639761a1d063870399"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:41:33.526724200Z"
+    }
   }
 }

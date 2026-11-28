@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "ui-dist-not-built-by-restart-2026-11-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "02d64d3ae8ca4e57a7cd40661466cb7b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:48:06.465546500Z"
+    }
   }
 }

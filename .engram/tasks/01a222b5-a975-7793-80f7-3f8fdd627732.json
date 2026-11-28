@@ -1,0 +1,37 @@
+{
+  "id": "01a222b5-a975-7793-80f7-3f8fdd627732",
+  "external_ref": null,
+  "title": "Preserve Merger2 operational snapshot evidence on tasks and retire its three active memory entries",
+  "outcome": "Preserve Merger2 operational snapshot evidence on tasks and retire its three active memory entries",
+  "acceptance": [
+    "The three named Merger2 snapshot memories are read in full, unique current evidence and attributed decisions are retained in task notes, and forget retires their active keys without losing history.",
+    "A before/after count and three-key destination map are recorded; reusable procedures are assigned to the parent skill migration, and no replacement operational memory is created."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "instructions",
+    "memory"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a222b5-5806-7532-aef6-06412fcc2bdf",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Preserved and retired exactly three Merger2 operational snapshot memories; full catalog644→641, zero replacements. Independent Codex evaluation d81a2f575523444e8504506e3251c7e4 passed2/2; canonical parent06412 continues wider cleanup.",
+    "completed_at": "2026-11-28T15:48:36.181977500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

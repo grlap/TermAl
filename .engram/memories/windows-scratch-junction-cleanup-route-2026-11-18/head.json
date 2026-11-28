@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "windows-scratch-junction-cleanup-route-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "38a40d76f4f840139f9d4c00eca1a7d6"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:01.490262300Z"
+    }
   }
 }

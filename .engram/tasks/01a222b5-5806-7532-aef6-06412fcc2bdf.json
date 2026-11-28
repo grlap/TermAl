@@ -1,0 +1,31 @@
+{
+  "id": "01a222b5-5806-7532-aef6-06412fcc2bdf",
+  "external_ref": "engram:w-fda929a2565c",
+  "title": "Simplify identical AGENTS/CLAUDE instructions, move procedures to skills, retire operational memories",
+  "outcome": "TermAl has concise identical project instructions routing to maintained repository skills; active memories retain useful recovery facts, not procedural manuals or working-state history; existing authority remains preserved.",
+  "acceptance": [
+    "AGENTS.md and CLAUDE.md have identical concise project instructions; repeated operational procedures reside in discoverable repository skills, with the existing commit/push/cleanup/verification authority preserved and any applicable exact-wording concurrence, notice and final-diff audit recorded before landing.",
+    "Every retired memory has been inspected; still-current rules and important attributed Greg decisions are preserved in appropriate maintained skills or current task notes before forget tombstones; before/after active counts and a key-to-destination accounting are recorded.",
+    "The instructions route reusable procedures to skills and current statuses or one-off events to their tasks, retaining only useful recovery facts in memories; no tests inspect instruction wording, and meaningful documentation/skill validation and independent review are recorded."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "instructions",
+    "memory"
+  ],
+  "assigned_to": "Termal::Sol-a7bb",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

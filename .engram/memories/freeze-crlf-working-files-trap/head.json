@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "freeze-crlf-working-files-trap",
   "head": {
-    "state": "active",
-    "chain": [
-      "6d64f26d542140af8f23a5e85326496c",
-      "55ec44285db54d59baa01f8a7b8e1d1f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:29:12.414512100Z"
+    }
   }
 }

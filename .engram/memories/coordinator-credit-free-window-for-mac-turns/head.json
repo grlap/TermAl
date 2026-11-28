@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-credit-free-window-for-mac-turns",
   "head": {
-    "state": "active",
-    "chain": [
-      "c676ef2b06a64b43a6d0b8a7c5435524"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:49:14.351536200Z"
+    }
   }
 }

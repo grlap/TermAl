@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-eval-hold-turn-open",
   "head": {
-    "state": "active",
-    "chain": [
-      "1fd46c3ffe9141aeb01efe1007d1b203"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:16.460408400Z"
+    }
   }
 }

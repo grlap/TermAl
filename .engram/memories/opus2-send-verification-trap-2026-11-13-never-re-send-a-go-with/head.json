@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-send-verification-trap-2026-11-13-never-re-send-a-go-with",
   "head": {
-    "state": "active",
-    "chain": [
-      "d9fdd89cc4014b50b11d41ffbdc1615d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:41.854758400Z"
+    }
   }
 }

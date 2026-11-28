@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "review-freeze-crlf-autocrlf-mismatch",
   "head": {
-    "state": "active",
-    "chain": [
-      "571554c5ac5c499288dcb1245ecfd136"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:29:11.388768400Z"
+    }
   }
 }

@@ -1,0 +1,31 @@
+{
+  "id": "01a223b8-e79d-72c1-a026-e347c5602dea",
+  "external_ref": null,
+  "title": "Distinguish Gemini requested effort from provider-effective reasoning in Engram actor context",
+  "outcome": "Gemini actor metadata accurately identifies configured reasoning intent without claiming an unverified provider-effective effort.",
+  "acceptance": [
+    "When a saved Gemini effort falls back to a different provider effort, Engram actor detail identifies requested intent explicitly or omits an unverified effective-effort claim.",
+    "Stable principal, immutable runtime actor identity and existing rotation behavior remain consistent; any changed attribution contract is documented and covered by meaningful behavioral checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

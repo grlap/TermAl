@@ -1,0 +1,39 @@
+{
+  "id": "01a2222c-409b-7501-a01d-6d9a574c638d",
+  "external_ref": null,
+  "title": "Preserve exact Gemini ACP effort tokens or reject values that cannot round-trip",
+  "outcome": "An advertised Gemini ACP effort token is sent and acknowledged unchanged, or is accurately excluded from supported choices when it cannot round-trip. No claim is made that current Antigravity releases emit padded tokens.",
+  "acceptance": [
+    "The implementation preserves the exact advertised opaque effort value through supported selection, outgoing setter and acknowledgement, or rejects that value from the supported catalog without presenting an acknowledged selection.",
+    "A meaningful scripted ACP fixture exercises a token whose wire bytes differ from its trimmed spelling and verifies the observable supported/unsupported choice and setter/acknowledgement behavior; existing normal values continue to work."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "acp",
+    "gemini",
+    "preferences",
+    "reasoning-effort",
+    "review-low",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

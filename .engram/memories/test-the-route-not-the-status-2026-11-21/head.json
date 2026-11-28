@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "test-the-route-not-the-status-2026-11-21",
   "head": {
-    "state": "active",
-    "chain": [
-      "08435ad26ec94e33abe38b88d90438d1"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:12:03.371010500Z"
+    }
   }
 }

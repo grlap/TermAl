@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-export-review-before-fix-edits",
   "head": {
-    "state": "active",
-    "chain": [
-      "e6aa703a3801471f9ad7850e3e761a63",
-      "6a930202a3594a3e82a63185cef6d857"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:14.431920600Z"
+    }
   }
 }

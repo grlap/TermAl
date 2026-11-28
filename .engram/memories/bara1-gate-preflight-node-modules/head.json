@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-gate-preflight-node-modules",
   "head": {
-    "state": "active",
-    "chain": [
-      "87d47c34a07444d29a9dbdd8e6b1dc38",
-      "06a03a304b624cfe965f515937e2ed0c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:12.060001Z"
+    }
   }
 }

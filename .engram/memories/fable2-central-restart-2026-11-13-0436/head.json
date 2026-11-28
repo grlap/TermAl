@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-central-restart-2026-11-13-0436",
   "head": {
-    "state": "active",
-    "chain": [
-      "15cc29bac314476dbae255344b9e5ce1",
-      "173903a95a8349158303e46aac60ce63"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:24:41.086393400Z"
+    }
   }
 }

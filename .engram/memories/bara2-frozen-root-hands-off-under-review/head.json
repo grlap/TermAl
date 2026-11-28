@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-frozen-root-hands-off-under-review",
   "head": {
-    "state": "active",
-    "chain": [
-      "5a4f248a002540259e2ca755220aff3f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:14.481877600Z"
+    }
   }
 }

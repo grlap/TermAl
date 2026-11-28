@@ -1,0 +1,38 @@
+{
+  "id": "01a2221a-590f-7001-840f-08e50f7c0abe",
+  "external_ref": null,
+  "title": "Diagnose Central–WinB peerDisconnected/retryBackoff blocking native mailbox sends with 409",
+  "outcome": "Identify the current Central–WinB authenticated-link failure and its supported recovery owner without assuming that the explicit disconnected-peer mailbox guard is itself a product defect. Restore normal native delivery if authorized recovery is available, or record the concrete blocker and link any proven product defect.",
+  "acceptance": [
+    "Supported federation diagnostics identify the failing connection/recovery stage for WinB peer932a546b-4ab2-49a7-a5cb-499cbfac2eab, or state the exact unavailable observation and responsible owner; cause is not inferred from timing or refusal text alone.",
+    "The disposition distinguishes an environment/provider/operator condition from a confirmed TermAl defect; any proven defect is linked to existing work or filed with concrete evidence, without weakening authentication or using SSH, alternate mailbox routes, host restarts or unapproved configuration changes.",
+    "The retained original native-send intents keep their exact route/message/key. A same-key retry after confirmed recovery yields a recorded receipt/current status, or a concrete continuing blocker and supported next action is recorded. No unconfirmed wake is described as delivery or execution."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "cross-machine",
+    "diagnosis",
+    "federation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Completed bounded Central–WinB diagnosis and recovery coordination. Observed configured-hostname resolution failure before hello; existing supervisor later established fresh authenticated transport271 with live remote telemetry. Original sender retried all six unchanged intents and recorded exact receipts/statuses; provider hold on session27 remains separately owned by Merger2/Engram11859, no bypass. Independent Codex evaluation20b6118ef23e4ddc90cb16b9f2f4f6e9 passed3/3. Temporary connectivity recovery only; original controlEof cause and permanent uptime are not claimed. No source edits/tests/install/restart/configuration. Shared raw evidence remains needed by open Gemini/A45A/7ADA tasks under14549 retention ownership.",
+    "completed_at": "2026-11-28T15:15:51.583361900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

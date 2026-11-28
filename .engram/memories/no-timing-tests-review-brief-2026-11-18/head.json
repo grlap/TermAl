@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "no-timing-tests-review-brief-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "c3a654c773ca4ce1ba3dde4b9ee22a3b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:17:25.076793200Z"
+    }
   }
 }

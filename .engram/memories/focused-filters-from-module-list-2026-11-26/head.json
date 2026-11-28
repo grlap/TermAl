@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "focused-filters-from-module-list-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "3e4a421c302d4067a668c5ffeeb2077e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:44:59.388141800Z"
+    }
   }
 }

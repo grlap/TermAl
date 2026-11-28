@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "sol-a7bb-compile-tests-on-target-host-before-focused-live",
   "head": {
-    "state": "active",
-    "chain": [
-      "9fe8c114f086494c80c291c7b22f6fbe"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:30.108015200Z"
+    }
   }
 }

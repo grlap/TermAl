@@ -1,0 +1,30 @@
+{
+  "id": "01a222c2-c7f0-7fc3-ac71-93a16408c64a",
+  "external_ref": null,
+  "title": "Clean up project memories and simplify standing instructions",
+  "outcome": "Clean up project memories and simplify standing instructions",
+  "acceptance": [
+    "Measure and reduce the active TermAl project-memory catalog toward Greg's practical target of 10–20 durable context-useful facts without discarding live facts for a quota; move durable procedures to the appropriate skills and material history, current status and one-time operational events to concrete work items before retiring excess memories, and record keys, destinations and before/after counts.",
+    "Simplify AGENTS.md and CLAUDE.md identically with a recorded before/after byte and token or named estimate cost, preserving every current operative rule and moving detail to on-demand skills; the instructions forbid reintroducing operational procedures or live status into memories.",
+    "Apply the existing authority-text, review and Markdown-only validation rules, report actual execution and countable results to Kimi and Asistant, and coordinate any separate Codex recovery-bootstrap correction through w-af72b130322b without waiting for WinB or Opus."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "area-memory",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a222b5-5806-7532-aef6-06412fcc2bdf",
+  "disposal_reason": "Duplicate of canonical w-06412fcc2bdf. All eight verified retirements and evidence were adopted in canonical note 1b27b34545b24e53a5e3337b57b7eea3. No overlapping docs or skills edits.",
+  "completion": null
+}

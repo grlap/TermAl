@@ -1,0 +1,29 @@
+{
+  "id": "01a223e4-2422-7b91-beeb-bd50dc17cedb",
+  "external_ref": null,
+  "title": "Describe the review pair as a review condition in the team pattern",
+  "outcome": "The team-pattern documentation consistently distinguishes the independent review condition from standing landing authority and its other requirements.",
+  "acceptance": [
+    "docs/dev-team-pattern.md describes the independent pair as the formal review condition and refers to the governing published policy for standing gate/task-evidence and separate explicit/candidate authorization routes.",
+    "The edit preserves existing authority, follows any applicable authority-text procedure and receives documentation validation and independent review; no instruction-wording tests are added."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "authority-text",
+    "instructions",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

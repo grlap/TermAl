@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-16-pilot-validation-phoenix",
   "head": {
-    "state": "active",
-    "chain": [
-      "2cbad1b97cac4945a9baa2982ead2bed",
-      "6d73b9ad59b94d21b4796ed6493dbf5a"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:34:40.734816900Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-13-w65fb-import-reconciliation",
   "head": {
-    "state": "active",
-    "chain": [
-      "95a1d9a8b59941e38ccb829991f00ca9"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:33:23.128257600Z"
+    }
   }
 }

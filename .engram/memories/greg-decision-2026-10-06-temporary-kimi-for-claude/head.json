@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-06-temporary-kimi-for-claude",
   "head": {
-    "state": "active",
-    "chain": [
-      "68533cb1c8904162bb011053399739af",
-      "af8d41aa600d45b1bb4821b34db69aeb",
-      "b86ca4beb72c4da99bbb883ec9c18f77"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:40:53.704247800Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-test-placement-rule-2026-10-31",
   "head": {
-    "state": "active",
-    "chain": [
-      "2c74b91b02e744c896fe7b4a3c3274c0"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:00.702877900Z"
+    }
   }
 }

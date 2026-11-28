@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-06-harness-agnostic-review-and-evaluation",
   "head": {
-    "state": "active",
-    "chain": [
-      "131c7de7d56d49a1bcc7a0f2663a5485"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:05:00.549414700Z"
+    }
   }
 }

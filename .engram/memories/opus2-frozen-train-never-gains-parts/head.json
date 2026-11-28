@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-frozen-train-never-gains-parts",
   "head": {
-    "state": "active",
-    "chain": [
-      "6b81adc6e50e4ef2b314695193d41b33"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:33.295732700Z"
+    }
   }
 }

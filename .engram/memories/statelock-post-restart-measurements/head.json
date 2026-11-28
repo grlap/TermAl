@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "statelock-post-restart-measurements",
   "head": {
-    "state": "active",
-    "chain": [
-      "58211c103c77446eac7651447a25c022",
-      "79d68ff24b3b4f71ac666daedcf6d33e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:30:44.865323100Z"
+    }
   }
 }

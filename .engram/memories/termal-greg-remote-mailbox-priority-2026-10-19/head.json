@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-greg-remote-mailbox-priority-2026-10-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "65aa8e9ffd584cf0af9877d044cda03e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:08:50.563644600Z"
+    }
   }
 }

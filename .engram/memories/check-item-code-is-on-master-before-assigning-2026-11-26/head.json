@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "check-item-code-is-on-master-before-assigning-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "473d38dc519c46a489a342c5df7d1a46"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:55:03.125384300Z"
+    }
   }
 }

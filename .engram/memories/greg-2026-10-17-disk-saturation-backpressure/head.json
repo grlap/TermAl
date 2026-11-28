@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-2026-10-17-disk-saturation-backpressure",
   "head": {
-    "state": "active",
-    "chain": [
-      "82c3273a719a470faeac8f8bd0e28533",
-      "24e0c39173a846e4ade9a95d3e3e4886"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:58:41.265587700Z"
+    }
   }
 }

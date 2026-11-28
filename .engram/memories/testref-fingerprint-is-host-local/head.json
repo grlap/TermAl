@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "testref-fingerprint-is-host-local",
   "head": {
-    "state": "active",
-    "chain": [
-      "dc7797b9d7f14ab89675180d09809fe8"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:45:01.938669100Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-engram-calls-one-per-message",
   "head": {
-    "state": "active",
-    "chain": [
-      "3772a4d551ba4f9996f321d8c7d9f07c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:16:59.354813300Z"
+    }
   }
 }

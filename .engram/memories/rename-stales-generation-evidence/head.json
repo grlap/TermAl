@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "rename-stales-generation-evidence",
   "head": {
-    "state": "active",
-    "chain": [
-      "da2ec88d7f184b9bb13d920411c40112"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:02:07.768546900Z"
+    }
   }
 }

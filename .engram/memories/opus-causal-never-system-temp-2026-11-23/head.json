@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus-causal-never-system-temp-2026-11-23",
   "head": {
-    "state": "active",
-    "chain": [
-      "d8994b5a303745239b5c04b047f3063c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:01.281847100Z"
+    }
   }
 }

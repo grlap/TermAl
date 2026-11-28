@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-no-extra-post-landing-verification",
   "head": {
-    "state": "active",
-    "chain": [
-      "abc2ed97c524438a8a2255568355cd74"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:03:58.500830300Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "windows-taskstop-leaves-bash-script-orphans",
   "head": {
-    "state": "active",
-    "chain": [
-      "9701b6d75e0843cc98c74a75b0922b28"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:01.445863100Z"
+    }
   }
 }

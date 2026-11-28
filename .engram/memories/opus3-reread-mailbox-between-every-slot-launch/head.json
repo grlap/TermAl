@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-reread-mailbox-between-every-slot-launch",
   "head": {
-    "state": "active",
-    "chain": [
-      "9df71031a670473594d22b65a13b12c6"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:52.405298400Z"
+    }
   }
 }

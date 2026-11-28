@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "settle-gate-record-before-experiments",
   "head": {
-    "state": "active",
-    "chain": [
-      "9cab21eac9d24adaae7f5088ca9b7982"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:12:03.584254200Z"
+    }
   }
 }

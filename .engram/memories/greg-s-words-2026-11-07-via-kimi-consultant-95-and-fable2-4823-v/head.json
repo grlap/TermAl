@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-s-words-2026-11-07-via-kimi-consultant-95-and-fable2-4823-v",
   "head": {
-    "state": "active",
-    "chain": [
-      "770e241b58584c0a9a6d56af278adb1a"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:29.724589500Z"
+    }
   }
 }

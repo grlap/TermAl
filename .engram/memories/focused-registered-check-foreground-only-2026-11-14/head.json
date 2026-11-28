@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "focused-registered-check-foreground-only-2026-11-14",
   "head": {
-    "state": "active",
-    "chain": [
-      "1c91da31fb5a47dd99548dbf0055cb02",
-      "f7ac03ad2e3942aebc49a24c9b97e7e3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:02:09.353391500Z"
+    }
   }
 }

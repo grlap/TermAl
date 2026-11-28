@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "engram-add-moves-focus",
   "head": {
-    "state": "active",
-    "chain": [
-      "85a484a85ada47b49d0f3dd3c8c386c2"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:02.058272900Z"
+    }
   }
 }

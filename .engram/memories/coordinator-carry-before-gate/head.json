@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-carry-before-gate",
   "head": {
-    "state": "active",
-    "chain": [
-      "4625a673b55243579d182fb2636a9270"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:15.328096900Z"
+    }
   }
 }

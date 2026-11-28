@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "check-worker-cursor-after-design-change",
   "head": {
-    "state": "active",
-    "chain": [
-      "5a9b881d9aa04f529392813f6a75fa82"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:03:12.014061100Z"
+    }
   }
 }

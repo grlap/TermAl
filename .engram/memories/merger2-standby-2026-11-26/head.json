@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "merger2-standby-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "ebc4d47922d04a9284645939f5c25863",
-      "fd379ef61ff142e0b54ee2e52977e550"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:38:57.348049500Z"
+    }
   }
 }

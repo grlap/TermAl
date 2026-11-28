@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-focused-runs-foreground",
   "head": {
-    "state": "active",
-    "chain": [
-      "4b21b460154b4b1e97dcd6b77937c204"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:11.084925900Z"
+    }
   }
 }

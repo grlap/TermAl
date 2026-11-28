@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-b646-push-notify-engram-2026-11-21",
   "head": {
-    "state": "active",
-    "chain": [
-      "870cea1485354ee9975be60c799f73f3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:23:13.500028Z"
+    }
   }
 }

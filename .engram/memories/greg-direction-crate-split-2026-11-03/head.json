@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-direction-crate-split-2026-11-03",
   "head": {
-    "state": "active",
-    "chain": [
-      "96121c4cec35435695eb40a1b6f1183b",
-      "1fe0be891511456abce6e42ce5a50867"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:58:41.391220200Z"
+    }
   }
 }

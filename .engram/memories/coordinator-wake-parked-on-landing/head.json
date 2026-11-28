@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-wake-parked-on-landing",
   "head": {
-    "state": "active",
-    "chain": [
-      "a64a217ecb824f9ebd2d34b2683b6c98"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:14.825013800Z"
+    }
   }
 }

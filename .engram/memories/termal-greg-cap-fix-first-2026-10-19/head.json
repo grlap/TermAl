@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-greg-cap-fix-first-2026-10-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "bc517f64ce1a4a89a11df6941ef60688"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:34:41.360383500Z"
+    }
   }
 }

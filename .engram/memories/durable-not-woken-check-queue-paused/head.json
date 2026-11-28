@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "durable-not-woken-check-queue-paused",
   "head": {
-    "state": "active",
-    "chain": [
-      "28c991ccac1b4a23af456ed706e3a4e5",
-      "fb1951cbab3d4d01b682e9b5dd9e5d71"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:49:13.758101100Z"
+    }
   }
 }

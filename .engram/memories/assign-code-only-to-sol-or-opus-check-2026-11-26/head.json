@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "assign-code-only-to-sol-or-opus-check-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "0c70c9de203c43ffb6452af0eda16d65"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:22:04.520583600Z"
+    }
   }
 }

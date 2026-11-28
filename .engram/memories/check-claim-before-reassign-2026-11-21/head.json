@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "check-claim-before-reassign-2026-11-21",
   "head": {
-    "state": "active",
-    "chain": [
-      "67f4ee5fa4644f76bb3feb6bd581bcc1"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:05:24.072825Z"
+    }
   }
 }

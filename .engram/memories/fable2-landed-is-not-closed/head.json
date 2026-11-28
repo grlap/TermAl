@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-landed-is-not-closed",
   "head": {
-    "state": "active",
-    "chain": [
-      "218390d88d2d4c3c8dcd37b2307bdb82"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:57:51.103876700Z"
+    }
   }
 }

@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "next-joint-restart-baa6-four-hosts-2026-11-14",
   "head": {
-    "state": "active",
-    "chain": [
-      "e5872e4854914f6183928ac0a3fe3dfa",
-      "19dbe5f6e0414815b794c4479f486dcc",
-      "43b207bf09774c72a5b49d1cced0fa3d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:24:45.354840600Z"
+    }
   }
 }

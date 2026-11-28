@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-interim-lane-rule-fable2-2026-10-23-from-bara2-s-w-869413",
   "head": {
-    "state": "active",
-    "chain": [
-      "e642fc1cd0d940b2bfa87265f15bb1d0"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:38:57.526976300Z"
+    }
   }
 }

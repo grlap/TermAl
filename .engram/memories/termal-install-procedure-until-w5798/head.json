@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-install-procedure-until-w5798",
   "head": {
-    "state": "active",
-    "chain": [
-      "627cecfd7860477d81204f503c871457",
-      "33c7f38d42c74a31b1a438f4e657912f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:38:57.203442800Z"
+    }
   }
 }

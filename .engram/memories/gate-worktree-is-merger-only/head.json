@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "gate-worktree-is-merger-only",
   "head": {
-    "state": "active",
-    "chain": [
-      "09c67f7f52034affb373e5ee4e09289c",
-      "7f5ab5fbe8934836b8fcb740542393c5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:57:51.262767900Z"
+    }
   }
 }

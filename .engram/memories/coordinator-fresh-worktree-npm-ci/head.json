@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-fresh-worktree-npm-ci",
   "head": {
-    "state": "active",
-    "chain": [
-      "7605ec8d98c54024aac804280ce9f16e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:12.241155100Z"
+    }
   }
 }

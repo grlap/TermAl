@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-quiet-window-includes-compile-checks",
   "head": {
-    "state": "active",
-    "chain": [
-      "fd596661e90947029867398dcfc3a66d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:22:04.673767200Z"
+    }
   }
 }

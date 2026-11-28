@@ -1,0 +1,31 @@
+{
+  "id": "01a2239c-5df6-7f83-b4ee-fb6153a45cc7",
+  "external_ref": null,
+  "title": "Align saved Gemini reasoning reset aliases across API and settings controls",
+  "outcome": "An already-saved Gemini reasoning reset has consistent reset semantics and displays as Provider default in session and preference controls.",
+  "acceptance": [
+    "An advertised default reset accepted through the settings API and subsequently restored is treated consistently with the UI's auto reset, including after switching to a model without an advertised reset.",
+    "Session and preference controls display an already-saved supported reset as Provider default rather than Saved effort unavailable, with behavioral coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

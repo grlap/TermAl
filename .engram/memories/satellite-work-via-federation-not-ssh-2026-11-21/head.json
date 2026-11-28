@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "satellite-work-via-federation-not-ssh-2026-11-21",
   "head": {
-    "state": "active",
-    "chain": [
-      "8b32f300f1b4401298b996a306b7bc3c",
-      "3dad3c5420ed42e5ac57356faab51326"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:00.410257600Z"
+    }
   }
 }

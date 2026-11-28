@@ -1,0 +1,28 @@
+{
+  "id": "01a22394-edc5-7081-a492-48f8fab267e1",
+  "external_ref": null,
+  "title": "Document the Markdown-only landing gate in the remote integration instructions",
+  "outcome": "The maintained remote integration test-ref and remote gate instructions name the existing exact committed-input Markdown link check as the landing gate for Markdown-only candidates and preserve the evidence-only rule for ordinary focused runs.",
+  "acceptance": [
+    "The canonical integration test-ref reference and docs/features/remote-full-gates.md agree with the established Markdown-only landing policy, including its exact command and source identity checks.",
+    "The correction preserves existing review, authority, publication and cleanup rules and uses the applicable Markdown validation without tests that assert instruction wording."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "documentation",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

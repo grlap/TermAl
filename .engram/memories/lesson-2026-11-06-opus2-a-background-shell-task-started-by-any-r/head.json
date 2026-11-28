@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "lesson-2026-11-06-opus2-a-background-shell-task-started-by-any-r",
   "head": {
-    "state": "active",
-    "chain": [
-      "b68512e094e146369c4d7155625b714e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:06:38.361579900Z"
+    }
   }
 }

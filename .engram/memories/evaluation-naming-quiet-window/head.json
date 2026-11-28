@@ -3,13 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "evaluation-naming-quiet-window",
   "head": {
-    "state": "active",
-    "chain": [
-      "a265dbdd7c314b66b379db45ab42aab2",
-      "cb484d75a16b46199c6a6dae967a4459",
-      "3ef5fc40aeeb41ccb981c881027362af",
-      "bc42320843734d41915fea9f16a71380",
-      "e60ad49f21f54e5181242034f84f7d37"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:02:07.540209300Z"
+    }
   }
 }

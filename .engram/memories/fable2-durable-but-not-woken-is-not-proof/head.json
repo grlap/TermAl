@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-durable-but-not-woken-is-not-proof",
   "head": {
-    "state": "active",
-    "chain": [
-      "15a0e62009b74a69b9ef64cb9f58c692"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:14.868516600Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-review-pair-only-on-spawn-now",
   "head": {
-    "state": "active",
-    "chain": [
-      "d37d6e1c578a41ddbe1681e68573082a"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:14.168660500Z"
+    }
   }
 }

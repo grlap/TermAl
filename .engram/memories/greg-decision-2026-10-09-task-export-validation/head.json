@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-09-task-export-validation",
   "head": {
-    "state": "active",
-    "chain": [
-      "2b5e1edbbde2442abb812cd4e93da7de"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:05:00.752186Z"
+    }
   }
 }

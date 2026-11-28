@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "windows-b-out-of-rotation-public-2026-11-15",
   "head": {
-    "state": "active",
-    "chain": [
-      "b758f56113dc435ca6b456af4e698c0b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:56:03.885917400Z"
+    }
   }
 }

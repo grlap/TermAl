@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-wsl-linux-checks",
   "head": {
-    "state": "active",
-    "chain": [
-      "9a8fe5c462794bf08a946c8e185b61dd",
-      "e252c987e9b94582bba9c471b77cd793"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:59:56.059526400Z"
+    }
   }
 }

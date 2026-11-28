@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "producer-tsc-before-freeze",
   "head": {
-    "state": "active",
-    "chain": [
-      "2aa990c9ea5247a690c12faa405606d3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:30.018726800Z"
+    }
   }
 }

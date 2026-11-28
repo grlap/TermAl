@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-p0-overlap-rule-2026-11-01",
   "head": {
-    "state": "active",
-    "chain": [
-      "856c7cad0062445da1e65710f2e80dab",
-      "383441983d694de7b237aa7b402ca3e5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:05:23.668481500Z"
+    }
   }
 }

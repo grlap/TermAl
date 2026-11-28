@@ -1,0 +1,28 @@
+{
+  "id": "01a223ac-2e7a-7ff2-9b3e-14dab201bf89",
+  "external_ref": null,
+  "title": "Preserve the explicit restart-now signal in the restart instructions",
+  "outcome": "The maintained restart procedure distinguishes an informational readiness request from the final explicit restart-now instruction on both existing relay routes.",
+  "acceptance": [
+    "The restart procedure names the existing explicit restart-now signal on both relay routes after Greg's readiness and any applicable cross-project cutover checks, preserving existing actors and authority.",
+    "The change uses the existing Markdown validation and authority procedure, with no instruction-wording test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "documentation",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

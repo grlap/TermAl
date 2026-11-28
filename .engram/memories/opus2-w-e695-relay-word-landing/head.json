@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-w-e695-relay-word-landing",
   "head": {
-    "state": "active",
-    "chain": [
-      "f1bd63d5a1b946e7a50ca814e4ec6dd9",
-      "cad8f7764a8d427ba97ece835ebd2374"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:47.657205700Z"
+    }
   }
 }

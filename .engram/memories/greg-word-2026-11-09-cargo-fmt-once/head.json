@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-word-2026-11-09-cargo-fmt-once",
   "head": {
-    "state": "active",
-    "chain": [
-      "b08563e5a6e64c5fb8829d3b5d71e414"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:11:29.843922800Z"
+    }
   }
 }

@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-06-runner-pilot",
   "head": {
-    "state": "active",
-    "chain": [
-      "b6887c355d2045b1a7ac926eccaafea6",
-      "55dd89ff8da14de690babc7b23a88e22",
-      "0712baa0aede40fb9334266fc960aae2"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:28:01.456533100Z"
+    }
   }
 }

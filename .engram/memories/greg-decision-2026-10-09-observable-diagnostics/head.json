@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-09-observable-diagnostics",
   "head": {
-    "state": "active",
-    "chain": [
-      "32ddce852c4245f58b969b36c83b6c21"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:41:35.412300700Z"
+    }
   }
 }

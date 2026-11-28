@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-verify-other-repo-refs-ls-remote-only",
   "head": {
-    "state": "active",
-    "chain": [
-      "e13c823fd98e45c8b6e67d765a2915fb"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:46.912489300Z"
+    }
   }
 }

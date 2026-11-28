@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-handoff-to-session-id-not-display-name",
   "head": {
-    "state": "active",
-    "chain": [
-      "fe63e505d35f471fb26e28a45c4bd1c7"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T17:08:47.007295500Z"
+    }
   }
 }

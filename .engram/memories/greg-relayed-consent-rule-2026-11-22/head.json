@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-relayed-consent-rule-2026-11-22",
   "head": {
-    "state": "active",
-    "chain": [
-      "94ae78a284594ba0b0a9ddd423dc6c77"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:17:24.972402600Z"
+    }
   }
 }

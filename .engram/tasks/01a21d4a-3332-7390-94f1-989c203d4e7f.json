@@ -1,7 +1,7 @@
 {
   "id": "01a21d4a-3332-7390-94f1-989c203d4e7f",
   "external_ref": null,
-  "title": "Closed-item worktree cleanup on WinB has no permitted executor: Codex's exec policy refuses even a checked, non-forced `git worktree remove`",
+  "title": "Codex rejects WinB closed-item cleanup scripts before launch, leaving released worktrees and build outputs",
   "outcome": "Worktrees and build outputs of closed items on a satellite (WinB) can be removed through a supported, permitted route after the existing path, ownership and not-in-use checks, without switching tools or executors to get past a policy refusal, so they stop accumulating.",
   "acceptance": [
     "The exact refusing layer and rule for the non-forced `git worktree remove` refusal ('CreateProcess ... rejected: blocked by policy') from a Codex root session on WinB are established with evidence: the Codex exec policy under the session's approval policy, the command form or wrapper used, or something TermAl configures. This builds on the completed findings w-c97f4e840563 and w-e2a5af1634f0.",
@@ -11,7 +11,7 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 2,
+  "priority": 0,
   "labels": [
     "cleanup",
     "codex-runtime",

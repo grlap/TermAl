@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-focused-launcher-runs-at-repo-root-2026-11-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "737887dc0bc7429cb63259d9670bfa14"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:32.549781800Z"
+    }
   }
 }

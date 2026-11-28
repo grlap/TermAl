@@ -19,9 +19,10 @@
   ],
   "evaluation_mode": null,
   "kind": "feature",
-  "priority": 1,
+  "priority": 0,
   "labels": [
     "gemini",
+    "greg-directed",
     "preferences",
     "reasoning-effort",
     "winb"

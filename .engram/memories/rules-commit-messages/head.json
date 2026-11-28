@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "rules-commit-messages",
   "head": {
-    "state": "active",
-    "chain": [
-      "b497c8612a6247c4a5f80185901cf455"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:03:55.812546Z"
+    }
   }
 }

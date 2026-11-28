@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "restart-plan-revised-by-fable2-termal-5496-5498-on-2026-11-11-07",
   "head": {
-    "state": "active",
-    "chain": [
-      "39c8f4940d684e2a996fd3d94310ec73"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:38:56.555351300Z"
+    }
   }
 }

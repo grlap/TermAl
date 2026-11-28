@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-05-wait-condition-wakes",
   "head": {
-    "state": "active",
-    "chain": [
-      "40d3ea22b33c4a5e9eab7d9bd906c03a",
-      "663f90a009de40078ebf4defaea67bff"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:22:37.242715300Z"
+    }
   }
 }

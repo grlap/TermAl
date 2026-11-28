@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "train-per-member-evaluation-rule",
   "head": {
-    "state": "active",
-    "chain": [
-      "819e9f44c4eb42289c81d203359cbada",
-      "866189f57b374e5d83c967826d4c0287"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:59:54.472972500Z"
+    }
   }
 }

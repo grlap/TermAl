@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "landing-ff-to-candidate-not-testref-commit",
   "head": {
-    "state": "active",
-    "chain": [
-      "daa3c3b2d4904b3ea466fd88d1cb6414"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:57:50.985864200Z"
+    }
   }
 }

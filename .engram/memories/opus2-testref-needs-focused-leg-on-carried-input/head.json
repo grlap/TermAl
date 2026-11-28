@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-testref-needs-focused-leg-on-carried-input",
   "head": {
-    "state": "active",
-    "chain": [
-      "8e822891b2fd46539c20d13cb62034bf",
-      "8b34767e5444434db6b0a4d7487d01f5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:45.119716300Z"
+    }
   }
 }

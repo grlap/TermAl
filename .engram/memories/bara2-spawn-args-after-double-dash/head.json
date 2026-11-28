@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-spawn-args-after-double-dash",
   "head": {
-    "state": "active",
-    "chain": [
-      "75c1c7d33e3b4132a805a0008a9945b0"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:16.622743200Z"
+    }
   }
 }

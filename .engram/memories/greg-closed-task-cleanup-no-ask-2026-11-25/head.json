@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-closed-task-cleanup-no-ask-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "d685553ffb1944138dbdac343f94de2d",
-      "2456553dc46148e0a3c7431ee917c4b3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:20:45.835035900Z"
+    }
   }
 }

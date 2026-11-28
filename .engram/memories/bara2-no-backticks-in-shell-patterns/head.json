@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-no-backticks-in-shell-patterns",
   "head": {
-    "state": "active",
-    "chain": [
-      "933fb8a3774a4c7a84397d5faffb1b8c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:16:27.204627Z"
+    }
   }
 }

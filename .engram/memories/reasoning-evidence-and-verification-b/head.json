@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "reasoning-evidence-and-verification-b",
   "head": {
-    "state": "active",
-    "chain": [
-      "22bd9e3ad21446e198979a58eb0d3d15"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:21:03.816792600Z"
+    }
   }
 }

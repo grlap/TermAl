@@ -1,0 +1,30 @@
+{
+  "id": "01a2241f-59c3-7f03-9dce-e2badb8ae598",
+  "external_ref": null,
+  "title": "Extend Markdown link validation to repository instruction and skill sources",
+  "outcome": "The general-purpose link checker validates operational entrypoints and instruction/skill Markdown sources in addition to docs, with its coverage and verification classification stated accurately.",
+  "acceptance": [
+    "Extend the existing relative-link and heading validation to root AGENTS.md/CLAUDE.md and the applicable .agents/.claude instruction and skill Markdown sources, preserving existing docs behavior and GitHub anchor handling.",
+    "Behavior tests use self-created fixture Markdown to cover an instruction/skill source linking to existing and missing targets/anchors; no test reads repository instruction wording or pins policy phrases.",
+    "Record the exact check coverage and Lint classification, with meaningful focused verification and independent review before landing; no new publication or test-credit authority is inferred."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "documentation",
+    "review-follow-up",
+    "validation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "cargo-fmt-skips-included-files-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "72481f9331b749b5b4dee80399799a88"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:44:57.683991600Z"
+    }
   }
 }

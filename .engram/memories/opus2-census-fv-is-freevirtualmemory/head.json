@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-census-fv-is-freevirtualmemory",
   "head": {
-    "state": "active",
-    "chain": [
-      "14b0436b084f491cb684d92aa931d5cd"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:43:46.287045300Z"
+    }
   }
 }

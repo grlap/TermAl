@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "listing-does-not-show-provider-limit-pause-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "90f0df40ff4f4542bb5238e6b3c048bb",
-      "d4d5f7fc0ade4777bd6e2d2ab2471a5b",
-      "772e9683c01747aa9ed65583d8139d40"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:59:56.168630600Z"
+    }
   }
 }

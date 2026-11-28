@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "rule-message-bodies-never-inline-in-shell",
   "head": {
-    "state": "active",
-    "chain": [
-      "091ab1de97f64f7799b672265e727958"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:16:27.161023900Z"
+    }
   }
 }

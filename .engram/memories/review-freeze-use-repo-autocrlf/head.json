@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "review-freeze-use-repo-autocrlf",
   "head": {
-    "state": "active",
-    "chain": [
-      "10f7d797d5e4477da67cc1d2cbf45721"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:29:11.904915600Z"
+    }
   }
 }

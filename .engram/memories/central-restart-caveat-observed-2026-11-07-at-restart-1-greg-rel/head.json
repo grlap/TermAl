@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-restart-caveat-observed-2026-11-07-at-restart-1-greg-rel",
   "head": {
-    "state": "active",
-    "chain": [
-      "d98a7a9494b5461aa55930669a60a834"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:37:38.625067400Z"
+    }
   }
 }

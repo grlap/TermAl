@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "watchdog-paused-queue-is-often-retry-hold",
   "head": {
-    "state": "active",
-    "chain": [
-      "fa8f24ef8eb141afa3410eee9362a695"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:49:13.717266600Z"
+    }
   }
 }

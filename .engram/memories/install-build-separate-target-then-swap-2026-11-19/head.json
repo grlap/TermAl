@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "install-build-separate-target-then-swap-2026-11-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "b79a11d65ed74e80bc7b34605ba341e0"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:48:05.989326800Z"
+    }
   }
 }

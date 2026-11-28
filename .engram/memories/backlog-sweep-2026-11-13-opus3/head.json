@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "backlog-sweep-2026-11-13-opus3",
   "head": {
-    "state": "active",
-    "chain": [
-      "8f1ee4332a6741d09be7c9af89fff956"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:34:41.711001900Z"
+    }
   }
 }

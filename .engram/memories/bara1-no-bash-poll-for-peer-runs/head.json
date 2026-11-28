@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara1-no-bash-poll-for-peer-runs",
   "head": {
-    "state": "active",
-    "chain": [
-      "33b7e2c0e1fd40a28c95606a54e51495"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:11.569631800Z"
+    }
   }
 }

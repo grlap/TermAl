@@ -1,0 +1,29 @@
+{
+  "id": "01a223e4-23fb-7d93-90cd-9468cb74c3b8",
+  "external_ref": null,
+  "title": "Clarify the Markdown-only preflight for integration test-ref publication",
+  "outcome": "The existing integration-ref policy and review command consistently state the authorized Markdown-only preflight without treating unrelated Rust compilation as coverage or inventing publication permission.",
+  "acceptance": [
+    "The integration test-ref reference and review-changes Step 2 consistently describe the existing authorized pre-push preflight for Markdown-only changes; any needed authority amendment is handled through the existing exact-wording procedure rather than inferred from a lint pass.",
+    "The change preserves code-input compile/test requirements and uses meaningful documentation validation and independent review, without tests that pin instruction wording."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "authority-text",
+    "instructions",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

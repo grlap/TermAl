@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "scope-note-after-repeated-medium-rounds-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "3095e974ea144ebfa6ef213368eeef86"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:01:01.076982800Z"
+    }
   }
 }

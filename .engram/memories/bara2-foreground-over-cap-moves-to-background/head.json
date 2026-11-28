@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "bara2-foreground-over-cap-moves-to-background",
   "head": {
-    "state": "active",
-    "chain": [
-      "8e82e36b18f446e1860ffc5c74411331"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:46:11.246943600Z"
+    }
   }
 }

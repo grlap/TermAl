@@ -1,0 +1,33 @@
+{
+  "id": "01a2235b-4c03-77b0-a713-903c121b418c",
+  "external_ref": null,
+  "title": "Include reasoning effort in Gemini's unsupported-setting guidance",
+  "outcome": "Gemini's unsupported-setting response accurately names the supported model, reasoning effort and approval-mode settings while continuing to reject unrelated fields.",
+  "acceptance": [
+    "An unsupported Gemini settings request is still rejected and its user-facing guidance includes the supported reasoning-effort setting alongside model and approval mode.",
+    "Supported settings behavior and the rejection boundary remain unchanged; no test pins the exact wording."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "api",
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-low",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

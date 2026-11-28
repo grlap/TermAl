@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-kimi-for-claude-2026-10-15",
   "head": {
-    "state": "active",
-    "chain": [
-      "c0e4c54f9c9e40bab2024d1cb814980e",
-      "18ecb01caa5a4c13ac2f73a160d7651d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:03:12.734155600Z"
+    }
   }
 }

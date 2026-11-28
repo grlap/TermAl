@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "never-drop-author-run-originals-before-parent-intake",
   "head": {
-    "state": "active",
-    "chain": [
-      "2e2f02c0b3ca4ff5938a97f46e48d194"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:12:03.772960100Z"
+    }
   }
 }

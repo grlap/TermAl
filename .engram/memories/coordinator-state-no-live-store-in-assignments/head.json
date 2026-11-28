@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-state-no-live-store-in-assignments",
   "head": {
-    "state": "active",
-    "chain": [
-      "e3d745d3c51b4edabdf0f013654954e6"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:07:15.681459300Z"
+    }
   }
 }

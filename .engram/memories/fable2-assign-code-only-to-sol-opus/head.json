@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "fable2-assign-code-only-to-sol-opus",
   "head": {
-    "state": "active",
-    "chain": [
-      "edb8b38608a54920ab1c1c9629c58bb5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:22:04.336695600Z"
+    }
   }
 }

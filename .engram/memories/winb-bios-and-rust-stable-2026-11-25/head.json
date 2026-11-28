@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "winb-bios-and-rust-stable-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "4f4110b7b46f41f9b757f882ba954c6f",
-      "b78c3e2ca4584170891191e68248a16e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:59:12.912450500Z"
+    }
   }
 }

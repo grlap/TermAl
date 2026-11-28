@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "testref-procedure-v6-3",
   "head": {
-    "state": "active",
-    "chain": [
-      "366c1610f68f43fa8e1e8705b590b679"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:42:42.048517600Z"
+    }
   }
 }

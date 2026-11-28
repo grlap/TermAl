@@ -1,0 +1,31 @@
+{
+  "id": "01a2242a-5cb9-76b0-aedf-d4eb947330f2",
+  "external_ref": null,
+  "title": "Recover WinB capacity and current Engram memories after reconnect",
+  "outcome": "WinB has a measured disk-use diagnosis, safely removed expired artifacts, and ordinary Engram exchange delivering current project memories before new heavy work resumes.",
+  "acceptance": [
+    "Record actual per-project/directory disk usage and cause on WinB, execute eligible repository-contained cleanup through Codex with resolved path/link/ownership/terminal-run/retention checks, and report exact removed or blocked targets plus measured before/after available space.",
+    "Complete ordinary project Engram data exchange after cleanup, preserving active work and attributed memory retirements; record exact branch/import/export outcomes and full readback of current relevant memories, stopping on any held/refused/partial leg.",
+    "Recover reports from the named TermAl and Engram owners and report the actual results, executor and before/after capacity to Greg before granting new heavy WinB work; do not infer completion from mail receipts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "sync",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

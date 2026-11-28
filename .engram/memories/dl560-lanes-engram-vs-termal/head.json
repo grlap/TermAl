@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-lanes-engram-vs-termal",
   "head": {
-    "state": "active",
-    "chain": [
-      "8d4c9371d235471883dc0bad0980105b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T16:03:13.144423400Z"
+    }
   }
 }

@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-credit-runs-need-winb-proxy-idle-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "0283089b3b3b42ff97b6180ecc8cef02",
-      "c9ac51874bc646a49349b1c6f014165e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:39:42.660852800Z"
+    }
   }
 }

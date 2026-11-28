@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "launcher-result-fixtures-must-be-launcher-shaped-2026-11-24",
   "head": {
-    "state": "active",
-    "chain": [
-      "51612951ce284ff0963bb6b6afdf4b70"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:45:01.124183100Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-termal-j1-cold-test-compile-peak-2026-11-15",
   "head": {
-    "state": "active",
-    "chain": [
-      "9c4db0a18ee04e2aa5fb4264f98af2ea"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:56:04.332927400Z"
+    }
   }
 }

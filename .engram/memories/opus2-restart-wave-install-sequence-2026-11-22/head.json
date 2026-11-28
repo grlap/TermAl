@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-restart-wave-install-sequence-2026-11-22",
   "head": {
-    "state": "active",
-    "chain": [
-      "e3b2688e2ce945da89ba56ea335f6f2e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T15:28:02.685526900Z"
+    }
   }
 }
