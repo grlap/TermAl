@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-relay-archive-body-filter-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "069ca215ca0c4cdca3bf3be946c5f897"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:45:49.821151200Z"
+    }
   }
 }

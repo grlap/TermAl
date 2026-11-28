@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-engram-data-sync-owner-only-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "837218e4a110431c9efad37bac46e62b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:45:49.798505500Z"
+    }
   }
 }

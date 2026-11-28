@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered the joint evidence-based diagnosis of review ownership drift to Asistant and both project Mergers. Documented eight earlier Merger-parented Gemini rounds versus the current Coder-owned review, separated source review, focused engineering results, canonical credit and final gating, compared actual instructions and peer inputs, and routed only scoped corrections to existing Coders. Fresh independent acceptance89cec6b1669f443c8ca4748d3a113196 by session21034 passed all3 original criteria at evidencecut70; full native result and all verdict rationales read. No source implementation, new authority, gate/review bypass or unrelated completion is asserted.",
+    "completed_at": "2026-11-28T23:45:21.632452100Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

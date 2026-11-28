@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-one-named-root-per-claim",
   "head": {
-    "state": "active",
-    "chain": [
-      "4c2a454fac874725ada9189ae0ed321b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:45:49.745540300Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-durable-queue-file-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "3152ff9225d4426086416868c3f57e23"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:32:19.821007500Z"
+    }
   }
 }
