@@ -5,6 +5,8 @@ description: Implement code and run meaningful tests without babysitting long-ru
 
 # Coder test execution
 
+For TermAl launcher commands, gate-failure investigation, and Greg's rule on tests of instruction text, read [TermAl checks](references/termal-checks.md). For source naming and check credit, use [TermAl work and evidence](../termal-work/SKILL.md).
+
 For a new mechanism or a significant behavior change, the item states the goal, the observed problem, the proposed behavior and its cost before code.
 
 For a performance regression, assert an observable count such as records read or writes issued. Put elapsed-time and throughput comparisons in benchmarks. A bounded wait for an event is appropriate when the assertion checks the event itself.

@@ -310,11 +310,18 @@ generation, Engram's orientation tells the reader to list memories under it, a
 call the child's read-only gate refuses. Without one it gives no such directive,
 and the child reads its memories with a plain `work memories`, as its project's
 instructions require: a read-only Claude child's gate admits that read (see
-[agent delegation sessions](./agent-delegation-sessions.md)), and a Codex child
-puts no tool call to the host. A read-only Kimi child's gate still refuses every
-tracker tool, which that brief tracks as its own gap. The host still keeps its
-generation locally. The agent continues ordinary advancing `work next` through
-MCP; host orientation does not replace that read.
+[agent delegation sessions](./agent-delegation-sessions.md)). With an admitted
+tracker route, read-only Codex and Kimi children use the same plain memory
+reads and `next` with `peek: true`. For Kimi, see the
+[admitted Engram reads](./kimi-cli-integration.md#read-only-delegation-children).
+If MCP is unavailable and the host admits the CLI for recovery, use the CLI
+template above with the supplied project file, home, actor and session.
+Complete the same peek, memory listing through continuation, and full
+relevant reads. Omit `--context-generation` on a read-only route. Report a
+recovery gap when no admitted route is available or the admitted recovery
+attempt fails. The host still keeps its generation locally. When MCP is
+available, writable sessions continue with ordinary advancing `work next`
+after orientation.
 This protects the delivery cursor, not the completeness of recovery: the host
 requests the nudge at the next TermAl prompt dispatch without waiting for it,
 and not synchronously at the compaction boundary. It does not guarantee an Engram block before the model's

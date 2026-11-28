@@ -31,8 +31,10 @@ Related:
      its complete `source_id`. The runner fetches that ref.
    - A commit already on master can be gated the same way, as evidence after
      the landing.
-3. **The runner launches the gate detached** and sends its completion to the
-   coordinator:
+3. **The runner launches the applicable gate** and sends its completion to
+   the coordinator. On DL560 and Windows B, the runner assignment identifies the task and exact input. Check actual resources and input conflicts before starting an independent gate.
+
+   For a full gate, use the detached form:
 
    ```bash
    node scripts/test-launcher.mjs full --input commit --detach --notify host:<central host UUID>::<coordinator session id>
@@ -46,6 +48,14 @@ Related:
    - The launcher records the complete Engram `source_id` before and after the run,
      and keeps complete logs and an atomic terminal result under Git metadata,
      as on any host.
+
+   For an authorized Markdown-only candidate, run the exact committed-input
+   link gate and report its terminal result:
+
+   ```bash
+   node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs
+   ```
+
 4. **The runner returns the evidence** through the existing channels, never by
    pushing to Git: by mailbox to the coordinator and a note on the item. The
    evidence includes the candidate commit, run id, result, per-stage counts,
@@ -53,14 +63,16 @@ Related:
 
 ## What a remote result counts for
 
-The repository's instructions (`CLAUDE.md` and `AGENTS.md`, under "Test refs for
-remote runs") are the authority. In short:
+The repository's [Integration test refs](../../.agents/skills/termal-integration/references/test-refs.md#integration-test-refs) govern this route. In short:
 
-- A focused run on a test ref is evidence only.
-- A full gate run by the standard launcher on the exact test ref counts as the
-  landing gate when the launcher's admitted, before and after source identities
+- Ordinary focused runs on a test ref are evidence only. For a Markdown-only
+  candidate on an integration test ref, the exact link check above is the
+  applicable landing gate. Other candidates use the full gate.
+- A passing applicable gate on the exact integration test ref counts when
+  `request.sourceId`, `results.sourceIdBefore` and `results.sourceIdAfter`
   all equal the complete Engram `source_id` recorded by the integration owner.
-  The integration owner records the run and those values on the item.
+  The integration owner records the run id, host and all three values on
+  the item.
 - It gates only a landing of that exact input. Until then it is evidence only.
   A gate of a commit already on master is evidence after the landing.
 - A change that touches Windows-only code or tests still needs the relevant

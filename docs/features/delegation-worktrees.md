@@ -60,8 +60,8 @@ or discarded the work; the worker handoff says so. A worktree lives inside the
 parent's checkout, so removing that checkout, or `git clean -X` in it, also
 deletes the worktree: integrate its work first. Automatic removal of a
 worktree with nothing to lose is a separate, later change; until then a
-worktree is removed by hand, by an agent under the "Cleanup deletions" rule in
-AGENTS.md.
+worktree is removed by hand or by an agent under the
+[cleanup-deletion rule](../../.agents/skills/termal-workspace/references/cleanup.md#cleanup-deletions).
 
 TermAl records, in the worktree's Git administrative directory, which
 delegation created it. A follow-up runs only in that worktree: once it has

@@ -43,8 +43,7 @@ Focus: Test coverage for changes, test quality, Vitest patterns.
      behaviour where one is needed (Greg, 2026-11-07, relayed by
      Engram::Asistant in TermAl mailbox 588693a8 #652, #654, #656 and #658,
      the last: 'Poprawic reviewers aby nigdy to nie wróciło.'; the rule and
-     the other three quotes are in AGENTS.md and CLAUDE.md, "No tautological
-     tests")
+     the other three quotes are in [TermAl test checks](../../.agents/skills/coder-test-execution/references/termal-checks.md))
    - Report a test that asserts on implementation text or shape instead of runtime behavior; do not request such a guard (`source_id` is exempt).
 
 4. **React component tests** (Vitest + React Testing Library):

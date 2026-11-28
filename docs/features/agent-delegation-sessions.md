@@ -327,9 +327,13 @@ context generation on `next` or `memories` (the host asserts it, and on
 is not an evaluator, on a runtime the host itself gave the tracker's server. An
 evaluator is briefed to call no tracker tool and its gate admits none.
 
-The other vendors differ today; the Kimi difference is tracked as its own work.
-A read-only Kimi child's gate (`kimi_read_only.rs`) admits Bash reads and
-the TermAl result tools only, so it refuses every tracker tool, reads included.
+A read-only Kimi child's gate (`kimi_read_only.rs`) also admits those five
+exact tracker reads when the host supplies the tracker server and admits
+tracker reads for the running child. The same argument restrictions apply,
+including `peek: true` for `next` and no `context_generation` for `next` or
+`memories`. The gate must observe the complete arguments for the named tool
+and refuses all other tracker calls. See
+[Kimi's read-only delegation contract](./kimi-cli-integration.md#read-only-delegation-children).
 A read-only Codex child runs with approval policy `never`, under which Codex
 puts no tracker call to the host. Instead the host starts that child's tracker
 server with `--read-only` and enables and approves only the five read tools

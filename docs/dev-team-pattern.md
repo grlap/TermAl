@@ -39,17 +39,17 @@ summary alone.
 **The formal review gate — separate from both.** The repository-required
 dual `/review-changes` round (two independent read-only `/review-code`
 children of different vendors — Codex and Claude, with Kimi standing in for
-an unavailable Codex or Claude, never for both, as CLAUDE.md's Commit and push
-section describes) is
+an unavailable Codex or Claude, never for both, as the
+[Commit and push policy](../.agents/skills/termal-integration/references/landing-authority.md) describes) is
 the only authority for check-in. The referee's audits explicitly
 never substitute for it. This is the rule that keeps advisory involvement
 from becoming false confidence.
 
-**Greg — the constitutional layer.** Holds all authorities the agents may
-not assume: push approval (per changeset, no standing grant), review-gate
-exceptions, hardware/environment decisions, remote field captures, and final
-priority calls. The pattern works because these authorities are explicit,
-written, and never inferred.
+**Greg — the constitutional layer.** Defines the standing conditions and
+explicit-approval boundaries in the [Commit and push policy](../.agents/skills/termal-integration/references/landing-authority.md).
+He retains review-gate exceptions, hardware and environment decisions,
+remote field captures, and final priority calls. The pattern works because
+these authorities are explicit and written.
 
 ## 2. The operating protocol
 
@@ -185,10 +185,9 @@ the normal dual gate. The formal gate never tiers down.
   RETIRED by constitutional ruling — agents are TermAl sessions, so any
   state where TermAl is down has no agents alive to read files. `.collab/`
   is archive only.
-- **Authority drift.** Prevented only by keeping the human's authorities
-  written and per-changeset. Commit/push authority is whatever the HOST
-  repo's instructions grant — in this repo, both are per-instance
-  approvals; nothing here overrides that.
+- **Authority drift.** Follow the host repository's written authority.
+  TermAl's [Commit and push policy](../.agents/skills/termal-integration/references/landing-authority.md)
+  defines the standing rule and the actions that require explicit approval.
 - **Defense in depth is the point.** Over the pattern's field history,
   every layer — referee, implementer, formal gate, even the freeze
   mechanism — failed at least once, and every failure was caught by a

@@ -1,0 +1,25 @@
+---
+name: termal-workspace
+description: Handle TermAl worktree isolation, retained test evidence, and exact-path cleanup on Windows and POSIX.
+---
+
+# TermAl workspace safety
+
+Keep every file mutation inside the repository or its worktrees. The [workspace and cleanup rules](references/cleanup.md) cover tool-owned exceptions, retained artifacts, authorized executors, and the precise non-forced and Windows fallback routes. Read them before removal. Codex executes directory and worktree removal for the accountable owner.
+
+Before staging or using the repository's shared stash, read the [explicit-path and stash ownership rules](../termal-integration/references/landing-authority.md). Dropping an entry requires the coordinator's grant of exclusive access for that entry.
+
+Keep shell commands, including `git -C`, out of another session's live
+worktree. For an inspection, use repository object IDs from your own root
+or the assigned read-only review route. Leave a carried check's root alone.
+An audit uses the specific access and consent rules in
+[review-changes](../../../.claude/commands/review-changes.md).
+
+Diagnose live TermAl and Engram state through their supported APIs, tools, and
+logs. Direct database reads of their live stores, including read-only SQLite
+queries and requests for a peer to run them, are outside this procedure.
+Report a missing diagnostic to the project that owns the store.
+
+Before launching work on another host, use [TermAl coordination](../termal-coordination/SKILL.md). The ban on agent SSH, SCP, and other side channels applies to fallback and cleanup too.
+
+For final cleanup, quote decisive facts in Engram first. Check the exact absolute target, links, terminal run and verification state, unresolved citations, and whether any live work or unique changes depend on it. Leave unsettled or shared resources in place and report the concrete owner and release condition.

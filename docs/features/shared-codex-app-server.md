@@ -382,8 +382,8 @@ The inspected upstream baseline is Codex commit
 mechanism in that source version; it does not establish the version or settings
 of a historical refusal whose original evidence is unavailable.
 
-For a cleanup handed to it, Codex follows the separate cleanup-deletion rule
-in AGENTS.md ("Cleanup deletions"); a target whose served items are all closed
+For a cleanup handed to it, Codex follows the separate
+[cleanup-deletion rule](../../.agents/skills/termal-workspace/references/cleanup.md#cleanup-deletions). A target whose served items are all closed
 needs no approval from Greg. Before the initial attempt, resolve the
 exact owned targets, check repository containment and links, and establish that
 their retention need has ended and no live work or shared resource uses them.
@@ -399,8 +399,8 @@ guarantee: command rules, other safety checks and filesystem permissions still
 apply. These are initial cleanup choices, not alternatives to try after a
 denial. If a policy refuses the command, stop and report it to the coordinator;
 do not retry the denied removal through another form, tool, interpreter or
-session. If a non-forced command fails operationally, follow "Cleanup
-deletions" in AGENTS.md: for a target whose served items are all closed and
+session. If a non-forced command fails operationally, follow
+[Cleanup deletions](../../.agents/skills/termal-workspace/references/cleanup.md#cleanup-deletions): for a target whose served items are all closed and
 whose failure is only hidden, read-only or partly removed content, complete the
 removal with the native Windows form named there and record the completion; any
 other failure, a lock, a link escape or a command requesting input stops and is
