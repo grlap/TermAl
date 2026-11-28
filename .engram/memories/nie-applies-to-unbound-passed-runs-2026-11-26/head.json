@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "nie-applies-to-unbound-passed-runs-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "1ea954c12a804dffaf71ecea6ab2d04f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:23:56.759458300Z"
+    }
   }
 }

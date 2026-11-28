@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-evaluation-results-do-not-wake-2026-11-22",
   "head": {
-    "state": "active",
-    "chain": [
-      "2d24155b14cf481c81458966a7dbec9e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:23:56.781324500Z"
+    }
   }
 }

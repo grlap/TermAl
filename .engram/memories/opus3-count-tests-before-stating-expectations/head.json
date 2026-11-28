@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-count-tests-before-stating-expectations",
   "head": {
-    "state": "active",
-    "chain": [
-      "01aae57e125b4ba8a5dfdf367c720257"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:13:04.039902500Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-direction-autonomy-2026-11-02",
   "head": {
-    "state": "active",
-    "chain": [
-      "9a9da66da45b4f8781d859cd198bc5ba"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:21:37.163904Z"
+    }
   }
 }
