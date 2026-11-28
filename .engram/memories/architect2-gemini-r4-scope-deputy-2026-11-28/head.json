@@ -3,14 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "architect2-gemini-r4-scope-deputy-2026-11-28",
   "head": {
-    "state": "active",
-    "chain": [
-      "dbe615cd71b04d21aa945faaff792a6c",
-      "9f52be57c06e4fed91563e8afac9945a",
-      "85a76099aa3e4079ba3156d0fd7a1dd8",
-      "ede1ff2caaba4b1884b2cdf022d86880",
-      "69ea66ecbd2c449d96b7a406eb3fb4f5",
-      "f0910f1b62b74edba40e1d16dbfdb1dc"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:02:06.593220400Z"
+    }
   }
 }

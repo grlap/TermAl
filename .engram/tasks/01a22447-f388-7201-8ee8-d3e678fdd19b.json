@@ -1,0 +1,30 @@
+{
+  "id": "01a22447-f388-7201-8ee8-d3e678fdd19b",
+  "external_ref": null,
+  "title": "Diagnose coder and Merger review ownership drift against Greg's existing workflow",
+  "outcome": "An evidence-based joint diagnosis distinguishes actual review ownership from planning, compares current instructions and practice in TermAl and Engram with Greg's model, and routes only necessary concrete corrections to their existing owners without introducing ad hoc rules.",
+  "acceptance": [
+    "Record Greg's exact direction and attributed evidence for the actual Gemini review ownership, distinguishing earlier candidate rounds, the current566 candidate, source-only review, focused results and integration/final gating; identify demonstrated causes separately from unverified inferences.",
+    "Compare relevant current skills/instructions and the existing role rules with that evidence, collect Kimi and Inquisitor analysis and both project Merger inputs or explicitly record concrete access gaps, and specify only necessary corrections with existing owners and scope.",
+    "Deliver the joint findings and action disposition to Asistant and both project Mergers, preserving continuing authorized work, original source/review/run evidence and all existing acceptance/authority boundaries."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": "independent_session",
+  "kind": "research",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "review-ownership",
+    "workflow"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
