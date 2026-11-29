@@ -1,0 +1,24 @@
+{
+  "id": "01a228e4-c6aa-7223-9807-a3259bf9913b",
+  "external_ref": null,
+  "title": "Use one Gemini Neon model identity for startup model and reasoning choices",
+  "outcome": "Use one Gemini Neon model identity for startup model and reasoning choices",
+  "acceptance": [
+    "Fresh Preferences uses one definition of the Neon model value and label in its model and effort fallbacks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

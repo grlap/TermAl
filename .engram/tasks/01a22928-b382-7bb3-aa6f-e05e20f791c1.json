@@ -1,0 +1,28 @@
+{
+  "id": "01a22928-b382-7bb3-aa6f-e05e20f791c1",
+  "external_ref": null,
+  "title": "Three Windows native mailbox relay tests fail on pending notification, caller recheck and recipient admission",
+  "outcome": "Resolve the three observed relay failures when the home wake returns native_mailbox_home_reason_unavailable. Preserve the intended notification and caller-identity behavior.",
+  "acceptance": [
+    "All three named regressions pass on Windows, checking the pending notification, the replaced caller and the independent admission of the recipient."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "federation",
+    "greg-reported",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

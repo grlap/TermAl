@@ -1,0 +1,27 @@
+{
+  "id": "01a22928-94d4-73e0-9885-938616a7bc5d",
+  "external_ref": null,
+  "title": "Seven Windows carried-check tests time out waiting for an ordinary execution observation",
+  "outcome": "Resolve the seven confirmed carried_checks failures so positive tests observe the expected event and retain their original shell, exit and artifact-custody assertions.",
+  "acceptance": [
+    "All seven named cases pass on Windows with their original behavioral assertions and the production connection-authority check intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

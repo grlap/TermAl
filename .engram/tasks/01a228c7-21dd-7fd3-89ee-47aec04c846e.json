@@ -1,0 +1,30 @@
+{
+  "id": "01a228c7-21dd-7fd3-89ee-47aec04c846e",
+  "external_ref": null,
+  "title": "Keep session termination responsive during bulk SQLite cascade deletes",
+  "outcome": "An operator can terminate an eligible session while the shared persistence writer is cleaning up unrelated session history.",
+  "acceptance": [
+    "A deterministic regression test holds unrelated bulk history cleanup in progress and demonstrates that a kill request stops the target runtime before that cleanup finishes, without requiring an operator retry.",
+    "After cleanup and recovery, removed sessions and their dependent records are gone, unrelated sessions retain their history, and existing durable source-observation obligations remain recoverable."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "performance",
+    "persistence",
+    "session-lifecycle"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

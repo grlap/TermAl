@@ -1,0 +1,30 @@
+{
+  "id": "01a22927-1833-7381-89d4-8176f9cd261d",
+  "external_ref": null,
+  "title": "Make valid verification evidence reach the evaluator and remove repeated full host setup in acceptance tests",
+  "outcome": "Demonstrate the normal successful evidence-to-criterion flow on realistic input, repair any reproduced failure, and reduce the cost of the selected Rust tests.",
+  "acceptance": [
+    "A positive request-path regression shows that valid verification evidence remains associated with the intended criterion and reaches the evaluator with its original record identity and source.",
+    "Replace redundant full fixture initialization in the selected private-verification validation tests while retaining coverage of failures with distinct observable consequences.",
+    "Record the focused result and comparable before/after setup counts and timings, identifying remaining unmeasured costs for subsequent iteration."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "acceptance-evaluation",
+    "greg-directive",
+    "test-performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
