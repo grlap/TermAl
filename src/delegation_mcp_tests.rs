@@ -2757,25 +2757,31 @@ fn mailbox_receipt_mcp_forwards_page_token_and_rejects_numeric_mix() {
 }
 
 #[test]
-fn delegation_mcp_spawn_session_rejects_legacy_string_write_policy() {
+fn delegation_mcp_spawn_session_rejects_invalid_write_policies_before_transport() {
     let bridge = TermalDelegationMcpBridge::new(
         "session-parent".to_owned(),
         "http://127.0.0.1:1".to_owned(),
     )
     .expect("bridge should initialize");
 
-    let error = bridge
-        .tool_spawn_session(json!({
-            "prompt": "Review this patch",
-            "writePolicy": "readOnly"
-        }))
-        .expect_err("legacy string writePolicy must fail before transport");
-    assert!(
-        error
-            .to_string()
-            .contains("writePolicy must use the canonical tagged object shape"),
-        "unexpected error: {error:#}"
-    );
+    for write_policy in [
+        json!("readOnly"),
+        json!({ "kind": "unknown" }),
+        json!({ "kind": "readOnly", "ownedPaths": ["src"] }),
+    ] {
+        let error = bridge
+            .tool_spawn_session(json!({
+                "prompt": "Review this patch",
+                "writePolicy": write_policy
+            }))
+            .expect_err("invalid writePolicy must fail before transport");
+        assert!(
+            error
+                .to_string()
+                .contains("writePolicy must use the canonical tagged object shape"),
+            "unexpected error for {write_policy}: {error:#}"
+        );
+    }
 }
 
 #[test]
@@ -2845,24 +2851,25 @@ fn delegation_mcp_spawn_schema_documents_mode_and_agent_boundaries() {
             && mode_description.contains("ACP agents should pass explorer"),
         "spawn input schema must teach callers the same constraints as the tool description"
     );
-    let policy_variants = spawn
-        .pointer("/inputSchema/properties/writePolicy/oneOf")
-        .and_then(Value::as_array)
+    let write_policy = spawn
+        .pointer("/inputSchema/properties/writePolicy")
+        .expect("writePolicy should be advertised");
+    assert!(write_policy.get("type").is_none());
+    let policy_variants = write_policy["anyOf"]
+        .as_array()
         .expect("writePolicy should advertise exact tagged variants");
     assert_eq!(policy_variants.len(), 3);
-    assert_eq!(
-        policy_variants[0].pointer("/properties/kind/const"),
-        Some(&json!("readOnly"))
-    );
-    assert_eq!(policy_variants[0]["required"], json!(["kind"]));
-    for (variant, kind) in policy_variants[1..]
-        .iter()
-        .zip(["sharedWorktree", "isolatedWorktree"])
-    {
+    let kinds = ["readOnly", "sharedWorktree", "isolatedWorktree"];
+    for (variant, kind) in policy_variants.iter().zip(kinds) {
         assert_eq!(
-            variant.pointer("/properties/kind/const"),
-            Some(&json!(kind))
+            variant["properties"]["kind"],
+            json!({ "type": "string", "enum": [kind] })
         );
+        assert_eq!(variant["type"], "object");
+        assert_eq!(variant["additionalProperties"], false);
+    }
+    assert_eq!(policy_variants[0]["required"], json!(["kind"]));
+    for variant in &policy_variants[1..] {
         assert_eq!(variant["required"], json!(["kind", "ownedPaths"]));
         assert_eq!(variant["properties"]["ownedPaths"]["minItems"], 1);
     }

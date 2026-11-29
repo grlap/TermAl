@@ -2673,15 +2673,17 @@ fn tool_requires_delegation_child(name: &str) -> bool {
 }
 
 fn delegation_write_policy_input_schema() -> Value {
+    // Moonshot's schema canonicalizer preserves anyOf and enum. The required,
+    // distinct kind values make the alternatives mutually exclusive.
     json!({
         "description": "Worker mode requires isolatedWorktree and starts from committed base (default HEAD), without copying parent dirt. Other modes retain their existing workspace behavior. sharedWorktree is deferred. OpenCode rejects readOnly.",
-        "oneOf": [
+        "anyOf": [
             {
                 "type": "object",
                 "required": ["kind"],
                 "additionalProperties": false,
                 "properties": {
-                    "kind": { "const": "readOnly" }
+                    "kind": { "type": "string", "enum": ["readOnly"] }
                 }
             },
             {
@@ -2689,7 +2691,7 @@ fn delegation_write_policy_input_schema() -> Value {
                 "required": ["kind", "ownedPaths"],
                 "additionalProperties": false,
                 "properties": {
-                    "kind": { "const": "sharedWorktree" },
+                    "kind": { "type": "string", "enum": ["sharedWorktree"] },
                     "ownedPaths": {
                         "type": "array",
                         "minItems": 1,
@@ -2702,7 +2704,7 @@ fn delegation_write_policy_input_schema() -> Value {
                 "required": ["kind", "ownedPaths"],
                 "additionalProperties": false,
                 "properties": {
-                    "kind": { "const": "isolatedWorktree" },
+                    "kind": { "type": "string", "enum": ["isolatedWorktree"] },
                     "ownedPaths": {
                         "type": "array",
                         "minItems": 1,
