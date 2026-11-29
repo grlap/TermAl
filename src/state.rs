@@ -2521,6 +2521,9 @@ pub(crate) struct SessionRecord {
     /// existed, which counts as generation 0.
     pub(crate) codex_thread_account_generation: Option<u64>,
     pub(crate) external_session_id: Option<String>,
+    pub(crate) gemini_conversation: Option<GeminiConversationState>,
+    // Process-local owner of a speculative write to the bound conversation's row.
+    pub(crate) gemini_override_reservation: Option<Uuid>,
     pub(crate) pending_claude_approvals: HashMap<String, ClaudePendingApproval>,
     pub(crate) pending_claude_user_inputs: HashMap<String, ClaudePendingUserInput>,
     pub(crate) pending_codex_approvals: HashMap<String, CodexPendingApproval>,
@@ -2679,6 +2682,16 @@ pub(crate) struct QueuePromotionSnapshot {
 }
 
 impl SessionRecord {
+    pub(crate) fn gemini_conversation_for(
+        &self,
+        external_id: &str,
+    ) -> Option<&GeminiConversationState> {
+        self.gemini_conversation.as_ref().filter(|conversation| {
+            self.external_session_id.as_deref() == Some(external_id)
+                && conversation.external_id == external_id
+        })
+    }
+
     pub(crate) fn mailbox_binding(&self) -> Option<&FederationMailboxBinding> {
         self.federation_mailbox_binding
             .as_ref()
@@ -2717,6 +2730,7 @@ impl SessionRecord {
         self.retained_dedicated_owners
             .retain(|owner| !owner.tree.is_confirmed());
         self.runtime = SessionRuntime::None;
+        self.session.gemini_reasoning.clear_observation();
         self.engram_mcp_installed = None;
         // A runtime-started turn ends with its runtime.
         self.unmediated_claude_turn = None;
