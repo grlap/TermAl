@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-termal-runs-under-central-ssh-session",
   "head": {
-    "state": "active",
-    "chain": [
-      "a320ac2ca0b3406e870961f333d90eee",
-      "e459c68336d845959e4c2cbdf119f085",
-      "e16eb5ebb16a48bd8389322c5ea8c7dd"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:29:27.476150200Z"
+    }
   }
 }

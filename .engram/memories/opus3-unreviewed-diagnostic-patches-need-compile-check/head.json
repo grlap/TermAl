@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-unreviewed-diagnostic-patches-need-compile-check",
   "head": {
-    "state": "active",
-    "chain": [
-      "b5f55ec711f54107867dbdfcc91be975"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:04:32.909484300Z"
+    }
   }
 }

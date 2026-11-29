@@ -3,12 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "pending-residual-dirs-after-restart-2026-11-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "0dea870b60de4e4ebebf32c12fcb9027",
-      "4966f1ca82a34dc2ad921287daa38c24",
-      "459c67b8306142d783905c4b9d0e2c4e",
-      "8fe5a9ab8d5445a294daf39a28af26e6"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:58:32.708661200Z"
+    }
   }
 }

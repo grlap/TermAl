@@ -3,11 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "author-run-covers-changed-source-modules",
   "head": {
-    "state": "active",
-    "chain": [
-      "0890696736a34ccd93b34c87c2778127",
-      "31baa74ac8a64126a5dd9da2f031867c",
-      "11b86a9573c24782bdc34d0f127f4ea8"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:51:33.339012600Z"
+    }
   }
 }

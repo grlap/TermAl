@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "integration-prefreeze-fmt-diff-check-2026-11-15",
   "head": {
-    "state": "active",
-    "chain": [
-      "1db316f15095489d814cbbda579475a0"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:51:33.358629300Z"
+    }
   }
 }

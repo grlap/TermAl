@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "off-lock-rpc-replay-accounting-and-fences",
   "head": {
-    "state": "active",
-    "chain": [
-      "88705e98c4a04b7a9c05f2dae0dc1658",
-      "cfe8d52b0a5545ee99b17fc4d155cf2d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:11:23.327775200Z"
+    }
   }
 }

@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-greg-merger-role-rule-2026-10-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "fde39ab929b4420399869b5d6196f615",
-      "74cd718398274665a8047df0554035e4"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:09:31.125922100Z"
+    }
   }
 }

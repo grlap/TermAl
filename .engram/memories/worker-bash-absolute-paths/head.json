@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "worker-bash-absolute-paths",
   "head": {
-    "state": "active",
-    "chain": [
-      "6089667c6ec6429bb763901f8653e59e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:56:11.047251300Z"
+    }
   }
 }

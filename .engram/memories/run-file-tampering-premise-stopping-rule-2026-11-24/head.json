@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "run-file-tampering-premise-stopping-rule-2026-11-24",
   "head": {
-    "state": "active",
-    "chain": [
-      "b2aaf8eca065486abf7a4cb606069d4b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:09:31.232015900Z"
+    }
   }
 }

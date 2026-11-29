@@ -1,0 +1,29 @@
+{
+  "id": "01a2254a-db2b-77e2-af80-fd6d75c0917f",
+  "external_ref": null,
+  "title": "Remove remaining DL560 slot and GO waiting from repository instructions and execution skills",
+  "outcome": "Affected operative repository instructions and execution skills reflect Greg's immediate removal of DL560 central test serialization.",
+  "acceptance": [
+    "Locate and remove actual operative DL560 central slot/GO waiting rules in relevant repository instructions or skills; record exact affected paths and any no-match findings without inventing changes.",
+    "Provide the exact candidate or documented no-change result to Merger2, keeping other host rules and running work intact; add no instruction-text tests, resource permission procedure or unrelated policy."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "instructions"
+  ],
+  "assigned_to": "session-12328",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22549-fa57-7d63-80d5-ed233a707047",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

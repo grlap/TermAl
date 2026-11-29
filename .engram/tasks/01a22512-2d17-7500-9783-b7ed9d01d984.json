@@ -1,0 +1,32 @@
+{
+  "id": "01a22512-2d17-7500-9783-b7ed9d01d984",
+  "external_ref": null,
+  "title": "Finish the two Gemini fixture corrections through an author-owned candidate and review package",
+  "outcome": "An author with supported Git access publishes a clean candidate containing the two prepared fixture corrections, obtains meaningful focused outcomes and its required independent review package.",
+  "acceptance": [
+    "The clean candidate preserves the 732b633e contribution except the two approved Gemini fixture corrections.",
+    "A focused run on that exact candidate executes both named regression tests and both pass.",
+    "The author supplies the exact candidate, focused results and an independent review pair with all in-scope Medium or higher findings resolved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "winb"
+  ],
+  "assigned_to": "Termal::Sol-c593",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

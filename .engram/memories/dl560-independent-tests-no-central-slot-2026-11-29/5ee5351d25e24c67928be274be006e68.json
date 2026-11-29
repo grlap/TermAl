@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "dl560-independent-tests-no-central-slot-2026-11-29",
+    "revision_id": "5ee5351d25e24c67928be274be006e68",
+    "previous": null,
+    "body_sha256": "b8f4b601faa288325ae4dba42005ceea22cddda99efa7b45d5343e4edb2c6b78",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.1-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T03:12:41.754157Z"
+    }
+  },
+  "body": "Greg's direct instruction, immediately operative, relayed by Engram::Asistant to Termal::Merger2 in mailbox-df290382-e4d7-49c8-941e-d48443850a87 #371/message7719c911-d66c-4d11-8d3e-d0881c522153 (2026-11-29T03:10:21.6158295Z): «USUNAC SYNCHRONIZACJE Z DL560!! natychmiast!!». Clarification #372/message5a28e7cc-946e-4c6a-a1f8-d7bb14c0f432 (03:10:55.6733584Z) explicitly concerns test allocation serialization, not task-data synchronization or deletion. Independent DL560 tests run concurrently according to actual available resources and real conflicts. They require no central allocation queue, slot reservation, scheduler GO, or waiting for another independent test's END. This supersedes the old shared DL560 FULL queue and any inherited focused-job slot waiting. Keep current source/input identity, safe resource use and actual outcomes; do not replace the removed queue with a new permission procedure. Do not stop existing runs. Source and concrete changes recorded in w-ed233a707047; current FC7 R5 actually STARTED03:10:12.256Z/test-2e46d919-8ea5-49b8-a94f-48f7f8d7a85e, not an exclusive allocation."
+}

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-full-bounded-jobs-2026-11-14",
   "head": {
-    "state": "active",
-    "chain": [
-      "f53f60cd7658400aab7729edf25bcc79"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T01:28:28.834887800Z"
+    }
   }
 }

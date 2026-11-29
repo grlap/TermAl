@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-mac-runner-path-needs-local-bin",
   "head": {
-    "state": "active",
-    "chain": [
-      "cddb438fe57e4ac195b30c1ee0748aba"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:29:27.602458800Z"
+    }
   }
 }

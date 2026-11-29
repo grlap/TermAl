@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "scheduler-durable-queue-file-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "593cb29a0b4d4d69ab463b2d3fc35f31",
-      "4a4741e10b1b459a97f53dbc3112c182"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:07:08.858035100Z"
+    }
   }
 }

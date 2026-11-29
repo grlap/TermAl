@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-post-landing-uidist-rebuild",
   "head": {
-    "state": "active",
-    "chain": [
-      "6d70928a85d746c89bd5cac34387f911",
-      "2ad4f6ec53d64c2780930b14eada9ca5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:58:32.650397300Z"
+    }
   }
 }

@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-printf-backslash-paths-corrupt-2026-11-15",
   "head": {
-    "state": "active",
-    "chain": [
-      "5b6de4ee4ece40ee90ce65cf18027e66",
-      "32e13b28898546d083ce141bc8df000b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:56:11.066354300Z"
+    }
   }
 }

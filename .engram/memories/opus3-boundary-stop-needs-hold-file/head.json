@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-boundary-stop-needs-hold-file",
   "head": {
-    "state": "active",
-    "chain": [
-      "a3ed5600cc5041bf93d92ceff0246705"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:38:39.433007700Z"
+    }
   }
 }

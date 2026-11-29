@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-slot-move-cancel-first-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "75828a4a021645c3a4921b811f216edc"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:29:27.183261Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "root-rename-same-generation-meaning",
   "head": {
-    "state": "active",
-    "chain": [
-      "fe8abade00f642cd9b26c4bee67b4b7e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:09:31.181130Z"
+    }
   }
 }

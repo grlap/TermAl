@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-keep-integration-worktree-until-done",
   "head": {
-    "state": "active",
-    "chain": [
-      "f8418ba852d04c25b8428f90a4d51429"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:38:39.551607100Z"
+    }
   }
 }

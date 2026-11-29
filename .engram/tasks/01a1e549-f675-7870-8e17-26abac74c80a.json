@@ -1,13 +1,13 @@
 {
   "id": "01a1e549-f675-7870-8e17-26abac74c80a",
   "external_ref": null,
-  "title": "TermAl tests write only inside the repository (e.g. target/): never the production ~/.termal, the real HOME, or the system temp folder",
-  "outcome": "No test writes under the real TermAl data dir. Isolated-worktree delegations created by tests land under the test's own temporary home and are removed with it.",
+  "title": "Make each TermAl test clean up its own temporary files and worktrees",
+  "outcome": "Each test owns and removes the temporary files, fixtures, data directories and worktrees it creates. Cleanup is performed by the test or its own fixture teardown, not delegated to the launcher; tests must not touch production TermAl data.",
   "acceptance": [
-    "Audit, recorded with file:line: every test path that writes outside the repository is listed. That includes the isolated-worktree leak (src/tests/delegations.rs:1631 through resolve_termal_data_dir) and system-temp writers such as termal/tests/run-*, launcher-fixture-* and termal-test-state-* under %LOCALAPPDATA%/Temp/termal, the latest seen 2026-11-16 10:59Z.",
-    "Shared-owner fix: test data dirs, fake HOME, stores, fixtures, worktrees and temp roots resolve inside the repo for Rust, Node launcher and UI tests: by default under <main checkout root>/target/t/<short run id>, with the main checkout resolved through the Git common dir, and an explicit TERMAL_TEST_USER_TEMP overrides it. Under test, resolving the real home or the system temp root is refused rather than silently used; the containment check accepts a path inside the main checkout root or inside the worktree.",
-    "Behavioral proof: a test run with HOME, USERPROFILE, TMP, TEMP and TMPDIR pointed at sentinel directories that the test controls leaves those sentinels empty, and the test's data lands under the repo. The proof never reads the real ~/.termal.",
-    "The independent review pair has no outstanding Medium-or-higher finding, and the full gate passes on the exact landed input."
+    "Audit tests that leave temporary files, fixtures, stores or worktrees behind, including the isolated delegation worktree leak, and record the affected locations.",
+    "Each affected test or its fixture creates isolated test data and removes every artifact it owns in its own teardown, including worktrees; do not rely on launcher cleanup. Production TermAl data must not be used or modified.",
+    "Demonstrate with meaningful tests that test-owned temporary data and worktrees are removed after the test, including an ordinary failure path, without touching production data.",
+    "The independent review pair has no outstanding in-scope Medium-or-higher finding, and the full gate passes on the exact landed input."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

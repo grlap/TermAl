@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "evaluators-read-criterion-limits-literally-2026-11-24",
   "head": {
-    "state": "active",
-    "chain": [
-      "e9f9c8c4f44e4a38bbed77ebef5a227e",
-      "9a713f87d04c4d01891d2ccdb4ea9dc8"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:07:08.838736300Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-full-gate-queue-agreed-2026-11-06-by-both-coordinators-eng",
   "head": {
-    "state": "active",
-    "chain": [
-      "7858c397a3c846d4ac96d61e103384b3"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.1-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T03:12:41.773410400Z"
+    }
   }
 }

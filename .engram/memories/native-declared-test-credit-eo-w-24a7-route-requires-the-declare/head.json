@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "native-declared-test-credit-eo-w-24a7-route-requires-the-declare",
   "head": {
-    "state": "active",
-    "chain": [
-      "e078caa77776472f8b3e8113414d9c01"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:04:41.554467200Z"
+    }
   }
 }

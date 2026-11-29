@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-parallel-jobs-greg-2026-10-31",
   "head": {
-    "state": "active",
-    "chain": [
-      "27c6870efaf5461c984b1e3344d2c2be",
-      "045df08c90284b2c9db614e0b55f8195"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:29:27.157334400Z"
+    }
   }
 }

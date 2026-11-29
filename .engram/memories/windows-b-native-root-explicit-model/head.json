@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "windows-b-native-root-explicit-model",
   "head": {
-    "state": "active",
-    "chain": [
-      "3ff962bc9b3d428ea10b3549d82174db",
-      "d8c27877b9bb41928339090804e6507c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:29:27.621119900Z"
+    }
   }
 }

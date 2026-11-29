@@ -1,0 +1,29 @@
+{
+  "id": "01a22549-fa57-7d63-80d5-ed233a707047",
+  "external_ref": null,
+  "title": "Remove DL560 test slot and GO serialization under Greg's immediate direction",
+  "outcome": "Independent DL560 tests proceed in parallel based on actual resources and conflicts, without central slot/GO waiting; conflicting active guidance is removed.",
+  "acceptance": [
+    "Current operative TermAl memories and affected instructions or skills no longer require a central DL560 slot/GO queue for independent tests, and the exact changes and any no-match source inspections are recorded.",
+    "Affected existing owners and DL560 runner receive Greg's exact direction; actual FC7 START is recorded separately from dispatch, and no active run or task-data synchronization is stopped or removed."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "instructions"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

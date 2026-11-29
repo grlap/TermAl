@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus3-winb-autocrlf-breaks-clean-source",
   "head": {
-    "state": "active",
-    "chain": [
-      "ab4bebd0800c45dbb9f75edd91783da7"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:29:27.645961Z"
+    }
   }
 }

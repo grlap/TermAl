@@ -1,0 +1,27 @@
+{
+  "id": "01a22511-34db-7793-ace9-e44007c0e646",
+  "external_ref": null,
+  "title": "Recover an existing execution continuation after tool output truncation hides its session handle",
+  "outcome": "An already-started command has a supported exact continuation/output recovery route after a truncated tool result; recovery does not relaunch the command.",
+  "acceptance": [
+    "A reported launched command whose response omitted its continuation handle can be located and its original terminal outcome recovered through a supported read/wait route, or receives an explicit truthful unrecoverable status without duplicate execution."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "execution-observability",
+    "tool-output"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

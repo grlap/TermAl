@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "shared-cargo-target-mtime-reuse-trap-2026-11-22",
   "head": {
-    "state": "active",
-    "chain": [
-      "4228845866ae4334b34d9abcca3eb1df"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:51:33.391813200Z"
+    }
   }
 }

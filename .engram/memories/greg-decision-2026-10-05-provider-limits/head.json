@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-decision-2026-10-05-provider-limits",
   "head": {
-    "state": "active",
-    "chain": [
-      "3a9adb9476864042962d9b20788521c5",
-      "3bfa1a1a01454b77a6cc14cc9ec5621a"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T00:56:02.615352200Z"
+    }
   }
 }

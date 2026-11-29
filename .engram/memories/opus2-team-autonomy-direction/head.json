@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-team-autonomy-direction",
   "head": {
-    "state": "active",
-    "chain": [
-      "2a8458203ff44dd6b160b45a9e82b3c5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-28T23:56:11.027097500Z"
+    }
   }
 }

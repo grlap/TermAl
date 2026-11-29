@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "codex-upgrade-due-next-restart-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "7c81998793894d598e26768ed08782cc",
-      "54f0509de0dd45f6a84ee9005912269f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T01:28:29.047977100Z"
+    }
   }
 }

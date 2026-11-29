@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-engram-focused-cargo-rule-rev17",
   "head": {
-    "state": "active",
-    "chain": [
-      "8eeb1c57a73d4297a7a5abed4d767385"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T01:28:28.900756300Z"
+    }
   }
 }
