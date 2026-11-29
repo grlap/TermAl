@@ -2424,6 +2424,7 @@ impl AppState {
                     exited_mailbox_notification,
                 )
             };
+            let previous_revision = inner.revision;
             let commit_result = self.commit_locked(&mut inner);
             if commit_result.is_err() {
                 let record = inner
@@ -2431,6 +2432,9 @@ impl AppState {
                     .expect("session index should be valid");
                 record.pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::PersistFailed));
                 clear_active_turn_file_change_tracking(record);
+                if inner.revision != previous_revision {
+                    self.publish_state_locked(&inner);
+                }
             }
             if let Ok(revision) = &commit_result {
                 self.publish_message_created_delta_parts(
