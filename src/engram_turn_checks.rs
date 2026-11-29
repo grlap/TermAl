@@ -2505,9 +2505,14 @@ impl AppState {
         self.observe_test_command_description(session_id, provenance, key, reported_command, None);
         // Keep the original declared owner across END and its artifact read.
         // Only this captured owner can owe a later verdict application.
-        let observed_declared = {
+        let (observed_declared, launcher_outputs) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
-            inner.find_session_index(session_id).and_then(|index| {
+            let index = inner.find_session_index(session_id);
+            let outputs = index
+                .filter(|_| exit != Some(EngramCommandExit::NotFinished))
+                .map(|i| Self::pending_launcher_outputs_locked(&inner, i, provenance, key))
+                .unwrap_or_default();
+            let declared = index.and_then(|index| {
                 runtime_unadmitted_trace(&inner.sessions[index], provenance).and_then(|trace| {
                     let entry = trace
                         .commands
@@ -2522,7 +2527,8 @@ impl AppState {
                         )
                     })
                 })
-            })
+            });
+            (declared, outputs)
         };
         // Record the provider boundary before artifact capture can retain a
         // terminal result. Only this boundary may finalize native host proof.
@@ -2553,6 +2559,7 @@ impl AppState {
             output,
             runtime_output_cut,
         );
+        self.finish_launcher_outputs(session_id, launcher_outputs);
         // A test's output can be long, so its result lines are read before
         // the lock is taken, for the test the runtime says finished, and only
         // when a check of the command is running: most commands have none.
@@ -3046,6 +3053,9 @@ impl AppState {
         );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(index) = inner.find_session_index(session_id) {
+            for id in Self::pending_launcher_outputs_locked(&inner, index, provenance, key) {
+                inner.sessions[index].pending_launcher_outputs.remove(&id);
+            }
             let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
             claude_exclude_observation(
                 &mut inner.sessions[index],

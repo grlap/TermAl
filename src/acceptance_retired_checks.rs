@@ -286,7 +286,8 @@ fn acceptance_retired_check_disclosure(
     })?;
     let receipt = match ack {
         TestRunVerificationAck::Received { receipt, .. }
-        | TestRunVerificationAck::Settled { receipt, .. } => receipt,
+        | TestRunVerificationAck::Settled { receipt, .. }
+        | TestRunVerificationAck::Unassociated { receipt, .. } => receipt,
         _ => unreachable!("validated receipt"),
     };
     // The acknowledged immutable digest remains authoritative even

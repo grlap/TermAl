@@ -826,6 +826,21 @@ impl AppState {
                     .argv
                     .get(1..)
                     .is_some_and(|args| engram_is_observed_dart_launcher(&command.program, args)));
+        if native.is_none()
+            && command.simple
+            && EngramHost::launcher_arguments(command).is_some()
+            && let Some(index) = inner.find_session_index(&session_id)
+            && runtime_identity.is_some()
+            && runtime_identity
+                == test_run_runtime_identity(
+                    &inner.sessions[index],
+                    &EngramObservationProvenance::Ambient,
+                )
+        {
+            inner.sessions[index]
+                .pending_launcher_outputs
+                .insert(execution_id.clone());
+        }
         let observation = TestRunCommandObservation {
             execution_id: execution_id.clone(),
             runtime_identity,
@@ -888,6 +903,57 @@ impl AppState {
             .test_run_observations
             .insert(execution_id, observation.clone());
         self.persist_test_command_observation_locked(&mut inner, observation);
+    }
+
+    /// Capture original executions before END. Their locator may still be
+    /// parsed off-lock after the provider row acquires a terminal status.
+    pub(crate) fn pending_launcher_outputs_locked(
+        inner: &StateInner,
+        index: usize,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+    ) -> Vec<String> {
+        let record = &inner.sessions[index];
+        if record.pending_launcher_outputs.is_empty() {
+            return Vec::new();
+        }
+        let runtime = test_run_runtime_identity(record, provenance);
+        let tool = sha256_hex(key.as_bytes());
+        let turn = match provenance {
+            EngramObservationProvenance::Runtime {
+                turn_generation, ..
+            } => Some(*turn_generation),
+            EngramObservationProvenance::Claude(origin) => match &origin.origin {
+                ClaudeWorkOrigin::Attempt { turn_generation }
+                | ClaudeWorkOrigin::Adopted { turn_generation } => Some(*turn_generation),
+                ClaudeWorkOrigin::Unattributed => None,
+            },
+            EngramObservationProvenance::Ambient => None,
+        };
+        record
+            .pending_launcher_outputs
+            .iter()
+            .filter(|id| {
+                inner.test_run_observations.get(*id).is_some_and(|row| {
+                    row.runtime_identity == runtime
+                        && row.tool_identity == tool
+                        && turn.is_none_or(|t| row.turn_generation == t)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn finish_launcher_outputs(&self, session_id: &str, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        if let Some(index) = inner.find_session_index(session_id) {
+            for id in ids {
+                inner.sessions[index].pending_launcher_outputs.remove(&id);
+            }
+        }
     }
 
     /// Ends the session's open rows for `key` with the runtime's exit and

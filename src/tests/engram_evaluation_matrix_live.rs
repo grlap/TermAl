@@ -499,14 +499,15 @@ impl Matrix {
             let receipt = match (&row.verification_record, unassociated) {
                 (Some(TestRunVerificationAck::Settled { receipt, .. }), false) => receipt,
                 (
-                    Some(TestRunVerificationAck::Received {
+                    Some(TestRunVerificationAck::Unassociated {
                         receipt,
                         body_digest,
+                        ..
                     }),
                     true,
                 ) => {
                     // A real producer receipt is not a durable launch-row
-                    // association. Keep Received visible and exercise what
+                    // association. Exercise what
                     // evaluation and completion actually do with its records.
                     assert!(!body_digest.is_empty());
                     let inner = self.fixture.live.state.inner.lock().unwrap();
@@ -524,7 +525,7 @@ impl Matrix {
                 _ => panic!(
                     "expected actual {} receipt, not synthetic settlement: {:?}; actual run={}",
                     if unassociated {
-                        "unassociated Received"
+                        "final Unassociated"
                     } else {
                         "durably Settled"
                     },

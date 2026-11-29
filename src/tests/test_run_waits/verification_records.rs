@@ -332,7 +332,7 @@ fn a_marked_run_whose_directory_is_removed_ends_the_wait() {
 }
 
 #[test]
-fn a_held_receipt_no_launch_observation_carries_ends_the_wait_naming_its_records() {
+fn a_followed_receipt_waits_through_missing_output_then_reports_the_final_reason() {
     let (fixture, _) = resumed_on_failure("record-unassociated");
     fixture.state.note_engram_verification_record_ack(
         &registration(&fixture, RUN),
@@ -357,15 +357,32 @@ fn a_held_receipt_no_launch_observation_carries_ends_the_wait_naming_its_records
         .test_run_unassociated_receipts
         .insert(RUN.into(), "fixture-digest".into());
     fixture.state.refresh_test_run_waits();
+    assert_eq!(fixture.queued_prompts().len(), 1);
+    assert!(!fixture.pending_waits().is_empty());
+    // The producer's settlement found that no launch observation can carry
+    // the records any longer: the same receipt, now final.
+    fixture.state.note_engram_verification_record_ack(
+        &registration(&fixture, RUN),
+        TestRunVerificationAck::Unassociated {
+            receipt: failed_receipt(RECORD),
+            body_digest: "fixture-digest".into(),
+            reason: "fixture reason: its launch named no run directory".into(),
+        },
+    );
+    fixture.state.refresh_test_run_waits();
     let prompts = fixture.queued_prompts();
     assert_eq!(prompts.len(), 2, "{prompts:?}");
+    let line = prompts[1]
+        .lines()
+        .find(|line| line.starts_with(&format!("- `{RUN}`:")))
+        .unwrap();
     assert!(
-        prompts[1].contains(&format!(
-            "- `{RUN}`: received, not yet settled; Engram record(s) `{RECORD}`; run outcome \
-            failed; no launch observation of the run carries it"
-        )),
-        "{}",
-        prompts[1]
+        line.contains(&format!(
+            "unassociated; Engram record(s) `{RECORD}`; run outcome failed"
+        )) && line
+            .contains("no host check credit: fixture reason: its launch named no run directory")
+            && !line.contains("not yet settled"),
+        "{line}"
     );
     assert_record_lines_read_cleanly(&prompts[1]);
     assert!(fixture.pending_waits().is_empty(), "the wait does not stay");
