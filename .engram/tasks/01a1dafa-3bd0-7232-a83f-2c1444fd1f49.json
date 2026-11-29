@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered exact-predecessor custody diagnostics and regression coverage on master949d3d26. Preserved the historical generation3755 evidence and its uncertainty, demonstrated the stale mid-turn binding mechanism with observed product RED, and adopted the clean Codex/Claude pair by exact unchanged-contribution proof. Exact full gate and Windows artifact build passed; fresh independent acceptance passed3/3. Pushed and installed the verified artifact with a rollback backup; no host restart.",
+    "completed_at": "2026-11-29T09:41:03.618581200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
