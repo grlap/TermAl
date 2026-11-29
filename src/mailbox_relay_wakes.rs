@@ -39,6 +39,30 @@ pub(crate) struct MailboxRelayNotification {
     pub(crate) acknowledged: bool,
     pub(crate) handed_off: bool,
     pub(crate) queued: bool,
+    pub(crate) typed_test_request: bool,
+}
+
+// Only target-side durable notification metadata uses this field. It never
+// enters MailboxRelayWake on the wire or changes the snapshotted payload.
+pub(crate) fn decode_stored_mailbox_relay_wake(json: &str) -> Result<(MailboxRelayWake, bool)> {
+    let mut value: Value = serde_json::from_str(json)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| relay_store_error("invalid native wake"))?;
+    let typed = match object.remove("typedTestRequestWake") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        _ => return Err(relay_store_error("invalid native test wake marker")),
+    };
+    Ok((serde_json::from_value(value)?, typed))
+}
+
+fn encode_stored_mailbox_relay_wake(wake: &MailboxRelayWake, typed: bool) -> Result<String> {
+    let mut value = serde_json::to_value(wake)?;
+    if typed {
+        value["typedTestRequestWake"] = Value::Bool(true);
+    }
+    Ok(serde_json::to_string(&value)?)
 }
 
 impl MailboxStore {
@@ -48,14 +72,10 @@ impl MailboxStore {
         mailbox: &str,
         through: u64,
     ) {
-        let mut queued = self
-            .relay_live_queued
+        self.relay_live_queued
             .lock()
-            .expect("relay live admission mutex poisoned");
-        let sequence = queued
-            .entry((actor.participant_key(), mailbox.to_owned()))
-            .or_default();
-        *sequence = (*sequence).max(through);
+            .expect("relay live admission mutex poisoned")
+            .insert((actor.participant_key(), mailbox.to_owned(), through));
     }
 
     fn live_mailbox_relay_queued(
@@ -67,8 +87,7 @@ impl MailboxStore {
         self.relay_live_queued
             .lock()
             .expect("relay live admission mutex poisoned")
-            .get(&(actor.participant_key(), mailbox.to_owned()))
-            .is_some_and(|sequence| *sequence >= through)
+            .contains(&(actor.participant_key(), mailbox.to_owned(), through))
     }
 
     fn reopen_live_mailbox_relay_queued(
@@ -77,23 +96,17 @@ impl MailboxStore {
         mailbox: &str,
         through: u64,
     ) {
-        let mut queued = self
-            .relay_live_queued
+        self.relay_live_queued
             .lock()
-            .expect("relay live admission mutex poisoned");
-        let key = (actor.participant_key(), mailbox.to_owned());
-        if queued
-            .get(&key)
-            .is_some_and(|sequence| *sequence <= through)
-        {
-            queued.remove(&key);
-        }
+            .expect("relay live admission mutex poisoned")
+            .remove(&(actor.participant_key(), mailbox.to_owned(), through));
     }
 
     pub(crate) fn receive_mailbox_relay_notification<G>(
         &self,
         wake: &MailboxRelayWake,
         peer: &FederationPeerSnapshot,
+        typed_test_request: bool,
         authorize: impl FnOnce() -> Result<G>,
     ) -> Result<MailboxRelayNotification> {
         wake.validate()
@@ -135,14 +148,14 @@ impl MailboxStore {
                     "native relay notification enrollment changed; no rebasing",
                 ));
             }
-            let mut expected: MailboxRelayWake = serde_json::from_str(&json)?;
+            let (mut expected, retained_typed) = decode_stored_mailbox_relay_wake(&json)?;
             expected.unread_count = wake.unread_count;
-            if expected != *wake {
+            if expected != *wake || (retained_typed && !typed_test_request) {
                 return Err(relay_store_error(
                     "native relay notification identity changed",
                 ));
             }
-            let next_json = serde_json::to_string(wake)?;
+            let next_json = encode_stored_mailbox_relay_wake(wake, typed_test_request)?;
             if json != next_json {
                 transaction.execute("UPDATE mailbox_relay_notifications SET wake_json=?4 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence=?3",
                     rusqlite::params![wake.mailbox_id,target,wake.sequence,next_json])?;
@@ -154,7 +167,7 @@ impl MailboxStore {
             (acknowledged || already_acknowledged, handed_off, queued)
         } else {
             transaction.execute("INSERT INTO mailbox_relay_notifications(mailbox_id,target_key,through_sequence,record_version,wake_json,acknowledged,peer_json) VALUES(?1,?2,?3,1,?4,?5,?6)",
-                rusqlite::params![wake.mailbox_id,target,wake.sequence,serde_json::to_string(wake)?,already_acknowledged,serde_json::to_string(peer)?])?;
+                rusqlite::params![wake.mailbox_id,target,wake.sequence,encode_stored_mailbox_relay_wake(wake, typed_test_request)?,already_acknowledged,serde_json::to_string(peer)?])?;
             (already_acknowledged, false, false)
         };
         let _authority = authorize()?;
@@ -166,6 +179,7 @@ impl MailboxStore {
             handed_off,
             queued: queued
                 || self.live_mailbox_relay_queued(&wake.target, &wake.mailbox_id, wake.sequence),
+            typed_test_request,
         })
     }
 
@@ -181,7 +195,7 @@ impl MailboxStore {
             rusqlite::params![mailbox,actor.participant_key(),sequence],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
         ).optional()?;
         row.map(|(json, acknowledged, handed_off, queued, peer)| {
-            let wake: MailboxRelayWake = serde_json::from_str(&json)?;
+            let (wake, typed_test_request) = decode_stored_mailbox_relay_wake(&json)?;
             wake.validate()
                 .map_err(|error| relay_store_error(&error.message))?;
             if wake.target != *actor {
@@ -197,6 +211,7 @@ impl MailboxStore {
                 acknowledged,
                 handed_off,
                 queued,
+                typed_test_request,
             })
         })
         .transpose()
@@ -241,7 +256,12 @@ impl MailboxStore {
                 rusqlite::params![mailbox,through])?;
         }
         let query = if handoff {
-            "UPDATE mailbox_relay_notifications SET handed_off=1,queued=1 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence<=?3"
+            "UPDATE mailbox_relay_notifications SET handed_off=1,queued=1
+             WHERE mailbox_id=?1 AND target_key=?2 AND (through_sequence=?3 OR
+                (through_sequence<?3 AND queued=1 AND through_sequence > COALESCE((
+                    SELECT MAX(boundary.through_sequence) FROM mailbox_relay_notifications boundary
+                    WHERE boundary.mailbox_id=?1 AND boundary.target_key=?2 AND boundary.through_sequence<=?3
+                      AND json_extract(boundary.wake_json,'$.typedTestRequestWake')=1),0)))"
         } else {
             "UPDATE mailbox_relay_notifications SET acknowledged=1 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence<=?3"
         };
@@ -251,7 +271,45 @@ impl MailboxStore {
         )?;
         let _authority = authorize()?;
         transaction.commit()?;
+        if handoff {
+            self.reopen_live_mailbox_relay_queued(actor, mailbox, through);
+        }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MailboxRelayWakeSegment {
+    preceding_typed: Option<u64>,
+    following_typed: Option<u64>,
+}
+
+impl MailboxRelayWakeSegment {
+    pub(crate) fn contains(self, sequence: u64) -> bool {
+        self.preceding_typed
+            .is_none_or(|boundary| sequence > boundary)
+            && self
+                .following_typed
+                .is_none_or(|boundary| sequence < boundary)
+    }
+
+    pub(crate) fn read(
+        connection: &rusqlite::Connection,
+        actor: &MailboxRelayPrincipal,
+        mailbox: &str,
+        sequence: u64,
+    ) -> Result<Self> {
+        let actor = actor.participant_key();
+        Ok(connection.query_row(
+            "SELECT (SELECT through_sequence FROM mailbox_relay_notifications
+                     WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence<?3 AND json_extract(wake_json,'$.typedTestRequestWake')=1
+                     ORDER BY through_sequence DESC LIMIT 1),
+                    (SELECT through_sequence FROM mailbox_relay_notifications
+                     WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence>?3 AND json_extract(wake_json,'$.typedTestRequestWake')=1
+                     ORDER BY through_sequence ASC LIMIT 1)",
+            rusqlite::params![mailbox, actor, sequence],
+            |row| Ok(Self { preceding_typed: row.get(0)?, following_typed: row.get(1)? }),
+        )?)
     }
 }
 
@@ -271,14 +329,100 @@ pub(crate) fn mailbox_relay_unread_wake(
         sender_session_id: wake.sender.participant_key(),
         sender_name: wake.sender_name.clone(),
         topic: wake.topic.clone(),
+        typed_test_request: notification.typed_test_request,
     })
 }
 
 impl AppState {
+    /// Classify the exact wake before it can take part in queue coalescing.
+    /// The home keeps the payload. This lookup never consumes the message.
+    pub(crate) async fn classify_mailbox_test_wake(
+        &self,
+        wake: &MailboxRelayWake,
+    ) -> Result<bool, ApiError> {
+        wake.validate()?;
+        let app = self.clone();
+        let original = wake.clone();
+        if let Some(classified) = run_blocking_api(move || {
+            let target = app.native_mailbox_relay_descriptor(&original.target.native_session_id)?;
+            if target.principal != original.target {
+                return Err(ApiError::conflict("native test wake target changed"));
+            }
+            {
+                let inner = app.inner.lock().expect("state mutex poisoned");
+                let record =
+                    federation_mailbox_root_locked(&inner, &original.target.native_session_id)?;
+                if record.session.agent != Agent::Codex {
+                    return Ok(Some(false));
+                }
+            }
+            Ok(app
+                .mailbox_store
+                .mailbox_relay_notification(
+                    &original.target,
+                    &original.mailbox_id,
+                    original.sequence,
+                )
+                .map_err(mailbox_api_error)?
+                .filter(|retained| retained.wake.message_id == original.message_id)
+                .and_then(|retained| {
+                    // A wake already handed off or admitted on an older host
+                    // keeps its original ordinary carrier. The explicit selector
+                    // remains supported for that message.
+                    (retained.typed_test_request || retained.queued || retained.handed_off)
+                        .then_some(retained.typed_test_request)
+                }))
+        })
+        .await?
+        {
+            return Ok(classified);
+        }
+        let message: MailboxMessage = self
+            .call_native_mailbox_home(
+                &wake.target,
+                &wake.conversation,
+                MailboxRelayOperation::ReadMessage {
+                    actor: wake.target.clone(),
+                    home: wake.conversation.home.clone(),
+                    message_id: wake.message_id.clone(),
+                },
+            )
+            .await?;
+        if message.id != wake.message_id
+            || message.mailbox_id != wake.mailbox_id
+            || message.sequence != wake.sequence
+        {
+            return Err(ApiError::conflict(
+                "native wake read returned another original message",
+            ));
+        }
+        if let Some(payload) = message.test_request {
+            validate_mailbox_test_payload(&payload)?;
+            if payload.recipient.as_ref() != Some(&wake.target) || payload.requester != wake.sender
+            {
+                return Err(ApiError::conflict(
+                    "native test wake request authority changed",
+                ));
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    #[cfg(test)]
     pub(crate) fn queue_native_mailbox_relay_wake(
         &self,
         wake: &MailboxRelayWake,
         lease: Option<&FederationLinkLease>,
+    ) -> Result<bool, ApiError> {
+        self.queue_classified_native_mailbox_relay_wake(wake, lease, false)
+    }
+
+    pub(crate) fn queue_classified_native_mailbox_relay_wake(
+        &self,
+        wake: &MailboxRelayWake,
+        lease: Option<&FederationLinkLease>,
+        typed_test_request: bool,
     ) -> Result<bool, ApiError> {
         let actual = self.native_mailbox_relay_descriptor(&wake.target.native_session_id)?;
         if actual.principal != wake.target {
@@ -295,7 +439,9 @@ impl AppState {
         let authority = self.mailbox_relay_dispatch_authority(wake, peer.clone(), lease)?;
         let notification = self
             .mailbox_store
-            .receive_mailbox_relay_notification(wake, &peer, || authority.lock())
+            .receive_mailbox_relay_notification(wake, &peer, typed_test_request, || {
+                authority.lock()
+            })
             .map_err(mailbox_api_error)?;
         if notification.handed_off {
             return Ok(true);
@@ -305,6 +451,17 @@ impl AppState {
             // outage. Re-drive that exact head after current authority returns;
             // a duplicate must not start an unrelated successor or recreate a
             // carrier removed by Cancel.
+            let segment = if notification.typed_test_request {
+                MailboxRelayWakeSegment::default()
+            } else {
+                MailboxRelayWakeSegment::read(
+                    &*self.mailbox_store.connection().map_err(mailbox_api_error)?,
+                    &wake.target,
+                    &wake.mailbox_id,
+                    wake.sequence,
+                )
+                .map_err(mailbox_api_error)?
+            };
             let (owner, local_owner) = {
                 let inner = self.inner.lock().expect("state mutex poisoned");
                 inner
@@ -314,6 +471,8 @@ impl AppState {
                         let relay = MailboxRelayDrainOwner::capture(
                             record,
                             wake,
+                            notification.typed_test_request,
+                            segment,
                             self.federation_executor_wake_signal.clone(),
                         );
                         let local = relay
@@ -324,6 +483,8 @@ impl AppState {
                                     &wake.conversation.home,
                                     &wake.mailbox_id,
                                     wake.sequence,
+                                    notification.typed_test_request,
+                                    segment,
                                 )
                             })
                             .flatten();
@@ -420,9 +581,11 @@ impl AppState {
         {
             return Err(relay_store_error("native relay queue owner changed"));
         }
-        transaction.execute("UPDATE mailbox_relay_notifications SET queued=1 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence<=?3",
+        transaction.execute("UPDATE mailbox_relay_notifications SET queued=1 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence=?3",
             rusqlite::params![mailbox,actor.participant_key(),through])?;
         transaction.commit()?;
+        self.mailbox_store
+            .reopen_live_mailbox_relay_queued(actor, mailbox, through);
         Ok(())
     }
 
@@ -516,6 +679,16 @@ impl AppState {
             .lock_writer_with_budget("retaining failed relay wake", Duration::from_secs(2))?;
         let mut connection = self.mailbox_store.connection()?;
         let transaction = begin_mailbox_write(&mut connection, "retaining failed relay wake")?;
+        let segment = if notification.typed_test_request {
+            MailboxRelayWakeSegment::default()
+        } else {
+            MailboxRelayWakeSegment::read(
+                &transaction,
+                &actor,
+                &locator.id,
+                notification.through_sequence,
+            )?
+        };
         let inner = self.inner.lock().expect("state mutex poisoned");
         let root = federation_mailbox_root_locked(&inner, &notification.session_id)
             .map_err(|error| anyhow!(error.message))?;
@@ -526,7 +699,14 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|active| {
                     active.mailbox_id == notification.mailbox_id
-                        && active.through_sequence >= notification.through_sequence
+                        && if notification.typed_test_request {
+                            active.typed_test_request
+                                && active.through_sequence == notification.through_sequence
+                        } else {
+                            !active.typed_test_request
+                                && active.through_sequence >= notification.through_sequence
+                                && segment.contains(active.through_sequence)
+                        }
                 })
         {
             return Ok(false);
@@ -534,7 +714,8 @@ impl AppState {
         // ACK does not cancel an owed first continuation, but only the exact
         // known-rejected enqueue path can reopen an acknowledged boundary.
         // Generic failure/unknown outcome and an accepted handoff cannot.
-        transaction.execute("UPDATE mailbox_relay_notifications SET handed_off=0,queued=0 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence<=?3 AND (acknowledged=0 OR (?4=1 AND handed_off=0))",
+        transaction.execute("UPDATE mailbox_relay_notifications SET handed_off=0,queued=0 WHERE mailbox_id=?1 AND target_key=?2
+            AND through_sequence=?3 AND (acknowledged=0 OR (?4=1 AND handed_off=0))",
             rusqlite::params![locator.id,actor.participant_key(),notification.through_sequence,known_rejected])?;
         transaction.commit()?;
         self.mailbox_store.reopen_live_mailbox_relay_queued(
@@ -559,9 +740,12 @@ impl AppState {
         let authority = self
             .mailbox_relay_dispatch_authority(&retained.wake, retained.peer.clone(), None)
             .map_err(|error| anyhow!(error.message))?;
+        let mut wakeup =
+            mailbox_relay_unread_wake(&retained).map_err(|error| anyhow!(error.message))?;
+        wakeup.typed_test_request |= notification.typed_test_request;
         let outcome = self.queue_mailbox_wakeups_for_native_outcome(
             &notification.session_id,
-            vec![mailbox_relay_unread_wake(&retained).map_err(|error| anyhow!(error.message))?],
+            vec![wakeup],
             MailboxWakeupRecovery::NeverWoken,
             true,
             None,
@@ -625,7 +809,9 @@ impl AppState {
             root.queued_prompts
                 .iter()
                 .filter(|queued| {
-                    !queued.has_stored_history() && !queued_prompt_kept_standalone(root, queued)
+                    !queued.has_stored_history()
+                        && (queued.source == QueuedPromptSource::TypedMailbox
+                            || !queued_prompt_kept_standalone(root, queued))
                 })
                 .filter_map(|queued| {
                     let source = queued.pending_prompt.source.as_ref()?.mailbox.as_ref()?;
@@ -668,6 +854,8 @@ impl AppState {
                 queued.pending_prompt.id == prompt
                     && !queued.has_stored_history()
                     && !holds.contains_key(&prompt)
+                    && (queued.source == QueuedPromptSource::TypedMailbox)
+                        == notification.typed_test_request
                     && queued
                         .pending_prompt
                         .source
@@ -850,7 +1038,7 @@ impl AppState {
             |row| row.get(0),
         ).optional().map_err(|error| mailbox_api_error(error.into()))?;
         let changed = if let Some(json) = original {
-            let retained: MailboxRelayWake = serde_json::from_str(&json)
+            let (retained, _) = decode_stored_mailbox_relay_wake(&json)
                 .map_err(|_| ApiError::conflict("invalid native relay notification metadata"))?;
             if retained != *wake {
                 return Err(ApiError::conflict(
@@ -898,14 +1086,14 @@ impl AppState {
             if retrying {
                 let rows = retry_ids.into_iter().map(|id| {
                     let json = connection.query_row(
-                        "SELECT wake_json FROM mailbox_relay_notifications WHERE rowid=?1 AND acknowledged=0",
+                        "SELECT wake_json FROM mailbox_relay_notifications WHERE rowid=?1 AND (acknowledged=0 OR (handed_off=0 AND json_extract(wake_json,'$.typedTestRequestWake')=1))",
                         [id], |row| row.get(0)).optional().map_err(|error| mailbox_api_error(error.into()))?;
                     Ok((id, json))
                 }).collect::<Result<Vec<_>,ApiError>>()?;
                 return Ok((through, rows));
             }
             let mut statement = connection.prepare(
-                "SELECT rowid,wake_json FROM mailbox_relay_notifications WHERE rowid>?1 AND rowid<=?2 AND acknowledged=0 ORDER BY rowid LIMIT 8"
+                "SELECT rowid,wake_json FROM mailbox_relay_notifications WHERE rowid>?1 AND rowid<=?2 AND (acknowledged=0 OR (handed_off=0 AND json_extract(wake_json,'$.typedTestRequestWake')=1)) ORDER BY rowid LIMIT 8"
             ).map_err(|error| mailbox_api_error(error.into()))?;
             let rows = statement.query_map([after, through], |row| Ok((row.get(0)?, Some(row.get::<_, String>(1)?))))
                 .map_err(|error| mailbox_api_error(error.into()))?;
@@ -929,13 +1117,14 @@ impl AppState {
             processed += 1;
             let mut context = String::new();
             let result = match json {
-                Some(json) => match serde_json::from_str::<MailboxRelayWake>(json) {
-                    Ok(wake) => {
+                Some(json) => match decode_stored_mailbox_relay_wake(json) {
+                    Ok((wake, typed)) => {
                         context = format!(
                             " session={:?} mailbox={:?} sequence={}",
                             wake.target.native_session_id, wake.mailbox_id, wake.sequence
                         );
-                        self.reconcile_mailbox_relay_boot_boundary(wake).await
+                        self.reconcile_mailbox_relay_boot_boundary(wake, typed)
+                            .await
                     }
                     Err(_) => Err(ApiError::conflict("invalid native relay boot metadata")),
                 },
@@ -958,6 +1147,7 @@ impl AppState {
     async fn reconcile_mailbox_relay_boot_boundary(
         &self,
         wake: MailboxRelayWake,
+        typed: bool,
     ) -> Result<(), ApiError> {
         let app = self.clone();
         let observed = wake.clone();
@@ -990,21 +1180,39 @@ impl AppState {
                 if mailbox_relay_store_id(&transaction).map_err(mailbox_api_error)? != wake.target.store_id {
                     return Err(ApiError::conflict("relay boot target store changed"));
                 }
+                let segment = if typed { MailboxRelayWakeSegment::default() } else {
+                    MailboxRelayWakeSegment::read(&transaction, &wake.target, &wake.mailbox_id, wake.sequence).map_err(mailbox_api_error)?
+                };
                 let inner = app.inner.lock().expect("state mutex poisoned");
                 let root = federation_mailbox_root_locked(&inner, &wake.target.native_session_id)?;
                 if root.federation_native_creation_id != wake.target.native_creation_id || inner.federation.local.as_ref() != Some(&wake.target.host) {
                     return Err(ApiError::conflict("relay boot target changed"));
                 }
                 let mailbox = MailboxRelayLocator::encode(&wake.conversation.home, &wake.mailbox_id, false)?;
+                let message_id = MailboxRelayLocator::encode(&wake.conversation.home, &wake.message_id, true)?;
                 let covered = root.active_turn_mailbox_notification.as_ref().is_some_and(|active|
-                    active.mailbox_id == mailbox && active.through_sequence >= wake.sequence)
+                    active.mailbox_id == mailbox && if typed {
+                        active.typed_test_request && active.through_sequence == wake.sequence
+                    } else {
+                        !active.typed_test_request && active.through_sequence >= wake.sequence
+                            && segment.contains(active.through_sequence)
+                    })
                     || root.queued_prompts.iter().any(|queued| queued.pending_prompt.source.as_ref()
                         .and_then(|source| source.mailbox.as_ref()).is_some_and(|source|
-                            source.mailbox_id == mailbox && source.sequence >= wake.sequence));
+                            source.mailbox_id == mailbox && if typed {
+                                queued.source == QueuedPromptSource::TypedMailbox && source.message_id == message_id
+                            } else {
+                                relay_wake_covers_boundary(queued, source.sequence, wake.sequence, false)
+                                    && segment.contains(source.sequence)
+                            }));
                 if page.processed_through >= wake.sequence {
                     transaction.execute("UPDATE mailbox_relay_notifications SET acknowledged=1 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence<=?3",
                         rusqlite::params![wake.mailbox_id, wake.target.participant_key(), page.processed_through]).map_err(|error|mailbox_api_error(error.into()))?;
-                } else {
+                }
+                if typed {
+                    transaction.execute("UPDATE mailbox_relay_notifications SET queued=?4 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence=?3 AND handed_off=0",
+                        rusqlite::params![wake.mailbox_id, wake.target.participant_key(), wake.sequence, covered]).map_err(|error|mailbox_api_error(error.into()))?;
+                } else if page.processed_through < wake.sequence {
                     // No payload replay: rearm only an unacknowledged metadata
                     // boundary not already owned by a restored queue/runtime.
                     transaction.execute("UPDATE mailbox_relay_notifications SET handed_off=0,queued=?4 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence=?3 AND acknowledged=0",
@@ -1077,12 +1285,19 @@ impl AppState {
                 Ok((unread, original_peer)) => {
                     wake.unread_count = unread.map_or(0, |unread| unread.unread_count);
                     if wake.target.host == wake.conversation.home.host {
-                        let worker = self.clone();
-                        let wake = wake.clone();
-                        run_blocking_api(move || {
-                            worker.queue_native_mailbox_relay_wake(&wake, None)
-                        })
-                        .await
+                        match self.classify_mailbox_test_wake(&wake).await {
+                            Ok(typed) => {
+                                let worker = self.clone();
+                                let wake = wake.clone();
+                                run_blocking_api(move || {
+                                    worker.queue_classified_native_mailbox_relay_wake(
+                                        &wake, None, typed,
+                                    )
+                                })
+                                .await
+                            }
+                            Err(error) => Err(error),
+                        }
                     } else if let Some(handle) =
                         self.federation_peer_handle(&wake.target.host.host_id)
                     {
@@ -1167,36 +1382,50 @@ impl AppState {
         #[cfg(test)]
         TEST_MAILBOX_RELAY_HOME_SCAN_COMPLETE.with(|complete| complete.set(home_scan_complete));
         let worker = self.clone();
-        let native=run_blocking_api(move || {
+        let rows = run_blocking_api(move || {
             let connection=worker.mailbox_store.connection().map_err(mailbox_api_error)?;
             let mut statement=connection.prepare("SELECT rowid,wake_json FROM mailbox_relay_notifications WHERE rowid>?1 AND handed_off=0 ORDER BY rowid LIMIT 8")
                 .map_err(|error|mailbox_api_error(error.into()))?;
             let rows=statement.query_map([native_after],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))
                 .map_err(|error|mailbox_api_error(error.into()))?.collect::<std::result::Result<Vec<_>,_>>()
                 .map_err(|error|mailbox_api_error(error.into()))?;
-            drop(statement);drop(connection);
-            let mut next=0;
-            for (id,json) in &rows {
-                if worker.federation_executor_wake_signal.is_stopping() { break; }
-                next=*id;
-                if let Ok(wake)=serde_json::from_str::<MailboxRelayWake>(json) {
-                    let outcome = worker.retire_removed_mailbox_relay_notification(&wake)
-                        .and_then(|retired| {
-                            if retired {
-                                Ok(false)
-                            } else {
-                                worker.queue_native_mailbox_relay_wake(&wake, None)
-                            }
-                        });
-                    if let Err(error)=outcome {
-                        // At most eight rows per bounded pass; never log bodies,
-                        // opaque locators or credentials from a failed attempt.
-                        eprintln!("native relay notification {id} deferred ({})",error.status);
-                    }
-                }
+            Ok(rows)
+        }).await.unwrap_or_default();
+        let mut next = 0;
+        for (id, json) in &rows {
+            if self.federation_executor_wake_signal.is_stopping() {
+                break;
             }
-            Ok(if rows.len()==8 { next } else { 0 })
-        }).await.unwrap_or(0);
+            next = *id;
+            let Ok((wake, _)) = decode_stored_mailbox_relay_wake(json) else {
+                continue;
+            };
+            let worker = self.clone();
+            let retained = wake.clone();
+            let outcome = match run_blocking_api(move || {
+                worker.retire_removed_mailbox_relay_notification(&retained)
+            })
+            .await
+            {
+                Ok(true) => Ok(false),
+                Ok(false) => match self.classify_mailbox_test_wake(&wake).await {
+                    Ok(typed) => {
+                        let worker = self.clone();
+                        run_blocking_api(move || {
+                            worker.queue_classified_native_mailbox_relay_wake(&wake, None, typed)
+                        })
+                        .await
+                    }
+                    Err(error) => Err(error),
+                },
+                Err(error) => Err(error),
+            };
+            if let Err(error) = outcome {
+                // Never log bodies, opaque locators or credentials.
+                eprintln!("native relay notification {id} deferred ({})", error.status);
+            }
+        }
+        let native = if rows.len() == 8 { next } else { 0 };
         (home_next, native)
     }
 }

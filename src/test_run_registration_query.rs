@@ -51,6 +51,9 @@ pub(super) fn test_run_registration_confirmation(
     if let Some(selector) = &run.registration.request_message_id {
         value["run"]["requestMessageId"] = json!(selector);
     }
+    if let Some(binding) = &run.registration.causal_binding {
+        value["run"]["causalBinding"] = json!(binding);
+    }
     let bytes = serde_json::to_vec(&value).map_err(|error| {
         ApiError::internal(format!(
             "test run confirmation serialization failed: {error}"

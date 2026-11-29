@@ -72,24 +72,8 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 // Select launcher input before registration, independently of the host's
 // ordinary source-basis default. Explicit commit remains strict; plain opts out.
 export const ORDINARY_COMMIT_INPUT_DEFAULT = true;
-export const helperTestFiles = Object.freeze([
-  "scripts/cleanup-report.test.mjs",
-  "scripts/export-review-attempt.test.mjs",
-  "scripts/test-categories-plan.test.mjs",
-  "scripts/test-durations.test.mjs",
-  "scripts/test-launcher.test.mjs",
-  "scripts/test-launcher-request-message.test.mjs",
-  "scripts/test-launcher-panic-journal.test.mjs",
-  "scripts/test-launcher-plan.test.mjs",
-  "scripts/test-launcher-source.test.mjs",
-  "scripts/test-launcher-input.test.mjs",
-  "scripts/test-ui-bootstrap.test.mjs",
-  "scripts/test-launcher-git-path.test.mjs",
-  "scripts/test-launcher-commit-input.test.mjs",
-  "scripts/test-temp-root.test.mjs",
-  "scripts/vitest-resource-preflight.test.mjs",
-  "scripts/check-doc-links.test.mjs",
-]);
+const helperTestPlan = readJson(new URL("./test-launcher-helper-plan.json", import.meta.url));
+export const helperTestFiles = Object.freeze(helperTestPlan.files);
 // The helper tests' one liveness guard: the runner's per-test timeout. The
 // tests wait for their processes by events (exit, close, readiness, a barrier
 // file), never by a deadline, so a slow host only makes them slower. A test
@@ -101,7 +85,7 @@ export const helperTestFiles = Object.freeze([
 // ends each test process once its tests have finished; fixture processes
 // waiting on a barrier then see their owner gone and exit too, and the stage
 // ends.
-export const HELPER_TEST_HANG_GUARD_MS = 600_000;
+export const HELPER_TEST_HANG_GUARD_MS = helperTestPlan.timeoutMs;
 export const helperTestArgs = Object.freeze([
   "--test",
   "--test-force-exit",
@@ -122,6 +106,7 @@ export const helperSupportFiles = Object.freeze([
   "scripts/test-durations.mjs",
   "scripts/test-fixture-cleanup.mjs",
   "scripts/test-launcher.mjs",
+  "scripts/test-launcher-helper-plan.json",
   "scripts/test-launcher-source.mjs",
   "scripts/test-launcher-input.mjs",
   "scripts/test-launcher-dart-report.mjs",
@@ -714,8 +699,13 @@ export async function createRun({
   }
   let sourceOwner;
   let sourceBinary;
+  let typedLaunchStamp;
   try {
-    sourceOwner = await sourceOwnerMetadata(env);
+    const launchAdmission = !detached && runInput !== "plain"
+      && requestMessageId === undefined && scope === undefined && liveEngram === undefined;
+    const startup = await sourceOwnerMetadata(env, { launchAdmission });
+    sourceOwner = launchAdmission ? startup?.pin : startup;
+    typedLaunchStamp = launchAdmission ? startup?.typedLaunchStamp : undefined;
     sourceBinary = sourceOwner?.binaryPath ?? sourceBinaryPath(env);
   } catch (error) {
     // Registering for credit needs the same metadata, which an unconfigured
@@ -743,6 +733,9 @@ export async function createRun({
       plainInputReason = boundedInputReason(`committed-input admission unavailable: ${error.message}`);
     }
   }
+  if (typedLaunchStamp !== undefined && (runInput !== "commit" || detached)) {
+    throw refusedBeforeRegistration(new Error("automatic typed launches require a foreground committed input"));
+  }
   const runId = `test-${randomUUID()}`;
   let runDir;
   try {
@@ -767,6 +760,7 @@ export async function createRun({
     // staged/freeze lane.
     ...(runInput === "commit" ? { input: runInput } : {}),
     ...(requestMessageId === undefined ? {} : { requestMessageId }),
+    ...(typedLaunchStamp === undefined ? {} : { typedLaunchStamp }),
     // Read by TermAl's run index (docs/features/test-runs.md): whether the
     // stages run in a detached worker, and the process that stands for the
     // run until a worker records its own pid in results.json.

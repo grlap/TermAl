@@ -63,7 +63,7 @@ pub(crate) fn queue_has_orphaned_workflow(record: &SessionRecord) -> bool {
         .queued_prompts
         .iter()
         .filter(|queued| ordinary_queue_entry_is_runnable(record, queued))
-        .find(|queued| queued.source != QueuedPromptSource::Mailbox)
+        .find(|queued| !queued.source.is_mailbox())
         .is_some_and(|queued| queued.source == QueuedPromptSource::Orchestrator)
 }
 

@@ -90,6 +90,13 @@ fn durable_native_test_run_from_rows(
         .native_completion
         .as_ref()
         .filter(|retained| {
+            if expected
+                .causal_binding
+                .as_ref()
+                .is_some_and(|binding| retained.execution_id != binding.execution_id())
+            {
+                return false;
+            }
             observation
                 .or_else(|| {
                     compacted
@@ -103,7 +110,10 @@ fn durable_native_test_run_from_rows(
                         })
                 })
                 .is_some_and(|row| {
-                    row.runtime_identity.is_some()
+                    row.execution_id == retained.execution_id
+                        && (expected.causal_binding.is_none()
+                            || typed_registration_matches_observation(expected, row))
+                        && row.runtime_identity.is_some()
                         && row.summary.ended_at.is_some()
                         && row.summary.owner_session_id.as_deref()
                             == Some(expected.owning_session_id.as_str())
@@ -120,7 +130,7 @@ fn durable_native_test_run_from_rows(
 
 // The caller holds one SQLite snapshot. Read only the consumed keyed unit and
 // its object descriptor, never a collection or a legacy whole-state document.
-fn read_native_completion_unit<T: serde::de::DeserializeOwned>(
+pub(crate) fn read_native_completion_unit<T: serde::de::DeserializeOwned>(
     connection: &rusqlite::Connection,
     field: &str,
     key: &str,
