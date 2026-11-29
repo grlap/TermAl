@@ -9,6 +9,8 @@ fn guidance_session(agent: Agent) -> (AppState, String) {
     let state = test_app_state();
     let created = state
         .create_session(CreateSessionRequest {
+            gemini_inherited_effort: None,
+            gemini_requested_effort: None,
             opencode_approval_mode: None,
             kimi_approval_mode: None,
             kimi_mode: None,
@@ -166,6 +168,17 @@ impl AcpGuidanceFixture {
         )
     }
 
+    fn clear_saved_conversation(&self) {
+        self.state
+            .clear_external_session_id_if_runtime_matches(
+                &self.session_id,
+                &RuntimeToken::Acp("host-guidance-runtime".to_owned()),
+                "external-host-guidance",
+                false,
+            )
+            .unwrap();
+    }
+
     fn send(&self) -> Value {
         let before = self.user_data();
         let mut wire = Vec::new();
@@ -216,6 +229,7 @@ fn assert_acp_mailbox_guidance(agent: AcpAgent, session_agent: Agent) {
     let mut fixture = AcpGuidanceFixture::new(agent, session_agent);
     assert_guided_prompt(&fixture.send());
     assert_eq!(fixture.send(), json!([{"type":"text", "text":TASK}]));
+    fixture.clear_saved_conversation();
     fixture.runtime_state = AcpGuidanceFixture::ready_runtime();
     assert_guided_prompt(&fixture.send());
 }
@@ -244,6 +258,10 @@ fn mailbox_guidance_acp_external_resume_does_not_repeat_teaching() {
     ] {
         let mut fixture = AcpGuidanceFixture::new(agent, session_agent);
         fixture.resume_session_id = Some("external-host-guidance".to_owned());
+        fixture
+            .state
+            .set_external_session_id(&fixture.session_id, "external-host-guidance".to_owned())
+            .unwrap();
         for _ in 0..2 {
             assert_eq!(fixture.send(), json!([{"type":"text", "text":TASK}]));
         }
@@ -255,6 +273,7 @@ fn mailbox_guidance_acp_external_resume_does_not_repeat_teaching() {
                 .host_guidance_sent
         );
         // A new external conversation has no provider-owned teaching history.
+        fixture.clear_saved_conversation();
         fixture.resume_session_id = None;
         fixture.runtime_state = AcpGuidanceFixture::ready_runtime();
         assert_guided_prompt(&fixture.send());
@@ -307,7 +326,7 @@ fn mailbox_guidance_acp_failed_wire_submission_does_not_consume_teaching() {
         (AcpAgent::Cursor, Agent::Cursor),
         (AcpAgent::OpenCode, Agent::OpenCode),
     ] {
-        let fixture = AcpGuidanceFixture::new(agent, session_agent);
+        let mut fixture = AcpGuidanceFixture::new(agent, session_agent);
         let before = fixture.user_data();
         let error = fixture.write_prompt(&mut FailedGuidanceFlush).unwrap_err();
         assert!(format!("{error:#}").contains("fixture flush failed"));
@@ -326,7 +345,13 @@ fn mailbox_guidance_acp_failed_wire_submission_does_not_consume_teaching() {
                 .is_empty()
         );
         assert_eq!(fixture.user_data(), before);
-        assert_guided_prompt(&fixture.send());
+        if agent == AcpAgent::Gemini {
+            // A failed flush is ambiguous. A manual continuation is historical.
+            fixture.resume_session_id = Some("external-host-guidance".to_owned());
+            assert_eq!(fixture.send(), json!([{"type":"text", "text":TASK}]));
+        } else {
+            assert_guided_prompt(&fixture.send());
+        }
     }
 }
 
