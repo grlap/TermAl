@@ -122,6 +122,84 @@ impl TwoClaims {
     }
 }
 
+#[test]
+fn exact_named_predecessor_distinguishes_active_missing_and_terminal_custody() {
+    let fixture = TwoClaims::new("named-predecessor-active-diagnostic");
+    fixture.turn.begin("A still owns this turn.");
+    fixture.name_other();
+    let turn = fixture.turn.record(|record| {
+        assert!(record.engram.unadmitted_reports.is_empty());
+        assert!(record.engram.unadmitted_closing_jobs.is_empty());
+        record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .unwrap()
+            .host_turn_ref
+            .clone()
+    });
+    let inspect = |id: &str| {
+        serde_json::to_value(
+            runtime_predecessor_diagnostic(
+                &fixture.turn.state,
+                &fixture.turn.session_id,
+                id,
+                || panic!("there is no report to read back"),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        inspect(&turn),
+        json!({"observation":"active_trace", "predecessorPending":true,
+            "reportReadback":null, "reportDelivery":null})
+    );
+    fixture.turn.record(|record| {
+        assert!(engram_named_selection_capture_pending(record));
+        assert_eq!(
+            record
+                .engram
+                .unadmitted_active_turn
+                .as_ref()
+                .unwrap()
+                .host_turn_ref,
+            turn
+        );
+    });
+    fixture.turn.record_mut(|record| {
+        record.engram.unadmitted_active_turn = None;
+    });
+    assert_eq!(
+        inspect(&turn),
+        json!({"observation":"unknown", "predecessorPending":false,
+            "reportReadback":null, "reportDelivery":null})
+    );
+
+    {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        assert!(settle_engram_named_predecessor_locked(
+            &mut inner,
+            index,
+            Some("closing scope could not be captured"),
+        ));
+        let record = &inner.sessions[index];
+        assert!(record.engram.unadmitted_reports.is_empty());
+        assert!(record.engram.unadmitted_closing_jobs.is_empty());
+    }
+    assert_eq!(
+        inspect(&turn),
+        json!({"observation":"terminal_no_report", "predecessorPending":false,
+            "reportReadback":null, "reportDelivery":null})
+    );
+    assert_eq!(
+        inspect(&format!("runtime-turn-{}", Uuid::new_v4())),
+        json!({"observation":"unknown", "predecessorPending":null,
+            "reportReadback":null, "reportDelivery":null})
+    );
+}
+
 fn assert_stop_capture_barrier(named: bool, uncertain: bool, label: &str) {
     let fixture = TwoClaims::with_named_root(label, named);
     let job = fixture.stop_before_capture(uncertain);

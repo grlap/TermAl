@@ -573,6 +573,38 @@ fn note_engram_named_predecessor_without_report_locked(
     true
 }
 
+fn engram_named_member_pending(record: &SessionRecord, member: &EngramNamingPredecessor) -> bool {
+    !member.capture_durable
+        && member.terminal_no_report.is_none()
+        && !record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .any(|report| report.host_turn_ref == member.turn_ref && report.is_settled())
+        && engram_named_member_no_report(record, member).is_none()
+}
+
+pub(crate) struct EngramNamedPredecessorStatus {
+    pub(crate) pending: bool,
+    pub(crate) terminal_no_report: bool,
+}
+
+pub(crate) fn engram_named_predecessor_status(
+    record: &SessionRecord,
+    turn: &str,
+) -> Option<EngramNamedPredecessorStatus> {
+    let selection = record.engram.pending_naming_selection.as_ref()?;
+    let member = selection
+        .predecessors
+        .iter()
+        .find(|member| member.turn_ref == turn)?;
+    Some(EngramNamedPredecessorStatus {
+        pending: selection.applied_in_generation.is_none()
+            && engram_named_member_pending(record, member),
+        terminal_no_report: member.terminal_no_report.is_some(),
+    })
+}
+
 pub(crate) fn engram_named_selection_capture_pending(record: &SessionRecord) -> bool {
     record
         .engram
@@ -580,14 +612,10 @@ pub(crate) fn engram_named_selection_capture_pending(record: &SessionRecord) -> 
         .as_ref()
         .is_some_and(|selection| {
             selection.applied_in_generation.is_none()
-                && selection.predecessors.iter().any(|member| {
-                    !member.capture_durable
-                        && member.terminal_no_report.is_none()
-                        && !record.engram.unadmitted_reports.iter().any(|report| {
-                            report.host_turn_ref == member.turn_ref && report.is_settled()
-                        })
-                        && engram_named_member_no_report(record, member).is_none()
-                })
+                && selection
+                    .predecessors
+                    .iter()
+                    .any(|member| engram_named_member_pending(record, member))
         })
 }
 
