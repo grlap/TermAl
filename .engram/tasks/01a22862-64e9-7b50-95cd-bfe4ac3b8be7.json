@@ -1,0 +1,24 @@
+{
+  "id": "01a22862-64e9-7b50-95cd-bfe4ac3b8be7",
+  "external_ref": null,
+  "title": "Make the existing termal-repo skill discoverable from the applicable agent workflow",
+  "outcome": "Make the existing termal-repo skill discoverable from the applicable agent workflow",
+  "acceptance": [
+    "An agent working on TermAl can discover the existing repository skill and its current guidance through a supported entry point without maintaining a duplicate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -4,7 +4,8 @@
   "title": "Simplify the daily working rules in TermAl project memories",
   "outcome": "Simplify the daily working rules in TermAl project memories",
   "acceptance": [
-    "Project memories contain current operating rules only. Remove historical narratives and retired memory entries from normal and revision reads, retain operative constraints, and make the rule for future memory writes explicit."
+    "Project memories contain only relevant current rules and explicitly exclude history. The old 85 keys are retired, and reusable instructions for future work are covered in the existing repository skills.",
+    "A normal, disclosure-reviewed engram-data exchange publishes the Central cleanup and the TermAl project on Windows B confirms its import and reads back the resulting rules, or records a specific unreconciled conflict without discarding local work."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

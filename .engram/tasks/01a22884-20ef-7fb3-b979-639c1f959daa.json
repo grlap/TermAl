@@ -1,0 +1,24 @@
+{
+  "id": "01a22884-20ef-7fb3-b979-639c1f959daa",
+  "external_ref": null,
+  "title": "Review the coordination TLA+ models against TermAl handoff and wake behavior",
+  "outcome": "Review the coordination TLA+ models against TermAl handoff and wake behavior",
+  "acceptance": [
+    "Trace concrete coordination failure modes to a model action or omitted transition and identify which claims are supported by a trace, implementation or observed run."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

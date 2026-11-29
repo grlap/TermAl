@@ -1,0 +1,24 @@
+{
+  "id": "01a228a6-c88e-7c23-b3bd-34c8b1f2c4de",
+  "external_ref": null,
+  "title": "Allow 30 seconds for human prompt persistence acknowledgement",
+  "outcome": "Allow 30 seconds for human prompt persistence acknowledgement",
+  "acceptance": [
+    "Human prompt persistence acknowledgements use a 30-second deadline."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

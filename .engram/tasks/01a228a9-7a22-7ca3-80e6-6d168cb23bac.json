@@ -1,0 +1,29 @@
+{
+  "id": "01a228a9-7a22-7ca3-80e6-6d168cb23bac",
+  "external_ref": null,
+  "title": "One session's human prompt persistence deadline stops the shared Codex runtime",
+  "outcome": "Autonomous sessions continue through a session-local persistence deadline, and the affected queue resumes safely when persistence recovers.",
+  "acceptance": [
+    "A behavioral test with two sessions on one shared Codex runtime drives one session's persistence deadline and shows the other continues receiving events and completing work.",
+    "After persistence recovers, the affected queue continues autonomously, preserving order and delivering each prompt once without operator Resume or another prompt."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "codex",
+    "greg-reported",
+    "persistence"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

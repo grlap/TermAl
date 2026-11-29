@@ -1,0 +1,31 @@
+{
+  "id": "01a22877-3eca-7743-9017-6363ca37b8a8",
+  "external_ref": null,
+  "title": "Cover Gemini conversation save failure on an ACP continuation reply",
+  "outcome": "Exercise the GeminiPersistence response on the continuation reply path and verify its effect on refresh, the runtime and continuation state.",
+  "acceptance": [
+    "An injected row-save failure produces a local persistence result with the cause, discards the failed continuation, and exercises the non-transport refresh behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-followup",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a22890-2cb6-70c3-b45e-8d52fb8ba873",
+  "external_ref": null,
+  "title": "Close unused TermAl sessions under Greg's instruction",
+  "outcome": "Close unused TermAl sessions under Greg's instruction",
+  "acceptance": [
+    "Unused TermAl sessions are closed through supported host APIs, with exact outcomes recorded; sessions needed by active work, retained results, Gemini, FC7C and w-8846f09ecf90 are preserved, and concrete closure blockers are reported."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "session-cleanup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

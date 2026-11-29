@@ -1,0 +1,24 @@
+{
+  "id": "01a2289d-b93c-7d52-a36f-ce9cb18171e8",
+  "external_ref": null,
+  "title": "Explain provisional Codex frame buffer overflow during typed launcher admission",
+  "outcome": "The refusal identifies the overflow when the host has dropped provisional frames needed for admission.",
+  "acceptance": [
+    "A bounded-buffer regression checks that overflow gives an accurate diagnostic while genuine expired authority retains its own refusal."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

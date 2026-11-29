@@ -1,0 +1,24 @@
+{
+  "id": "01a22862-647d-7f11-9789-8e70f72be57a",
+  "external_ref": null,
+  "title": "Clarify pending and missing verification delivery in the test execution skill",
+  "outcome": "Clarify pending and missing verification delivery in the test execution skill",
+  "acceptance": [
+    "The skill tells authors to report the observed record state and quote a refusal only when the host issued one."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

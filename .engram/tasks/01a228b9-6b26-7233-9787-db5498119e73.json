@@ -1,0 +1,27 @@
+{
+  "id": "01a228b9-6b26-7233-9787-db5498119e73",
+  "external_ref": null,
+  "title": "master does not compile after the Human persistence-deadline recovery and typed-launcher landings",
+  "outcome": "The master tree compiles for the binary and its tests, with the Human persistence-deadline recovery behaviour unchanged.",
+  "acceptance": [
+    "cargo check --all-targets reports no error on the fixed tree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "build",
+    "greg-reported"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

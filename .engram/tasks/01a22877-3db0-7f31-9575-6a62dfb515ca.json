@@ -1,0 +1,31 @@
+{
+  "id": "01a22877-3db0-7f31-9575-6a62dfb515ca",
+  "external_ref": null,
+  "title": "Report local Gemini notification persistence failure accurately",
+  "outcome": "When a scoped session/update cannot save a changed conversation row, preserve an accurate local storage failure and pending request outcomes.",
+  "acceptance": [
+    "A fixture injects a local persistence failure during session/update and verifies the diagnostic and reader/request outcomes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-followup",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

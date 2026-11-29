@@ -11,13 +11,13 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 1,
+  "priority": 0,
   "labels": [
     "greg-reported",
     "persistence",
     "prompt-queue"
   ],
-  "assigned_to": null,
+  "assigned_to": "session-12326",
   "deferred_until": null,
   "lifecycle": "open",
   "parent_id": null,

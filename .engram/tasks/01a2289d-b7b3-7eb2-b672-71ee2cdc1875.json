@@ -1,0 +1,24 @@
+{
+  "id": "01a2289d-b7b3-7eb2-b672-71ee2cdc1875",
+  "external_ref": null,
+  "title": "Avoid holding a source-owner permit while waiting for typed launcher admission",
+  "outcome": "A pending launcher awaiting its provider observation leaves capacity for independent source-owner operations.",
+  "acceptance": [
+    "A behavioral test with admission pending verifies that independent source-owner reads can proceed and that the launch still obeys the original deadline."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
