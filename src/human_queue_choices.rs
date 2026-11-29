@@ -20,6 +20,7 @@ pub(crate) struct HumanResumeOwner {
     pub(crate) pause_epoch: u64,
     pub(crate) source: QueuedPromptSource,
     pub(crate) write_ahead: Option<String>,
+    pub(crate) persistence_recovery: Option<PersistSessionWriteStamp>,
 }
 
 impl HumanResumeOwner {
@@ -45,6 +46,7 @@ impl HumanResumeOwner {
                 .prompt_deliveries
                 .get(&head.pending_prompt.id)
                 .map(|receipt| receipt.write_ahead.clone()),
+            persistence_recovery: None,
         })
     }
 
@@ -55,6 +57,16 @@ impl HumanResumeOwner {
         queue.matches(record)
             && record.runtime_stop_generation == stop_generation
             && record.auto_dispatch_pause_epoch == self.pause_epoch
+            && self.persistence_recovery.as_ref().is_none_or(|minimum| {
+                PersistSessionWriteStamp::capture(record).covers(minimum)
+                    && record.orchestrator_auto_dispatch_blocked
+                    && !record.engram.operator_paused
+                    && record
+                        .queue_pause_reason
+                        .as_ref()
+                        .is_some_and(|reason| reason.cause == QueuePauseCause::HumanStartFailed)
+                    && record.provider_capacity_retry.is_none()
+            })
             && position
                 .and_then(|position| record.queued_prompts.get(position))
                 .is_some_and(|head| {

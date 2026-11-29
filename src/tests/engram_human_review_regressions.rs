@@ -2415,6 +2415,8 @@ fn human_prompt_intake_deadline_parks_until_explicit_resume_delivers_once() {
     turn.assert_no_prompt();
     intake_fence.finish(Ok(()));
     turn.assert_no_prompt();
+    let recovery = receive_row_fence("retained Human recovery acknowledgement");
+    recovery.finish(Err(PersistFenceError::WorkerStopped));
     assert!(
         persisted
             .try_iter()
@@ -2467,96 +2469,84 @@ fn human_prompt_intake_deadline_parks_until_explicit_resume_delivers_once() {
 }
 
 #[test]
-fn human_prompt_failed_or_deadline_promotion_ack_cannot_strand_or_replace_a_successor() {
-    for expires in [false, true] {
-        let turn = queue::retained_queue_fixture();
-        let (mut state, _project, session, receiver, transport) = (
-            turn.state.clone(),
-            turn.project.clone(),
-            turn.session.clone(),
-            &turn.receiver,
-            turn.transport.clone(),
-        );
-        enqueue_human_for_resume(&state, &session, false);
-        let duties =
-            serde_json::to_value(&state.inner.lock().unwrap().engram_session_obligations).unwrap();
-        state.shutdown_persist_blocking();
-        let (tx, rx) = mpsc::channel();
-        state.persist_tx = tx;
-        let worker_state = state.clone();
-        let worker_session = session.clone();
-        let worker =
-            std::thread::spawn(move || worker_state.start_human_queued_turn(&worker_session, true));
-        let fence = loop {
-            if let PersistRequest::Fence(fence) =
-                phase_sync::receive(&rx, "human promotion's exact image ACK")
-            {
-                assert!(matches!(
-                    &fence.target,
-                    PersistFenceTarget::HumanPromptRow { .. }
-                ));
-                break fence;
-            }
-        };
-        assert!(receiver.try_recv().is_err());
-        let late = if expires {
-            // Settle the genuine pending row fence with the deadline outcome.
-            // This tests the terminal-result fence, without changing its clock
-            // or claiming an elapsed timer observation.
-            fence.finish(Err(PersistFenceError::Deadline));
-            Some(fence)
-        } else {
-            fence.finish(Err(PersistFenceError::WriteFailed(
-                "scripted rejected promotion row".into(),
-            )));
-            None
-        };
-        assert!(worker.join().unwrap().is_err());
+fn human_prompt_failed_promotion_ack_cannot_strand_or_replace_a_successor() {
+    let turn = queue::retained_queue_fixture();
+    let (mut state, _project, session, receiver, transport) = (
+        turn.state.clone(),
+        turn.project.clone(),
+        turn.session.clone(),
+        &turn.receiver,
+        turn.transport.clone(),
+    );
+    enqueue_human_for_resume(&state, &session, false);
+    let duties =
+        serde_json::to_value(&state.inner.lock().unwrap().engram_session_obligations).unwrap();
+    state.shutdown_persist_blocking();
+    let (tx, rx) = mpsc::channel();
+    state.persist_tx = tx;
+    let worker_state = state.clone();
+    let worker_session = session.clone();
+    let worker =
+        std::thread::spawn(move || worker_state.start_human_queued_turn(&worker_session, true));
+    let fence = loop {
+        if let PersistRequest::Fence(fence) =
+            phase_sync::receive(&rx, "human promotion's exact image ACK")
         {
-            let inner = state.inner.lock().unwrap();
-            let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
-            assert_eq!(record.session.status, SessionStatus::Error);
-            assert!(record.queued_prompts.iter().any(|head| head.source
-                == QueuedPromptSource::Human
-                && head.engram_ordinary_handoff));
-            assert_eq!(
-                serde_json::to_value(&inner.engram_session_obligations).unwrap(),
-                duties
-            );
+            assert!(matches!(
+                &fence.target,
+                PersistFenceTarget::HumanPromptRow { .. }
+            ));
+            break fence;
         }
-        // The real writer was joined before installing this fake receiver.
-        // Dropping it restores synchronous fallback without an orphan writer
-        // or changing evidence or disposition of the earlier attempt.
-        drop(rx);
-        let mut fresh = prompt();
-        fresh.text = "Actual successor after failed promotion ACK".into();
-        let dispatch = match state.dispatch_human_turn(&session, fresh).unwrap() {
-            DispatchTurnResult::Dispatched(d) | DispatchTurnResult::DispatchedAfterQueue(d) => d,
-            DispatchTurnResult::Queued => panic!("failed exact ACK cannot strand a new human turn"),
-        };
-        let generation = dispatch.active_turn_generation();
-        assert!(matches!(
-            deliver_turn_dispatch(&state, dispatch),
-            TurnDispatchDeliveryOutcome::Delivered
-        ));
-        assert!(
-            matches!(receiver.try_recv().unwrap(), CodexRuntimeCommand::Prompt { command, .. }
-            if command.prompt.contains("Actual successor after failed promotion ACK"))
-        );
-        if let Some(late) = late {
-            late.finish(Ok(()));
-        }
-        assert!(receiver.try_recv().is_err());
+    };
+    assert!(receiver.try_recv().is_err());
+    fence.finish(Err(PersistFenceError::WriteFailed(
+        "scripted rejected promotion row".into(),
+    )));
+    assert!(worker.join().unwrap().is_err());
+    {
         let inner = state.inner.lock().unwrap();
         let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
-        assert_eq!(record.session.status, SessionStatus::Active);
-        assert_eq!(record.active_turn_generation, generation);
+        assert_eq!(record.session.status, SessionStatus::Error);
+        assert!(
+            record.queued_prompts.iter().any(
+                |head| head.source == QueuedPromptSource::Human && head.engram_ordinary_handoff
+            )
+        );
         assert_eq!(
             serde_json::to_value(&inner.engram_session_obligations).unwrap(),
             duties
         );
-        assert!(transport.requests().is_empty());
     }
+    // The real writer was joined before installing this fake receiver.
+    // Dropping it restores synchronous fallback without an orphan writer
+    // or changing evidence or disposition of the earlier attempt.
+    drop(rx);
+    let mut fresh = prompt();
+    fresh.text = "Actual successor after failed promotion ACK".into();
+    let dispatch = match state.dispatch_human_turn(&session, fresh).unwrap() {
+        DispatchTurnResult::Dispatched(d) | DispatchTurnResult::DispatchedAfterQueue(d) => d,
+        DispatchTurnResult::Queued => panic!("failed exact ACK cannot strand a new human turn"),
+    };
+    let generation = dispatch.active_turn_generation();
+    assert!(matches!(
+        deliver_turn_dispatch(&state, dispatch),
+        TurnDispatchDeliveryOutcome::Delivered
+    ));
+    assert!(
+        matches!(receiver.try_recv().unwrap(), CodexRuntimeCommand::Prompt { command, .. }
+        if command.prompt.contains("Actual successor after failed promotion ACK"))
+    );
+    assert!(receiver.try_recv().is_err());
+    let inner = state.inner.lock().unwrap();
+    let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
+    assert_eq!(record.session.status, SessionStatus::Active);
+    assert_eq!(record.active_turn_generation, generation);
+    assert_eq!(
+        serde_json::to_value(&inner.engram_session_obligations).unwrap(),
+        duties
+    );
+    assert!(transport.requests().is_empty());
 }
 
 #[test]

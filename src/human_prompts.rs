@@ -110,6 +110,70 @@ pub(crate) enum HumanPromptDrain {
     Started(StartedQueuedTurn),
 }
 
+const HUMAN_PROMPT_PERSISTENCE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+// Writer stalls can outlast the interactive deadline. Keep one recovery
+// wake pending while the writer catches up without blocking a reader.
+const HUMAN_PROMPT_RECOVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+
+// The original dispatch remains on this stack until its row is acknowledged.
+// Only this exact promotion can be undone without risking a provider replay.
+struct UnsentHumanPromotion {
+    snapshot: QueuePromotionSnapshot,
+    owner: QueuedTurnOwner,
+    row: PersistSessionWriteStamp,
+    generations: HumanIntakeGenerations,
+    body_sequence: u64,
+    message_start: usize,
+    history_stamp: u64,
+    preview: String,
+    activity: Option<SessionLiveActivity>,
+}
+
+impl UnsentHumanPromotion {
+    fn capture(
+        record: &SessionRecord,
+        snapshot: QueuePromotionSnapshot,
+        queued: &QueuedPromptRecord,
+    ) -> Option<Self> {
+        let owner = QueuedTurnOwner::capture_promoted(record)?;
+        if owner.prompt_id != queued.pending_prompt.id
+            || owner.write_ahead.is_some()
+            || queued.promoted_message_index.is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            snapshot,
+            owner,
+            row: PersistSessionWriteStamp::capture(record),
+            generations: HumanIntakeGenerations::capture(record),
+            body_sequence: record.body_sequence.value,
+            message_start: record.message_start_index,
+            history_stamp: record.prompt_history_mutation_stamp,
+            preview: record.session.preview.clone(),
+            activity: record.session.live_activity.clone(),
+        })
+    }
+
+    fn matches(&self, record: &SessionRecord, dispatch: &TurnDispatch) -> bool {
+        self.owner.matches(record)
+            && self.generations == HumanIntakeGenerations::capture(record)
+            && self.owner.active_turn_generation == dispatch.active_turn_generation()
+            && PersistSessionWriteStamp::capture(record).covers(&self.row)
+            && record
+                .runtime
+                .matches_runtime_token(dispatch.runtime_token())
+            && !record.runtime_stop_in_progress
+            && record.session.status == SessionStatus::Active
+            && record.body_sequence.value == self.body_sequence
+            && record.message_start_index == self.message_start
+            && record.prompt_history_mutation_stamp == self.history_stamp
+            && record.session.preview == self.preview
+            && record.session.live_activity == self.activity
+            && human_prompt_handoff_allowed(record, self.owner.active_turn_generation)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HumanIntakeGenerations {
     pause: u64,
@@ -656,6 +720,7 @@ impl AppState {
             "human prompt> session={session_id} prompt={prompt_id} retained after start failure: {reason}"
         );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let mut recovery = None;
         if let Some(index) = inner.find_visible_session_index(session_id) {
             let record = &mut inner.sessions[index];
             if intake.is_some_and(|expected| {
@@ -673,6 +738,9 @@ impl AppState {
                     SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
                 )
             {
+                let retry = persistence_deadline
+                    && !record.orchestrator_auto_dispatch_blocked
+                    && !record.engram.operator_paused;
                 record
                     .pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::HumanStartFailed));
                 record.session.status = SessionStatus::Error;
@@ -693,14 +761,90 @@ impl AppState {
                     format!("Human prompt queued; start failed: {reason}. {recovery}")
                 };
                 inner.stamp_session_at_index(index);
-                if let Err(error) = self.commit_locked(&mut inner) {
+                if let Err(error) = self.commit_session_locked(&mut inner, session_id) {
                     eprintln!(
                         "human prompt> session={session_id} prompt={prompt_id} start failed: {reason}; failed recording the retained queue failure: {error:#}"
                     );
+                } else if retry && unsent {
+                    recovery = Self::human_persistence_recovery(&inner.sessions[index], prompt_id);
                 }
             }
         }
+        drop(inner);
+        if let Some((owner, minimum)) = recovery {
+            self.retry_human_after_persistence_deadline(session_id, owner, minimum);
+        }
         DispatchTurnResult::Queued
+    }
+
+    fn human_persistence_recovery(
+        record: &SessionRecord,
+        prompt_id: &str,
+    ) -> Option<(HumanResumeOwner, PersistSessionWriteStamp)> {
+        let queue = QueuedTurnOwner::capture(record)?;
+        if queue.prompt_id != prompt_id
+            || queue.promoted_message_index.is_some()
+            || queue.write_ahead.is_some()
+            || record
+                .queued_prompts
+                .get(ordinary_queue_position(record)?)?
+                .source
+                != QueuedPromptSource::Human
+        {
+            return None;
+        }
+        let mut owner = HumanResumeOwner::capture(record, queue)?;
+        let minimum = PersistSessionWriteStamp::capture(record);
+        owner.persistence_recovery = Some(minimum.clone());
+        owner.matches(record).then_some((owner, minimum))
+    }
+
+    fn retry_human_after_persistence_deadline(
+        &self,
+        session_id: &str,
+        mut owner: HumanResumeOwner,
+        minimum: PersistSessionWriteStamp,
+    ) {
+        let clock = self.engram_budget_clock();
+        let (fence, _) = PersistFence::new_with_clock(
+            PersistFenceTarget::HumanPromptRow {
+                session_id: session_id.to_owned(),
+                minimum,
+            },
+            clock.now() + HUMAN_PROMPT_RECOVERY_BUDGET,
+            clock,
+        );
+        let state = self.clone();
+        let session_id = session_id.to_owned();
+        let fence = fence.on_resolved(move |result| {
+            if result.is_err() {
+                return;
+            }
+            // Promotion waits for its own durable image. The writer must be
+            // free to acknowledge it, and this caller may have no Tokio runtime.
+            let spawned = std::thread::Builder::new()
+                .name("human-prompt-persistence-retry".to_owned())
+                .spawn(move || {
+                    match state.start_human_queued_turn_with_selection(
+                        &session_id, true, Some(&mut owner),
+                    ) {
+                        Ok(HumanPromptDrain::Started(started)) => {
+                            let _ = deliver_turn_dispatch(&state, started.dispatch);
+                        }
+                        Ok(HumanPromptDrain::Absent | HumanPromptDrain::Held) => {}
+                        Err(error) if error.is::<HumanPromptOwnerChanged>() => {}
+                        Err(error) => {
+                            eprintln!("human prompt> session={session_id} persistence recovery failed: {error:#}");
+                        }
+                    }
+                });
+            if let Err(error) = spawned {
+                eprintln!("human prompt> could not start persistence recovery; the prompt stays held: {error}");
+            }
+        });
+        // If the writer stops or refuses this fence, the existing pause and
+        // explicit Resume own the retained prompt.
+        let _ = self.persist_tx.send(PersistRequest::Fence(Box::new(fence)));
     }
 
     #[cfg(test)]
@@ -775,7 +919,10 @@ impl AppState {
             hook();
         }
         let mut rechecked_launch = false;
-        let (started, fence) = loop {
+        let retry_after_deadline = selection
+            .as_ref()
+            .is_none_or(|owner| owner.persistence_recovery.is_none());
+        let (started, fence, unsent) = loop {
             if let Err(error) = self.prepare_dedicated_runtime_reset_for_human_off_lock(
                 session_id,
                 HumanResetTarget {
@@ -972,16 +1119,37 @@ impl AppState {
                 fence
             };
             self.publish_started_turn_message_delta(&inner, revision, started.message_delta);
+            let unsent = UnsentHumanPromotion::capture(&inner.sessions[index], snapshot, &queued);
             break (
                 StartedQueuedTurn {
                     dispatch: started.dispatch,
                     queued,
                 },
                 fence,
+                unsent,
             );
         };
-        let confirmation = fence.and_then(|fence| self.confirm_human_prompt_persistence(fence));
+        let confirmation = fence
+            .map_err(HumanPromptPersistenceFailure::Local)
+            .and_then(|fence| self.confirm_human_prompt_persistence_typed(fence));
         if let Err(error) = confirmation {
+            let deadline = matches!(
+                error,
+                HumanPromptPersistenceFailure::Acknowledgement(PersistFenceError::Deadline)
+            );
+            if deadline
+                && unsent.is_some_and(|unsent| {
+                    self.retain_unsent_human_promotion(
+                        session_id,
+                        &started,
+                        unsent,
+                        retry_after_deadline,
+                    )
+                })
+            {
+                return Ok(HumanPromptDrain::Held);
+            }
+            let error = error.into_api_error();
             // This stack still owns dispatch; it has never reached a provider.
             // Use the existing exact runtime/generation terminal owner so a
             // late ACK cannot strand Active or terminalize a successor. The
@@ -1000,6 +1168,16 @@ impl AppState {
                 PromptDeliveryOutcome::Rejected(error.message.clone()),
                 None,
             );
+            if deadline {
+                // The event reader can keep handling other turns even when
+                // this owner could only use conservative terminalization.
+                if let Err(settlement) = settlement {
+                    eprintln!(
+                        "human prompt> session={session_id} failed to record the unsent turn after a persistence deadline: {settlement:#}"
+                    );
+                }
+                return Ok(HumanPromptDrain::Held);
+            }
             return Err(match settlement {
                 Ok(_) => anyhow!(error.message),
                 Err(settlement) => anyhow!(
@@ -1009,6 +1187,68 @@ impl AppState {
             });
         }
         Ok(HumanPromptDrain::Started(started))
+    }
+
+    fn retain_unsent_human_promotion(
+        &self,
+        session_id: &str,
+        started: &StartedQueuedTurn,
+        unsent: UnsentHumanPromotion,
+        retry: bool,
+    ) -> bool {
+        let prompt_id = &started.queued.pending_prompt.id;
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner
+            .find_visible_session_index(session_id)
+            .filter(|index| unsent.matches(&inner.sessions[*index], &started.dispatch))
+        else {
+            return false;
+        };
+        let record = &mut inner.sessions[index];
+        let mut snapshot = unsent.snapshot;
+        // Keep unrelated appends and current authority. The selected Human
+        // entry had no write-ahead receipt before or during its promotion.
+        snapshot.queued_prompt_durability_holds =
+            std::mem::take(&mut record.queued_prompt_durability_holds);
+        snapshot.prompt_deliveries = std::mem::take(&mut record.prompt_deliveries);
+        snapshot.work_binding = record.engram.work_binding.take();
+        snapshot.named_root = record.engram.named_root.take();
+        snapshot.pending_naming_selection = record.engram.pending_naming_selection.take();
+        snapshot.restart_recovery = record.restart_recovery.take();
+        let body_sequence = record.body_sequence.clone();
+        let pause_epoch = record.auto_dispatch_pause_epoch;
+        record.restore_queue_promotion(snapshot, started.queued.clone(), prompt_id);
+        // The earlier Active state was already published. Never recycle its
+        // generation or the transcript sequence consumed by its message.
+        record.active_turn_generation = started.dispatch.active_turn_generation();
+        record.provider_handoff_observations.prepared = None;
+        record.body_sequence = body_sequence;
+        record.body_sequence.replacement_pending = true;
+        record.auto_dispatch_pause_epoch = pause_epoch;
+        record.pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::HumanStartFailed));
+        record.session.status = SessionStatus::Error;
+        record.session.preview =
+            "Persistence acknowledgement missed its deadline. Resume the queued prompt.".to_owned();
+        // The writer may already have committed the earlier composer history.
+        // Mark the rollback as a new history write past that watermark.
+        if let Some(stamp) = inner.stamp_session_at_index(index) {
+            inner.sessions[index].prompt_history_mutation_stamp = stamp;
+        }
+        if let Err(error) = self.commit_session_locked(&mut inner, session_id) {
+            self.publish_state_locked(&inner);
+            eprintln!(
+                "human prompt> session={session_id} prompt={prompt_id} unsent promotion restored in memory: {error:#}"
+            );
+            return true;
+        }
+        let recovery = retry
+            .then(|| Self::human_persistence_recovery(&inner.sessions[index], prompt_id))
+            .flatten();
+        drop(inner);
+        if let Some((owner, minimum)) = recovery {
+            self.retry_human_after_persistence_deadline(session_id, owner, minimum);
+        }
+        true
     }
 }
 
@@ -1053,6 +1293,7 @@ pub(crate) fn human_prompt_persistence_fence(
     }))
 }
 impl AppState {
+    #[cfg(test)]
     pub(crate) fn confirm_human_prompt_persistence(
         &self,
         image: Option<HumanPromptPersistenceImage>,
@@ -1069,12 +1310,13 @@ impl AppState {
             return Ok(());
         };
         let clock = self.engram_budget_clock();
+        let deadline = clock.now() + HUMAN_PROMPT_PERSISTENCE_BUDGET;
         let (fence, waiter) = PersistFence::new_with_clock(
             PersistFenceTarget::HumanPromptRow {
                 session_id: image.session_id.clone(),
                 minimum: image.minimum.clone(),
             },
-            clock.now() + std::time::Duration::from_secs(20),
+            deadline,
             clock,
         );
         if self
@@ -1104,8 +1346,17 @@ impl AppState {
                 })?;
             return Ok(());
         }
-        waiter
-            .wait()
-            .map_err(HumanPromptPersistenceFailure::Acknowledgement)
+        let result = waiter
+            .wait_until(deadline)
+            .unwrap_or(Err(PersistFenceError::Deadline));
+        if matches!(result, Err(PersistFenceError::Deadline)) {
+            eprintln!(
+                "human prompt> session={} row cut={} persistence acknowledgement deadline: {}",
+                image.session_id,
+                image.minimum.mutation_stamp,
+                waiter.progress().describe(),
+            );
+        }
+        result.map_err(HumanPromptPersistenceFailure::Acknowledgement)
     }
 }

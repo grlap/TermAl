@@ -221,6 +221,136 @@ fn concurrent_human_sends_ack_latest_rows_and_deliver_each_prompt_once() {
 }
 
 #[test]
+fn human_prompt_promotion_deadline_recovers_once_after_the_writer_catches_up() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let mut fixture = FenceFixture::new();
+    let mut state = fixture.app_state();
+    state.inner = fixture.inner.clone();
+    state.select_test_scripted_engram_budget_clock();
+    let clock = state.engram_budget_clock();
+    let project = create_test_project(&state, fixture.root.path(), "Human promotion deadline");
+    let session = create_test_project_session(&state, Agent::Codex, &project, fixture.root.path());
+    let (runtime, input, _process) = test_shared_codex_runtime("human-promotion-deadline");
+    install_single_wire_codex_fixture(&state, Some(runtime));
+    state.persist_tx = fixture.tx.clone();
+    let original_id = {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .projects
+            .iter_mut()
+            .find(|entry| entry.id == project)
+            .unwrap()
+            .engram = Some(EngramProjectSettings::default());
+        let id = inner.next_message_id();
+        let record = inner.session_mut(&session).unwrap();
+        record.engram.context_nudge_pending = false;
+        queue_prompt_on_record_with_source(
+            record,
+            PendingPrompt {
+                id: id.clone(),
+                timestamp: stamp_now(),
+                text: "Original queued Human".to_owned(),
+                expanded_text: None,
+                source: None,
+                attachments: Vec::new(),
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            Vec::new(),
+            QueuedPromptSource::Human,
+        );
+        state.commit_session_locked(&mut inner, &session).unwrap();
+        id
+    };
+    let drain = {
+        let state = state.clone();
+        let session = session.clone();
+        std::thread::spawn(move || state.dispatch_next_queued_turn_with_prompt(&session, false))
+    };
+    let original = accept_human_fence(&mut fixture);
+    let stalled_write = fixture.collect();
+    assert!(input.try_recv().is_err());
+    clock.advance(std::time::Duration::from_secs(20));
+    assert!(drain.join().unwrap().unwrap().is_none());
+    assert_eq!(poll(&original), Some(Err(PersistFenceError::Deadline)));
+    let recovery = accept_human_fence(&mut fixture);
+    {
+        let inner = state.inner.lock().unwrap();
+        let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
+        assert!(record.orchestrator_auto_dispatch_blocked);
+        let head = &record.queued_prompts[ordinary_queue_position(record).unwrap()];
+        assert_eq!(head.pending_prompt.id, original_id);
+        assert!(head.promoted_message_index.is_none());
+        assert!(
+            !record
+                .session
+                .messages
+                .iter()
+                .any(|message| message.id() == original_id)
+        );
+    }
+    assert!(input.try_recv().is_err());
+
+    // Model the writer coming back after an outage longer than two
+    // interactive deadlines. The real SQLite commit wakes recovery.
+    clock.advance(std::time::Duration::from_secs(38));
+    fixture.write(&stalled_write).unwrap();
+    assert_eq!(
+        poll(&recovery),
+        None,
+        "the old promotion cannot wake recovery"
+    );
+    let restored = collect_persist_delta_from_shared_state(&fixture.inner, stalled_write.watermark);
+    fixture.write(&restored).unwrap();
+    let stored_messages: u32 = fixture
+        .cache
+        .connection
+        .as_ref()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND message_id = ?2",
+            [&session, &original_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored_messages, 0, "the old committed promotion was undone");
+    assert_eq!(poll(&original), Some(Err(PersistFenceError::Deadline)));
+    assert_eq!(poll(&recovery), Some(Ok(())));
+    let promotion = accept_human_fence(&mut fixture);
+    assert!(input.try_recv().is_err());
+    let promoted = fixture.collect();
+    fixture.write(&promoted).unwrap();
+    assert_eq!(poll(&promotion), Some(Ok(())));
+    let CodexRuntimeCommand::Prompt {
+        session_id,
+        command,
+    } = phase_sync::receive(
+        &input,
+        "original Human reaches provider after automatic recovery",
+    )
+    else {
+        panic!("expected the original Human prompt");
+    };
+    assert_eq!(session_id, session);
+    assert!(command.prompt.contains("Original queued Human"));
+    let inner = state.inner.lock().unwrap();
+    let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
+    let owner = record.human_prompt_turn.as_ref().unwrap();
+    assert_eq!(owner.prompt_id, original_id);
+    assert_eq!(owner.generation, command.active_turn_generation);
+    assert_eq!(
+        record
+            .session
+            .messages
+            .iter()
+            .filter(|message| message.id() == original_id)
+            .count(),
+        1
+    );
+    assert!(input.try_recv().is_err());
+}
+
+#[test]
 fn idle_stop_during_human_intake_ack_keeps_the_older_fifo_head_paused() {
     let _scope = TestTempRootDirectoryScope::repository_local();
     let mut fixture = FenceFixture::new();
