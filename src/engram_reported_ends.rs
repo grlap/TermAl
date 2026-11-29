@@ -756,6 +756,21 @@ impl AppState {
         exit: EngramCommandExit,
         #[cfg(test)] after_observation_end: impl FnOnce(),
     ) -> bool {
+        let launcher_outputs = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            inner
+                .find_session_index(session_id)
+                .filter(|_| exit != EngramCommandExit::NotFinished)
+                .map(|i| {
+                    Self::pending_launcher_outputs_locked(
+                        &inner,
+                        i,
+                        &EngramObservationProvenance::Ambient,
+                        key,
+                    )
+                })
+                .unwrap_or_default()
+        };
         self.settle_reported_test_observation(
             session_id,
             key,
@@ -772,6 +787,7 @@ impl AppState {
             output,
             false,
         );
+        self.finish_launcher_outputs(session_id, launcher_outputs);
         // The output is read off the lock, for a carried test only.
         let started = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");

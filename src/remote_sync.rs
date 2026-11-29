@@ -748,6 +748,7 @@ fn push_remote_proxy_session_record(
         unmediated_claude_turn: None,
         adopted_claude_turn_generation: None,
         claude_outstanding: ClaudeOutstandingWork::default(),
+        pending_launcher_outputs: Default::default(),
         unassigned_claude_observations: VecDeque::new(),
         agent_commands: Vec::new(),
         codex_approval_policy: session
