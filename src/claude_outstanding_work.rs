@@ -822,6 +822,9 @@ impl AppState {
             origin: ClaudeWorkOrigin::Unattributed,
         });
         for (key, _) in &work.ended {
+            for id in Self::pending_launcher_outputs_locked(&inner, index, &provenance, key) {
+                inner.sessions[index].pending_launcher_outputs.remove(&id);
+            }
             inner.sessions[index]
                 .claude_outstanding
                 .task_ended(token, key);

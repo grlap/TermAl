@@ -2504,6 +2504,8 @@ pub(crate) struct SessionRecord {
     /// them. It prevents checks from claiming an isolated execution while
     /// unrelated work may still write the same sources.
     pub(crate) claude_outstanding: ClaudeOutstandingWork,
+    /// Original launcher executions whose provider output can still name a run.
+    pub(crate) pending_launcher_outputs: BTreeSet<String>,
     /// Process-local: what the recorder saw in turns no prompt owned, kept as
     /// unassigned and never credited, bounded and newest last.
     pub(crate) unassigned_claude_observations: VecDeque<UnassignedClaudeObservation>,
@@ -2725,6 +2727,7 @@ impl SessionRecord {
     }
 
     pub(crate) fn clear_runtime(&mut self) {
+        self.pending_launcher_outputs.clear();
         self.codex_terminal_identity_unresolved = false;
         self.codex_mcp_config_refresh_pending = false;
         #[cfg(windows)]

@@ -178,6 +178,26 @@ fn focused_dart_receipt_settlement_respects_original_worktree_and_shell_boundari
         );
         run.registration.named_root.as_mut().unwrap().workspace_id = named.root.clone();
         register(&fixture, &[&run]);
+        let frozen = ready(&run.registration);
+        let receipt: EngramVerificationRecordReceipt = serde_json::from_value(json!({
+            "operation": PRODUCER,
+            "producer": PRODUCER,
+            "verifications": [{ "stage": "focused", "record_id": record_id(0) }],
+            "run_outcome": "passed",
+        }))
+        .unwrap();
+        if should_attach {
+            // Codex can run before its item END, and ACP can identify its
+            // original command after the run has received its receipt.
+            assert_eq!(
+                fixture.state.complete_engram_verification_record(
+                    &run.registration,
+                    &frozen.body,
+                    &receipt
+                ),
+                EngramVerificationRecordSettlement::NoLaunchRow
+            );
+        }
         if late_description {
             let successor_root = fs::canonicalize(&main)
                 .unwrap()
@@ -219,14 +239,6 @@ fn focused_dart_receipt_settlement_respects_original_worktree_and_shell_boundari
             should_attach,
             "{command}, recorded tags {requested_tags}"
         );
-        let frozen = ready(&run.registration);
-        let receipt: EngramVerificationRecordReceipt = serde_json::from_value(json!({
-            "operation": PRODUCER,
-            "producer": PRODUCER,
-            "verifications": [{ "stage": "focused", "record_id": record_id(0) }],
-            "run_outcome": "passed",
-        }))
-        .unwrap();
         let settlement = fixture.state.complete_engram_verification_record(
             &run.registration,
             &frozen.body,
@@ -240,10 +252,18 @@ fn focused_dart_receipt_settlement_respects_original_worktree_and_shell_boundari
                 Some(TestRunVerificationAck::Settled { .. }),
             ));
         } else {
-            assert_eq!(settlement, EngramVerificationRecordSettlement::NoLaunchRow);
+            // The launch ended without its row carrying the run, so no launch
+            // observation can carry the records: the receipt is final.
+            assert!(
+                matches!(
+                    settlement,
+                    EngramVerificationRecordSettlement::Unassociated { .. }
+                ),
+                "{settlement:?}"
+            );
             assert!(matches!(
                 current(&fixture, &run).verification_record,
-                Some(TestRunVerificationAck::Received { .. }),
+                Some(TestRunVerificationAck::Unassociated { .. }),
             ));
         }
     }

@@ -506,6 +506,49 @@ fn attach_launch_row(fixture: &RunFixture, run: &RecordRun) -> String {
     execution_id
 }
 
+/// Gives `session` a current runtime, as a session that launches runs has.
+/// The receiver is kept by the caller for as long as the runtime is used.
+fn with_runtime(
+    fixture: &RunFixture,
+    session: &str,
+    label: &str,
+) -> std::sync::mpsc::Receiver<CodexRuntimeCommand> {
+    let (runtime, runtime_rx) = test_codex_runtime_handle(label);
+    let mut inner = fixture.state.inner.lock().unwrap();
+    let index = inner.find_session_index(session).expect("the session");
+    inner.sessions[index].runtime = SessionRuntime::Codex(runtime);
+    runtime_rx
+}
+
+const FULL_LAUNCH_COMMAND: &str = "node scripts/test-launcher.mjs full --input commit";
+
+/// Observe a separate launcher tool call for each run on its current runtime.
+fn open_launch_row(fixture: &RunFixture, run: &RecordRun) -> String {
+    let origin = {
+        let inner = fixture.state.inner.lock().unwrap();
+        let index = inner
+            .find_session_index(&run.registration.initiating_session_id)
+            .unwrap();
+        TestRunCommandOrigin::capture(
+            &inner,
+            index,
+            &EngramObservationProvenance::Ambient,
+            &run.registration.run_id,
+        )
+    };
+    let execution_id = origin.execution_id();
+    let command =
+        EngramHost::recognized_check(FULL_LAUNCH_COMMAND).expect("recognized full launcher");
+    fixture.state.observe_test_command_start(
+        origin,
+        &command,
+        &run.registration.worktree,
+        STARTED,
+        None,
+    );
+    execution_id
+}
+
 /// The records on the run's launch row, in association order.
 fn row_records(fixture: &RunFixture, execution_id: &str) -> Vec<Option<String>> {
     let inner = fixture.state.inner.lock().unwrap();
@@ -2997,14 +3040,19 @@ fn set_call_deadline(fixture: &RunFixture, deadline_ms: u64) {
 fn a_receipt_is_held_until_the_launch_row_appears_then_settles_without_a_resend() {
     let fixture = RunFixture::new("verification-record-held");
     let (session, transport) = engram_session(&fixture, true);
+    let mut request = commit_request(&fixture.root);
+    request["owner"] = json!(session);
     let mut run = record_run(
         &fixture,
-        "test-record-held",
-        commit_request(&fixture.root),
+        &format!("test-{}", Uuid::new_v4()),
+        request,
         commit_results(),
     );
     initiated_by(&mut run, &session);
     register(&fixture, &[&run]);
+    // The launch is still running: its row is open and names no run yet.
+    let _runtime = with_runtime(&fixture, &session, "verification-record-held");
+    let execution_id = open_launch_row(&fixture, &run);
     let receipt: EngramVerificationRecordReceipt =
         serde_json::from_value(receipt_for("failed")).expect("the receipt reads");
 
@@ -3031,7 +3079,14 @@ fn a_receipt_is_held_until_the_launch_row_appears_then_settles_without_a_resend(
     ));
 
     // The row appears: the next look settles from the held receipt alone.
-    let execution_id = attach_launch_row(&fixture, &run);
+    fixture.state.observe_test_command_artifact(
+        &session,
+        &EngramObservationProvenance::Ambient,
+        &run.registration.run_id,
+        FULL_LAUNCH_COMMAND,
+        &format!("RUN {}", run.registration.run_directory),
+        false,
+    );
     fixture.state.engram_verification_records_tick();
     assert_eq!(
         transport.sent_operations(),
@@ -3331,6 +3386,10 @@ fn a_run_whose_calls_spend_the_pass_never_starves_the_runs_after_it() {
     );
     initiated_by(&mut later, &session);
     register(&fixture, &[&early, &later]);
+    // Both launches are still running, so a receipt for either stays held.
+    let _runtime = with_runtime(&fixture, &session, "verification-record-round-robin");
+    open_launch_row(&fixture, &early);
+    open_launch_row(&fixture, &later);
     // Every call that sends the early run's record spends the whole pass.
     {
         let clock = clock.clone();

@@ -442,6 +442,12 @@ pub(crate) enum EngramVerificationRecordProgress {
     Settled {
         receipt: EngramVerificationRecordReceipt,
     },
+    /// Engram received the records, but no launch observation of the run can
+    /// carry them any longer (`reason`): final, with no host check credit.
+    Unassociated {
+        receipt: EngramVerificationRecordReceipt,
+        reason: String,
+    },
     /// Engram refused the record or answered unreadably: not sent again.
     Rejected { detail: String },
 }
@@ -475,6 +481,17 @@ pub(crate) enum TestRunVerificationAck {
         #[serde(default)]
         body_digest: String,
     },
+    /// That receipt answered the body, but the run is terminal and no launch
+    /// observation of its initiating session can carry its records any longer
+    /// (`reason`): final. Engram keeps the records it received; the host
+    /// settles nothing from them, grants no host check credit and never looks
+    /// at the run again.
+    Unassociated {
+        receipt: EngramVerificationRecordReceipt,
+        #[serde(default)]
+        body_digest: String,
+        reason: String,
+    },
     /// The host saw Engram refuse the record, answer it unreadably, or locally
     /// retired an unsent legacy input.
     Rejected {
@@ -492,9 +509,9 @@ impl TestRunVerificationAck {
     /// The digest of the body a received or settled receipt answered.
     pub(crate) fn body_digest(&self) -> Option<&str> {
         match self {
-            Self::Received { body_digest, .. } | Self::Settled { body_digest, .. } => {
-                Some(body_digest)
-            }
+            Self::Received { body_digest, .. }
+            | Self::Settled { body_digest, .. }
+            | Self::Unassociated { body_digest, .. } => Some(body_digest),
             Self::BindingRetry { .. } | Self::Rejected { .. } | Self::LocalUnclassified { .. } => {
                 None
             }
@@ -616,6 +633,11 @@ pub(crate) enum EngramVerificationRecordSettlement {
     /// The host already holds a receipt for another body of this run (its
     /// kept digest differs): nothing is settled for this one.
     AcknowledgedBodyChanged,
+    /// No launch observation of the terminal run can carry its records any
+    /// longer (`reason`): the receipt is final as unassociated.
+    Unassociated {
+        reason: String,
+    },
 }
 
 /// What associating a receipt's records found: the run's own launch rows as
@@ -1955,8 +1977,9 @@ pub(crate) fn engram_verification_record_is_host_body(
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TestRunVerificationRecordView {
     /// `settled`, `received` (Engram answered; not yet settled here),
-    /// `pending` (retained binding retry), `rejected` (refused by Engram)
-    /// or `refusedByHost` (before sending).
+    /// `unassociated` (Engram answered; no launch observation can carry it,
+    /// with the reason in `detail`), `pending` (retained binding retry),
+    /// `rejected` (refused by Engram) or `refusedByHost` (before sending).
     pub(crate) state: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) record_ids: Vec<String>,
@@ -2005,6 +2028,12 @@ fn test_run_verification_record_view(
         }
         TestRunVerificationAck::Settled { receipt, .. } => receipt_view("settled", receipt),
         TestRunVerificationAck::Received { receipt, .. } => receipt_view("received", receipt),
+        TestRunVerificationAck::Unassociated {
+            receipt, reason, ..
+        } => TestRunVerificationRecordView {
+            detail: Some(reason.clone()),
+            ..receipt_view("unassociated", receipt)
+        },
         TestRunVerificationAck::Rejected { detail, .. } => refusal_view("rejected", detail),
         TestRunVerificationAck::LocalUnclassified { detail } => {
             refusal_view("refusedByHost", detail)
@@ -2321,6 +2350,7 @@ fn engram_verification_record_prepare_noting(
     let held = match &registration.verification_record {
         Some(
             TestRunVerificationAck::Settled { .. }
+            | TestRunVerificationAck::Unassociated { .. }
             | TestRunVerificationAck::Rejected { .. }
             | TestRunVerificationAck::LocalUnclassified { .. },
         ) => {
@@ -2918,6 +2948,71 @@ pub(crate) fn engram_verification_record_row_matches(
         })
 }
 
+/// An attached artifact or outstanding provider output can still settle
+/// a receipt. Monitoring state and the run's own exit do not close output.
+pub(crate) fn engram_verification_record_unassociable_locked(
+    inner: &StateInner,
+    registration: &TestRunRegistration,
+) -> Option<String> {
+    let observations = &inner.test_run_observations;
+    if observations
+        .index()
+        .artifact_run(&registration.run_id)
+        .next()
+        .is_some()
+    {
+        return None;
+    }
+    let session_id = registration.initiating_session_id.as_str();
+    let Some(index) = inner.find_session_index(session_id) else {
+        return Some(
+            "its initiating session is gone, so no launch observation of it can carry the records"
+                .to_owned(),
+        );
+    };
+    let record = &inner.sessions[index];
+    let runtime = test_run_runtime_identity(record, &EngramObservationProvenance::Ambient);
+    let worktree = test_run_path_key(&registration.worktree);
+    if runtime.is_none() {
+        return Some(
+            "the initiating session has no current provider runtime to report launcher output"
+                .into(),
+        );
+    }
+    {
+        // An ACP start can acquire both its command and cwd on a later
+        // description. No historical observation scan is needed here.
+        if inner
+            .test_runs
+            .unclassified_commands
+            .values()
+            .any(|pending| {
+                pending.origin.session_id == session_id
+                    && pending.origin.runtime_identity == runtime
+            })
+            || record.pending_launcher_outputs.iter().any(|id| {
+                observations.get(id).is_some_and(|row| {
+                    row.runtime_identity == runtime
+                        && row.artifact.is_none()
+                        && test_run_path_key(&row.summary.worktree) == worktree
+                })
+            })
+        {
+            return None;
+        }
+    }
+    if record.pending_launcher_outputs.iter().any(|id| {
+        observations.get(id).is_some_and(|row| {
+            row.runtime_identity != runtime && test_run_path_key(&row.summary.worktree) == worktree
+        })
+    }) {
+        return Some(
+            "the launch belongs to an earlier runtime that cannot report its output".into(),
+        );
+    }
+    Some("no matching run directory was reported and none is still open for launcher or background task output in this worktree".into())
+}
+
 impl AppState {
     /// One pass over the registered, bound runs within
     /// `ENGRAM_VERIFICATION_RECORD_TICK_BUDGET`; tests call it directly.
@@ -2977,6 +3072,7 @@ impl AppState {
                             registration.verification_record,
                             Some(
                                 TestRunVerificationAck::Settled { .. }
+                                    | TestRunVerificationAck::Unassociated { .. }
                                     | TestRunVerificationAck::Rejected { .. }
                             )
                         )
@@ -3271,25 +3367,55 @@ impl AppState {
         // Whether a launch observation of the run carries the records, kept
         // for a run wait, which resumes on a receipt none carries.
         let association = self.settle_engram_verification_record(registration, body, receipt);
-        {
-            let mut inner = self.inner.lock().expect("state mutex poisoned");
-            match &association {
-                EngramVerificationRecordAssociation::Associated(_) => {
-                    inner
-                        .test_run_unassociated_receipts
-                        .remove(&registration.run_id);
-                }
-                EngramVerificationRecordAssociation::NoLaunchRow => {
-                    inner
-                        .test_run_unassociated_receipts
-                        .insert(registration.run_id.clone(), body_digest.clone());
-                }
-            }
-        }
+        // With no row carrying the records, whether one still can: a row that
+        // can never carry them makes the held receipt final, decided by what
+        // the rows are now, never by a timer.
         let rows = match association {
-            EngramVerificationRecordAssociation::Associated(rows) => rows,
+            EngramVerificationRecordAssociation::Associated(rows) => {
+                self.inner
+                    .lock()
+                    .expect("state mutex poisoned")
+                    .test_run_unassociated_receipts
+                    .remove(&registration.run_id);
+                rows
+            }
             EngramVerificationRecordAssociation::NoLaunchRow => {
-                return EngramVerificationRecordSettlement::NoLaunchRow;
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                let Some(reason) =
+                    engram_verification_record_unassociable_locked(&inner, registration)
+                else {
+                    inner
+                        .test_run_unassociated_receipts
+                        .insert(registration.run_id.clone(), body_digest);
+                    return EngramVerificationRecordSettlement::NoLaunchRow;
+                };
+                // Decide and record finality under one lock. A concurrent
+                // attachment or changed registration cannot slip between them.
+                let recorded = self.note_engram_verification_record_ack_locked(
+                    &mut inner,
+                    registration,
+                    TestRunVerificationAck::Unassociated {
+                        receipt: receipt.clone(),
+                        body_digest,
+                        reason: reason.clone(),
+                    },
+                    None,
+                );
+                if !recorded {
+                    return EngramVerificationRecordSettlement::NoLaunchRow;
+                }
+                inner
+                    .test_run_unassociated_receipts
+                    .remove(&registration.run_id);
+                drop(inner);
+                self.mirror_final_verification_progress(
+                    registration,
+                    EngramVerificationRecordProgress::Unassociated {
+                        receipt: receipt.clone(),
+                        reason: reason.clone(),
+                    },
+                );
+                return EngramVerificationRecordSettlement::Unassociated { reason };
             }
         };
         let clock = self.engram_budget_clock();
@@ -3328,12 +3454,24 @@ impl AppState {
         );
         // The state file is a copy for the launcher summary: one that cannot
         // be written now is written again by the producer's ticks.
-        if !engram_verification_record_set_progress(
-            run_dir,
-            &registration.run_id,
+        self.mirror_final_verification_progress(
+            registration,
             EngramVerificationRecordProgress::Settled {
                 receipt: receipt.clone(),
             },
+        );
+        EngramVerificationRecordSettlement::Settled
+    }
+
+    fn mirror_final_verification_progress(
+        &self,
+        registration: &TestRunRegistration,
+        progress: EngramVerificationRecordProgress,
+    ) {
+        if !engram_verification_record_set_progress(
+            FsPath::new(&registration.run_directory),
+            &registration.run_id,
+            progress,
         ) {
             self.inner
                 .lock()
@@ -3341,10 +3479,9 @@ impl AppState {
                 .test_run_unmirrored_settlements
                 .insert(registration.run_id.clone());
         }
-        EngramVerificationRecordSettlement::Settled
     }
 
-    /// Writes the Settled state file again, from the host's own Settled ack
+    /// Writes the final state file again, from the host's own acknowledgement
     /// (live or retained registration), for settled runs whose copy could not
     /// be written (`test_run_unmirrored_settlements`). It runs after the
     /// producer's own work, at most `ENGRAM_VERIFICATION_MIRROR_REPAIRS_PER_TICK`
@@ -3360,7 +3497,7 @@ impl AppState {
         stopping: &dyn Fn() -> bool,
     ) {
         let clock = self.engram_budget_clock();
-        let pending: Vec<(String, Option<(PathBuf, EngramVerificationRecordReceipt)>)> = {
+        let pending: Vec<(String, Option<(PathBuf, EngramVerificationRecordProgress)>)> = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let after = cursor.last_mirror_repair.clone().unwrap_or_default();
             let ids = &inner.test_run_unmirrored_settlements;
@@ -3373,9 +3510,21 @@ impl AppState {
             .map(|run_id| {
                 let settled = test_run_registration_live_or_retained(&inner, run_id).and_then(
                     |row| match &row.verification_record {
-                        Some(TestRunVerificationAck::Settled { receipt, .. }) => {
-                            Some((PathBuf::from(&row.run_directory), receipt.clone()))
-                        }
+                        Some(TestRunVerificationAck::Settled { receipt, .. }) => Some((
+                            PathBuf::from(&row.run_directory),
+                            EngramVerificationRecordProgress::Settled {
+                                receipt: receipt.clone(),
+                            },
+                        )),
+                        Some(TestRunVerificationAck::Unassociated {
+                            receipt, reason, ..
+                        }) => Some((
+                            PathBuf::from(&row.run_directory),
+                            EngramVerificationRecordProgress::Unassociated {
+                                receipt: receipt.clone(),
+                                reason: reason.clone(),
+                            },
+                        )),
                         _ => None,
                     },
                 );
@@ -3388,7 +3537,7 @@ impl AppState {
                 break;
             }
             cursor.last_mirror_repair = Some(run_id.clone());
-            let done = settled.is_none_or(|(run_dir, receipt)| {
+            let done = settled.is_none_or(|(run_dir, progress)| {
                 let state_file = run_dir.join(ENGRAM_VERIFICATION_RECORD_STATE_FILE);
                 if !run_dir.is_dir() {
                     return true;
@@ -3396,11 +3545,7 @@ impl AppState {
                 if fs::symlink_metadata(&state_file).is_ok_and(|meta| !meta.file_type().is_file()) {
                     return false;
                 }
-                engram_verification_record_put_progress(
-                    &run_dir,
-                    &EngramVerificationRecordProgress::Settled { receipt },
-                )
-                .is_ok()
+                engram_verification_record_put_progress(&run_dir, &progress).is_ok()
             });
             if done {
                 self.inner
@@ -3532,16 +3677,29 @@ impl AppState {
         notice: Option<ReceivedCheckNotice>,
     ) {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
+        self.note_engram_verification_record_ack_locked(&mut inner, registration, ack, notice);
+    }
+
+    fn note_engram_verification_record_ack_locked(
+        &self,
+        inner: &mut StateInner,
+        registration: &TestRunRegistration,
+        ack: TestRunVerificationAck,
+        notice: Option<ReceivedCheckNotice>,
+    ) -> bool {
         let changes = inner.test_run_registrations.get(&registration.run_id).is_some_and(|row| {
             row.request_identity == registration.request_identity
                 && row.run_directory == registration.run_directory
                 && row.verification_record.as_ref() != Some(&ack)
+                && (!matches!(ack, TestRunVerificationAck::Unassociated { .. }) || matches!(row.verification_record, Some(TestRunVerificationAck::Received { .. })))
                 && (!matches!(ack, TestRunVerificationAck::BindingRetry { .. })
                     || matches!(row.verification_record, None | Some(TestRunVerificationAck::BindingRetry { .. })))
                 && !(matches!(ack, TestRunVerificationAck::Received { .. })
                     && matches!(
                         row.verification_record,
-                        Some(TestRunVerificationAck::Settled { .. } | TestRunVerificationAck::Rejected { .. }
+                        Some(TestRunVerificationAck::Settled { .. }
+                            | TestRunVerificationAck::Unassociated { .. }
+                            | TestRunVerificationAck::Rejected { .. }
                             | TestRunVerificationAck::LocalUnclassified { .. })
                     ))
                 // A binding wait or receipt remains associated with its original body.
@@ -3553,7 +3711,7 @@ impl AppState {
                     .is_some_and(|(held, new)| held != new)
         });
         if !changes {
-            return;
+            return false;
         }
         if !matches!(
             ack,
@@ -3576,14 +3734,15 @@ impl AppState {
                 row.verification_record = Some(ack)
             });
         if let Some(mut notice) = notice {
-            AppState::present_settled_receipt_locked(&mut inner, &mut notice);
+            AppState::present_settled_receipt_locked(inner, &mut notice);
         }
-        if let Err(error) = self.persist_internal_locked(&inner) {
+        if let Err(error) = self.persist_internal_locked(inner) {
             eprintln!(
                 "engram> run={} verification record outcome not persisted: {error:#}",
                 registration.run_id
             );
         }
+        true
     }
 
     /// `engram_verification_record_route_until` within one tick's budget.
