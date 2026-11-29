@@ -1601,6 +1601,8 @@ fn blocked_session_manual_recovery_preserves_user_prompt_fifo_after_plain_stop_p
 
     let created = state
         .create_session(CreateSessionRequest {
+            gemini_inherited_effort: None,
+            gemini_requested_effort: None,
             opencode_approval_mode: None,
             kimi_approval_mode: None,
             kimi_mode: None,
@@ -1774,6 +1776,8 @@ fn blocked_session_manual_recovery_drops_stale_orchestrator_and_preserves_user_f
 
     let created = state
         .create_session(CreateSessionRequest {
+            gemini_inherited_effort: None,
+            gemini_requested_effort: None,
             opencode_approval_mode: None,
             kimi_approval_mode: None,
             kimi_mode: None,
