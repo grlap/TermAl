@@ -21,12 +21,12 @@
   ],
   "assigned_to": "Termal::Sol-c593",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Withdrawn duplicate at Merger2 #193. Author withdrawal 1f7d1d087e7e4d7082bd147b2f36fdea and integration readback f80c0f66777143d2819a647902104df8 confirm canonical original 501d55de and subsequent main-owned work. Duplicate candidate 6727ec8d never ran tests or received review. Its unique ref, root and patch remain in original custody pending explicit retention release and safe cleanup.",
   "completion": null
 }

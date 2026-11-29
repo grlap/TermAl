@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-roles",
   "head": {
-    "state": "active",
-    "chain": [
-      "072cd98c3520418799799ac075fe79c8",
-      "0f57c830c0a44a978ed11a24a923c83b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.960197Z"
+    }
   }
 }

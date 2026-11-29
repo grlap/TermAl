@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "engram-task-sync-enrolled-deletion-2026-10-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "4547448d8a834f72b7dfaac8cfe85e6b"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:40.790087800Z"
+    }
   }
 }

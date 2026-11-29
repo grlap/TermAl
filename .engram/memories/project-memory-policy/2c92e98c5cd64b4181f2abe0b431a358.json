@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "project-memory-policy",
+    "revision_id": "2c92e98c5cd64b4181f2abe0b431a358",
+    "previous": null,
+    "body_sha256": "3cac1266c9d8060da5aa686ab3820e07fc8f4663921bda837d8c0c0b334b7b32",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:16.823845300Z"
+    }
+  },
+  "body": "Project memory contains current, reusable work rules only. Update the rule in place when it changes. Remove obsolete rules. Keep chronology, quotes, conversations, handoffs, queues and run results out of memory. Record task-specific evidence on the work item only when needed."
+}

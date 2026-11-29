@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "goal-agent-workflow-optimization",
   "head": {
-    "state": "active",
-    "chain": [
-      "e577b1d7da2a4f3b91f77639ba820294"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:40.843093900Z"
+    }
   }
 }

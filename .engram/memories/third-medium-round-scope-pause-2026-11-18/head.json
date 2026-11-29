@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "third-medium-round-scope-pause-2026-11-18",
   "head": {
-    "state": "active",
-    "chain": [
-      "1cb26a7d01cd41b19f1e73a62c29771d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:45.003351Z"
+    }
   }
 }

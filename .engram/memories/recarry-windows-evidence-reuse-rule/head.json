@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "recarry-windows-evidence-reuse-rule",
   "head": {
-    "state": "active",
-    "chain": [
-      "8d67feb1781043a180eab4481ac6d06f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:43.930697800Z"
+    }
   }
 }

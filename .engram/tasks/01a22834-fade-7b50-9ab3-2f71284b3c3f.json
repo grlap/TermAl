@@ -1,0 +1,31 @@
+{
+  "id": "01a22834-fade-7b50-9ab3-2f71284b3c3f",
+  "external_ref": null,
+  "title": "Retain suppressed live Gemini catalog observations after refresh failure",
+  "outcome": "An unsolicited scoped catalog received during writer reconciliation becomes visible even if the refresh fails, while stale writer replies stay fenced.",
+  "acceptance": [
+    "A behavioral control expires or defers a setter refresh after a live observation and verifies catalog publication by the reader without another command."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-follow-up",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

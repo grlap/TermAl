@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "engram-sync",
+  "head": {
+    "state": "active",
+    "chain": [
+      "4b3c387a08234fe2bc3a115d7464fb3b"
+    ]
+  }
+}

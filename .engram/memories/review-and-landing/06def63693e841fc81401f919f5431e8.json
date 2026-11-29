@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "review-and-landing",
+    "revision_id": "06def63693e841fc81401f919f5431e8",
+    "previous": null,
+    "body_sha256": "d458d5b0bc052b7672565eb20462b6241a38477311dc175a7e3a5198b78f09df",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:16.928584400Z"
+    }
+  },
+  "body": "Follow AGENTS.md on origin/master for approvals, reviewer substitutions, exact-input gates, staging, test refs and publication. An unfixed Low gets its own item; in-scope Medium or higher requires a fix and review. Give reviewers the complete source_id and its producer locator. Retrieve original results by delegation, submission attempt and result ID, including every page; compact summaries alone cannot clear findings. Record dispositions on the task. On a third Medium round with an expanding change, pause expensive review and gate work. The author gives Fable2 the outcome, minimal diff, extras and estimate for a scope decision.\n\nREADY includes the item, scope, owner, root, base, exact input and state, review results and native test evidence. The non-authoring integration owner assesses dependencies, returns conflicts or changed contributions to the author, and lands the exact gated candidate under the repository rule. A clean carry may adopt the prior reviews only under the documented identical-contribution rule. The final gate applies to the new input. Only Opus2/session-8111 has the scoped OFF-evaluation exception: while that defect persists, clean review, a passed full gate on the exact tree and evaluation refused solely for missing observation allow commit, push and install. The actual refusal stays recorded. Greg performs restarts.\n\nRebuild ui/dist from clean master after a landed UI change, outside either project’s gate window. The integration owner reports build identity and verifies the landed change. Other deployments and global changes need specific authority."
+}

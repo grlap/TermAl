@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "dl560-independent-tests-no-central-slot-2026-11-29",
   "head": {
-    "state": "active",
-    "chain": [
-      "5ee5351d25e24c67928be274be006e68",
-      "34f84518d7ea4e839c0f1ea02170abbb"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:40.417792400Z"
+    }
   }
 }

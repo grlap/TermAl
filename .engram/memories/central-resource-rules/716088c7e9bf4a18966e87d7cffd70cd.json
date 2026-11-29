@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "central-resource-rules",
+    "revision_id": "716088c7e9bf4a18966e87d7cffd70cd",
+    "previous": null,
+    "body_sha256": "465c82eebfde54b165c708018adc091fbeca2f0f1f9ab77a7529f55bf7e4e10d",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:16.985306500Z"
+    }
+  },
+  "body": "Use FreeVirtualMemory and the scheduler’s durable queue/grant records on Central. Opus2 issues one Cargo or spawn go-ahead at a time and waits for START or refusal. A test binary missing in that worktree counts as cold even after cargo check. The cold TermAl test-binary floor is 30,408,704 KiB, read twice and stable, running alone with no spawn until link ends. Route cold work off Central while its idle baseline is insufficient. For an admitted single cold -j1 leg, record a dip below 12 GiB. The owner self-stops at 6 GiB. Avoid process censuses and synthetic load.\n\nFor Legal’s single-job Central build window, admit at 22,020,096 KiB, keep Central Cargo out, and allow new model spawns only at or above 25,165,824 KiB, one Engram pair at a time. Below 15,728,640 KiB notify Legal and Fable2 and admit nothing new. Report starting, minimum and ending memory and active pair halves. Reassess the floor if the minimum falls below the threshold.\n\nOnly Opus2 may close chrome.exe on Central under the standing grant, once per actual need, when a required memory floor fails and closing Chrome covers the gap. Notify Fable2 first so Greg is informed; record reason, time and before/after memory on the item. Use supported stops for owned runs and respect existing runs. The Chrome grant covers no other application, host or setting."
+}

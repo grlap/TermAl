@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "no-synthetic-cpu-load-on-shared-machine",
   "head": {
-    "state": "active",
-    "chain": [
-      "3d038c36db494db8a53c534394c2323f",
-      "ffff91b5915e4cde8faa566a1d35fd22"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:43.728714100Z"
+    }
   }
 }

@@ -1,0 +1,24 @@
+{
+  "id": "01a2284e-9ebc-76d1-a87b-4979341de68a",
+  "external_ref": null,
+  "title": "Simplify the daily working rules in TermAl project memories",
+  "outcome": "Simplify the daily working rules in TermAl project memories",
+  "acceptance": [
+    "Project memories contain current operating rules only. Remove historical narratives and retired memory entries from normal and revision reads, retain operative constraints, and make the rule for future memory writes explicit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01a2281d-a23f-7e20-9236-a5025aec6a3c",
+  "external_ref": null,
+  "title": "Bound prompt-time Gemini reasoning discovery on model-only catalogs",
+  "outcome": "Choose the existing provider effort promptly when the runtime advertises a model but no thought-level catalog, while preserving legitimate delayed catalog updates and respecting runtime replacement and Stop.",
+  "acceptance": [
+    "Behavioral coverage distinguishes a delayed supported effort catalog from a model-only runtime and bounds the latter's prompt delay."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-follow-up",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

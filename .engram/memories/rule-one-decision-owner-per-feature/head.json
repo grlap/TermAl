@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "rule-one-decision-owner-per-feature",
   "head": {
-    "state": "active",
-    "chain": [
-      "7339dd66d80749d2a4bc9f8b5b793a5e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.209141300Z"
+    }
   }
 }

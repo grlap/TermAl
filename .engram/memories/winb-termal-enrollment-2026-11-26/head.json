@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "winb-termal-enrollment-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "0397dc221134405ebfbcd71131a8ddfc"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:45.592651700Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "rules-greg-minimal-checks-2026-10-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "099e4717518d44ff813afdb9307beee8"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.358921100Z"
+    }
   }
 }

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "engram-sync",
+    "revision_id": "4b3c387a08234fe2bc3a115d7464fb3b",
+    "previous": null,
+    "body_sha256": "3d31398a4354f6f7c2afc475a709d3f8c3359d636843b0e410d4f7cdc61c0073",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:17.046145Z"
+    }
+  },
+  "body": "Engram owns exchange of project data. Keep provenance of results and verification. Live claims and authority stay on their owning host. Defer or refuse import changes for live host responsibility. Use the project’s local Engram integration on Windows B and explicit import/export for memory-capable branches. Use a clean .engram-data worktree, the project’s agreed notes profile, HTTPS and a fast-forward push to engram-data only.\n\nFetch and integrate the remote tip. Before applying an import on an enrolled host, use --dry-run: omitting an eligible task can cancel it and permanently retire its exchange ID. Import the peer tip before ordinary export with --include-memories. Stop on a hold, refusal or partial result. Stage only the export paths, check the disclosure and explain the delta. Preserve tasks and heads; ordinary sync grants no deletions. Commit if changed, confirm by ordinary import at that commit, push and verify the remote. On Central record the confirmed commit in target/task-sync/central-imported-commit.txt. Rebuild is for recovery only. Resolve substantive divergences explicitly and preserve both parents where required. Never combine feed anchors numerically. On Windows use repository-local LF attributes for .engram/** when needed.\n\nFor task_sync_divergent_planning on a locally revised item with a reconciliation hold, capture the dry-run/envelope and save the full item. Revert any set-aside commit forward, have the holder temporarily restore the planning text at the basis, import normally, then reapply the exact revision and export, confirm and verify. A sealed item cannot take this route. Use the Engram owner’s supported recovery. For an unbound rebuild, use the documented recovery with the preserved basis and peer data. Never reset a branch or release a claim to make an import pass. A two-host S3 pilot uses fresh pilot stores, native federation mail for every handoff and the approved Engram target/s3-pilot/ write boundary. Coordinate resumption with Engram’s coordinator. Leave operational stores out of the pilot."
+}

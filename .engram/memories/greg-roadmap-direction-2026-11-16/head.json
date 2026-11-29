@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-roadmap-direction-2026-11-16",
   "head": {
-    "state": "active",
-    "chain": [
-      "93569dfdcf324edfa7fd2a42c344d087"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.047967700Z"
+    }
   }
 }

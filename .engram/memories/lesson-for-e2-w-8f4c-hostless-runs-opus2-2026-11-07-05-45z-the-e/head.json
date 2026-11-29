@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "lesson-for-e2-w-8f4c-hostless-runs-opus2-2026-11-07-05-45z-the-e",
   "head": {
-    "state": "active",
-    "chain": [
-      "89c4589675dd494fa459cde6749fbdde"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.744275Z"
+    }
   }
 }

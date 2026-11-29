@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "worker-no-commands-in-peer-roots",
   "head": {
-    "state": "active",
-    "chain": [
-      "32a303c7b4634870abfd3b5326dc8998"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:45.727940800Z"
+    }
   }
 }

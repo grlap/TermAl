@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "central-resource-rules",
+  "head": {
+    "state": "active",
+    "chain": [
+      "716088c7e9bf4a18966e87d7cffd70cd"
+    ]
+  }
+}

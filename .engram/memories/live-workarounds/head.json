@@ -3,12 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "live-workarounds",
   "head": {
-    "state": "active",
-    "chain": [
-      "e9a3dfbf9df447f0b6f010164618d166",
-      "4e03a54ad1e04d578ce5528e29994ad5",
-      "e2ff7e38e0b64aeb96306961ba2f1b80",
-      "fff6d5d3f07d496bb7b5399d68707f4e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.990195300Z"
+    }
   }
 }

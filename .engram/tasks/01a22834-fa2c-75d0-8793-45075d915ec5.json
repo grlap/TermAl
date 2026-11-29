@@ -1,0 +1,31 @@
+{
+  "id": "01a22834-fa2c-75d0-8793-45075d915ec5",
+  "external_ref": null,
+  "title": "Scope Gemini Preferences effort choices to the default model policy",
+  "outcome": "Preferences displays effort choices and unavailable saved values using observations that match the selected default model policy.",
+  "acceptance": [
+    "A UI test distinguishes an explicit Pro capability from a provider-default session catalog and verifies the effort unavailable state."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-follow-up",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

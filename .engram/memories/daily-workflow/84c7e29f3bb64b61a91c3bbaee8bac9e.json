@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "daily-workflow",
+    "revision_id": "84c7e29f3bb64b61a91c3bbaee8bac9e",
+    "previous": null,
+    "body_sha256": "2c5f527e874376bbf6a0677a08879ebdc42d4cad15da04c69f7fab692b16ab96",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:16.853644800Z"
+    }
+  },
+  "body": "Claim the task in Engram. Work to its agreed criteria and design. One owner is responsible for scope and outcome across projects. Reuse the existing implementation, make the smallest change that solves the demonstrated problem, and test the affected behaviour. The author obtains the required independent reviews and sends the integration owner one complete READY handoff. The integration owner follows AGENTS.md for validation, landing and installation. Complete the item on its evidence and arrange cleanup. Use standing authority without asking again. Ask Greg once through Engram::Asistant when the decision is his."
+}

@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "diagnostics-and-tools",
+  "head": {
+    "state": "active",
+    "chain": [
+      "dd481515daf54694aae4b7f45b62e4b1"
+    ]
+  }
+}

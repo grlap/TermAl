@@ -3,12 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-ssh-ban-2026-11-21",
   "head": {
-    "state": "active",
-    "chain": [
-      "dd3210f186de4a98b9b19e1d5fa07c20",
-      "9f062b8848fc4ac3a1577bc775adfce7",
-      "db0e06e84edf4fa8af6ce54067c7cbc9",
-      "d675509bac8b4d159a96e1f753847b0e"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.098914700Z"
+    }
   }
 }

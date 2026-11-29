@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "worktrees-and-cleanup",
+  "head": {
+    "state": "active",
+    "chain": [
+      "71cac0e53d5d4fd59374b7e35b6af1fa"
+    ]
+  }
+}

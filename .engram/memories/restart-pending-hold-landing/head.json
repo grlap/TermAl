@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "restart-pending-hold-landing",
   "head": {
-    "state": "active",
-    "chain": [
-      "0cdb89bc344f4a44ae2f650304256c1e",
-      "28858136ae684735b58650c12943f290"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.116008400Z"
+    }
   }
 }

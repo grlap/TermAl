@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "central-cannot-admit-cold-compiles-route-to-winb-2026-11-27",
   "head": {
-    "state": "active",
-    "chain": [
-      "ef0c9ba282aa4d419a13e2844d9a4493"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:39.187456700Z"
+    }
   }
 }

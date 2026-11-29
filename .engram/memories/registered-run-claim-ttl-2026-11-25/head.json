@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "registered-run-claim-ttl-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "e4ae86204fb8498ea87814f2ad9a6d5d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:43.980003300Z"
+    }
   }
 }

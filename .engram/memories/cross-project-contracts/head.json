@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "cross-project-contracts",
+  "head": {
+    "state": "active",
+    "chain": [
+      "322dd8a4ca6d426ba2b4c246601114e3"
+    ]
+  }
+}

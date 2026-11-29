@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "live-workaround-eval-submission",
   "head": {
-    "state": "active",
-    "chain": [
-      "76ebc268ccc14612ad519b63449d2f51",
-      "eb2769ab8aec4388b6e68e7250337df2"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.839197600Z"
+    }
   }
 }

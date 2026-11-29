@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "restart-voids-unevaluated-gate-credit",
   "head": {
-    "state": "active",
-    "chain": [
-      "3325a345360c405da1c0637ba7b045a5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.163505400Z"
+    }
   }
 }

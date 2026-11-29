@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "opus2-federation-mailbox-participation-guard-2026-11-21",
   "head": {
-    "state": "active",
-    "chain": [
-      "357ce851787143cfb185619a95e093fc"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:43.832152600Z"
+    }
   }
 }

@@ -1,0 +1,31 @@
+{
+  "id": "01a2281d-a2fa-7680-8472-fc6e138c07c7",
+  "external_ref": null,
+  "title": "Move Gemini-only ACP admission and refresh machinery into its own module",
+  "outcome": "Keep the shared ACP module focused by moving the Gemini-only machinery while preserving behavior and existing call paths.",
+  "acceptance": [
+    "The move isolates the Gemini-only code and existing behavioral checks pass with no API or runtime semantics change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "preferences",
+    "reasoning-effort",
+    "review-follow-up",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

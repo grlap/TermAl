@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "cross-project-contracts",
+    "revision_id": "322dd8a4ca6d426ba2b4c246601114e3",
+    "previous": null,
+    "body_sha256": "da0815e407fc1788de6a8592aca8de7a5f34e15da7b1a198898f814da6294cfb",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:17.064691300Z"
+    }
+  },
+  "body": "Use a producer-owned wire contract for each shared field. Define its meaning, wire form, equality, scope and normal/recovery consumers. Keep opaque record IDs distinct from content hashes, including when both are 64 hexadecimal characters. Preserve existing IDs and references. Reuse the validator for that semantic kind. TermAl runs and captures, Engram records and returns receipt IDs, and TermAl settles and exposes them. Preserve project, store, host, session, work, claim, run and attempt scope. Reconcile unknown operations with identical intent and key. Test real producer output with the real consumer, including mixed ID forms, invalid scope, duplicate delivery and recovery.\n\nReuse the existing federation lifecycle. Authenticate each new link and fence stale ones. Compatible builds, ordinary restarts and changes in DNS/DHCP preserve the enrolled peer, credentials, session identity and deduplication. Use stable hostnames and an authorized fenced locator update. Respect key changes, revocation and quarantine. Diagnose the actual failed stage and return its reason to the requester. Agents use federation and Git for remote work."
+}

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "no-raw-sqlite-reads-of-engram-store-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "ee5feb37c6274aa0bb9c887f16d9bfe5"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:43.678035500Z"
+    }
   }
 }

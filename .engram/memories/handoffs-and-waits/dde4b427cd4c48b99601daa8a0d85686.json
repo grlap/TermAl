@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "handoffs-and-waits",
+    "revision_id": "dde4b427cd4c48b99601daa8a0d85686",
+    "previous": null,
+    "body_sha256": "9a21c55b5d6f87b3e67b4ea876255d11ba34603768c997955acaaaf2754b0401",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:16.910890Z"
+    }
+  },
+  "body": "Use the exact native session ID and verify the recipient’s project, worktree and tracker binding. Handle mailbox pages in order under TermAl’s mailbox protocol. Retry unresolved delivery with the original message, key and route. Use the exact message’s status to diagnose a missing wake. Read the coordinator mailbox immediately before done, cancel, supersede, push, delete or stash drop.\n\nSend the next owner the result when their work can start. For a real wait, record the owner, specific dependency, wake route, next action, UTC deadline and recovery owner on the item. If nobody can wake that owner, say so. Use the launcher’s result notification, delegation fan-in or native mailbox. Recover the original result when delivery fails. Use coordination timeouts on actual wakes, never to take over a healthy run. Transfer work through Engram’s offer/accept or a recovery claim after expiry. Coordinate the next assignment while the current one waits. Avoid polling and recurring watchers. A temporary TRAIN PAUSE names the release condition and authorized coordinator. A TRAIN STOP requires Greg’s release."
+}

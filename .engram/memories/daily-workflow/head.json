@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "daily-workflow",
+  "head": {
+    "state": "active",
+    "chain": [
+      "84c7e29f3bb64b61a91c3bbaee8bac9e"
+    ]
+  }
+}

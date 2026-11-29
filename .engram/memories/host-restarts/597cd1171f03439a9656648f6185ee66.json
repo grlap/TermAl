@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "host-restarts",
+    "revision_id": "597cd1171f03439a9656648f6185ee66",
+    "previous": null,
+    "body_sha256": "471b695fe8a131ea98ddd77467b9d509e9cb1f41cec3659ced5e00adb10782a3",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:17.027017200Z"
+    }
+  },
+  "body": "Greg restarts TermAl. Both coordinators choose a recoverable moment. Send the intended master commit, build and reason through Engram::Asistant and Advisor. Keep independent work moving. While a specific restart request is pending, hold master fast-forward, push and installation until confirmation, unless Fable2 first updates Greg’s request. Finish evaluations for gated work before a restart that would invalidate its root generation. After restart renew claims, re-name roots and allow the binding to take effect.\n\nFor a joint cutover, pre-stage the verified Engram build, backup and rollback. Only install in the agreed near-term window under existing authority, with no launcher still consuming the installed binary on that host. The Engram coordinator releases installation to its Merger. Both coordinators receive confirmation of the installed path, identity, backup and window before sending Greg ‘restart now’. Until then, send HOLD. Greg’s cargo run --release rebuilds from master. Ask him to signal his start. Do not begin a drain on a sent request alone. Each coordinator arranges one wake at the agreed start plus 15 minutes. If the act has not started, release waiting work, notify Greg, withdraw the release and use the agreed rollback. Restore the wake after session recovery. Verify through federation authentication, the source commit and Greg’s or the runner’s confirmation. For the joint hold use the host-lifecycle record, installed hash and backup/log locations. Avoid process listings and timestamps. Verify stores and consumers before cutover. On Linux an install over a running executable can break MCP even in existing sessions; coordinate restart timing before scheduling work needing those tools."
+}

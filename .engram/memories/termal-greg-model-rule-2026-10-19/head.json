@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-greg-model-rule-2026-10-19",
   "head": {
-    "state": "active",
-    "chain": [
-      "af1dbab65a75491bb54dee814f6487ba"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.791493200Z"
+    }
   }
 }

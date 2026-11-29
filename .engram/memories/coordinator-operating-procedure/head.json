@@ -3,15 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "coordinator-operating-procedure",
   "head": {
-    "state": "active",
-    "chain": [
-      "e615fed4ecf248169666a0b53a1d1e88",
-      "93a9b77274bb4f6783d4eca67bc3f710",
-      "1730b5f391024c72ac2a6106e5dcac68",
-      "b6421607b86d413595e8d22e30464837",
-      "036fb1e377924e2fa4e201660c47a935",
-      "8d70a31f15ed4300bfad426b4703be63",
-      "e0439fa0301d4435b582f408f9dcc8b8"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:40.286336500Z"
+    }
   }
 }

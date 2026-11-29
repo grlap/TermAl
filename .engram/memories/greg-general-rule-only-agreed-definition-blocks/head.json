@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-general-rule-only-agreed-definition-blocks",
   "head": {
-    "state": "active",
-    "chain": [
-      "459916b629c34707839d5b3290397b42"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:41.329532600Z"
+    }
   }
 }

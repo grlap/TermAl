@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-team-may-close-or-cancel-senseless-tasks",
   "head": {
-    "state": "active",
-    "chain": [
-      "859e91bfa2ca40a8bfdaa6813f9966af"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.261001800Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "rules-architect-escalation-boundary",
   "head": {
-    "state": "active",
-    "chain": [
-      "76deb441686044e99a28692195c478a1"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.255713900Z"
+    }
   }
 }

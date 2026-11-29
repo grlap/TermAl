@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "remote-work-and-capacity",
+    "revision_id": "3a54c6b2508546ed83467cec353a8362",
+    "previous": null,
+    "body_sha256": "95b0416d7f32244e4ad570e3f996385da4567d927cbf30d629b7a548decb2c8b",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:21:16.965902600Z"
+    }
+  },
+  "body": "Run each project’s tests in that project’s registered session and private worktree on the target host. Use authenticated TermAl sessions and the repository’s authorized Git refs. Agents must never use SSH, SCP or a side-channel remote shell, including as fallback. Route a broken remote step to the coordinator. Mac and Windows B may supply acceptance evidence that satisfies the item. A remote result and a registered verification record have their own requirements.\n\nSend new coding work as whole tasks to Windows B when the code is on master. Claim, implement, test, review, evaluate and close in its local store. Sync the result using Engram. Central handles landings, reviews, evaluations and docs-only checks. When Central cannot accommodate cold Cargo builds, use Windows B for registered work or DL560 for supporting evidence. Independent DL560 and Windows B tests start concurrently as resources permit. No central queue, slot reservation or scheduler GO applies to them. Respect actual input, installation, disk and memory conflicts. Keep private targets and dependency directories.\n\nDL560 defaults to CARGO_BUILD_JOBS=48 within capacity unless the command specifies -j. Windows B defaults to -j2, private target/tmp, unchanged HOME and a free virtual memory floor of 20,971,520 KiB. Account for test threads and available disk. A Windows B rustc ICE before a test result may be repeated on identical input in a fresh root and target. Record each attempt on the compiler defect and report two consecutive ICEs before any third attempt. Investigate actual test failures."
+}

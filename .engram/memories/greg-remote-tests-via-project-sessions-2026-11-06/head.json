@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-remote-tests-via-project-sessions-2026-11-06",
   "head": {
-    "state": "active",
-    "chain": [
-      "84f937c578d94490b23a12346a998407"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.001367700Z"
+    }
   }
 }

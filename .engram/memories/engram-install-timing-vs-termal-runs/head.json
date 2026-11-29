@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "engram-install-timing-vs-termal-runs",
   "head": {
-    "state": "active",
-    "chain": [
-      "b53a864c3daa4146aec5f1f0b283563d"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:40.524332100Z"
+    }
   }
 }

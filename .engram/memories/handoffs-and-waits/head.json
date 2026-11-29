@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "handoffs-and-waits",
+  "head": {
+    "state": "active",
+    "chain": [
+      "dde4b427cd4c48b99601daa8a0d85686"
+    ]
+  }
+}

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "greg-standing-resume-sessions-2026-11-27",
   "head": {
-    "state": "active",
-    "chain": [
-      "df588d2ca3c443fa8a5209acca0b386c"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:42.150361100Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "machine-safety-and-git-gotchas-public-2026-11-15",
   "head": {
-    "state": "active",
-    "chain": [
-      "d68454ea30a04f4a803caae5e14a5df2"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:43.235291300Z"
+    }
   }
 }

@@ -3,9 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "codex-content-flag-federation-security-code-2026-11-25",
   "head": {
-    "state": "active",
-    "chain": [
-      "b807d9e78896442a859f26336032004f"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:40.153963700Z"
+    }
   }
 }

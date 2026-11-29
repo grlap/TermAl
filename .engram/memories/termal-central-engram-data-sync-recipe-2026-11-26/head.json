@@ -3,10 +3,13 @@
   "project_id": "github.com/grlap/TermAl",
   "key": "termal-central-engram-data-sync-recipe-2026-11-26",
   "head": {
-    "state": "active",
-    "chain": [
-      "eccb3cf89ed04e6884804176358ffabd",
-      "ac3b685e0a1c4b9480b93e87b38f1bd4"
-    ]
+    "state": "tombstone",
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-astra;reasoning=high",
+      "reason": "retire attributed project memory",
+      "remembered_at": "2026-11-29T17:21:44.694367Z"
+    }
   }
 }
