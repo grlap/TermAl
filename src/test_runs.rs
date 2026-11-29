@@ -357,6 +357,7 @@ pub(crate) struct TestRunIndex {
     pub(crate) observation_cursors: TestRunObservationCursors,
     pub(crate) lifecycle_revalidated: HashSet<(String, String)>,
     pub(crate) unclassified_commands: BTreeMap<String, TestRunUnclassifiedCommand>,
+    pub(crate) typed_launch_turns: HashMap<String, TypedTestLaunchTurn>,
     // Original native executions that may outlive their prompt. Retain the
     // same job (including identity refusal and pending registration), never
     // reconstruct an execution from a later task notification.

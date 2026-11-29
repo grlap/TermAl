@@ -679,6 +679,26 @@ pub(crate) fn handoff_prepared_turn_dispatch(
             sent.is_ok(),
         );
     }
+    if sent.is_ok() {
+        let turns = &mut inner.test_runs.typed_launch_turns;
+        if let Some(previous) = turns.remove(&session_id) {
+            previous.wake_waiters();
+        }
+        if agent == "Codex"
+            && let Some(authority) = relay_handoff
+                .as_ref()
+                .filter(|authority| authority.typed_test_request)
+        {
+            turns.insert(
+                session_id.clone(),
+                TypedTestLaunchTurn::new(
+                    runtime_token.clone(),
+                    active_turn_generation,
+                    authority.wake.clone(),
+                ),
+            );
+        }
+    }
     if let Err(error) = sent {
         drop(inner);
         drop(relay_link);

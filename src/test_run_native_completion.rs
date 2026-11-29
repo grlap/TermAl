@@ -375,7 +375,10 @@ pub(crate) fn test_run_native_completion_from_settlement(
             &[(RuntimeIdentityPresent, false)],
         ));
     }
-    if !test_run_observation_matches_run(inner, &entry.summary, Some(&entry.disk), row) {
+    if (registration.causal_binding.is_some()
+        && !typed_registration_matches_observation(registration, row))
+        || !test_run_observation_matches_run(inner, &entry.summary, Some(&entry.disk), row)
+    {
         return Err(refuse(
             ProviderAssociationMismatch,
             &[(ObservationMatches, false)],

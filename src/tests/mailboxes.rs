@@ -1572,6 +1572,7 @@ fn failed_mailbox_recovery_does_not_duplicate_a_newer_active_wake() {
         record.queued_prompts.clear();
         sync_pending_prompts(record);
         record.active_turn_mailbox_notification = Some(MailboxNotificationDelivery {
+            typed_test_request: false,
             mailbox_id: second.mailbox_id.clone(),
             session_id: target_id.clone(),
             through_sequence: second.sequence,
@@ -1581,6 +1582,7 @@ fn failed_mailbox_recovery_does_not_duplicate_a_newer_active_wake() {
     assert!(
         !state
             .requeue_rejected_mailbox_notification(&MailboxNotificationDelivery {
+                typed_test_request: false,
                 mailbox_id: first.mailbox_id.clone(),
                 session_id: target_id.clone(),
                 through_sequence: first.sequence,
@@ -1676,6 +1678,7 @@ fn failed_mailbox_recovery_moves_a_covering_newer_wake_ahead_of_successors() {
     assert!(
         state
             .requeue_rejected_mailbox_notification(&MailboxNotificationDelivery {
+                typed_test_request: false,
                 mailbox_id: first.mailbox_id.clone(),
                 session_id: target_id.clone(),
                 through_sequence: first.sequence,
@@ -1728,6 +1731,7 @@ fn failed_mailbox_recovery_does_not_mark_an_ineligible_target_recovered() {
     assert!(
         !state
             .requeue_rejected_mailbox_notification(&MailboxNotificationDelivery {
+                typed_test_request: false,
                 mailbox_id: receipt.mailbox_id.clone(),
                 session_id: target_id.clone(),
                 through_sequence: receipt.sequence,
@@ -1774,6 +1778,7 @@ fn rejected_delivery_persistence_failure_still_requeues_the_mailbox_wake() {
         record.runtime = SessionRuntime::Claude(runtime);
         record.active_turn_generation = 1;
         record.active_turn_mailbox_notification = Some(MailboxNotificationDelivery {
+            typed_test_request: false,
             mailbox_id: receipt.mailbox_id.clone(),
             session_id: target_id.clone(),
             through_sequence: receipt.sequence,
@@ -1796,6 +1801,7 @@ fn rejected_delivery_persistence_failure_still_requeues_the_mailbox_wake() {
         &target_id,
         "runtime command channel rejected the mailbox turn",
         Some(&MailboxNotificationDelivery {
+            typed_test_request: false,
             mailbox_id: receipt.mailbox_id.clone(),
             session_id: target_id.clone(),
             through_sequence: receipt.sequence,

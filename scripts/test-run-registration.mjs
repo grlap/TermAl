@@ -45,6 +45,9 @@ function requestIdentity(request) {
   if (request.requestMessageId !== undefined) {
     immutable.requestMessageId = validateRequestMessageId(request.requestMessageId);
   }
+  if (request.typedLaunchStamp !== undefined) {
+    immutable.typedLaunchStamp = validateTypedLaunchStamp(request.typedLaunchStamp);
+  }
   return createHash("sha256").update(JSON.stringify(ordered(immutable))).digest("hex");
 }
 
@@ -89,7 +92,14 @@ export function validateRegistrationContext(env) {
   if (hasTermalContext(env)) hostConfiguration(env);
 }
 
-export async function sourceOwnerMetadata(env = process.env) {
+function validateTypedLaunchStamp(value) {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value)) {
+    throw new Error("registration error: malformed typed launch stamp; no tests started");
+  }
+  return value;
+}
+
+export async function sourceOwnerMetadata(env = process.env, { launchAdmission = false } = {}) {
   if (!hasTermalContext(env)) return null;
   const { session, base } = hostConfiguration(env);
   const controller = new AbortController();
@@ -97,7 +107,8 @@ export async function sourceOwnerMetadata(env = process.env) {
   const warning = warnSlowEngramOperation("source owner metadata");
   try {
     const url = new URL(`/api/sessions/${encodeURIComponent(session)}/source-owner`, base);
-    const response = await fetch(url, { signal: controller.signal, redirect: "error" });
+    const response = await fetch(url, { signal: controller.signal, redirect: "error",
+      ...(launchAdmission ? { headers: { "x-termal-launch-admission": "1" } } : {}) });
     if (!response.ok) {
       const refusal = await hostRefusal(response);
       const shown = refusal ? `: ${refusal.reason}${refusal.code ? `; code ${refusal.code}` : ""}` : "";
@@ -109,7 +120,9 @@ export async function sourceOwnerMetadata(env = process.env) {
     }
     const pin = await readResponse(response);
     if (!sourceOwnerPinValid(pin)) throw new Error("source owner metadata is malformed or unsupported; no tests started");
-    return pin;
+    if (!launchAdmission) return pin;
+    const stamp = response.headers.get("x-termal-typed-launch");
+    return { pin, ...(stamp === null ? {} : { typedLaunchStamp: validateTypedLaunchStamp(stamp) }) };
   } catch (error) {
     if (error?.message?.startsWith("source owner metadata")) throw error;
     // Metadata admission has its own boundary. Keep transport failures named
@@ -376,7 +389,17 @@ function validateAcknowledgement(acknowledgement, runId) {
   }
 }
 
-async function queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics) {
+function validateCausalBinding(request, binding) {
+  if (request.typedLaunchStamp === undefined && binding === undefined) return undefined;
+  if (request.typedLaunchStamp === undefined || request.requestMessageId !== undefined
+      || binding?.kind !== "typedWake" || binding.launchStamp !== request.typedLaunchStamp
+      || typeof binding.executionId !== "string" || !/^observed-[0-9a-f]{64}$/u.test(binding.executionId)) {
+    throw responseFailure("identity_mismatch", "host did not acknowledge the original typed launch binding; no tests started");
+  }
+  return { kind: binding.kind, launchStamp: binding.launchStamp, executionId: binding.executionId };
+}
+
+async function queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics, causalBinding) {
   diagnostics.enter("get_headers", "unavailable");
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw diagnostics.failure(responseFailure("aborted", "GET query budget exhausted; no tests started"));
@@ -430,6 +453,10 @@ async function queryRegisteredRun(request, runDirectory, configuration, deadline
           : run.trackingDurability !== "durable" ? "durability_unconfirmed" : "identity_mismatch";
       throw responseFailure(category, "host query does not confirm this exact durable run");
     }
+    const observedBinding = validateCausalBinding(request, run.causalBinding);
+    if (observedBinding?.executionId !== causalBinding?.executionId) {
+      throw responseFailure("identity_mismatch", "host query does not confirm the original typed launch execution");
+    }
     return run;
   } catch (error) {
     throw diagnostics.failure(error, controller.signal);
@@ -472,6 +499,13 @@ async function registerTestRunWithin(request, runDirectory, env) {
       throw new Error("registration error: selected test requests require their native TermAl host");
     }
   }
+  if (request.typedLaunchStamp !== undefined) {
+    validateTypedLaunchStamp(request.typedLaunchStamp);
+    if (!hasTermalContext(env) || request.requestMessageId !== undefined
+        || request.input !== "commit" || request.detached !== false) {
+      throw new Error("registration error: automatic typed launches require their native host and a foreground committed input");
+    }
+  }
   if (!hasTermalContext(env)) {
     const registration = { state: "untracked", reason: "standalone invocation has no TermAl host/session environment" };
     console.log(`UNTRACKED ${request.runId}: ${registration.reason}`);
@@ -483,7 +517,8 @@ async function registerTestRunWithin(request, runDirectory, env) {
   // Both attempts send these exact bytes and operation identity. A lost ACK
   // or validated pending write cannot create another logical registration.
   const body = JSON.stringify({ runId: request.runId, runDirectory,
-    ...(request.requestMessageId === undefined ? {} : { requestMessageId: request.requestMessageId }) });
+    ...(request.requestMessageId === undefined ? {} : { requestMessageId: request.requestMessageId }),
+    ...(request.typedLaunchStamp === undefined ? {} : { typedLaunchStamp: request.typedLaunchStamp }) });
   const identity = requestIdentity(request);
   const budgetMs = request.sourceOwner === undefined ? registrationBudgetMs : sourceRegistrationBudgetMs;
   const deadline = Date.now() + budgetMs;
@@ -528,7 +563,8 @@ async function registerTestRunWithin(request, runDirectory, env) {
       definitiveRefusal = true;
       diagnostics.enter("post_validation");
       validateAcknowledgement(acknowledgement, request.runId);
-      const run = await queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics);
+      const causalBinding = validateCausalBinding(request, acknowledgement.causalBinding);
+      const run = await queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics, causalBinding);
       diagnostics.enter("post_immutable");
       if (requestIdentity(request) !== identity) throw new Error("registration error: immutable request changed during acknowledgement");
       diagnostics.success();
@@ -538,7 +574,8 @@ async function registerTestRunWithin(request, runDirectory, env) {
       // before the view carried it). Advisory for the summary only.
       const bound = typeof run.bound === "boolean" ? { bound: run.bound } : {};
       return { state: "registered", contract, version, runId: request.runId, registered: true, initiatingSessionId: session,
-        hostOrigin: configuration.base.origin, runDirectory, requestIdentity: identity, ...bound };
+        hostOrigin: configuration.base.origin, runDirectory, requestIdentity: identity, ...bound,
+        ...(causalBinding === undefined ? {} : { causalBinding }) };
     } catch (error) {
       if (error.durabilityPending) {
         pendingFailure = error;
@@ -572,7 +609,8 @@ export async function validateRunRegistration(request, env, runDirectory) {
       // back host cannot be bypassed by a local receipt from the parent.
       const deadline = Date.now() + registrationBudgetMs;
       const diagnostics = new RegistrationDiagnostics(request, deadline, "preflight_confirmation");
-      await queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics);
+      const causalBinding = validateCausalBinding(request, request.registration.causalBinding);
+      await queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics, causalBinding);
       diagnostics.success();
       return;
     }

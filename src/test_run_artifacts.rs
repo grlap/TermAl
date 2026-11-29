@@ -116,6 +116,12 @@ impl AppState {
                 for row in observations
                     .index()
                     .artifact_run(run_id)
+                    .filter(|key| {
+                        registration
+                            .causal_binding
+                            .as_ref()
+                            .is_none_or(|binding| key.as_str() == binding.execution_id())
+                    })
                     .filter_map(|key| observations.get(key))
                 {
                     match test_run_native_completion_from_settlement(

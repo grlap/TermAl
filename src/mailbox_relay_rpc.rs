@@ -163,13 +163,33 @@ pub(crate) async fn serve_mailbox_relay(
     // Every StateInner wait runs on the blocking job, never on an async
     // worker, so a long state hold cannot stall the runtime or the deadline.
     let is_send = matches!(&request.operation, MailboxRelayOperation::Send { .. });
+    let typed_wake = if let MailboxRelayOperation::Wake { wake } = &request.operation {
+        let authority_app = app.clone();
+        let authority_lease = lease.clone();
+        let home = wake.conversation.home.host.clone();
+        run_blocking_api(move || {
+            authority_lease.with_current(&authority_app, |_, current| {
+                if current.peer != home || current.central != current.peer {
+                    return Err(ApiError::conflict(
+                        "native mailbox wake did not originate at its home",
+                    ));
+                }
+                Ok(())
+            })
+        })
+        .await?;
+        app.classify_mailbox_test_wake(wake).await?
+    } else {
+        false
+    };
     let result = run_blocking_api(move || {
         let _permit = permit;
         let _phases = MailboxRelayPhaseScope::install(phases);
         mailbox_relay_phase("origin");
         let origin = lease.with_current(&app, |_, current| Ok(current.peer.clone()))?;
         mailbox_relay_phase("operation");
-        let value = app.execute_mailbox_relay(request.operation, &lease, &origin)?;
+        let value =
+            app.execute_classified_mailbox_relay(request.operation, &lease, &origin, typed_wake)?;
         let host = lease.with_current(&app, |_, current| Ok(current.local.clone()))?;
         Ok(Json(MailboxRelayResponse {
             version: MAILBOX_RELAY_VERSION,
@@ -310,6 +330,16 @@ impl AppState {
         operation: MailboxRelayOperation,
         lease: &FederationLinkLease,
         authenticated_origin: &FederationHostIdentity,
+    ) -> Result<Value, ApiError> {
+        self.execute_classified_mailbox_relay(operation, lease, authenticated_origin, false)
+    }
+
+    fn execute_classified_mailbox_relay(
+        &self,
+        operation: MailboxRelayOperation,
+        lease: &FederationLinkLease,
+        authenticated_origin: &FederationHostIdentity,
+        typed_wake: bool,
     ) -> Result<Value, ApiError> {
         let value = match operation {
             MailboxRelayOperation::CausalTestCompletionReady { hint } => serde_json::to_value(
@@ -550,7 +580,11 @@ impl AppState {
                         authority.lock()
                     })
                     .map_err(mailbox_api_error)?;
-                let queued = self.queue_native_mailbox_relay_wake(&wake, Some(lease))?;
+                let queued = self.queue_classified_native_mailbox_relay_wake(
+                    &wake,
+                    Some(lease),
+                    typed_wake,
+                )?;
                 serde_json::to_value(queued)
             }
             MailboxRelayOperation::InspectWake {
@@ -604,9 +638,13 @@ impl AppState {
             tokio::time::Instant::from_std(handle.channel.control.clock.now() + timeout)
         });
         let request_id = Uuid::new_v4().to_string();
-        let expected = lease
-            .with_current(self, |_, peer| Ok(peer.peer.clone()))
-            .map_err(BeforeReadAuthority)?;
+        let authority_app = self.clone();
+        let authority_lease = lease.clone();
+        let expected = run_blocking_api(move || {
+            authority_lease.with_current(&authority_app, |_, peer| Ok(peer.peer.clone()))
+        })
+        .await
+        .map_err(BeforeReadAuthority)?;
         let response: MailboxRelayResponse = handle
             .rpc
             .request_once_within(
@@ -638,12 +676,16 @@ impl AppState {
                 "native mailbox relay reply identity/version mismatch",
             )));
         }
-        lease.with_current(self, |_, _| Ok(())).map_err(|_| {
-            AfterReadAuthority(federation_mailbox_unknown_outcome(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "native mailbox relay authority changed after response",
-            ))
-        })?;
+        let authority_app = self.clone();
+        let authority_lease = lease.clone();
+        run_blocking_api(move || authority_lease.with_current(&authority_app, |_, _| Ok(())))
+            .await
+            .map_err(|_| {
+                AfterReadAuthority(federation_mailbox_unknown_outcome(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "native mailbox relay authority changed after response",
+                ))
+            })?;
         serde_json::from_value(response.value).map_err(|_| {
             Read(federation_mailbox_unknown_outcome(
                 StatusCode::SERVICE_UNAVAILABLE,

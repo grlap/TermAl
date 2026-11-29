@@ -556,6 +556,10 @@ impl AppState {
                 mailbox_id: mailbox.mailbox_id.clone(),
                 session_id: record.session.id.clone(),
                 through_sequence: mailbox.sequence,
+                typed_test_request: record.queued_prompts.iter().any(|queued| {
+                    queued.pending_prompt.id == message_id
+                        && queued.source == QueuedPromptSource::TypedMailbox
+                }),
             });
         record.active_turn_mailbox_notification = mailbox_notification.clone();
         let dispatch = match record.session.agent {
@@ -965,7 +969,7 @@ impl AppState {
                             err.message
                         );
                         match started.queued.source {
-                            QueuedPromptSource::Mailbox => {
+                            QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox => {
                                 self.retry_orphaned_workflow_after_rejected_mailbox_wake(
                                     &session_id,
                                 );
@@ -2195,7 +2199,8 @@ impl AppState {
                 // its proven content; a wake never rewrites it.
                 let durability_holds = &record.queued_prompt_durability_holds;
                 if let Some(existing) = record.queued_prompts.iter_mut().find(|queued| {
-                    !durability_holds.contains_key(&queued.pending_prompt.id)
+                    queued.source != QueuedPromptSource::TypedMailbox
+                        && !durability_holds.contains_key(&queued.pending_prompt.id)
                         && !queued.has_stored_history()
                         && queued
                             .pending_prompt
