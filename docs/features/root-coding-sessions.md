@@ -35,8 +35,10 @@ within host capacity; this API's availability does not grant every agent
 permission to allocate roots. Each coding root owns one package, claim and
 worktree, and produces its own evidence and landing handoff. Keep bounded coding
 delegations for subwork integrated by their parent. Do not create speculative or
-unbounded idle capacity. Serial gate windows and landing ownership remain in
-force.
+unbounded idle capacity. Follow host-specific gate windows where they apply.
+On DL560 and Windows B, runners launch independent tests directly and run them
+in parallel as available resources and actual conflicts permit. Landing remains
+with the integration owner.
 
 For new coding assignments, coordinators explicitly select a Codex Sol model
 from the running host's Codex app-server `model/list` catalog
