@@ -45,6 +45,10 @@ pub(crate) enum PersistFenceTarget {
         session_id: String,
         content: Value,
     },
+    GeminiConversation {
+        session_id: String,
+        expected: GeminiConversationState,
+    },
     /// Human intake/promotion needs a committed own row at or after its cut,
     /// so an unrelated queue edit cannot invalidate its acknowledgement.
     HumanPromptRow {
@@ -170,6 +174,7 @@ impl PersistFenceTarget {
             // Session serialization may isolate an invalid row from a delta.
             // Only read-back on the writer connection proves this content.
             Self::OrdinarySessionRow { .. }
+            | Self::GeminiConversation { .. }
             | Self::HumanPromptRow { .. }
             | Self::EngramObservation { .. }
             | Self::EngramObservationRemoval { .. }
@@ -274,6 +279,25 @@ impl PersistFenceTarget {
             Self::HumanPromptRow { .. } => Ok(false),
             Self::Federation(expected) => federation_committed_image_matches(connection, expected),
             Self::FederationBindings(expected) => expected.is_already_durable(connection),
+            Self::GeminiConversation {
+                session_id,
+                expected,
+            } => {
+                let stored: Option<String> = connection
+                    .query_row(
+                        "SELECT value_json FROM sessions WHERE id = ?1",
+                        [session_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let Some(stored) = stored else {
+                    return Ok(false);
+                };
+                let actual: PersistedSessionRecord = serde_json::from_str(&stored)?;
+                Ok(actual.session.id == *session_id
+                    && actual.external_session_id.as_deref() == Some(expected.external_id.as_str())
+                    && actual.gemini_conversation.as_ref() == Some(expected))
+            }
             Self::OrdinarySessionRow {
                 session_id,
                 content,
