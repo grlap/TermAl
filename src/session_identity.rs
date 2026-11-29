@@ -41,6 +41,135 @@ fn stamp_new_codex_thread_generation(
 }
 
 impl AppState {
+    pub(crate) fn gemini_conversation(
+        &self,
+        session_id: &str,
+        external_id: &str,
+    ) -> Option<GeminiConversationState> {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let record = &inner.sessions[inner.find_session_index(session_id)?];
+        record.gemini_conversation_for(external_id).cloned()
+    }
+
+    pub(crate) fn save_gemini_conversation(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        external_id: &str,
+        model_override_applied: bool,
+        promote: bool,
+        deadline: std::time::Instant,
+    ) -> Result<Option<GeminiConversationState>> {
+        let (expected, dispatch) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let index = inner
+                .find_session_index(session_id)
+                .ok_or_else(|| anyhow!("Gemini session disappeared before persistence"))?;
+            let record = &mut inner.sessions[index];
+            if !record.runtime.matches_runtime_token(token) || record.runtime_stop_in_progress {
+                bail!("Gemini runtime changed before conversation persistence");
+            }
+            let binding = record.external_session_id.as_deref();
+            let newly_bound = binding.is_none() && promote;
+            if binding != Some(external_id) && !newly_bound {
+                return Ok(None);
+            }
+            let previous = record.gemini_conversation_for(external_id);
+            if !newly_bound && previous.is_none() && !model_override_applied {
+                return Ok(None);
+            }
+            let expected = GeminiConversationState {
+                external_id: external_id.to_owned(),
+                model_override_applied,
+                guidance_owed: previous.is_some_and(|previous| previous.guidance_owed),
+            };
+            let dispatch = if previous == Some(&expected) {
+                None
+            } else {
+                if newly_bound {
+                    set_record_external_session_id(record, Some(external_id.to_owned()));
+                }
+                record.gemini_conversation = Some(expected.clone());
+                inner.stamp_session_at_index(index);
+                let (_, outcome) = self.commit_persisted_delta_locked_with_outcome(&mut inner)?;
+                outcome.require_session_saved(session_id)?;
+                if newly_bound {
+                    self.publish_state_locked(&mut inner);
+                }
+                Some(outcome.dispatch)
+            };
+            (expected, dispatch)
+        };
+        let target = PersistFenceTarget::GeminiConversation {
+            session_id: session_id.to_owned(),
+            expected: expected.clone(),
+        };
+        if dispatch != Some(PersistDispatch::Synchronous) {
+            let (fence, waiter) = PersistFence::new(target.clone(), deadline);
+            if self
+                .persist_tx
+                .send(PersistRequest::Fence(Box::new(fence)))
+                .is_ok()
+            {
+                waiter.wait().map_err(|error| {
+                    anyhow!("Gemini conversation row was not acknowledged: {error:?}")
+                })?;
+                return Ok(Some(expected));
+            }
+            if dispatch == Some(PersistDispatch::BackgroundQueued) {
+                bail!("Gemini conversation persistence worker is unavailable");
+            }
+        }
+        let connection = open_sqlite_state_read_connection(&self.persistence_path)?;
+        if !target.is_already_durable(&connection)? {
+            bail!("Gemini conversation was not confirmed in its saved row");
+        }
+        Ok(Some(expected))
+    }
+
+    pub(crate) fn gemini_prompt_owns_conversation(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        external_id: &str,
+        expected: Option<&GeminiConversationState>,
+    ) -> bool {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        inner.find_session_index(session_id).is_some_and(|index| {
+            let record = &inner.sessions[index];
+            record.runtime.matches_runtime_token(token)
+                && !record.runtime_stop_in_progress
+                && record.external_session_id.as_deref() == Some(external_id)
+                && record.gemini_conversation_for(external_id) == expected
+        })
+    }
+
+    pub(crate) fn set_gemini_guidance_owed(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        external_id: &str,
+        owed: bool,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return Ok(());
+        };
+        let record = &mut inner.sessions[index];
+        if !record.runtime.matches_runtime_token(token)
+            || !record
+                .gemini_conversation_for(external_id)
+                .is_some_and(|conversation| conversation.guidance_owed != owed)
+        {
+            return Ok(());
+        }
+        if let Some(conversation) = &mut record.gemini_conversation {
+            conversation.guidance_owed = owed;
+        }
+        inner.stamp_session_at_index(index);
+        self.persist_session_internal_locked(&inner, session_id)
+    }
+
     /// Whether a saved Codex thread whose history is lost may be replaced by
     /// a fresh thread: only when it was saved under the current account
     /// generation. After an account action a lost thread is never silently
