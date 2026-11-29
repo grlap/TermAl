@@ -1,0 +1,32 @@
+{
+  "id": "01a225c8-8bd6-70d1-acec-433f74add9ca",
+  "external_ref": null,
+  "title": "Diagnose and fix model-change refusal of a retained runtime closing observation",
+  "outcome": "A model/runtime rotation does not silently invalidate a retained turn's unchanged work/source authority; the original refusal is diagnosed with supported evidence and any real scope change remains safely refused.",
+  "acceptance": [
+    "Record the original session-15908 event runtime-turn-827b77c3-363e-41ff-a69c-5c255a0098eb, running-build and available opening/closing scope and model/runtime transition evidence. Establish the actual changed field or state precisely which original fact cannot be recovered through supported reads; do not infer the cause from the generic notice.",
+    "Meaningful behavioral coverage distinguishes model or actor-context-only rotation from a real work, claim/fence, store, connection-authority or named-root change. A confirmed metadata-only defect is fixed without reattributing the old turn or granting unearned check credit.",
+    "Preserve the original retained job, valid check evidence and refusal provenance; do not rerun the original checks for bookkeeping, access the live store through an unsupported route, or weaken real authority checks. Any source correction passes the required independent review and exact-input validation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "engram-host-adapter",
+    "execution-observability",
+    "greg-directed",
+    "greg-reported",
+    "model-change"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a225c6-c297-7b01-ae90-6b5ee59ae0eb",
+  "disposal_reason": "Duplicate of the same exact runtime turn and active canonical investigation. Confirmed origin session-12325 and handed source plan and optional uncompiled fixture to canonical note d535d554fef64721a1c9c46953727b7a. Preserved source and retention in note 9094485b882742cba405edfb2d02209c. No duplicate test or implementation.",
+  "completion": null
+}

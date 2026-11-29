@@ -18,12 +18,19 @@
   ],
   "assigned_to": "session-12328",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a22549-fa57-7d63-80d5-ed233a707047",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered and independently verified at origin/master ef7942dbd9356aa1af7a59f15e876d1f6ef4f692. Independent DL560 and Windows B tests launch directly and in parallel within real resources; the prior launch/END rule is restored for resources already serialized on other hosts. The root-coding guide and shared skill reflect that scope. Fresh Codex acceptance 3f1f41083bdf44eeb14e55932cc2c440 passed both criteria on the landed source, including check and handoff evidence 4c8cdb89baa8447687bcf8044bb95d92 and 1722435855f34f329113de095a13101d. No tests, product changes, active-run interruption, install or restart.",
+    "completed_at": "2026-11-29T04:23:58.349889600Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

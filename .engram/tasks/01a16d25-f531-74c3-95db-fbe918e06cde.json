@@ -4,14 +4,15 @@
   "title": "Delegation child ends 'failed' with \"child finished without a result packet\" after the Engram dispatch stall (no recoverable result or cause)",
   "outcome": "Delegation child ends 'failed' with \"child finished without a result packet\" after the Engram dispatch stall (no recoverable result or cause)",
   "acceptance": [
-    "Delegation child ends 'failed' with \"child finished without a result packet\" after the Engram dispatch stall (no recoverable result or cause) is done"
+    "For the supplied missing-packet attempts, the diagnosis identifies the exact dispatch, terminal and submission evidence available from each original attempt. It explains the parent raw-output 404 and the peer unvalidated-result 409 as distinct boundaries, and names the retained evidence gap when the provider or submission cause is unknown.",
+    "Existing-attempt recovery uses the original delegation, attempt and result identity through the supported owner or eligible-peer read. It recovers only validated evidence or reports the specific refusal. A missing or quarantined submission never counts as a verdict, and the validated sibling review, frozen input and read-only authority are preserved.",
+    "If a TermAl reporting change is needed, a deterministic behavior check covers terminal attempts with a retained reason and with no retained reason, and verifies that a validated original result remains readable under its original identity."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
   "priority": 2,
   "labels": [
-    "acceptance-needed",
     "delegations"
   ],
   "assigned_to": null,

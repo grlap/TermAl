@@ -1,0 +1,31 @@
+{
+  "id": "01a225c1-199f-73c3-9433-5fde87709de8",
+  "external_ref": null,
+  "title": "Cover provider compatibility across the published writePolicy schema",
+  "outcome": "The published delegation policy contract has a behavior check that catches unsupported nested schema keywords without pinning how the Rust producer is written.",
+  "acceptance": [
+    "A deterministic check exercises the actual published writePolicy schema through an offline consumer or a faithful, maintained boundary fixture, and detects a nested construct that would discard a policy constraint.",
+    "The check preserves all three distinct tagged object variants and verifies the accepted policy behavior without depending on Rust source text, live provider access, or a new reviewer attempt."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "delegation",
+    "kimi",
+    "reviewer",
+    "schema",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22580-32c3-77d0-9a7c-f27a1f3a6103",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -17,7 +17,7 @@
     "engram-host-adapter",
     "execution-observability"
   ],
-  "assigned_to": null,
+  "assigned_to": "greg/codex",
   "deferred_until": null,
   "lifecycle": "open",
   "parent_id": "01a1c1ae-9b67-76a3-bf05-1d8a8991b237",

@@ -1,0 +1,25 @@
+{
+  "id": "01a225c6-c297-7b01-ae90-6b5ee59ae0eb",
+  "external_ref": null,
+  "title": "Investigate lost runtime observation after reported model change",
+  "outcome": "Determine why runtime turn 827b77c3 was not reported to Engram and identify the supported fix without repeating completed checks.",
+  "acceptance": [
+    "Inspect the original runtime turn, source scope and model/runtime transition; identify the actual cause or explicitly state which evidence is missing.",
+    "Link any existing underlying defect and assign the necessary fix without duplicating completed checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
