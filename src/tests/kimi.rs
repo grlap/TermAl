@@ -146,13 +146,11 @@ fn kimi_refresh_budget_covers_fresh_worker_and_model_discovery() {
         remote_model_refresh_timeout(Agent::Kimi),
         Duration::from_secs(100)
     );
-    for agent in [
-        Agent::Claude,
-        Agent::Codex,
-        Agent::Cursor,
-        Agent::Gemini,
-        Agent::OpenCode,
-    ] {
+    assert_eq!(
+        remote_model_refresh_timeout(Agent::Gemini),
+        Duration::from_secs(35)
+    );
+    for agent in [Agent::Claude, Agent::Codex, Agent::Cursor, Agent::OpenCode] {
         assert_eq!(remote_model_refresh_timeout(agent), Duration::from_secs(30));
     }
 }
@@ -1007,6 +1005,7 @@ impl Write for KimiReplyWriter {
                 .unwrap()
                 .remove(id)
                 .unwrap()
+                .sender
                 .send(self.error.clone().map_or_else(
                     || Ok(self.reply.clone()),
                     |error| Err(AcpResponseError::Transport(error)),
@@ -2112,7 +2111,6 @@ fn kimi_refresh_and_notifications_cannot_overwrite_a_concurrent_model_patch() {
 fn kimi_notification_extensions_do_not_change_existing_acp_adapters() {
     for (agent, acp) in [
         (Agent::Cursor, AcpAgent::Cursor),
-        (Agent::Gemini, AcpAgent::Gemini),
         (Agent::OpenCode, AcpAgent::OpenCode),
     ] {
         let state = test_app_state();
