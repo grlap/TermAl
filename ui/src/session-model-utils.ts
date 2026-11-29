@@ -145,11 +145,28 @@ export function sessionModelComboboxOptions(
   ];
 }
 
+function geminiModelResetAlias(session: Session, value: string) {
+  if (session.agent !== "Gemini") return null;
+  const alias = value.toLowerCase();
+  return alias === "auto" || alias === "default" ? alias : null;
+}
+
 export function normalizedRequestedSessionModel(session: Session, requestedModel: string) {
-  return matchingSessionModelOption(session.modelOptions, requestedModel)?.value ?? requestedModel.trim();
+  const value = requestedModel.trim();
+  const reset = geminiModelResetAlias(session, value);
+  if (reset) return reset;
+  const selected = matchingSessionModelOption(session.modelOptions, value)?.value ?? value;
+  return geminiModelResetAlias(session, selected) ?? selected;
 }
 
 export function currentSessionModelOption(session: Session) {
+  const reset = geminiModelResetAlias(session, session.model);
+  if (reset) {
+    const fallback = reset === "auto" ? "default" : "auto";
+    return session.modelOptions?.find((option) => option.value.toLowerCase() === reset)
+      ?? session.modelOptions?.find((option) => option.value.toLowerCase() === fallback)
+      ?? null;
+  }
   return matchingSessionModelOption(session.modelOptions, session.model);
 }
 
@@ -165,6 +182,7 @@ export function resolveAppPreferences(preferences?: AppPreferences | null) {
     defaultKimiModel: preferences?.defaultKimiModel ?? DEFAULT_MODEL_PREFERENCE,
     defaultKimiApprovalMode: preferences?.defaultKimiApprovalMode ?? "ask",
     defaultKimiEffort: preferences?.defaultKimiEffort ?? "auto",
+    defaultGeminiEffort: preferences?.defaultGeminiEffort ?? "auto",
     defaultOpenCodeModel: preferences?.defaultOpenCodeModel ?? DEFAULT_MODEL_PREFERENCE,
     defaultOpenCodeApprovalMode: preferences?.defaultOpenCodeApprovalMode ?? "ask",
     defaultCodexReasoningEffort:
@@ -486,7 +504,7 @@ export function describeUnknownSessionModelWarning(session: Session) {
   if ((session.modelOptions?.length ?? 0) === 0) {
     return null;
   }
-  if (currentSessionModelOption(session)) {
+  if (geminiModelResetAlias(session, session.model) || currentSessionModelOption(session)) {
     return null;
   }
 

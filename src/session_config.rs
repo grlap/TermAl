@@ -71,7 +71,7 @@ impl AppState {
     /// - Cursor (ACP): model and `cursor_mode` propagate live via
     ///   `session/set_config_option` JSON-RPC messages queued for the
     ///   ACP writer.
-    /// - Gemini (ACP): model updates in place; approval-mode changes
+    /// - Gemini (ACP): model and reasoning updates apply before a prompt; approval-mode changes
     ///   flip `runtime_reset_required` for the next send.
     /// - Kimi (ACP): model changes restart the runtime; effort changes only
     ///   require rotation when an installed Engram actor context changes.
@@ -128,9 +128,53 @@ impl AppState {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| {
-                matching_session_model_option_value(value, &record.session.model_options)
-                    .unwrap_or_else(|| value.to_owned())
+                if record.session.agent == Agent::Gemini && gemini_reset_wire_value(value) {
+                    return value.to_ascii_lowercase();
+                }
+                let selected =
+                    matching_session_model_option_value(value, &record.session.model_options)
+                        .unwrap_or_else(|| value.to_owned());
+                if record.session.agent == Agent::Gemini && gemini_reset_wire_value(&selected) {
+                    selected.to_ascii_lowercase()
+                } else {
+                    selected
+                }
             });
+        let gemini_effort = request
+            .gemini_effort
+            .as_deref()
+            .map(normalize_gemini_effort)
+            .transpose()?;
+        if let Some(effort) = gemini_effort.as_deref() {
+            if record.session.agent != Agent::Gemini {
+                return Err(ApiError::bad_request(
+                    "geminiEffort is only supported by Gemini",
+                ));
+            }
+            if matches!(
+                record.session.status,
+                SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+            ) {
+                return Err(ApiError::conflict(
+                    "Change Gemini reasoning effort between turns",
+                ));
+            }
+            if effort != GEMINI_PROVIDER_DEFAULT_EFFORT
+                && (requested_model
+                    .as_deref()
+                    .is_some_and(|model| model != record.session.model)
+                    || !record
+                        .session
+                        .gemini_reasoning
+                        .options
+                        .iter()
+                        .any(|option| option.value == effort))
+            {
+                return Err(ApiError::bad_request(
+                    "Gemini did not advertise this reasoning effort for the current model",
+                ));
+            }
+        }
         if request.kimi_effort.is_some() && record.session.agent != Agent::Kimi {
             return Err(ApiError::bad_request(
                 "kimiEffort is only supported by Kimi",
@@ -742,7 +786,13 @@ impl AppState {
             }
             agent if agent.supports_gemini_approval_mode() => {
                 if let Some(model) = requested_model.as_deref() {
-                    record.session.model = model.to_owned();
+                    if record.session.model != model {
+                        record.session.model = model.to_owned();
+                        record.session.gemini_reasoning.clear_observation();
+                    }
+                }
+                if let Some(effort) = gemini_effort {
+                    record.session.gemini_reasoning.requested = Some(effort);
                 }
                 if let Some(gemini_approval_mode) = request.gemini_approval_mode {
                     if record.session.gemini_approval_mode != Some(gemini_approval_mode) {
@@ -927,6 +977,7 @@ impl AppState {
         &self,
         session_id: &str,
     ) -> std::result::Result<StateResponse, ApiError> {
+        let refresh_started_at = std::time::Instant::now();
         if self.remote_session_target(session_id)?.is_some() {
             return self.proxy_remote_refresh_session_model_options(session_id);
         }
@@ -1191,6 +1242,16 @@ impl AppState {
                 agent.name()
             ))
         })?;
+        let gemini_budget = (agent == Agent::Gemini).then(|| {
+            Arc::new(GeminiRefreshBudget::new(
+                refresh_started_at + GEMINI_MODEL_REFRESH_TIMEOUT,
+            ))
+        });
+        if let Some(budget) = &gemini_budget {
+            budget
+                .remaining()
+                .map_err(|err| ApiError::internal(err.to_string()))?;
+        }
 
         if record.runtime_reset_required {
             if let SessionRuntime::Acp(handle) = &record.runtime {
@@ -1300,12 +1361,20 @@ impl AppState {
         };
         drop(inner);
 
-        let (response_tx, response_rx) = mpsc::channel::<std::result::Result<(), String>>();
+        let (response_tx, response_rx) = mpsc::channel();
+        if let Some(budget) = &gemini_budget {
+            budget
+                .remaining()
+                .map_err(|err| ApiError::internal(err.to_string()))?;
+        }
         handle
             .input_tx
             .send(AcpRuntimeCommand::RefreshSessionConfig {
                 command,
-                response_tx,
+                response_tx: AcpConfigRefreshReply {
+                    tx: response_tx,
+                    gemini_budget: gemini_budget.clone(),
+                },
             })
             .map_err(|err| {
                 ApiError::internal(format!(
@@ -1314,14 +1383,31 @@ impl AppState {
                 ))
             })?;
 
-        let refresh_timeout = if agent == Agent::Kimi {
+        let refresh_timeout = if let Some(budget) = &gemini_budget {
+            budget.remaining().unwrap_or_default()
+        } else if agent == Agent::Kimi {
             KIMI_MODEL_REFRESH_TIMEOUT
         } else {
             Duration::from_secs(30)
         };
-        match response_rx.recv_timeout(refresh_timeout) {
+        let mut result = response_rx.recv_timeout(refresh_timeout);
+        if matches!(&result, Err(mpsc::RecvTimeoutError::Timeout))
+            && gemini_budget
+                .as_ref()
+                .is_some_and(|budget| !budget.expire())
+        {
+            // The writer admitted terminal publication before expiration.
+            // Return its actual outcome instead of racing it with a timeout.
+            result = response_rx
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected);
+        }
+        match result {
             Ok(Ok(())) => Ok(self.snapshot()),
-            Ok(Err(detail)) => Err(ApiError::internal(format!(
+            Ok(Err(AcpConfigRefreshError::Deferred)) => Err(ApiError::conflict(
+                "Gemini session settings or turn state changed before model refresh",
+            )),
+            Ok(Err(AcpConfigRefreshError::Failed(detail))) => Err(ApiError::internal(format!(
                 "failed to refresh {} model options: {detail}",
                 agent.name()
             ))),

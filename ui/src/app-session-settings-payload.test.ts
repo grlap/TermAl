@@ -18,6 +18,21 @@ function makeSession(overrides: Partial<Session> = {}): Session {
 }
 
 describe("app session settings payload helpers", () => {
+  it("keeps Gemini reset values when another option has the same display label", () => {
+    const session = makeSession({
+      agent: "Gemini",
+      modelOptions: [
+        { value: "gemini-flash", label: "Auto" },
+        { value: "AUTO", label: "Default" },
+        { value: "DeFaUlT", label: "Provider choice" },
+      ],
+    });
+    expect(buildSessionSettingsPayload(session, "model", "DeFaUlT")).toEqual({ model: "default" });
+    expect(buildSessionSettingsPayload(session, "model", "AUTO")).toEqual({ model: "auto" });
+    expect(buildSessionSettingsPayload(session, "model", "default")).toEqual({ model: "default" });
+    expect(buildSessionSettingsPayload(session, "model", "auto")).toEqual({ model: "auto" });
+  });
+
   it("builds full Codex payloads with normalized model-dependent defaults", () => {
     const session = makeSession({
       agent: "Codex",
