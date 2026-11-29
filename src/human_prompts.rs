@@ -1020,12 +1020,14 @@ impl AppState {
                 .push_front(queued.clone());
             let read_only_git = session_is_read_only_delegation_child_locked(&inner, session_id);
             let project_environment = project_environment_for_session_locked(&inner, session_id);
+            let expanded_prompt =
+                worker_queued_followup_expanded_text(&inner, session_id, &queued.pending_prompt);
             let started = self.start_turn_on_record_with_environment(
                 &mut inner.sessions[index],
                 queued.pending_prompt.id.clone(),
                 queued.pending_prompt.text.clone(),
                 queued.attachments.clone(),
-                queued.pending_prompt.expanded_text.clone(),
+                expanded_prompt,
                 None,
                 mcp,
                 host_only,

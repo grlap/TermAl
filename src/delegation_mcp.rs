@@ -2708,6 +2708,7 @@ fn delegation_write_policy_input_schema() -> Value {
                     "ownedPaths": {
                         "type": "array",
                         "minItems": 1,
+                        "description": "For Workers these are advisory task/review hints, not enforced path ownership or containment.",
                         "items": { "type": "string" }
                     },
                     "worktreePath": { "type": ["string", "null"] },
@@ -2780,7 +2781,7 @@ pub(crate) fn mcp_tools_list_result() -> Value {
             },
             {
                 "name": "termal_get_session_result",
-                "description": "Get the current parent-scoped delegation result by default, or an immutable retained reviewer result with submissionAttempt. Worker results include the host-recorded base/worktree and child-reported handoff/test Notes; command statuses and child claims are not host-recorded verification. An actual native root of the original review project can read an exact submissionAttempt plus resultId as itself, without a parent grant or outage detection. This exact read is pure and nonexclusive; children, hidden/removed sessions, proxies and foreign-project roots gain no access. Legacy records without a provable original project return project_basis_missing. For authoritative untruncated child output, use outputOffset/outputLimit (256-8192 bytes), pinning the same submissionAttempt/resultId on every page. Pending, missing, invalid and superseded states stay explicit; original results do not certify later inputs. This grants no child control, submission, gate credit or landing authority. Export each attempt to distinct immutable artifacts before follow-up.",
+                "description": "Get the current parent-scoped delegation result by default, or an immutable retained reviewer result with submissionAttempt. Worker results include the host-recorded base/worktree and child-reported handoff/test Notes; command statuses and child claims are not host-recorded verification. An actual native root of the original review project can read an exact submissionAttempt plus resultId as itself, without a parent grant or outage detection. This exact read is pure and nonexclusive; children, hidden/removed sessions, proxies and foreign-project roots gain no access. Legacy records without a provable original project return project_basis_missing. For authoritative untruncated child output, use outputOffset/outputLimit (256-8192 bytes), pinning the same submissionAttempt/resultId on every page. Worker workerOutputUnavailable:true means attribution is unavailable: output pages return only the summary with summaryFallback:true; inspect the child transcript separately, not this output route, for unattributed retained prose. Pending, missing, invalid and superseded states stay explicit; original results do not certify later inputs. This grants no child control, submission, gate credit or landing authority. Export each attempt to distinct immutable artifacts before follow-up.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["delegationId"],

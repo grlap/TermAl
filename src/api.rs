@@ -1591,7 +1591,7 @@ pub(crate) async fn create_session(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
-/// Creates a Phase 1 read-only child delegation session.
+/// Creates a local child delegation, including an isolated writable Worker.
 pub(crate) async fn create_session_delegation(
     AxumPath(parent_session_id): AxumPath<String>,
     State(state): State<AppState>,
@@ -1654,7 +1654,7 @@ pub(crate) async fn get_delegation_result(
     Ok(Json(response))
 }
 
-/// Gets one bounded UTF-8-safe page of the authoritative final child output.
+/// Gets one bounded UTF-8-safe page of child output or the summary fallback.
 pub(crate) async fn get_delegation_result_output(
     AxumPath((parent_session_id, delegation_id)): AxumPath<(String, String)>,
     State(state): State<AppState>,

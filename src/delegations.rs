@@ -3,7 +3,7 @@
 // lifecycle/result metadata, compact `/api/state` summaries, result parsing,
 // read-only guard integration, queue cleanup, isolated worktree preparation,
 // and delegation SSE deltas. It does not remote-forward delegation creation or
-// implement shared-worktree/worker policies yet.
+// implement shared-worktree policies. Workers use fresh committed-base worktrees.
 
 use super::*;
 
@@ -1214,6 +1214,47 @@ impl AppState {
         if needs_result_refresh {
             self.get_delegation_result(parent_session_id, delegation_id)?;
         }
+        // A Worker result whose attempt attribution was unavailable is always
+        // summary-only; serve its persisted summary directly without hydrating
+        // or validating a cold child transcript window.
+        {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let index =
+                find_parent_delegation_index_locked(&inner, parent_session_id, delegation_id)?;
+            let delegation = &inner.delegations[index];
+            if !delegation_is_terminal(delegation.status) || delegation.result.is_none() {
+                return Err(ApiError::conflict("delegation result is not available yet"));
+            }
+            if delegation.mode == DelegationMode::Worker
+                && delegation
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result.worker_output_unavailable == Some(true))
+            {
+                let summary = delegation
+                    .result
+                    .as_ref()
+                    .expect("terminal delegation result checked above")
+                    .summary
+                    .as_str();
+                let page = delegation_result_output_page(summary, offset_bytes, limit_bytes)?;
+                return Ok(DelegationResultOutputResponse {
+                    review_attempt_state: None,
+                    revision: inner.revision,
+                    delegation_id: delegation_id.to_owned(),
+                    child_session_id: delegation.child_session_id.clone(),
+                    submission_attempt: None,
+                    result_id: None,
+                    output: page.output,
+                    offset_bytes,
+                    next_offset_bytes: page.next_offset_bytes,
+                    total_bytes: summary.len(),
+                    complete: page.next_offset_bytes.is_none(),
+                    summary_fallback: true,
+                    server_instance_id: self.server_instance_id.clone(),
+                });
+            }
+        }
         // A finished child's transcript may not be resident: read the window
         // its output comes from off-lock, then use it only for the same
         // record version.
@@ -1935,6 +1976,7 @@ impl AppState {
 
         // Phase 2: restore off-lock, then start/queue and re-arm under one state
         // lock. A rejected start never clears the previous terminal attempt.
+        let request = worker_followup_request(request, &admission.previous);
         let mut accepted_prompt_id = None;
         let started = if human {
             self.dispatch_human_turn_with_followup(
@@ -4019,8 +4061,13 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 parent_card_delta,
             })
         }
-        DelegationChildOutcome::Failed { summary } => {
-            mark_delegation_failed_locked(inner, delegation_index, &summary)
+        DelegationChildOutcome::Failed { summary, notes } => {
+            mark_delegation_failed_with_worker_notes_locked(
+                inner,
+                delegation_index,
+                &summary,
+                notes,
+            )
         }
         DelegationChildOutcome::IdleWithoutResult => mark_delegation_failed_locked(
             inner,
@@ -4315,6 +4362,15 @@ pub(crate) fn mark_delegation_failed_locked(
     delegation_index: usize,
     detail: &str,
 ) -> Option<DelegationLifecycleDelta> {
+    mark_delegation_failed_with_worker_notes_locked(inner, delegation_index, detail, Vec::new())
+}
+
+fn mark_delegation_failed_with_worker_notes_locked(
+    inner: &mut StateInner,
+    delegation_index: usize,
+    detail: &str,
+    worker_notes: Vec<String>,
+) -> Option<DelegationLifecycleDelta> {
     let delegation = inner.delegations.get(delegation_index)?.clone();
     if delegation_is_terminal(delegation.status) {
         return None;
@@ -4349,7 +4405,7 @@ pub(crate) fn mark_delegation_failed_locked(
         summary
     };
     let public_summary = compact_delegation_public_summary(summary);
-    let recovery_notes = delegation
+    let mut recovery_notes = delegation
         .review_result_recovery_error
         .as_deref()
         .map(|reason| {
@@ -4358,6 +4414,12 @@ pub(crate) fn mark_delegation_failed_locked(
             )]
         })
         .unwrap_or_default();
+    if delegation.mode == DelegationMode::Worker {
+        // These Notes came from the exact packet that selected the ordinary
+        // failure. No independent scan may mix status and Notes from packets.
+        // Missing-boundary handoff construction still clears them below.
+        recovery_notes.extend(worker_notes);
+    }
     let mut result = DelegationResult {
         base_revision: None,
         worktree_path: None,
@@ -5068,6 +5130,7 @@ pub(crate) enum DelegationChildOutcome {
     },
     Failed {
         summary: String,
+        notes: Vec<String>,
     },
     IdleWithoutResult,
     Missing,
@@ -5107,6 +5170,7 @@ pub(crate) fn delegation_child_outcome(
             delegation_child_result_for_status(child).unwrap_or_else(|| {
                 DelegationChildOutcome::Failed {
                     summary: delegation_child_missing_runtime_summary(child),
+                    notes: Vec::new(),
                 }
             })
         }
@@ -5118,6 +5182,7 @@ pub(crate) fn delegation_child_outcome(
             delegation_child_result_for_status(child).unwrap_or_else(|| {
                 DelegationChildOutcome::Failed {
                     summary: child.session.preview.clone(),
+                    notes: Vec::new(),
                 }
             })
         }
@@ -5161,6 +5226,7 @@ fn delegation_child_outcome_from_result(
     if result.status == DelegationStatus::Failed {
         return DelegationChildOutcome::Failed {
             summary: result.summary,
+            notes: result.notes,
         };
     }
 

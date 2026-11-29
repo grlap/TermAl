@@ -89,7 +89,7 @@ fn child_command(fixture: &WorkerFixture, child: &str, command: &str) {
     );
 }
 
-fn finish_worker(fixture: &WorkerFixture, child: &str, status: &str, notes: &str) {
+fn complete_worker_turn(fixture: &WorkerFixture, child: &str) {
     let token = {
         let inner = fixture.state.inner.lock().expect("state lock");
         inner
@@ -97,6 +97,13 @@ fn finish_worker(fixture: &WorkerFixture, child: &str, status: &str, notes: &str
             .and_then(|index| inner.sessions[index].runtime.runtime_token())
     }
     .expect("attached fixture runtime");
+    fixture
+        .state
+        .finish_turn_ok_if_runtime_matches(child, &token)
+        .expect("production turn completion");
+}
+
+fn worker_packet(fixture: &WorkerFixture, child: &str, status: &str, notes: &str) {
     child_text(
         fixture,
         child,
@@ -105,10 +112,11 @@ fn finish_worker(fixture: &WorkerFixture, child: &str, status: &str, notes: &str
             "## Result\nStatus: {status}\n\nSummary:\nWorker handoff.\n\nFindings:\n- None\n\nNotes:\n{notes}"
         ),
     );
-    fixture
-        .state
-        .finish_turn_ok_if_runtime_matches(child, &token)
-        .expect("production turn completion");
+}
+
+fn finish_worker(fixture: &WorkerFixture, child: &str, status: &str, notes: &str) {
+    worker_packet(fixture, child, status, notes);
+    complete_worker_turn(fixture, child);
 }
 
 async fn get_json(
@@ -129,6 +137,31 @@ async fn get_json(
     .await
 }
 
+async fn assert_previous_report_visible(fixture: &WorkerFixture, delegation: &str, sentinel: &str) {
+    let (status, result) = get_json(fixture, &fixture.parent, delegation, "result").await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(
+        result_notes(&result).contains(sentinel),
+        "prior compact positive control: {result}"
+    );
+    let (status, page) = get_json(
+        fixture,
+        &fixture.parent,
+        delegation,
+        "result/output?limitBytes=8192",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["summaryFallback"], false);
+    assert!(
+        page["output"]
+            .as_str()
+            .expect("prior output")
+            .contains(sentinel),
+        "prior output positive control: {page}"
+    );
+}
+
 fn result_notes(value: &Value) -> String {
     value["result"]["notes"]
         .as_array()
@@ -140,6 +173,71 @@ fn result_notes(value: &Value) -> String {
                 .join("\n")
         })
         .unwrap_or_default()
+}
+
+fn assert_unavailable_notes(value: &Value) {
+    let notes = value["result"]["notes"].as_array().expect("notes");
+    for prefix in [
+        "Git handoff: unavailable",
+        "Child-reported native test outcome: unavailable",
+    ] {
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.as_str().is_some_and(|note| note.starts_with(prefix))),
+            "missing separate {prefix} entry: {value}"
+        );
+    }
+}
+
+fn observe_child_path(fixture: &WorkerFixture, child: &str, path: &str) {
+    let id = {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        inner.next_message_id()
+    };
+    push_child_message(
+        fixture,
+        child,
+        Message::FileChanges {
+            id,
+            timestamp: stamp_now(),
+            author: Author::Assistant,
+            title: "Fixture watcher observation".to_owned(),
+            files: vec![FileChangeSummaryEntry {
+                path: path.to_owned(),
+                kind: WorkspaceFileChangeKind::Modified,
+            }],
+        },
+    );
+}
+
+fn install_captured_followup_runtime(
+    fixture: &WorkerFixture,
+) -> mpsc::Receiver<CodexRuntimeCommand> {
+    let (runtime, input_rx, _process) = test_shared_codex_runtime("worker-reporting-followup");
+    install_single_wire_codex_fixture(&fixture.state, Some(runtime));
+    input_rx
+}
+
+fn output_page_on_current_thread_with_window_probe(
+    state: &AppState,
+    parent: &str,
+    delegation: &str,
+) -> (DelegationResultOutputResponse, bool) {
+    let hit_cold_window = Arc::new(AtomicBool::new(false));
+    let hit_cold_window_hook = hit_cold_window.clone();
+    TEST_RESULT_OUTPUT_AFTER_WINDOW_CHECK.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            hit_cold_window_hook.store(true, Ordering::SeqCst);
+        }));
+    });
+    let page = state
+        .get_delegation_result_output(parent, delegation, 0, 8192)
+        .expect("synchronous output page on hook thread");
+    TEST_RESULT_OUTPUT_AFTER_WINDOW_CHECK.with(|slot| {
+        slot.borrow_mut().take();
+    });
+    (page, hit_cold_window.load(Ordering::SeqCst))
 }
 
 #[tokio::test]
@@ -267,6 +365,892 @@ async fn delegation_worker_handoff_prompt_requests_git_locator_and_honest_test_p
 }
 
 #[tokio::test]
+async fn delegation_worker_handoff_followup_repeats_guidance_without_changing_parent_text() {
+    for (mode, expanded) in [
+        ("worker", None),
+        ("worker", Some("Expanded task detail")),
+        ("explorer", None),
+    ] {
+        let fixture = WorkerFixture::new();
+        let (status, body) = fixture.spawn(mode, fixture.isolated_policy(None)).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let delegation = body["delegation"]["id"].as_str().expect("delegation");
+        let child = body["childSession"]["id"].as_str().expect("child");
+        recv_within_guard(&fixture.input_rx, "initial prompt").expect("initial delivery");
+        finish_worker(&fixture, child, "completed", "- Initial attempt only.");
+        let (_, previous) = get_json(&fixture, &fixture.parent, delegation, "result").await;
+        assert!(
+            fixture
+                .state
+                .followup_delegation(&fixture.parent, delegation, String::new())
+                .is_err()
+        );
+        let (_, unchanged) = get_json(&fixture, &fixture.parent, delegation, "result").await;
+        assert_eq!(
+            unchanged["result"], previous["result"],
+            "rejection keeps the prior result"
+        );
+
+        let input_rx = install_captured_followup_runtime(&fixture);
+        let original = "Do the next task without changing its authority.";
+        fixture
+            .state
+            .followup_delegation_request(
+                &fixture.parent,
+                delegation,
+                SendMessageRequest {
+                    text: original.to_owned(),
+                    expanded_text: expanded.map(str::to_owned),
+                    attachments: Vec::new(),
+                    source_session_id: None,
+                    source_mailbox: None,
+                },
+            )
+            .expect("accepted follow-up");
+        let prompt = match recv_within_guard(&input_rx, "follow-up prompt").expect("delivery") {
+            CodexRuntimeCommand::Prompt {
+                session_id,
+                command,
+            } => {
+                assert_eq!(session_id, child);
+                command.prompt
+            }
+            _ => panic!("expected follow-up prompt"),
+        };
+        assert!(prompt.contains(expanded.unwrap_or(original)), "{prompt}");
+        if mode == "worker" {
+            assert_eq!(prompt.matches("Worker handoff:").count(), 1, "{prompt}");
+            for required in ["Git handoff:", "Child-reported native test outcome:"] {
+                assert!(prompt.contains(required), "missing {required}: {prompt}");
+            }
+            assert!(prompt.contains(body["delegation"]["baseRevision"].as_str().expect("base")));
+            assert!(prompt.contains(fixture.worktree.to_string_lossy().as_ref()));
+        } else {
+            assert!(
+                !prompt.contains("Worker handoff:"),
+                "non-Worker follow-up changed: {prompt}"
+            );
+        }
+        let transcript = {
+            let inner = fixture.state.inner.lock().expect("state lock");
+            let index = inner.find_session_index(child).expect("child record");
+            inner.sessions[index]
+                .session
+                .messages
+                .iter()
+                .rev()
+                .find_map(|message| match message {
+                    Message::Text {
+                        author: Author::You,
+                        text,
+                        expanded_text,
+                        ..
+                    } => Some((text.clone(), expanded_text.clone())),
+                    _ => None,
+                })
+        }
+        .expect("follow-up transcript");
+        assert_eq!(
+            transcript.0, original,
+            "host guidance must not replace the parent's visible task"
+        );
+        if mode == "worker" {
+            assert!(
+                transcript
+                    .1
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Worker handoff:"))
+            );
+        } else {
+            assert_eq!(transcript.1.as_deref(), expanded);
+        }
+    }
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_canceled_queued_followup_applies_guidance_to_successor() {
+    let (fixture, delegation, child, base) = start_worker().await;
+    finish_worker(&fixture, &child, "completed", "- Initial attempt only.");
+    let (reset_project, reset_generation) = {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let project = inner
+            .create_project(
+                Some("Worker successor reset".to_owned()),
+                fixture.worktree.to_string_lossy().into_owned(),
+                default_local_remote_id(),
+            )
+            .id;
+        inner.sessions[index].session.project_id = Some(project.clone());
+        let generation = inner
+            .engram_project_resets
+            .claim(&project)
+            .expect("resource reset owner");
+        (project, generation)
+    };
+    let admitted = fixture
+        .state
+        .followup_delegation(
+            &fixture.parent,
+            &delegation,
+            "Canceled queued follow-up".to_owned(),
+        )
+        .expect("queued follow-up");
+    let canceled_id = admitted
+        .delegation
+        .queued_followup_prompt_id
+        .expect("queued identity");
+    let replacement = "Replacement queued task after cancel.";
+    let (status, queued_body): (StatusCode, Value) = request_json(
+        &app_router(fixture.state.clone()),
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{child}/messages"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "text": replacement, "origin": "human" }).to_string(),
+            ))
+            .expect("replacement prompt request"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{queued_body}");
+    let successor_id = {
+        let inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        inner.sessions[index]
+            .queued_prompts
+            .iter()
+            .find(|queued| queued.pending_prompt.text == replacement)
+            .map(|queued| queued.pending_prompt.id.clone())
+    }
+    .expect("queued replacement prompt");
+
+    fixture
+        .state
+        .cancel_queued_prompt(&child, &canceled_id)
+        .expect("cancel original queued follow-up");
+    {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let d_index = inner
+            .find_delegation_index(&delegation)
+            .expect("delegation");
+        assert_eq!(inner.delegations[d_index].status, DelegationStatus::Running);
+        assert_eq!(
+            inner.delegations[d_index]
+                .queued_followup_prompt_id
+                .as_deref(),
+            Some(successor_id.as_str())
+        );
+        assert!(
+            inner
+                .engram_project_resets
+                .release(&reset_project, reset_generation)
+        );
+    }
+
+    let input_rx = install_captured_followup_runtime(&fixture);
+    let started = fixture
+        .state
+        .start_next_queued_turn_off_lock(&child, true, false)
+        .expect("promote successor")
+        .expect("queued successor turn");
+    assert!(matches!(
+        deliver_turn_dispatch(&fixture.state, started.dispatch),
+        TurnDispatchDeliveryOutcome::Delivered
+    ));
+    let prompt = match recv_within_guard(&input_rx, "successor prompt").expect("delivery") {
+        CodexRuntimeCommand::Prompt {
+            session_id,
+            command,
+        } => {
+            assert_eq!(session_id, child);
+            command.prompt
+        }
+        _ => panic!("expected successor prompt"),
+    };
+    assert!(prompt.contains(replacement), "{prompt}");
+    assert_eq!(prompt.matches("Worker handoff:").count(), 1, "{prompt}");
+    for required in ["Git handoff:", "Child-reported native test outcome:"] {
+        assert!(prompt.contains(required), "missing {required}: {prompt}");
+    }
+    assert!(prompt.contains(&base), "{prompt}");
+    assert!(prompt.contains(fixture.worktree.to_string_lossy().as_ref()));
+
+    let visible = {
+        let inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        inner.sessions[index]
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    id,
+                    author: Author::You,
+                    text,
+                    ..
+                } if id == &successor_id => Some(text.clone()),
+                _ => None,
+            })
+    }
+    .expect("promoted successor transcript entry");
+    assert_eq!(
+        visible, replacement,
+        "transferring Worker guidance must keep the successor's visible text intact"
+    );
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_batched_peer_replacement_preserves_guidance_at_dispatch() {
+    let (fixture, delegation, child, base) = start_worker().await;
+    finish_worker(&fixture, &child, "completed", "- Initial attempt only.");
+    let peer_sender = test_session_id(&fixture.state, Agent::Codex);
+    let (reset_project, reset_generation) = {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let project = inner
+            .create_project(
+                Some("Worker peer batch reset".to_owned()),
+                fixture.worktree.to_string_lossy().into_owned(),
+                default_local_remote_id(),
+            )
+            .id;
+        inner.sessions[index].session.project_id = Some(project.clone());
+        let generation = inner
+            .engram_project_resets
+            .claim(&project)
+            .expect("resource reset owner");
+        (project, generation)
+    };
+    let admitted = fixture
+        .state
+        .followup_delegation(
+            &fixture.parent,
+            &delegation,
+            "Original queued follow-up to cancel".to_owned(),
+        )
+        .expect("queued follow-up");
+    let canceled_id = admitted
+        .delegation
+        .queued_followup_prompt_id
+        .expect("queued identity");
+
+    let first_peer = "First peer replacement instruction.";
+    let (status, body): (StatusCode, Value) = request_json(
+        &app_router(fixture.state.clone()),
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{child}/messages"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "text": first_peer, "sourceSessionId": peer_sender }).to_string(),
+            ))
+            .expect("first peer request"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let successor_id = {
+        let inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        inner.sessions[index]
+            .queued_prompts
+            .iter()
+            .find(|queued| queued.pending_prompt.text.contains(first_peer))
+            .map(|queued| queued.pending_prompt.id.clone())
+    }
+    .expect("queued peer successor");
+
+    fixture
+        .state
+        .cancel_queued_prompt(&child, &canceled_id)
+        .expect("cancel original queued follow-up");
+
+    let second_peer = "Second peer message batched before promotion.";
+    let (status, body): (StatusCode, Value) = request_json(
+        &app_router(fixture.state.clone()),
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{child}/messages"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "text": second_peer, "sourceSessionId": peer_sender }).to_string(),
+            ))
+            .expect("second peer request"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let batched = inner.sessions[index]
+            .queued_prompts
+            .iter()
+            .find(|queued| queued.pending_prompt.id == successor_id)
+            .expect("batched successor entry");
+        assert!(batched.pending_prompt.text.contains(first_peer));
+        assert!(batched.pending_prompt.text.contains(second_peer));
+        assert!(
+            batched.pending_prompt.expanded_text.is_none(),
+            "positive control: peer batching rebuilds the entry and clears expanded_text"
+        );
+        assert!(
+            inner
+                .engram_project_resets
+                .release(&reset_project, reset_generation)
+        );
+    }
+
+    let input_rx = install_captured_followup_runtime(&fixture);
+    let started = fixture
+        .state
+        .start_next_queued_turn_off_lock(&child, true, false)
+        .expect("promote batched successor")
+        .expect("queued batched turn");
+    assert!(matches!(
+        deliver_turn_dispatch(&fixture.state, started.dispatch),
+        TurnDispatchDeliveryOutcome::Delivered
+    ));
+    let prompt = match recv_within_guard(&input_rx, "batched successor prompt").expect("delivery") {
+        CodexRuntimeCommand::Prompt {
+            session_id,
+            command,
+        } => {
+            assert_eq!(session_id, child);
+            command.prompt
+        }
+        _ => panic!("expected batched successor prompt"),
+    };
+    assert!(prompt.contains(first_peer), "{prompt}");
+    assert!(prompt.contains(second_peer), "{prompt}");
+    assert_eq!(prompt.matches("Worker handoff:").count(), 1, "{prompt}");
+    for required in ["Git handoff:", "Child-reported native test outcome:"] {
+        assert!(prompt.contains(required), "missing {required}: {prompt}");
+    }
+    assert!(prompt.contains(&base), "{prompt}");
+    assert!(prompt.contains(fixture.worktree.to_string_lossy().as_ref()));
+
+    let visible = {
+        let inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        inner.sessions[index]
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    id,
+                    author: Author::You,
+                    text,
+                    ..
+                } if id == &successor_id => Some(text.clone()),
+                _ => None,
+            })
+    }
+    .expect("promoted batched successor transcript entry");
+    assert!(visible.contains(first_peer) && visible.contains(second_peer));
+    assert!(
+        !visible.contains("Worker handoff:"),
+        "dispatch guidance must stay in expanded_text rather than altering visible text"
+    );
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_failed_packet_notes_follow_the_status_selector() {
+    for (runtime_error, newer_packet) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let (fixture, delegation, child, _) = start_worker().await;
+        finish_worker(
+            &fixture,
+            &child,
+            "completed",
+            "- Git handoff: previous-success-sentinel.diff.\n- Child-reported native test outcome: previous-success-sentinel exit=0.",
+        );
+        assert_previous_report_visible(&fixture, &delegation, "previous-success-sentinel").await;
+        install_delegation_codex_runtime(&fixture.state, "selected-packet-followup");
+        fixture
+            .state
+            .followup_delegation(
+                &fixture.parent,
+                &delegation,
+                "Current failure attempt".to_owned(),
+            )
+            .expect("started follow-up");
+        child_text(
+            &fixture,
+            &child,
+            Author::Assistant,
+            "## Result\nStatus: failed\n\nSummary:\nfailure-A\n\nNotes:\n- Git handoff: failure-A.diff.\n- Child-reported native test outcome: failure-A exit=7.",
+        );
+        child_text(
+            &fixture,
+            &child,
+            Author::Assistant,
+            "A trailing assistant status chunk.",
+        );
+        if newer_packet {
+            child_text(
+                &fixture,
+                &child,
+                Author::Assistant,
+                "## Result\nStatus: failed\n\nSummary:\nfailure-B\n\nNotes:\n- Git handoff: failure-B.diff.\n- Child-reported native test outcome: failure-B exit=9.",
+            );
+        }
+        if runtime_error {
+            {
+                let mut inner = fixture.state.inner.lock().expect("state lock");
+                let index = inner.find_session_index(&child).expect("child");
+                let record = inner.session_mut_by_index(index).expect("record");
+                record.session.status = SessionStatus::Error;
+                record.session.preview = "new-runtime-error-control".to_owned();
+            }
+            fixture
+                .state
+                .refresh_delegation_for_child_session(&child)
+                .expect("runtime failure settlement");
+        } else {
+            complete_worker_turn(&fixture, &child);
+        }
+        let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
+        assert_eq!(result["result"]["status"], "failed");
+        assert!(
+            !serde_json::to_string(&result["result"])
+                .expect("result JSON")
+                .contains("previous-success-sentinel")
+        );
+        if runtime_error && !newer_packet {
+            assert_eq!(result["result"]["summary"], "new-runtime-error-control");
+            assert!(!result_notes(&result).contains("failure-A"));
+            assert_unavailable_notes(&result);
+        } else {
+            let selected = if newer_packet {
+                "failure-B"
+            } else {
+                "failure-A"
+            };
+            let exit = if newer_packet { 9 } else { 7 };
+            assert_eq!(result["result"]["summary"], selected);
+            let notes = result["result"]["notes"].as_array().expect("notes");
+            for expected in [
+                format!("Git handoff: {selected}.diff."),
+                format!("Child-reported native test outcome: {selected} exit={exit}."),
+            ] {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|note| note.as_str() == Some(expected.as_str())),
+                    "{result}"
+                );
+            }
+            if newer_packet {
+                assert!(!result_notes(&result).contains("failure-A"));
+            }
+            assert!(
+                !notes
+                    .iter()
+                    .any(|note| note.as_str().is_some_and(|note| note
+                        .starts_with("Git handoff: unavailable")
+                        || note.starts_with("Child-reported native test outcome: unavailable"))),
+                "{result}"
+            );
+        }
+        let (_, page) = get_json(
+            &fixture,
+            &fixture.parent,
+            &delegation,
+            "result/output?limitBytes=8192",
+        )
+        .await;
+        assert!(
+            !page["output"]
+                .as_str()
+                .expect("output")
+                .contains("previous-success-sentinel")
+        );
+    }
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_promoted_queued_followup_has_only_current_evidence() {
+    let (fixture, delegation, child, _) = start_worker().await;
+    child_command(&fixture, &child, "old-attempt-only command");
+    observe_child_path(&fixture, &child, "old-attempt-only.rs");
+    finish_worker(
+        &fixture,
+        &child,
+        "failed",
+        "- Git handoff: old-attempt-only.diff.\n- Child-reported native test outcome: old-attempt-only exit=7.",
+    );
+    assert_previous_report_visible(&fixture, &delegation, "old-attempt-only").await;
+    install_delegation_codex_runtime(&fixture.state, "promoted-worker-followup");
+    let (reset_project, reset_generation) = {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let project = inner
+            .create_project(
+                Some("Promoted worker reset".to_owned()),
+                fixture.worktree.to_string_lossy().into_owned(),
+                default_local_remote_id(),
+            )
+            .id;
+        inner.sessions[index].session.project_id = Some(project.clone());
+        let generation = inner
+            .engram_project_resets
+            .claim(&project)
+            .expect("resource reset owner");
+        assert!(session_resource_reset_in_progress(
+            &inner,
+            &inner.sessions[index]
+        ));
+        (project, generation)
+    };
+    let admitted = fixture
+        .state
+        .followup_delegation(
+            &fixture.parent,
+            &delegation,
+            "Run this queued task".to_owned(),
+        )
+        .expect("queued follow-up");
+    let prompt_id = admitted
+        .delegation
+        .queued_followup_prompt_id
+        .expect("queued identity");
+    let boundary_absent = {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let absent = !inner.sessions[index]
+            .session
+            .messages
+            .iter()
+            .any(|message| message.id() == prompt_id);
+        assert!(
+            inner
+                .engram_project_resets
+                .release(&reset_project, reset_generation)
+        );
+        absent
+    };
+    assert!(
+        boundary_absent,
+        "queued fixture must start without its prompt in the transcript"
+    );
+    let started = fixture
+        .state
+        .start_next_queued_turn_off_lock(&child, true, false)
+        .expect("promotion")
+        .expect("queued turn");
+    assert!(matches!(
+        deliver_turn_dispatch(&fixture.state, started.dispatch),
+        TurnDispatchDeliveryOutcome::Delivered
+    ));
+    let promoted = {
+        let inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        inner.sessions[index]
+            .session
+            .messages
+            .iter()
+            .any(|message| message.id() == prompt_id)
+    };
+    assert!(
+        promoted,
+        "the exact admitted id must have entered the transcript"
+    );
+    child_command(&fixture, &child, "new-attempt-only command");
+    observe_child_path(&fixture, &child, "new-attempt-only.rs");
+    finish_worker(
+        &fixture,
+        &child,
+        "completed",
+        "- Git handoff: new-attempt-only.diff.\n- Child-reported native test outcome: new-attempt-only exit=0.",
+    );
+    let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
+    assert_eq!(result["result"]["workerOutputUnavailable"], false);
+    assert_eq!(
+        result["result"]["commandsRun"],
+        json!([{ "command": "new-attempt-only command", "status": "success" }])
+    );
+    assert_eq!(
+        result["result"]["observedWorkspaceChanges"],
+        json!(["new-attempt-only.rs"])
+    );
+    assert!(
+        !serde_json::to_string(&result["result"])
+            .expect("JSON")
+            .contains("old-attempt-only")
+    );
+    let (_, page) = get_json(
+        &fixture,
+        &fixture.parent,
+        &delegation,
+        "result/output?limitBytes=8192",
+    )
+    .await;
+    assert_eq!(page["summaryFallback"], false);
+    assert!(
+        page["output"]
+            .as_str()
+            .expect("output")
+            .contains("new-attempt-only")
+    );
+    assert!(
+        !page["output"]
+            .as_str()
+            .expect("output")
+            .contains("old-attempt-only")
+    );
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_started_followup_failure_and_cancel_exclude_old_evidence() {
+    for canceled in [false, true] {
+        let (fixture, delegation, child, _) = start_worker().await;
+        child_command(&fixture, &child, "previous-only command");
+        observe_child_path(&fixture, &child, "previous-only.rs");
+        finish_worker(
+            &fixture,
+            &child,
+            "completed",
+            "- Git handoff: previous-only.diff.\n- Child-reported native test outcome: previous-only exit=0.",
+        );
+        assert_previous_report_visible(&fixture, &delegation, "previous-only").await;
+        install_delegation_codex_runtime(&fixture.state, "started-terminal-worker-followup");
+        fixture
+            .state
+            .followup_delegation(
+                &fixture.parent,
+                &delegation,
+                "A started new task".to_owned(),
+            )
+            .expect("started follow-up");
+        child_command(&fixture, &child, "current-only command");
+        observe_child_path(&fixture, &child, "current-only.rs");
+        if canceled {
+            fixture
+                .state
+                .cancel_delegation(&fixture.parent, &delegation)
+                .expect("cancel started follow-up");
+        } else {
+            finish_worker(
+                &fixture,
+                &child,
+                "failed",
+                "- Git handoff: current-only.diff.\n- Child-reported native test outcome: current-only exit=9.",
+            );
+        }
+        let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
+        assert_eq!(
+            result["result"]["status"],
+            if canceled { "canceled" } else { "failed" }
+        );
+        assert_eq!(result["result"]["workerOutputUnavailable"], false);
+        assert!(
+            !serde_json::to_string(&result["result"])
+                .expect("JSON")
+                .contains("previous-only")
+        );
+        if canceled {
+            assert!(
+                result["result"]
+                    .get("commandsRun")
+                    .is_none_or(|commands| commands.as_array().is_some_and(Vec::is_empty)),
+                "cancel deliberately omits commands: {result}"
+            );
+            assert_unavailable_notes(&result);
+        } else {
+            assert_eq!(
+                result["result"]["commandsRun"],
+                json!([{ "command": "current-only command", "status": "success" }])
+            );
+            assert!(result_notes(&result).contains("current-only exit=9"));
+        }
+        assert_eq!(
+            result["result"]["observedWorkspaceChanges"],
+            json!(["current-only.rs"])
+        );
+        let (_, page) = get_json(
+            &fixture,
+            &fixture.parent,
+            &delegation,
+            "result/output?limitBytes=8192",
+        )
+        .await;
+        assert!(
+            !page["output"]
+                .as_str()
+                .expect("output")
+                .contains("previous-only")
+        );
+    }
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_started_prompt_eviction_has_unknown_attribution() {
+    let (fixture, delegation, child, _) = start_worker().await;
+    child_command(&fixture, &child, "unattributed-retained command");
+    observe_child_path(&fixture, &child, "unattributed-retained.rs");
+    worker_packet(
+        &fixture,
+        &child,
+        "completed",
+        "- Git handoff: unattributed-retained.diff.\n- Child-reported native test outcome: unattributed-retained exit=0.\n- workerOutputUnavailable: false (child prose).",
+    );
+    let (delivery_before, delivery_after) = {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let record = inner.session_mut_by_index(index).expect("record");
+        let boundary = record
+            .session
+            .messages
+            .iter()
+            .rposition(|message| message.user_prompt_text().is_some())
+            .expect("prompt");
+        let retained = record.session.messages.len() - boundary - 1;
+        // This attempt was actually dispatched. Evict only resident coverage,
+        // not promotion/delivery facts. A later durable-attempt carrier may
+        // recover attribution; today's limitation must still never leak Notes.
+        let before = record.prompt_deliveries.clone();
+        trim_retained_session_messages(record, retained);
+        (before, record.prompt_deliveries.clone())
+    };
+    assert_eq!(
+        serde_json::to_value(delivery_after).expect("delivery after eviction"),
+        serde_json::to_value(delivery_before).expect("delivery before eviction"),
+        "eviction must not manufacture a never-dispatched attempt by clearing receipts"
+    );
+    complete_worker_turn(&fixture, &child);
+    let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
+    assert_eq!(result["result"]["workerOutputUnavailable"], true);
+    for field in ["commandsRun", "observedWorkspaceChanges", "changedFiles"] {
+        assert!(
+            result["result"]
+                .get(field)
+                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
+            "{field}: {result}"
+        );
+    }
+    assert_unavailable_notes(&result);
+    assert!(!result_notes(&result).contains("unattributed-retained"));
+    let (sync_page, hit_cold_window) = output_page_on_current_thread_with_window_probe(
+        &fixture.state,
+        &fixture.parent,
+        &delegation,
+    );
+    assert!(
+        !hit_cold_window,
+        "summary-only Worker output must not hydrate or validate the cold child transcript window"
+    );
+    assert!(sync_page.summary_fallback);
+    assert_eq!(sync_page.output, result["result"]["summary"]);
+    let (_, page) = get_json(
+        &fixture,
+        &fixture.parent,
+        &delegation,
+        "result/output?limitBytes=8192",
+    )
+    .await;
+    assert_eq!(page["summaryFallback"], true);
+    assert_eq!(page["output"], result["result"]["summary"]);
+    let loaded = load_state(&fixture.state.persistence_path)
+        .expect("reload")
+        .expect("state");
+    let saved = loaded
+        .delegations
+        .iter()
+        .find(|record| record.id == delegation)
+        .and_then(|record| record.result.as_ref())
+        .expect("saved result");
+    assert_eq!(saved.worker_output_unavailable, Some(true));
+    assert!(
+        !saved
+            .notes
+            .iter()
+            .any(|note| note.contains("unattributed-retained"))
+    );
+}
+
+#[tokio::test]
+async fn delegation_worker_handoff_legacy_absent_flag_preserves_output_route() {
+    let (fixture, delegation, child, _) = start_worker().await;
+    finish_worker(
+        &fixture,
+        &child,
+        "completed",
+        "- Git handoff: legacy-route.diff.\n- Child-reported native test outcome: unavailable.\n- workerOutputUnavailable: true (child prose).",
+    );
+    let loaded = load_state(&fixture.state.persistence_path)
+        .expect("reload")
+        .expect("state");
+    assert_eq!(
+        loaded
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation)
+            .and_then(|record| record.result.as_ref())
+            .expect("saved result")
+            .worker_output_unavailable,
+        Some(false)
+    );
+    {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner
+            .find_delegation_index(&delegation)
+            .expect("delegation");
+        inner.delegations[index]
+            .result
+            .as_mut()
+            .expect("terminal result")
+            .worker_output_unavailable = None;
+        inner.mark_delegation_mutated(index);
+        fixture
+            .state
+            .commit_locked(&mut inner)
+            .expect("persist legacy field absence");
+    }
+    let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
+    assert!(result["result"].get("workerOutputUnavailable").is_none());
+    let (sync_page, hit_cold_window) = output_page_on_current_thread_with_window_probe(
+        &fixture.state,
+        &fixture.parent,
+        &delegation,
+    );
+    assert!(
+        hit_cold_window,
+        "positive control: ordinary output selection must traverse the transcript window check"
+    );
+    assert!(!sync_page.summary_fallback);
+    assert!(sync_page.output.contains("legacy-route.diff"));
+    let (_, page) = get_json(
+        &fixture,
+        &fixture.parent,
+        &delegation,
+        "result/output?limitBytes=8192",
+    )
+    .await;
+    assert_eq!(page["summaryFallback"], false);
+    assert!(
+        page["output"]
+            .as_str()
+            .expect("legacy output")
+            .contains("legacy-route.diff")
+    );
+    let loaded = load_state(&fixture.state.persistence_path)
+        .expect("legacy reload")
+        .expect("state");
+    assert_eq!(
+        loaded
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation)
+            .and_then(|record| record.result.as_ref())
+            .expect("legacy result")
+            .worker_output_unavailable,
+        None
+    );
+}
+
+#[tokio::test]
 async fn delegation_worker_handoff_result_exposes_host_basis_and_parent_scoped_paged_output() {
     let (fixture, delegation, child, base) = start_worker().await;
     let notes = format!(
@@ -283,6 +1267,8 @@ async fn delegation_worker_handoff_result_exposes_host_basis_and_parent_scoped_p
     assert!(result_notes(&result).contains("Git handoff:"));
     let unrelated = test_session_id(&fixture.state, Agent::Codex);
     let (denied, _) = get_json(&fixture, &unrelated, &delegation, "result").await;
+    assert_eq!(denied, StatusCode::NOT_FOUND);
+    let (denied, _) = get_json(&fixture, &unrelated, &delegation, "result/output").await;
     assert_eq!(denied, StatusCode::NOT_FOUND);
     let mut offset = 0;
     let mut output = String::new();
@@ -335,7 +1321,7 @@ async fn delegation_worker_handoff_native_success_and_failure_remain_child_repor
         let notes = result_notes(&result);
         assert!(notes.contains(&format!("exit={expected}")), "{result}");
         assert!(notes.contains("not host-recorded verification"), "{result}");
-        assert!(result["result"].get("verification").is_none());
+        assert_eq!(result["result"]["workerOutputUnavailable"], false);
     }
 }
 
@@ -350,17 +1336,17 @@ async fn delegation_worker_handoff_missing_report_does_not_promote_command_succe
         "- No handoff evidence supplied.",
     );
     let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
-    let notes = result_notes(&result).to_ascii_lowercase();
-    assert!(
-        notes.contains("git handoff") && notes.contains("unavailable"),
-        "{result}"
+    assert_unavailable_notes(&result);
+    assert_eq!(
+        result["result"]["commandsRun"],
+        json!([{
+            "command": "cargo test old-transcript-status", "status": "success"
+        }])
     );
     assert!(
-        notes.contains("native test outcome") && notes.contains("unavailable"),
+        result_notes(&result).contains("not host-recorded verification"),
         "{result}"
     );
-    assert!(notes.contains("not host-recorded verification"), "{result}");
-    assert!(result["result"].get("verification").is_none());
 }
 
 #[tokio::test]
@@ -519,6 +1505,7 @@ async fn assert_unstarted_followup_handoff(prior_status: &str, canceled: bool) {
     );
     let (_, previous) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
     assert_eq!(previous["result"]["status"], prior_status);
+    assert_previous_report_visible(&fixture, &delegation, "previous-attempt-only").await;
     assert_eq!(previous["result"]["workerOutputUnavailable"], false);
     assert!(result_notes(&previous).contains("previous-attempt-only"));
     assert_eq!(

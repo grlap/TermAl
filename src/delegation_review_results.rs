@@ -731,7 +731,7 @@ fn validate_delegation_review_text(
 pub(crate) fn post_submission_transport_error(outcome: &DelegationChildOutcome) -> Option<String> {
     match outcome {
         DelegationChildOutcome::Running | DelegationChildOutcome::Completed { .. } => None,
-        DelegationChildOutcome::Failed { summary } => {
+        DelegationChildOutcome::Failed { summary, .. } => {
             let detail = summary.trim();
             Some(if detail.is_empty() {
                 "Child runtime failed after structured result submission.".to_owned()

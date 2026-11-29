@@ -2456,7 +2456,7 @@ pub(crate) struct DelegationResultResponse {
     pub(crate) server_instance_id: String,
 }
 
-/// Byte-oriented page request for the authoritative final child output.
+/// Byte-oriented page request for child output or the summary fallback.
 /// Offsets returned by the server are always UTF-8 boundaries and can be fed
 /// back verbatim for the next page.
 #[derive(Debug, Deserialize)]

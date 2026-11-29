@@ -253,8 +253,11 @@ Delegation metadata:
 
 - In trusted metadata, `enabled: true` allows the resolver to return delegation
   defaults for `intent: "delegate"`.
-- `mode` currently accepts `reviewer` or `explorer`; `worker` remains blocked
-  until write-enabled worker delegations are implemented.
+- Trusted command metadata accepts `mode: reviewer` or `explorer`; `worker`
+  remains deliberately refused at this ingress. Writable Worker creation is
+  supported through the direct delegation API/MCP request with explicit
+  `mode: worker` and `writePolicy.kind: isolatedWorktree`; that support does
+  not enable trusted frontmatter Worker defaults.
 - `writePolicy.kind` currently accepts `readOnly` or `isolatedWorktree`.
   `sharedWorktree` remains unsupported for command metadata.
 

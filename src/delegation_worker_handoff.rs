@@ -16,7 +16,7 @@ pub(crate) fn worker_handoff_prompt(delegation: &DelegationRecord) -> String {
 - In `Notes:` include `Child-reported native test outcome:` with the command, actual exit/counts and/or a result artifact locator, or explicitly say unavailable. Do not infer a test pass from completed status or Commands Run success.\n\
 - This child-reported outcome is not host-recorded verification. Only the separate host/tracker record can establish that verification.\n\
 - The parent chooses whether and how to integrate with ordinary Git. Completion and result retrieval do not stage, commit, import, merge, push, delete or synchronize either workspace.\n\
-- The dedicated worktree stays in the source repository's `.worktrees/` after this delegation ends; the host does not remove it. The parent removes it with `git worktree remove` once it has harvested the work; a follow-up on this delegation is refused after that."
+- The dedicated worktree stays at `{worktree}` (by default under the source repository's `.worktrees/`) after this delegation ends; the host does not remove it. The parent removes it with `git worktree remove` once it has harvested the work; a follow-up on this delegation is refused after that."
     )
 }
 
@@ -25,6 +25,63 @@ fn worker_result_worktree_path(delegation: &DelegationRecord) -> Option<&str> {
         DelegationWritePolicy::IsolatedWorktree { worktree_path, .. } => worktree_path.as_deref(),
         _ => None,
     }
+}
+
+pub(crate) fn apply_worker_handoff_expanded_text(
+    text: &str,
+    expanded_text: &mut Option<String>,
+    delegation: &DelegationRecord,
+) {
+    if delegation.mode != DelegationMode::Worker {
+        return;
+    }
+    let guidance = worker_handoff_prompt(delegation);
+    if expanded_text
+        .as_deref()
+        .is_some_and(|existing| existing.contains(&guidance))
+    {
+        return;
+    }
+    // Keep the parent's visible task and transport metadata unchanged. The
+    // expanded provider prompt repeats only the existing reporting contract;
+    // admission, attachment validation and repository authority still apply.
+    let task = expanded_text
+        .as_deref()
+        .filter(|existing| !existing.trim().is_empty())
+        .unwrap_or(text);
+    *expanded_text = Some(if task.trim().is_empty() {
+        guidance
+    } else {
+        format!("{task}\n\n{guidance}")
+    });
+}
+
+pub(crate) fn worker_followup_request(
+    mut request: SendMessageRequest,
+    delegation: &DelegationRecord,
+) -> SendMessageRequest {
+    apply_worker_handoff_expanded_text(&request.text, &mut request.expanded_text, delegation);
+    request
+}
+
+pub(crate) fn worker_queued_followup_expanded_text(
+    inner: &StateInner,
+    child_session_id: &str,
+    pending_prompt: &PendingPrompt,
+) -> Option<String> {
+    let mut expanded = pending_prompt.expanded_text.clone();
+    if let Some(delegation) = inner
+        .find_delegation_index_by_child_session_id(child_session_id)
+        .map(|delegation_index| &inner.delegations[delegation_index])
+        .filter(|delegation| {
+            delegation.status == DelegationStatus::Running
+                && delegation.queued_followup_prompt_id.as_deref()
+                    == Some(pending_prompt.id.as_str())
+        })
+    {
+        apply_worker_handoff_expanded_text(&pending_prompt.text, &mut expanded, delegation);
+    }
+    expanded
 }
 
 pub(crate) fn worker_current_attempt_start(session: &Session) -> Option<usize> {
@@ -81,13 +138,14 @@ pub(crate) fn record_worker_handoff(
             .skip(attempt_start.unwrap_or(child.session.messages.len()));
         if attempt_start.is_none() {
             // A trimmed/missing prompt cannot establish current-attempt attribution.
-            // Keep original prose in full output, never promote it as this handoff.
+            // The child transcript remains separate; result/output must not
+            // promote unattributed retained prose as this attempt's output.
             result.notes.clear();
             result.notes.push(if unstarted_followup {
                 "Worker attempt did not start, or its admitted prompt boundary is unavailable; current-attempt transcript evidence is unavailable."
                     .to_owned()
             } else {
-                "Current-attempt boundary unavailable; child notes are not attributed to this attempt. Inspect full output separately.".to_owned()
+                "Current-attempt boundary unavailable; child notes are not attributed to this attempt. Inspect the child transcript separately; result/output is summary-only.".to_owned()
             });
         }
         if result.status != DelegationStatus::Canceled {
@@ -104,19 +162,8 @@ pub(crate) fn record_worker_handoff(
                 })
                 .collect();
         }
-        // The ordinary failure path retains only its summary. Recover Notes only
-        // from this turn's latest failed packet; never reuse an earlier outcome.
-        if attempt_start.is_some()
-            && result.status == DelegationStatus::Failed
-            && let Some(parsed) = latest_assistant_message_delegation_result(&child.session)
-            && parsed.status == DelegationStatus::Failed
-        {
-            for note in parsed.notes {
-                if !result.notes.contains(&note) {
-                    result.notes.push(note);
-                }
-            }
-        }
+        // Failed Notes were carried from the ordinary outcome's selected
+        // packet by its constructor. Never independently re-scan for them.
         let mut observed = BTreeSet::new();
         for message in messages {
             if let Message::FileChanges { files, .. } = message {
@@ -134,7 +181,8 @@ pub(crate) fn record_worker_handoff(
         .any(|note| note.trim().to_ascii_lowercase().starts_with("git handoff:"))
     {
         result.notes.push(
-            "Git handoff: unavailable (the child supplied no locator for this attempt).".to_owned(),
+            "Git handoff: unavailable (no attributable locator was recovered for this attempt)."
+                .to_owned(),
         );
     }
     if !result.notes.iter().any(|note| {
@@ -142,7 +190,7 @@ pub(crate) fn record_worker_handoff(
             .to_ascii_lowercase()
             .starts_with("child-reported native test outcome:")
     }) {
-        result.notes.push("Child-reported native test outcome: unavailable (the child supplied no native outcome for this attempt).".to_owned());
+        result.notes.push("Child-reported native test outcome: unavailable (no attributable native outcome was recovered for this attempt).".to_owned());
     }
     result.notes.push("Worker handoff and native test outcome are child-reported, not host-recorded verification. commandsRun contains transcript statuses, not native test exit evidence; workspace watcher paths are observations, not an attributable Git diff.".to_owned());
     bound_delegation_workspace_observations(result);

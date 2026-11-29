@@ -671,13 +671,25 @@ pub(crate) fn reconcile_removed_followup_prompt_locked(
             })
         })
         .map(|queued| queued.pending_prompt.id.clone());
-    if successor.is_some() {
+    if let Some(successor_id) = successor {
+        let delegation = inner.delegations[index].clone();
         if let Some(child) = inner.find_session_index(child_id) {
-            prioritize_user_queued_prompts(
-                inner.session_mut_by_index(child).expect("validated child"),
-            );
+            let record = inner.session_mut_by_index(child).expect("validated child");
+            if let Some(queued) = record
+                .queued_prompts
+                .iter_mut()
+                .find(|queued| queued.pending_prompt.id == successor_id)
+            {
+                apply_worker_handoff_expanded_text(
+                    &queued.pending_prompt.text,
+                    &mut queued.pending_prompt.expanded_text,
+                    &delegation,
+                );
+            }
+            prioritize_user_queued_prompts(record);
+            sync_pending_prompts(record);
         }
-        inner.delegations[index].queued_followup_prompt_id = successor;
+        inner.delegations[index].queued_followup_prompt_id = Some(successor_id);
         inner.mark_delegation_mutated(index);
         None
     } else {

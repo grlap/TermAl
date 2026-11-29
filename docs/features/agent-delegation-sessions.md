@@ -371,8 +371,8 @@ parallel work a durable application feature:
 - **Child session**: the spawned ordinary TermAl session.
 - **Delegation**: persisted link and lifecycle metadata between parent and child.
 - **Reviewer delegation**: read-only child task that reports findings.
-- **Worker delegation**: child task allowed to modify files inside an explicit
-  ownership scope.
+- **Worker delegation**: writable child task in a fresh dedicated worktree;
+  declared paths are advisory, not an enforced ownership boundary.
 - **Result packet**: compact, structured output returned to the parent.
 - **Delegation wait**: durable parent-owned fan-in record that watches one or
   more delegations and resumes the parent when `any` or `all` are terminal.
@@ -491,15 +491,17 @@ text as changes observed in the workspace during the run, not attributed to the
 child. They may include another session's edits in the same checkout or a nested
 worktree. Observations alone do not prove a read-only violation. Reviewers
 check their checkout against the parent's [recorded source](source-identity.md).
-TermAl projects older saved results using their saved write policy. Writing
-delegations retain their existing `changedFiles` behavior. Empty observation
-lists are omitted.
+TermAl projects older saved results using their saved write policy. Worker
+results also leave `changedFiles` empty: their watcher paths are observations,
+not an attributable Git diff. Other writing delegations retain their existing
+`changedFiles` behavior. Empty observation lists are omitted.
 Results retain at most 200 sorted observed paths within a 16 KiB JSON-encoded
 path budget. `observedWorkspaceChangesOmitted` counts additional paths omitted
 from the result. Fan-in reports counts and points to the result API for the
 retained list, keeping observation volume from obscuring another child's findings.
 The snapshot uses the child session's transcript and pending watcher buffer;
-on reused children it may also include observations from earlier turns.
+on reused non-Worker children it may also include observations from earlier
+turns. Worker snapshots use only the current resident attempt boundary.
 
 The compact packet is deliberately bounded because it is copied into broad
 state, SSE, and fan-in prompts. It is not the transport for byte-complete child
@@ -517,6 +519,62 @@ committed terminal snapshot rather than a newer child transcript. Omitting the
 selector keeps the current-attempt view and does not promise immutable paging.
 See [review attempt retention](review-attempt-retention.md) for custody limits,
 legacy gaps and the standard immutable per-attempt exporter.
+
+### Worker result contract
+
+Worker result fields `baseRevision` and `worktreePath` come from the host's
+delegation record, not child prose. The base is the commit resolved once when
+the fresh worktree was created. The path locates a mutable workspace: neither
+it nor a later diff proves snapshot identity or authorship. These optional
+fields are absent on older saved results and do not make them unreadable.
+
+`workerOutputUnavailable` is an optional, host-owned attribution flag:
+
+| Value | Result/output behavior |
+| --- | --- |
+| `true` | No attributable current-attempt transcript boundary is available. The compact result suppresses child Notes, commands and watcher observations for that boundary; output pages return the summary with `summaryFallback:true`. |
+| `false` | A boundary was found. Ordinary output selection applies; this is not proof of completion quality, test success or host verification. |
+| absent | Legacy behavior: ordinary output selection applies, without a new attribution claim. |
+
+Ordinary output selection can itself fall back to the summary if no final
+output is available. When attribution is unavailable, inspect the child
+transcript through the session/history view separately; `result/output` will
+not expose the suppressed prose. Child text naming this flag cannot set it.
+
+The initial prompt and every accepted Worker follow-up repeat the reporting
+contract in the effective provider prompt, without replacing the parent's
+visible follow-up text or granting staging/commit authority. In `Notes:` the
+child supplies a `Git handoff:` diff/commit locator relative to the recorded
+base, and `Child-reported native test outcome:` with the actual command,
+exit/counts or artifact locator; either may explicitly be unavailable. A plain
+`git diff --binary <baseRevision>` omits untracked additions, so inclusion of
+new files needs an explicitly task-authorized child-side diff/intent-to-add
+artifact or authorized local commit. The host does none of this on completion.
+
+These Notes are unverified child claims. `commandsRun` comes from current
+transcript Command statuses, not prose Commands Run or native test exit
+evidence. Canceled Worker results intentionally omit commands even if some
+ran; a zero recorded count does not prove that nothing ran. Watcher paths go
+only to `observedWorkspaceChanges`, not `changedFiles`. Only a separate
+host/tracker check can establish host verification.
+
+An accepted follow-up clears the previous result. A queued follow-up uses its
+exact admitted prompt id: before promotion it has no current transcript, and
+failure/cancellation must not reuse the earlier attempt's report. Successful
+promotion uses messages after that id. Other attempts use the last resident
+user Text boundary, as the ordinary result parser does; trimming that boundary
+makes attribution unavailable, and later user/steering messages may narrow
+the evidence window. Idle failure classification scans back for a packet;
+Error classification remains strict-latest so older packets cannot mask a
+new runtime failure. Failed Notes use the same selector as that classification.
+
+Result retrieval and completion read resident state and persist/publish the
+result; they do not collect Git output, mint verification, stage, commit,
+import, merge, push, synchronize or delete either workspace. The parent
+chooses ordinary Git integration and handles ordinary Git conflicts. The
+existing untrusted-output and parent-ownership rules still apply.
+
+### Reviewer result contract
 
 For every newly spawned `mode: reviewer` delegation, the compact packet is no
 longer reconstructed from human-readable output. TermAl appends the versioned
@@ -1633,7 +1691,7 @@ type DelegationStatus =
 type DelegationWritePolicy =
   | { kind: "readOnly" }
   | { kind: "sharedWorktree"; ownedPaths: string[] }
-  | { kind: "isolatedWorktree"; ownedPaths: string[]; worktreePath: string };
+  | { kind: "isolatedWorktree"; ownedPaths: string[]; worktreePath: string; base?: string };
 
 type DelegationWritePolicyRequest =
   | { kind: "readOnly" }
@@ -1644,6 +1702,8 @@ type DelegationWritePolicyRequest =
       // Optional in requests/defaults; the backend generates a TermAl-owned
       // worktree path before persisting the delegation record.
       worktreePath?: string;
+      // Worker-only ref/commit; defaults to HEAD and resolves once.
+      base?: string;
     };
 
 type DelegationRecord = {
@@ -1658,6 +1718,7 @@ type DelegationRecord = {
   agent: AgentType;
   model?: string | null;
   writePolicy: DelegationWritePolicy;
+  baseRevision?: string;
   createdAt: string;
   startedAt?: string | null;
   completedAt?: string | null;
@@ -1707,6 +1768,9 @@ type AcceptanceEvaluationReceiptExtract = {
 type DelegationResult = {
   delegationId: string;
   childSessionId: string;
+  baseRevision?: string;
+  worktreePath?: string;
+  workerOutputUnavailable?: boolean;
   status: DelegationStatus;
   summary: string;
   findings?: DelegationFinding[];
@@ -1905,6 +1969,9 @@ type DelegationStatusCommandResult = {
 type DelegationResultPacket = {
   delegationId: string;
   childSessionId: string;
+  baseRevision?: string;
+  worktreePath?: string;
+  workerOutputUnavailable?: boolean;
   status: DelegationStatus;
   summary: string;
   findings: DelegationFinding[];
@@ -2051,20 +2118,23 @@ be explicit about which guarantees are enforced and which are advisory.
   policy as "read-only requested" rather than "read-only guaranteed".
 
 `sharedWorktree`:
-- The parent must provide `ownedPaths`.
-- TermAl canonicalizes owned paths before launch and rejects paths outside the
-  project root.
-- TermAl records changed files before result import and flags any file outside
-  `ownedPaths`.
-- Commit and push remain human-approved operations.
+- The tagged shape is recognized, but creation remains deferred (`501`).
+- It is not an available shared-worktree Worker or path-enforcement service.
 
 `isolatedWorktree`:
 - TermAl creates the worktree inside the source repository, by default under
-  its Git-ignored `.worktrees/`; after the delegation ends it stays there until
+  its Git-ignored `.worktrees/`; requests may omit `worktreePath` for a
+  generated TermAl-owned path. After the delegation ends it stays there until
   the spawning parent removes it (see [Delegation worktrees](./delegation-worktrees.md)).
 - The child runs inside that worktree, not the main workspace.
-- `ownedPaths` still constrain the intended write set and review surface.
-- Import back into the main workspace is an explicit compare/apply step.
+- For Workers, `ownedPaths` describe the intended task/review surface only;
+  they are advisory, not enforced, and do not establish authorship.
+- Worker `base` accepts a ref/commit (default `HEAD`), resolved once to a commit
+  stored as `baseRevision`. Invalid, option-like, non-commit and ambiguous
+  values refuse. Parent dirt is not copied and need not be cleaned. Non-Worker
+  explicit `base` is refused; Explorer dirty-carry is unchanged.
+- The parent integrates, if desired, through ordinary Git. There is no host
+  import/compare, merge or conflict-resolution service.
 
 ### Windows Codex writable children
 
@@ -2091,14 +2161,14 @@ for process ownership and thread pinning.
 
 ### Path Validation
 
-All path boundaries must be enforced server-side:
-- normalize and canonicalize `ownedPaths`, `cwd`, and `worktreePath`
-- reject `..`, absolute paths outside the project/worktree root, drive-relative
-  Windows paths, UNC/device paths, and symlink/junction escapes
-- keep isolated worktrees strictly inside the source repository, in a
-  Git-ignored directory ([Delegation worktrees](./delegation-worktrees.md))
-- compare changed files by canonical path, not by string prefix
-- treat path normalization failures as hard launch/import failures
+Launch admission validates the project/cwd/worktree target (keeping isolated
+worktrees strictly inside the source repository in a Git-ignored directory; see
+[Delegation worktrees](./delegation-worktrees.md)) and Git base before starting
+a child. This is not a per-operation Worker path guard. The current Worker
+slice does not enforce `ownedPaths`, prevent writes outside the child workspace
+or provide sandbox/containment guarantees. Those are separate policies, not
+properties inferred from fresh-worktree creation. Existing reviewer/evaluator
+read-only checks remain unchanged.
 
 ### Reviewer And Explorer
 
@@ -2108,15 +2178,24 @@ cannot enforce this, TermAl must say so in the child header and result packet.
 
 ### Worker
 
-Worker delegation requires explicit ownership:
-- owned paths or modules
-- write policy
-- expected output
-- verification commands
+Worker mode requires `isolatedWorktree`; other policy combinations return
+`400` naming that requirement (`sharedWorktree` is still deferred with `501`).
+The task should describe the expected output, advisory paths/modules and
+verification commands. A fresh dedicated worktree provides workspace
+separation, not containment or a guarantee that every edit was the child's.
 
-Preferred worker mode is `isolatedWorktree`, especially if multiple workers
-run in parallel. Shared-worktree workers are allowed only for small, explicitly
-disjoint file sets.
+The configured writable profiles deliberately override app approval defaults:
+Codex uses host AutoApprove (native `on-request`) with WorkspaceWrite; Claude
+uses host AutoApprove; Cursor uses Agent with the existing ACP allow-once /
+allow-always fallback; Gemini launches with Yolo; Kimi uses Default plus host
+AutoApprove; OpenCode uses host AutoApprove. These are adapter configuration
+contracts, not operation/path guards or live proof that all six providers
+successfully edited. Existing runtime/tool limitations still apply. Trusted
+slash-command/frontmatter Worker defaults remain refused; explicit direct
+API/MCP Worker requests are the supported ingress.
+
+See [Worker result contract](#worker-result-contract) for follow-ups, ordinary
+Git handoff and the distinction between child test claims and host checks.
 
 ### Commits And Pushes
 
@@ -2479,10 +2558,11 @@ type SessionExchange = {
 
 ### Phase 5: Worker Delegation
 
-- Add explicit owned-path validation.
-- Add optional isolated git worktree creation.
-- Track changed files and verification commands.
-- Add import/compare path for worktree diffs.
+The current slice supports fresh committed-base worktrees, writable profiles,
+ordinary parent-scoped handoff and attempt-scoped reporting. Path ownership
+enforcement, containment, shared-worktree Workers, trusted frontmatter Worker
+defaults, automatic integration and worktree janitor behavior remain deferred.
+There is no custom merge/conflict service; parent integration uses ordinary Git.
 
 ### Phase 6: Integration With Orchestration
 
@@ -2568,9 +2648,10 @@ Agent MCP bridge:
 Isolation:
 - read-only delegation either disables writes or clearly labels the policy as
   advisory when the selected agent runtime cannot enforce it
-- worker mode requires canonicalized owned paths
-- isolated worktree mode never writes into the main worktree directly
-- changed-file auditing flags any write outside the declared owned paths
+- Worker mode requires a fresh isolated worktree at one recorded commit base
+- Worker creation does not copy or clean the parent's dirty state
+- `ownedPaths` and watcher paths do not enforce ownership or containment
+- no automatic stage/commit/import/merge/push occurs on result retrieval
 
 Peer connections:
 - an exchange to an idle peer delivers, and the reply resumes the asker through a
