@@ -16,6 +16,14 @@ description: Work in the TermAl repository. Use when changing transcript virtual
   - `docs/features/sqlite-session-storage.md`
   - `docs/features/diff-review-workflow.md` when changing diff UX
 
+## Keep work rules usable
+
+Keep each durable user decision in one current project memory. When the decision
+changes, replace its wording in place. Keep the steps for applying it in the
+skill that agents use for that work. Put run results, handoffs and incident
+details on the task they concern. Leave dates, message transcripts and queues
+out of project memory. Retire a rule when it no longer applies.
+
 ## Ownership Boundaries
 
 - `ui/src/SessionPaneView.tsx`
@@ -86,6 +94,10 @@ description: Work in the TermAl repository. Use when changing transcript virtual
   create/fork paths.
 - Restart/recovery logic must not accept late state from an older server
   instance once a newer instance has been adopted.
+- When a record crosses the TermAl–Engram boundary, read the producer's wire
+  contract. Treat record IDs as opaque even when they look like content hashes.
+  Exercise the consumer with producer output and verify that replay after a
+  restart preserves the original association without duplicating the effect.
 
 ## Area-Specific Checks
 
