@@ -163,7 +163,15 @@ pub(crate) enum QueuedPromptSource {
     /// lookup. Legacy/default User rows never acquire this provenance.
     Human,
     Mailbox,
+    /// An authenticated test request keeps its exact mailbox wake.
+    TypedMailbox,
     Orchestrator,
+}
+
+impl QueuedPromptSource {
+    pub(crate) fn is_mailbox(self) -> bool {
+        matches!(self, Self::Mailbox | Self::TypedMailbox)
+    }
 }
 
 /// Represents a queued prompt record.

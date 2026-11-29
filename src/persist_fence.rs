@@ -82,6 +82,7 @@ pub(crate) enum PersistFenceTarget {
     TestRunRegistration(TestRunRegistration),
     /// Verification replay custody requires the registration in committed SQLite.
     TestRunRegistrationReadback(TestRunRegistration),
+    TypedTestRunRegistration(Box<TestRunRegistration>),
     RetiredCheckDisposition {
         run_id: String,
         receipt: AcceptanceRetiredCheckReceipt,
@@ -205,7 +206,7 @@ impl PersistFenceTarget {
                 .test_run_registrations
                 .get(&expected.run_id)
                 .is_some_and(|actual| actual.matches_registration_snapshot(expected)),
-            Self::TestRunRegistrationReadback(_) => false,
+            Self::TestRunRegistrationReadback(_) | Self::TypedTestRunRegistration(_) => false,
             Self::RetiredCheckDisposition { run_id, receipt } => {
                 retired_check_disposition_in_metadata(&delta.metadata, run_id, receipt)
             }
@@ -449,6 +450,9 @@ impl PersistFenceTarget {
             // This eager root is present in every successful delta. Its
             // mismatch is conclusive; only omitted collections need read-back.
             Self::TestRunCardsEpoch(_) => Ok(false),
+            Self::TypedTestRunRegistration(expected) => {
+                typed_registration_pair_is_durable(connection, expected)
+            }
             Self::TestRunRegistration(expected) | Self::TestRunRegistrationReadback(expected) => {
                 Ok(
                     read_metadata_for_fence(connection, &["testRunRegistrations"])?.is_some_and(

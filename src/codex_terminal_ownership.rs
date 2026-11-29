@@ -207,6 +207,14 @@ pub(crate) fn apply_owned_shared_codex_notification(
             retire_codex_terminal_identity(shared, &id);
         }
     }
+    let launch_frame = shared.turn_started
+        && shared.thread_id.as_deref().is_some_and(|thread| {
+            message.pointer("/params/threadId").and_then(Value::as_str) == Some(thread)
+        })
+        && shared
+            .turn_id
+            .as_deref()
+            .is_some_and(|turn| shared_codex_event_turn_id(message) == Some(turn));
     let SharedCodexSessionState {
         pending_turn_start_request_id,
         turn_started_watchdog_cancel_tx,
@@ -241,6 +249,22 @@ pub(crate) fn apply_owned_shared_codex_notification(
         &mut recorder,
         &mut effect,
     )?;
+    if launch_frame {
+        if shared.turn_id_provisional {
+            if let Some(request) = shared.pending_turn_start_request_id.as_deref() {
+                shared.launch_calls.defer(request, method, message);
+            }
+        } else {
+            shared.launch_calls.observe(
+                state,
+                session_id,
+                runtime,
+                shared.active_turn_generation,
+                method,
+                message,
+            );
+        }
+    }
     match (identity, effect) {
         (Some(owner), Some(outcome)) => Ok(Some(SharedCodexTerminalEffect { owner, outcome })),
         (None, Some(_)) => {

@@ -108,12 +108,15 @@ pub(crate) fn rewrite_queued_wake_as_continuation(
     sequence: u64,
     boundary: MailboxWakeBoundary,
 ) -> bool {
-    let text = mailbox_continuation_notification_text(
+    let mut text = mailbox_continuation_notification_text(
         mailbox_id,
         sequence,
         &boundary.sender_name,
         boundary.topic.as_deref(),
     );
+    if queued.source == QueuedPromptSource::TypedMailbox {
+        text.push_str(&format!("\nRead the original test request with termal_read_mailbox_message using messageId `{message_id}`."));
+    }
     let source = MessageSource::mailbox(
         boundary.sender_session_id,
         boundary.sender_name,
@@ -163,7 +166,8 @@ impl AppState {
                 .queued_prompts
                 .iter()
                 .filter(|queued| {
-                    !queued.has_stored_history() && !queued_prompt_kept_standalone(record, queued)
+                    !queued.has_stored_history()
+                        && !queued_prompt_has_durability_hold(record, queued)
                 })
                 .filter_map(|queued| {
                     let mailbox = queued.pending_prompt.source.as_ref()?.mailbox.as_ref()?;

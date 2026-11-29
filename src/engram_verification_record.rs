@@ -2907,7 +2907,9 @@ pub(crate) fn engram_verification_record_row_matches(
     row: &TestRunCommandObservation,
     registration: &TestRunRegistration,
 ) -> bool {
-    row.summary.owner_session_id.as_deref() == Some(registration.initiating_session_id.as_str())
+    registration.permits_execution(&row.execution_id)
+        && row.summary.owner_session_id.as_deref()
+            == Some(registration.initiating_session_id.as_str())
         && row.artifact.as_ref().is_some_and(|artifact| {
             artifact.run_id == registration.run_id
                 && test_run_path_key(&artifact.run_directory)
@@ -3749,9 +3751,16 @@ impl AppState {
                     .push((producer, *record_id));
             }
         }
-        for row in
-            Self::settle_test_run_producer_records_locked(&mut inner, settlements, store, binding)
-        {
+        for row in Self::settle_test_run_producer_records_locked(
+            &mut inner,
+            settlements,
+            store,
+            binding,
+            registration
+                .causal_binding
+                .as_ref()
+                .map(TestRunCausalBinding::execution_id),
+        ) {
             changed.insert(row.execution_id.clone(), row);
         }
         self.persist_test_run_evidence_batch_locked(

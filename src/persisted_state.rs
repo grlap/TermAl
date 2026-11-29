@@ -611,7 +611,26 @@ impl PersistedState {
             engram_source_root_validations_live: Arc::default(),
             // An epoch loaded from disk is already durable.
             test_runs: TestRunIndex {
-                registered: self.test_run_registrations.keys().cloned().collect(),
+                registered: self
+                    .test_run_registrations
+                    .iter()
+                    .filter(|(run_id, registration)| {
+                        registration.causal_binding.as_ref().is_none_or(|binding| {
+                            registration.typed_launch_admitted
+                                && *run_id == &registration.run_id
+                                && self
+                                    .test_run_observations
+                                    .get(binding.execution_id())
+                                    .is_some_and(|observation| {
+                                        typed_registration_matches_observation(
+                                            registration,
+                                            observation,
+                                        )
+                                    })
+                        })
+                    })
+                    .map(|(run_id, _)| run_id.clone())
+                    .collect(),
                 observations_durable: self.test_run_observations.keys().cloned().collect(),
                 compactions_durable: self.test_run_compacted.keys().cloned().collect(),
                 cards_enabled: self.test_run_cards_epoch.is_some(),
@@ -904,6 +923,8 @@ pub(crate) struct PersistedSessionRecord {
     pub(crate) codex_terminal_archive: Option<CodexTerminalArchive>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     pub(crate) queued_prompts: VecDeque<QueuedPromptRecord>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) cancelled_typed_mailbox_messages: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub(crate) queued_peer_messages: HashMap<String, Vec<PendingPrompt>>,
     /// Written so a content fence can prove the exact held entry is durable.
@@ -1044,6 +1065,7 @@ impl PersistedSessionRecord {
             gemini_conversation: self.gemini_conversation.clone(),
             codex_terminal_archive: self.codex_terminal_archive.clone(),
             queued_prompts: self.queued_prompts.clone(),
+            cancelled_typed_mailbox_messages: self.cancelled_typed_mailbox_messages.clone(),
             queued_peer_messages: self.queued_peer_messages.clone(),
             queued_prompt_durability_holds: self.queued_prompt_durability_holds.clone(),
             prompt_deliveries: self.prompt_deliveries.clone(),
@@ -1105,6 +1127,7 @@ impl PersistedSessionRecord {
                 .cloned(),
             codex_terminal_archive: record.codex_terminal_archive.clone(),
             queued_prompts: record.queued_prompts.clone(),
+            cancelled_typed_mailbox_messages: record.cancelled_typed_mailbox_messages.clone(),
             queued_peer_messages: record.queued_peer_messages.clone(),
             queued_prompt_durability_holds: record.queued_prompt_durability_holds.clone(),
             prompt_deliveries: record.prompt_deliveries.clone(),
@@ -1312,6 +1335,7 @@ impl PersistedSessionRecord {
             pending_acp_approvals: HashMap::new(),
             pending_acp_approval_order: VecDeque::new(),
             queued_prompts: self.queued_prompts,
+            cancelled_typed_mailbox_messages: self.cancelled_typed_mailbox_messages,
             queued_peer_messages: self.queued_peer_messages,
             queued_prompt_durability_holds,
             prompt_deliveries: self.prompt_deliveries,

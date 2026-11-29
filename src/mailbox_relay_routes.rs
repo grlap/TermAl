@@ -224,7 +224,11 @@ impl AppState {
             return serde_json::from_value(value)
                 .map_err(|_| ApiError::internal("invalid local native mailbox history reply"));
         }
-        let (handle, lease, _) = self.mailbox_relay_peer(actor, conversation)?;
+        let app = self.clone();
+        let owner = actor.clone();
+        let mailbox = conversation.clone();
+        let (handle, lease, _) =
+            run_blocking_api(move || app.mailbox_relay_peer(&owner, &mailbox)).await?;
         let value = if conversation.home.host == actor.host {
             let app = self.clone();
             let origin = actor.host.clone();
@@ -238,7 +242,9 @@ impl AppState {
             self.request_mailbox_relay(&handle, &lease, operation)
                 .await?
         };
-        self.mailbox_relay_current_native(actor)?;
+        let app = self.clone();
+        let owner = actor.clone();
+        run_blocking_api(move || app.mailbox_relay_current_native(&owner)).await?;
         Ok(value)
     }
 
@@ -868,13 +874,15 @@ impl AppState {
         session: &str,
         locator: MailboxRelayLocator,
     ) -> Result<MailboxMessage, ApiError> {
-        let actor = self.native_mailbox_relay_descriptor(session)?.principal;
         let app = self.clone();
-        let captured = actor.clone();
-        let conversations = run_blocking_api(move || {
-            app.mailbox_store
-                .mailbox_relay_conversations(&captured)
-                .map_err(mailbox_api_error)
+        let session = session.to_owned();
+        let (actor, conversations) = run_blocking_api(move || {
+            let actor = app.native_mailbox_relay_descriptor(&session)?.principal;
+            let conversations = app
+                .mailbox_store
+                .mailbox_relay_conversations(&actor)
+                .map_err(mailbox_api_error)?;
+            Ok((actor, conversations))
         })
         .await?;
         let conversation = conversations
@@ -916,7 +924,8 @@ impl AppState {
         )
         .await;
         // The target observation adds an await after the home read's fence.
-        self.mailbox_relay_current_native(&actor)?;
+        let app = self.clone();
+        run_blocking_api(move || app.mailbox_relay_current_native(&actor)).await?;
         public_mailbox_relay_message(&locator.home, message)
     }
 

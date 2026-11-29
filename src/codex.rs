@@ -2606,6 +2606,13 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                         // the matching notification even when it has no id.
                         session_state.turn_started = false;
                     }
+                    confirm_codex_launch_calls(
+                        &wait_state,
+                        &wait_session_id,
+                        &RuntimeToken::Codex(wait_runtime_id.clone()),
+                        session_state,
+                        &request_id,
+                    );
                     if !reconciled_early_start && turn_started_watchdog_config.is_some() {
                         let (cancel_tx, cancel_rx) = mpsc::channel();
                         session_state.turn_started_watchdog_cancel_tx = Some(cancel_tx);

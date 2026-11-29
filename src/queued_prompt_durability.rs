@@ -123,6 +123,14 @@ pub(crate) fn queued_prompt_kept_standalone(
     record: &SessionRecord,
     queued: &QueuedPromptRecord,
 ) -> bool {
+    queued.source == QueuedPromptSource::TypedMailbox
+        || queued_prompt_has_durability_hold(record, queued)
+}
+
+pub(crate) fn queued_prompt_has_durability_hold(
+    record: &SessionRecord,
+    queued: &QueuedPromptRecord,
+) -> bool {
     record
         .queued_prompt_durability_holds
         .contains_key(&queued.pending_prompt.id)

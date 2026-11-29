@@ -230,6 +230,8 @@ fn record_run(fixture: &RunFixture, run_id: &str, request: Value, results: Value
         panic!("the request reads back");
     };
     let registration = TestRunRegistration {
+        causal_binding: None,
+        typed_launch_admitted: false,
         run_id: run_id.to_owned(),
         native_origin: None,
         native_completion: None,
@@ -931,6 +933,8 @@ fn producer_fixture_run(
         results.clone(),
     );
     let registration = TestRunRegistration {
+        causal_binding: None,
+        typed_launch_admitted: false,
         request_identity: registration["request_identity"]
             .as_str()
             .unwrap()

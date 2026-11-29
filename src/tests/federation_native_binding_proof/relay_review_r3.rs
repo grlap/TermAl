@@ -575,6 +575,7 @@ async fn mailbox_relay_review_r3_ack_is_not_rejection_or_permission_to_replay_ac
         } // no result/acceptance certificate
         acknowledge_at_home(&fixture, &append, &receipt);
         let notification = MailboxNotificationDelivery {
+            typed_test_request: false,
             session_id: fixture.native.clone(),
             mailbox_id: MailboxRelayLocator::encode(
                 &append.conversation.home,

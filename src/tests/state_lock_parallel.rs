@@ -165,6 +165,8 @@ fn seed_model(root: &FsPath) -> (PathBuf, Vec<String>) {
             run_id.clone(),
             TestRunRegistration {
                 run_id,
+                causal_binding: None,
+                typed_launch_admitted: false,
                 native_origin: None,
                 native_completion: None,
                 native_completion_refusal: None,

@@ -978,6 +978,8 @@ mod mailbox_test_request_custody;
 use mailbox_test_request_custody::*;
 mod test_run_causal_request;
 use test_run_causal_request::*;
+mod test_run_typed_launch;
+use test_run_typed_launch::*;
 mod mailbox_relay_errors;
 use mailbox_relay_errors::*;
 mod federation_durability_diagnostics;

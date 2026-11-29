@@ -139,7 +139,22 @@ impl AppState {
                     wake: notification.wake.clone(),
                     peer: notification.peer.clone(),
                     lease: None,
+                    typed_test_request: notification.typed_test_request,
                 });
+        let typed = notification
+            .as_ref()
+            .is_some_and(|notification| notification.typed_test_request);
+        let segment = if typed {
+            MailboxRelayWakeSegment::default()
+        } else {
+            MailboxRelayWakeSegment::read(
+                &*self.mailbox_store.connection().map_err(mailbox_api_error)?,
+                target,
+                mailbox_id,
+                sequence,
+            )
+            .map_err(mailbox_api_error)?
+        };
         let observe = |inner: &StateInner| -> Result<MailboxRelayTargetProgress, ApiError> {
             let root = federation_mailbox_root_locked(inner, &target.native_session_id)?;
             if inner.federation.local.as_ref() != Some(&target.host)
@@ -182,26 +197,21 @@ impl AppState {
             {
                 holds.push(MailboxRelayTargetHold::WakeAuthority);
             }
-            let currently_queued = root.queued_prompts.iter().any(|queued| {
+            let covers_boundary = |queued: &QueuedPromptRecord| {
                 queued
                     .pending_prompt
                     .source
                     .as_ref()
                     .and_then(|source| source.mailbox.as_ref())
                     .is_some_and(|mailbox| {
-                        mailbox.mailbox_id == locator && mailbox.sequence >= sequence
+                        mailbox.mailbox_id == locator
+                            && segment.contains(mailbox.sequence)
+                            && relay_wake_covers_boundary(queued, mailbox.sequence, sequence, typed)
                     })
-            });
+            };
+            let currently_queued = root.queued_prompts.iter().any(covers_boundary);
             if root.queued_prompts.iter().any(|queued| {
-                !ordinary_queue_entry_is_runnable(root, queued)
-                    && queued
-                        .pending_prompt
-                        .source
-                        .as_ref()
-                        .and_then(|source| source.mailbox.as_ref())
-                        .is_some_and(|mailbox| {
-                            mailbox.mailbox_id == locator && mailbox.sequence >= sequence
-                        })
+                !ordinary_queue_entry_is_runnable(root, queued) && covers_boundary(queued)
             }) {
                 holds.push(MailboxRelayTargetHold::UnsettledDelivery);
             }

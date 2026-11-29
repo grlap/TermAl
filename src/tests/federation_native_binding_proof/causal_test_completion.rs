@@ -147,65 +147,75 @@ async fn wire(
         .await
 }
 
-async fn selected_provider_over_relay(mode: MailboxTestMode) {
+async fn selected_provider_over_relay(
+    mode: MailboxTestMode,
+    automatic: bool,
+    verdict: native_test_completion::Verdict,
+) {
     let _scope = TestTempRootDirectoryScope::repository_local();
     let fixture = Fixture::production_shape().await;
     let (mut server, handles) = connect(&fixture).await;
-    selected_provider_completion(fixture.satellite.clone(), mode, |runner| {
-        let fixture = &fixture;
-        async move {
-            let key = "selected-provider-relay";
-            let request = SendMailboxMessageRequest {
-                target_session_id: format!(
-                    "host:{}::{runner}",
-                    fixture.satellite_channel.snapshot.local.host_id
-                ),
-                message: "run the original selected request".into(),
-                idempotency_key: key.into(),
-                topic: None,
-                state_stamp: None,
-                class: None,
-            };
-            let input = crate::tests::mailboxes::test_request::typed_request(mode);
-            let capture = fixture
-                .central
-                .prepare_mailbox_test_request(&fixture.native, key, Some(&input))
-                .unwrap()
-                .unwrap();
-            let receipt = fixture
-                .central
-                .send_native_mailbox_relay_with_test_custody(
-                    &fixture.native,
-                    &request,
-                    Some(&capture),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-            let page = fixture
-                .satellite
-                .read_native_mailbox_relay(
-                    &runner,
-                    MailboxRelayLocator::decode(&receipt.mailbox_id, false)
-                        .unwrap()
-                        .unwrap(),
-                    ReadMailboxRequest {
-                        read_key: None,
-                        issue_receipt: false,
-                        after_sequence: None,
-                        limit: 50,
-                    },
-                )
-                .await
-                .unwrap();
-            page.messages
-                .iter()
-                .find(|message| message.id == receipt.message_id)
-                .expect("recipient receives the actual typed relay request")
-                .id
-                .clone()
-        }
-    })
+    selected_provider_completion(
+        fixture.satellite.clone(),
+        mode,
+        automatic,
+        verdict,
+        |runner| {
+            let fixture = &fixture;
+            async move {
+                let key = "selected-provider-relay";
+                let request = SendMailboxMessageRequest {
+                    target_session_id: format!(
+                        "host:{}::{runner}",
+                        fixture.satellite_channel.snapshot.local.host_id
+                    ),
+                    message: "run the original selected request".into(),
+                    idempotency_key: key.into(),
+                    topic: None,
+                    state_stamp: None,
+                    class: None,
+                };
+                let input = crate::tests::mailboxes::test_request::typed_request(mode);
+                let capture = fixture
+                    .central
+                    .prepare_mailbox_test_request(&fixture.native, key, Some(&input))
+                    .unwrap()
+                    .unwrap();
+                let receipt = fixture
+                    .central
+                    .send_native_mailbox_relay_with_test_custody(
+                        &fixture.native,
+                        &request,
+                        Some(&capture),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let page = fixture
+                    .satellite
+                    .read_native_mailbox_relay(
+                        &runner,
+                        MailboxRelayLocator::decode(&receipt.mailbox_id, false)
+                            .unwrap()
+                            .unwrap(),
+                        ReadMailboxRequest {
+                            read_key: None,
+                            issue_receipt: false,
+                            after_sequence: None,
+                            limit: 50,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                page.messages
+                    .iter()
+                    .find(|message| message.id == receipt.message_id)
+                    .expect("recipient receives the actual typed relay request")
+                    .id
+                    .clone()
+            }
+        },
+    )
     .await;
     drop(handles);
     server.finish().await;
@@ -213,13 +223,94 @@ async fn selected_provider_over_relay(mode: MailboxTestMode) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_host_typed_handoff_binds_selector_free_focused_run() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let fixture = Fixture::production_shape().await;
+    let state = fixture.central.clone();
+    let sender = fixture.native.clone();
+    selected_provider_completion(
+        state.clone(),
+        MailboxTestMode::Focused,
+        true,
+        native_test_completion::Verdict::Pass,
+        |runner| async move {
+            let key = "same-host-typed-handoff";
+            let input =
+                crate::tests::mailboxes::test_request::typed_request(MailboxTestMode::Focused);
+            let custody = state
+                .prepare_mailbox_test_request(&sender, key, Some(&input))
+                .unwrap()
+                .unwrap();
+            state
+                .append_native_mailbox_message_with_test_custody(
+                    &sender,
+                    SendMailboxMessageRequest {
+                        target_session_id: runner,
+                        message: "run the original local request".into(),
+                        idempotency_key: key.into(),
+                        topic: None,
+                        state_stamp: None,
+                        class: None,
+                    },
+                    NativeMailboxNamespace::Local,
+                    Some(custody),
+                )
+                .unwrap()
+                .message_id
+        },
+    )
+    .await;
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn focused_relay_selector_records_provider_and_native_completion_with_engram_disabled() {
-    selected_provider_over_relay(MailboxTestMode::Focused).await;
+    selected_provider_over_relay(
+        MailboxTestMode::Focused,
+        false,
+        native_test_completion::Verdict::Pass,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_relay_selector_records_provider_and_native_completion_with_engram_disabled() {
-    selected_provider_over_relay(MailboxTestMode::Full).await;
+    selected_provider_over_relay(
+        MailboxTestMode::Full,
+        false,
+        native_test_completion::Verdict::Pass,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn focused_typed_launch_binds_before_ack_without_a_measured_check() {
+    selected_provider_over_relay(
+        MailboxTestMode::Focused,
+        true,
+        native_test_completion::Verdict::Pass,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_typed_launch_waits_for_original_run_after_post_without_a_measured_check() {
+    selected_provider_over_relay(
+        MailboxTestMode::Full,
+        true,
+        native_test_completion::Verdict::Pass,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn focused_typed_launch_retains_a_failed_terminal_result() {
+    selected_provider_over_relay(
+        MailboxTestMode::Focused,
+        true,
+        native_test_completion::Verdict::Fail,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
