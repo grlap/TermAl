@@ -37,6 +37,23 @@ fn assert_no_report_successor(fixture: &TwoClaims, turn_ref: &str) {
 fn scope_refusal_releases_a_named_successor_without_an_old_report() {
     let fixture = TwoClaims::new("named-terminal-scope-refusal");
     let job = fixture.stop_before_capture(false);
+    let inspect = || {
+        serde_json::to_value(
+            runtime_predecessor_diagnostic(
+                &fixture.turn.state,
+                &fixture.turn.session_id,
+                &job.trace.host_turn_ref,
+                || panic!("there is no report to read back"),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        inspect(),
+        json!({"observation":"closing_job", "predecessorPending":true,
+            "reportReadback":null, "reportDelivery":null})
+    );
     let mut different_fence = fixture.first.clone();
     different_fence.claim_fence += 1;
     fixture
@@ -45,6 +62,11 @@ fn scope_refusal_releases_a_named_successor_without_an_old_report() {
         .set_current_work_binding(Some(different_fence));
     fixture.release_worker();
     assert_no_report_successor(&fixture, &job.trace.host_turn_ref);
+    assert_eq!(
+        inspect(),
+        json!({"observation":"terminal_no_report", "predecessorPending":null,
+            "reportReadback":null, "reportDelivery":null})
+    );
     fixture.turn.record(|record| {
         let failed = record
             .engram

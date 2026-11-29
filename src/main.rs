@@ -378,6 +378,10 @@ fn app_router_with_acceptance_policy_limiter(
             "/api/diagnostics/runtime-observations",
             get(get_runtime_observation_counts),
         )
+        .route(
+            "/api/diagnostics/runtime-observations/{id}/{turn_ref}",
+            get(get_runtime_observation_predecessor),
+        )
         .route("/api/diagnostics/closing-jobs", get(get_closing_job_counts))
         .route(
             "/api/diagnostics/named-root-journal",

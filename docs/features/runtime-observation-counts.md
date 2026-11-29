@@ -42,3 +42,30 @@ restored on load. Discharged reports may already have been evicted. A zero
 count is not proof of historical delivery, compatibility, a successful drain
 or remote-host health. There is no polling worker or durable history behind
 this endpoint.
+
+## Exact predecessor diagnosis
+
+Use `GET /api/diagnostics/runtime-observations/{session_id}/{turn_ref}` with
+the session and exact `runtime-turn-…` in a named-source opening notice.
+`predecessorPending` gives the current gate verdict for that member of the
+acknowledged selection. It is `null` when the selection no longer retains
+that member. The `observation` field describes the exact retained custody.
+
+| Observation | Existing owner |
+| --- | --- |
+| `active_trace` | The terminal lifecycle of that runtime turn |
+| `closing_job` | The closing observation worker |
+| `terminal_no_report` | A closing job recorded a terminal outcome without a report |
+| `report` | The observation worker owns report delivery |
+| `unknown` | No exact lifecycle evidence is retained |
+| `changed_during_readback` | Custody moved while the stored row was read |
+
+For a report, `reportReadback` is `confirmed` only when the persisted session
+row contains the exact resident report. A missing row, a different report or
+a failed read returns `unknown`. `reportDelivery` separately gives `pending`,
+`discharged`, or `local_failure`. A durable capture can release the opening
+gate before Engram answers. These values provide no verification credit.
+
+This read returns metadata for one turn and leaves the selection and worker
+unchanged. The existing terminal and observation paths own settlement and
+queued dispatch. Aggregate counts and missing evidence cannot settle a turn.
