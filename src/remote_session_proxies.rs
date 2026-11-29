@@ -43,6 +43,8 @@ use super::*;
 pub(crate) fn remote_model_refresh_timeout(agent: Agent) -> Duration {
     if agent == Agent::Kimi {
         KIMI_MODEL_REFRESH_TIMEOUT + Duration::from_secs(5)
+    } else if agent == Agent::Gemini {
+        GEMINI_MODEL_REFRESH_TIMEOUT + Duration::from_secs(5)
     } else {
         REMOTE_REQUEST_TIMEOUT
     }
