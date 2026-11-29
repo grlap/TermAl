@@ -42,7 +42,21 @@ impl AppState {
             run_id: run_id.clone(),
             run_cut: task.evidence_basis,
         };
-        for binding in task.bindings.clone() {
+        task.read_private_verification_pages(expected, deadline, now, |request, timeout| {
+            target.adapter.request(&target.connection, request, timeout)
+        })
+    }
+}
+
+impl AcceptanceEvaluationTask {
+    pub(crate) fn read_private_verification_pages(
+        &mut self,
+        expected: AcceptanceBindingEvidenceBasis,
+        deadline: std::time::Instant,
+        now: &impl Fn() -> std::time::Instant,
+        mut read: impl FnMut(&EngramControlRequest, Duration) -> Result<Value, EngramTransportError>,
+    ) -> Result<(), ApiError> {
+        for binding in self.bindings.clone() {
             let mut after = None;
             let mut cursors = BTreeSet::new();
             let mut rows = Vec::new();
@@ -58,11 +72,8 @@ impl AppState {
                     criterion: binding.criterion,
                     after: after.take(),
                 };
-                let value = match target.adapter.request(
-                    &target.connection,
-                    &request,
-                    acceptance_criterion_evidence_read_timeout(deadline, now)?,
-                ) {
+                let timeout = acceptance_criterion_evidence_read_timeout(deadline, now)?;
+                let value = match read(&request, timeout) {
                     Ok(value) => value,
                     Err(error)
                         if rows.is_empty()
@@ -74,7 +85,7 @@ impl AppState {
                                     )) =>
                     {
                         acceptance_canonical_index_unavailable(
-                            task,
+                            self,
                             "complete private verification metadata is unavailable",
                         );
                         return Ok(());
@@ -150,7 +161,7 @@ impl AppState {
                 ));
             }
             for row in rows {
-                apply_acceptance_verification_metadata(task, row, &binding)?;
+                apply_acceptance_verification_metadata(self, row, &binding)?;
             }
         }
         Ok(())

@@ -459,11 +459,11 @@ fn an_original_closure_record_brings_its_assessment_into_the_same_session_brief(
     assert_eq!(wire["obligationAssessments"][0]["carried"], json!(true));
 }
 
-fn reader_task() -> AcceptanceEvaluationTask {
+fn reader_task(record: &str) -> AcceptanceEvaluationTask {
     let mut task = parse_acceptance_evaluation_task(show_receipt(None), full_receipt())
         .expect("the fixture task parses");
     task.indexed_evidence.push(AcceptanceEvaluationEvidence {
-        locator: RECORD.to_owned(),
+        locator: record.to_owned(),
         kind: "verification".to_owned(),
         by: None,
         created_at: None,
@@ -537,7 +537,7 @@ fn read_with(
     deadline: std::time::Instant,
 ) -> AcceptanceObligationAssessment {
     let mut assessments = read_records(
-        reader_task(),
+        reader_task(RECORD),
         |args| match args.iter().position(|arg| arg == "--after") {
             None => {
                 Ok(json!({"work_ref": "w-task", "note": verification_note(RECORD, pages.first())}))
@@ -816,7 +816,7 @@ fn an_exact_read_that_returns_another_note_or_none_is_an_invalid_receipt() {
         json!({"work_ref": "w-task", "note": generic}),
         json!({"work_ref": "w-task"}),
     ] {
-        let assessments = read_records(reader_task(), |_| Ok(receipt.clone()), later());
+        let assessments = read_records(reader_task(RECORD), |_| Ok(receipt.clone()), later());
         assert_eq!(assessments.len(), 1, "{receipt}");
         assert!(!assessments[0].complete, "{receipt}");
         assert_eq!(
@@ -994,7 +994,7 @@ fn a_continuation_for_another_record_is_not_followed() {
 #[test]
 fn the_request_page_budget_is_shared_across_records() {
     let locators = ["a", "b", "c", "d"].map(|letter| letter.repeat(32));
-    let mut task = reader_task();
+    let mut task = reader_task(RECORD);
     task.indexed_evidence = locators
         .iter()
         .map(|locator| verification_entry(locator))
