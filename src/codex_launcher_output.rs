@@ -7,13 +7,22 @@ use super::*;
 
 pub(crate) struct CodexLauncherOutput {
     pub(crate) check: EngramTurnCheck,
-    pub(crate) line: String,
+    capture: CodexLauncherLocator,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CodexLauncherLocator {
+    line: String,
     skipping_line: bool,
     pub(crate) locator: Option<PathBuf>,
     pub(crate) invalid: bool,
 }
 
 impl CodexLauncherOutput {
+    pub(crate) fn invalidate(&mut self) {
+        self.capture.invalid = true;
+    }
+
     pub(crate) fn same_start(&self, check: &EngramTurnCheck) -> bool {
         self.check.host_turn_ref == check.host_turn_ref
             && self.check.sequence == check.sequence
@@ -23,8 +32,10 @@ impl CodexLauncherOutput {
             && self.check.target.root == check.target.root
             && Arc::ptr_eq(&self.check.start_basis, &check.start_basis)
     }
+}
 
-    pub(crate) fn append(&mut self, delta: &str) {
+impl CodexLauncherLocator {
+    pub(crate) fn append(&mut self, delta: &str, initial_only: bool) {
         if self.invalid {
             return;
         }
@@ -36,18 +47,19 @@ impl CodexLauncherOutput {
             if character == '\n' {
                 if !self.skipping_line {
                     let line = self.line.trim();
-                    let path = line
-                        .strip_prefix("RUN ")
-                        .or_else(|| line.strip_prefix("STARTED "))
-                        .map(PathBuf::from)
-                        .or_else(|| {
-                            line.strip_prefix("results: ").and_then(|path| {
-                                let path = FsPath::new(path);
+                    let path = line.strip_prefix("RUN ").map(PathBuf::from).or_else(|| {
+                        if initial_only {
+                            return None;
+                        }
+                        line.strip_prefix("STARTED ")
+                            .map(PathBuf::from)
+                            .or_else(|| {
+                                let path = FsPath::new(line.strip_prefix("results: ")?);
                                 (path.file_name()?.to_str()? == "results.json")
                                     .then(|| path.parent().map(FsPath::to_path_buf))
                                     .flatten()
                             })
-                        });
+                    });
                     if let Some(path) = path {
                         if !path.is_absolute()
                             || path.to_string_lossy().len() > TEST_RUN_PATH_MAX_BYTES
@@ -68,8 +80,9 @@ impl CodexLauncherOutput {
             } else if !self.skipping_line {
                 if self.line.len() + character.len_utf8() > TEST_RUN_PATH_MAX_BYTES + 16 {
                     if self.line.starts_with("RUN ")
-                        || self.line.starts_with("STARTED ")
-                        || self.line.starts_with("results: ")
+                        || (!initial_only
+                            && (self.line.starts_with("STARTED ")
+                                || self.line.starts_with("results: ")))
                     {
                         self.invalid = true;
                     }
@@ -116,10 +129,7 @@ impl AppState {
         }
         Some(CodexLauncherOutput {
             check: check.clone(),
-            line: String::new(),
-            skipping_line: false,
-            locator: None,
-            invalid: false,
+            capture: CodexLauncherLocator::default(),
         })
     }
 
@@ -131,7 +141,7 @@ impl AppState {
         output: &mut CodexLauncherOutput,
         delta: &str,
     ) {
-        output.append(delta);
+        output.capture.append(delta, false);
         {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session) else {
@@ -151,14 +161,14 @@ impl AppState {
             }) else {
                 return;
             };
-            if output.invalid {
+            if output.capture.invalid {
                 check.runtime_output_cut = true;
             }
             if check.runtime_output_cut {
                 return;
             }
         }
-        let Some(path) = output.locator.as_ref() else {
+        let Some(path) = output.capture.locator.as_ref() else {
             return;
         };
         self.observe_test_command_artifact(

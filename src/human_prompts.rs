@@ -268,7 +268,9 @@ fn human_position_may_start(
                     && record.orchestrator_auto_dispatch_blocked
                     && matches!(
                         queued.source,
-                        QueuedPromptSource::Mailbox | QueuedPromptSource::Orchestrator
+                        QueuedPromptSource::Mailbox
+                            | QueuedPromptSource::TypedMailbox
+                            | QueuedPromptSource::Orchestrator
                     ))
         })
 }

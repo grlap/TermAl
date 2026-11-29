@@ -1089,7 +1089,7 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                         }
                         std::collections::hash_map::Entry::Occupied(mut entry) => {
                             if !entry.get().same_start(&output.check) {
-                                entry.get_mut().invalid = true;
+                                entry.get_mut().invalidate();
                             }
                         }
                     }

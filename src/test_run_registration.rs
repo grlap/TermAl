@@ -44,6 +44,8 @@ pub(crate) struct TestRunRegistration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) native_origin: Option<TestRunNativeOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) causal_binding: Option<TestRunCausalBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) native_completion: Option<TestRunNativeCompletion>,
     // Latest failed native-retention prerequisite, never an identity or proof.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +142,8 @@ impl TestRunRegistration {
 pub(crate) struct TestRunRegistrationView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) request_message_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) causal_binding: Option<TestRunCausalBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) history_compacted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +208,21 @@ pub(crate) struct RegisterTestRunApiRequest {
     pub(crate) run_directory: String,
     #[serde(default, deserialize_with = "deserialize_test_request_message_id")]
     pub(crate) request_message_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_test_run_typed_launch_stamp")]
+    pub(crate) typed_launch_stamp: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum TestRunCausalBinding {
+    TypedWake {
+        launch_stamp: Uuid,
+        execution_id: String,
+    },
 }
 
 fn deserialize_test_request_message_id<'de, D: serde::Deserializer<'de>>(
@@ -225,6 +244,36 @@ pub(crate) struct RegisterTestRunResponse {
     pub(crate) version: u32,
     pub(crate) run_id: String,
     pub(crate) registered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) causal_binding: Option<TestRunCausalBinding>,
+}
+
+fn deserialize_test_run_typed_launch_stamp<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Uuid>, D::Error> {
+    parse_test_run_typed_launch_stamp(&String::deserialize(deserializer)?)
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("invalid_request: malformed typedLaunchStamp"))
+}
+
+fn parse_test_run_typed_launch_stamp(value: &str) -> Option<Uuid> {
+    Uuid::parse_str(value).ok().filter(|id| {
+        id.get_version() == Some(uuid::Version::Random)
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == value
+    })
+}
+
+pub(crate) fn test_run_typed_launch_stamp(request: &Value) -> Result<Option<Uuid>, ApiError> {
+    request
+        .get("typedLaunchStamp")
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(parse_test_run_typed_launch_stamp)
+                .ok_or_else(|| ApiError::bad_request("invalid_request: malformed typedLaunchStamp"))
+        })
+        .transpose()
 }
 
 // Diagnostics never decide durability or admission. Keep the existing error
@@ -630,6 +679,9 @@ pub(crate) fn test_run_registration_identity(request: &Value) -> Result<String, 
     if let Some(selector) = test_run_request_message_id(request)? {
         immutable.insert("requestMessageId", Value::String(selector.to_owned()));
     }
+    if let Some(stamp) = test_run_typed_launch_stamp(request)? {
+        immutable.insert("typedLaunchStamp", Value::String(stamp.to_string()));
+    }
     let bytes = serde_json::to_vec(&immutable)
         .map_err(|_| ApiError::bad_request("invalid test run registration request"))?;
     Ok(sha256_hex(&bytes))
@@ -890,6 +942,13 @@ impl AppState {
             &request_identity,
             causal_admission,
         )?;
+        let typed_launch = causal_capture
+            .as_ref()
+            .and_then(|capture| capture.typed_launch.as_ref());
+        let typed_stamp = test_run_typed_launch_stamp(&value)?;
+        if let Some(launch) = typed_launch {
+            launch.validate_request(&value, &run_directory, &disk)?;
+        }
         if value.get("nativeExecution").is_some() && native.is_none() {
             return Err(ApiError::conflict(
                 "native execution requires its host reservation",
@@ -1079,6 +1138,7 @@ impl AppState {
             }
             let registration = TestRunRegistration {
                 run_id: request.run_id.clone(),
+                causal_binding: typed_launch.map(|launch| launch.binding.clone()),
                 native_completion: None,
                 native_completion_refusal: None,
                 source_owner,
@@ -1163,6 +1223,15 @@ impl AppState {
                         ));
                     }
                     if test_run_compact_is_installed(&inner, compacted) {
+                        if earlier.causal_binding.is_some()
+                            && !compacted.observations.iter().any(|observation| {
+                                typed_registration_matches_observation(earlier, observation)
+                            })
+                        {
+                            return Err(ApiError::conflict(
+                                "retained typed registration lacks its original launch; no tests started",
+                            ));
+                        }
                         diagnostics.durability_confirmed = true;
                         if let Some(trace) = &diagnostics.trace {
                             trace.mark("durable");
@@ -1173,6 +1242,7 @@ impl AppState {
                             version: 1,
                             run_id: request.run_id,
                             registered: true,
+                            causal_binding: earlier.causal_binding.clone(),
                         });
                     }
                 }
@@ -1202,6 +1272,16 @@ impl AppState {
                 ) {
                     test_run_registration_remaining(&clock, deadline, diagnostics)?;
                 }
+                if let Some(launch) = typed_launch {
+                    let observation = launch.observation(&inner, &registration)?;
+                    inner
+                        .test_run_observations
+                        .insert(observation.execution_id.clone(), observation);
+                } else if typed_stamp.is_some() {
+                    return Err(ApiError::conflict(
+                        "original typed registration changed; no tests started",
+                    ));
+                }
                 inner
                     .test_run_registrations
                     .insert(request.run_id.clone(), registration.clone());
@@ -1224,13 +1304,14 @@ impl AppState {
             PersistDispatch::BackgroundQueued => "background Delta queued".to_owned(),
             PersistDispatch::Synchronous => "synchronous write confirmed".to_owned(),
         });
+        let fence_target = if expected.causal_binding.is_some() {
+            PersistFenceTarget::TypedTestRunRegistration(Box::new(expected.clone()))
+        } else {
+            PersistFenceTarget::TestRunRegistration(expected.clone())
+        };
         if matches!(dispatch, PersistDispatch::BackgroundQueued) {
             diagnostics.enter("durability_fence_send");
-            let (fence, waiter) = PersistFence::new_with_clock(
-                PersistFenceTarget::TestRunRegistration(expected.clone()),
-                deadline,
-                clock,
-            );
+            let (fence, waiter) = PersistFence::new_with_clock(fence_target, deadline, clock);
             self.persist_tx
                 .send(PersistRequest::Fence(Box::new(fence)))
                 .map_err(|_| {
@@ -1282,6 +1363,17 @@ impl AppState {
                     ));
                 }
             }
+        } else if expected.causal_binding.is_some() {
+            let connection = open_sqlite_state_read_connection(self.persistence_path.as_path())
+                .map_err(|_| ApiError::internal("typed registration readback unavailable"))?;
+            if !fence_target
+                .is_already_durable(&connection)
+                .map_err(|_| ApiError::internal("typed registration readback failed"))?
+            {
+                return Err(ApiError::conflict(
+                    "typed registration lacks its durable original launch; no tests started",
+                ));
+            }
         }
         diagnostics.durability_confirmed = true;
         if let Some(trace) = &diagnostics.trace {
@@ -1311,6 +1403,11 @@ impl AppState {
         diagnostics.enter("publish_registration");
         let acknowledgement = {
             let mut inner = diagnostics.lock(&self.inner);
+            if typed_launch.is_some()
+                && let Some(capture) = causal_capture.as_ref()
+            {
+                capture.validate_authority_locked(&inner, session_id)?;
+            }
             if !inner
                 .test_run_registrations
                 .get(&request.run_id)
@@ -1318,6 +1415,18 @@ impl AppState {
             {
                 return Err(ApiError::conflict(
                     "test run registration changed before acknowledgement",
+                ));
+            }
+            if let Some(binding) = expected.causal_binding.as_ref()
+                && !inner
+                    .test_run_observations
+                    .get(binding.execution_id())
+                    .is_some_and(|observation| {
+                        typed_registration_matches_observation(&expected, observation)
+                    })
+            {
+                return Err(ApiError::conflict(
+                    "typed registration launch changed before acknowledgement",
                 ));
             }
             inner.test_runs.registered.insert(request.run_id.clone());
@@ -1335,6 +1444,7 @@ impl AppState {
                 version: 1,
                 run_id: request.run_id,
                 registered: true,
+                causal_binding: expected.causal_binding.clone(),
             }
         };
         #[cfg(test)]
@@ -1441,8 +1551,10 @@ pub(crate) fn test_run_registration_view_from_observations<'a>(
         registration.is_some() && inner.projection_index().registered.contains(&disk.run_id);
     let mut view = TestRunRegistrationView {
         request_message_id: registration
+            .filter(|row| row.causal_binding.is_none())
             .and_then(test_run_causal_request)
             .map(|causal| causal.request_message_id.clone()),
+        causal_binding: registration.and_then(|row| row.causal_binding.clone()),
         registration_state: Some(
             if durable {
                 "registered"
@@ -1570,8 +1682,9 @@ pub(crate) fn test_run_registered_fallback_from_observations<'a>(
     let unbound = durable && terminal.is_some();
     TestRunSummary {
         registration: TestRunRegistrationView {
-            request_message_id: test_run_causal_request(row)
+            request_message_id: row.causal_binding.is_none().then(|| test_run_causal_request(row)).flatten()
                 .map(|causal| causal.request_message_id.clone()),
+            causal_binding: row.causal_binding.clone(),
             registration_state: Some(if durable { "registered" } else { "registrationPending" }.to_owned()),
             tracking_provenances: vec![if durable { "launcherRegistered" } else { "registrationAttempt" }.to_owned()],
             tracking_durability: Some(if durable { "durable" } else if failed { "failed" } else { "unconfirmed" }.to_owned()),
@@ -1604,10 +1717,17 @@ pub(crate) async fn register_session_test_run(
     headers: axum::http::HeaderMap,
     request: Result<Json<RegisterTestRunApiRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<RegisterTestRunResponse>), ApiError> {
+    let dispatched_at = std::time::Instant::now();
     let Json(request) =
         request.map_err(|error| api_json_rejection("test run registration", error))?;
     let causal_admission = state
-        .prepare_test_run_causal_admission(&session_id, &request.run_id, request.request_message_id)
+        .prepare_test_run_causal_admission(
+            &session_id,
+            &request.run_id,
+            request.request_message_id,
+            request.typed_launch_stamp,
+            &request.run_directory,
+        )
         .await?;
     let request = RegisterTestRunRequest {
         run_id: request.run_id,
@@ -1615,7 +1735,6 @@ pub(crate) async fn register_session_test_run(
     };
     // This span begins at handler entry, after Axum's body extraction. It is
     // deliberately not labelled as network arrival or request-body time.
-    let dispatched_at = std::time::Instant::now();
     let mut diagnostics = TestRunRegistrationDiagnostics::new(&state.server_instance_id);
     diagnostics.started = dispatched_at;
     diagnostics.phase_started = dispatched_at;

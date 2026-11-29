@@ -17,6 +17,8 @@ import { testTempDirectory } from "./test-temp-root.mjs";
 
 const selector = "mailbox-message-11111111-1111-4111-8111-111111111111";
 const other = "relay-message-QWJjMTIz_-";
+const launchStamp = "11111111-1111-4111-8111-111111111111";
+const causalBinding = { kind: "typedWake", launchStamp, executionId: `observed-${"a".repeat(64)}` };
 const project = fileURLToPath(new URL("../", import.meta.url));
 function fixture(t, { full = false, detached = false } = {}) {
   const parent = testTempDirectory();
@@ -111,6 +113,63 @@ test("standalone selection is refused before source probes or run creation", asy
   await assert.rejects(createRun({ root: f.root, stages: [], requestMessageId: selector }, {}), /native TermAl host/u);
   f.request.requestMessageId = selector;
   await assert.rejects(registerTestRun(f.request, f.runDirectory, {}), /native TermAl host/u);
+});
+
+test("an automatic typed launch restores its exact binding after a lost ACK", async (t) => {
+  const f = fixture(t);
+  initializeRepository(f.root);
+  await registrationHost(async (host) => {
+    const runDirectory = await createRun({
+      root: f.root, input: "commit", stages: [{ name: "focused", command: process.execPath, args: ["--version"] }],
+    }, env(host));
+    const request = JSON.parse(readFileSync(join(runDirectory, "request.json"), "utf8"));
+    assert.equal(request.requestMessageId, undefined);
+    assert.equal(request.typedLaunchStamp, launchStamp);
+    assert.deepEqual(request.registration.causalBinding, causalBinding);
+    assert.equal(host.requests.length, 2);
+    assert.equal(host.requests[0].rawBody, host.requests[1].rawBody);
+    assert.equal(host.requests[1].body.typedLaunchStamp, launchStamp);
+    await validateRunRegistration(request, env(host), runDirectory);
+    assert.equal(host.requests.length, 2, "recovery only reads the original run");
+  }, {
+    autoAcknowledge: true, loseFirstReply: true,
+    sourceOwnerHeaders: { "x-termal-typed-launch": launchStamp },
+    acknowledgement: ack => ({ ...ack, causalBinding }),
+    queryTransform: run => ({ ...run, causalBinding }),
+  });
+});
+
+test("a typed launch cannot proceed when an ACK omits or changes the original execution", async (t) => {
+  const f = fixture(t);
+  f.request.typedLaunchStamp = launchStamp;
+  saveRequest(f);
+  await registrationHost(async (host) => {
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, env(host)), /original typed launch binding/u);
+    assert.equal(host.queries.length, 0, "an ordinary ACK does not enter preflight");
+  }, { autoAcknowledge: true });
+  await registrationHost(async (host) => {
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, env(host)), /original typed launch execution/u);
+    assert.equal(host.requests.length, 1);
+  }, {
+    autoAcknowledge: true,
+    acknowledgement: ack => ({ ...ack, causalBinding }),
+    queryTransform: run => ({ ...run, causalBinding: { ...causalBinding, executionId: `observed-${"b".repeat(64)}` } }),
+  });
+});
+
+test("an expired typed launch retries the same POST without obtaining a new startup scope", async (t) => {
+  const f = fixture(t);
+  f.request.typedLaunchStamp = launchStamp;
+  saveRequest(f);
+  await registrationHost(async (host) => {
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, env(host)), /original typed launch authority/u);
+    assert.equal(host.requests.length, 2);
+    assert.equal(host.requests[0].rawBody, host.requests[1].rawBody);
+    assert.equal(host.queries.length, 0);
+  }, {
+    autoAcknowledge: true, loseFirstReply: true, acceptRegistration: false, status: 409,
+    errorReason: "original typed launch authority is no longer active; no tests started",
+  });
 });
 
 test("CLI rejects duplicate, malformed and missing selectors before any stage", async () => {

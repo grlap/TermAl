@@ -611,7 +611,25 @@ impl PersistedState {
             engram_source_root_validations_live: Arc::default(),
             // An epoch loaded from disk is already durable.
             test_runs: TestRunIndex {
-                registered: self.test_run_registrations.keys().cloned().collect(),
+                registered: self
+                    .test_run_registrations
+                    .iter()
+                    .filter(|(run_id, registration)| {
+                        registration.causal_binding.as_ref().is_none_or(|binding| {
+                            *run_id == &registration.run_id
+                                && self
+                                    .test_run_observations
+                                    .get(binding.execution_id())
+                                    .is_some_and(|observation| {
+                                        typed_registration_matches_observation(
+                                            registration,
+                                            observation,
+                                        )
+                                    })
+                        })
+                    })
+                    .map(|(run_id, _)| run_id.clone())
+                    .collect(),
                 observations_durable: self.test_run_observations.keys().cloned().collect(),
                 compactions_durable: self.test_run_compacted.keys().cloned().collect(),
                 cards_enabled: self.test_run_cards_epoch.is_some(),
