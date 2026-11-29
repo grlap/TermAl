@@ -145,12 +145,20 @@ export function sessionModelComboboxOptions(
   ];
 }
 
+function sessionModelOptionForSelection(session: Session, value: string) {
+  if (session.agent === "Gemini" && (value === "default" || value === "auto")) {
+    return session.modelOptions?.find((option) => option.value === value) ?? null;
+  }
+  return matchingSessionModelOption(session.modelOptions, value);
+}
+
 export function normalizedRequestedSessionModel(session: Session, requestedModel: string) {
-  return matchingSessionModelOption(session.modelOptions, requestedModel)?.value ?? requestedModel.trim();
+  const value = requestedModel.trim();
+  return sessionModelOptionForSelection(session, value)?.value ?? value;
 }
 
 export function currentSessionModelOption(session: Session) {
-  return matchingSessionModelOption(session.modelOptions, session.model);
+  return sessionModelOptionForSelection(session, session.model);
 }
 
 export function resolveAppPreferences(preferences?: AppPreferences | null) {
@@ -165,6 +173,7 @@ export function resolveAppPreferences(preferences?: AppPreferences | null) {
     defaultKimiModel: preferences?.defaultKimiModel ?? DEFAULT_MODEL_PREFERENCE,
     defaultKimiApprovalMode: preferences?.defaultKimiApprovalMode ?? "ask",
     defaultKimiEffort: preferences?.defaultKimiEffort ?? "auto",
+    defaultGeminiEffort: preferences?.defaultGeminiEffort ?? "auto",
     defaultOpenCodeModel: preferences?.defaultOpenCodeModel ?? DEFAULT_MODEL_PREFERENCE,
     defaultOpenCodeApprovalMode: preferences?.defaultOpenCodeApprovalMode ?? "ask",
     defaultCodexReasoningEffort:
