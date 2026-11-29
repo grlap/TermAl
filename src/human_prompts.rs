@@ -869,6 +869,7 @@ impl AppState {
             inner.sessions[index]
                 .queued_prompts
                 .push_front(queued.clone());
+            let gemini_review = GeminiReviewAttempt::for_child(&inner, session_id);
             let read_only_git = session_is_read_only_delegation_child_locked(&inner, session_id);
             let project_environment = project_environment_for_session_locked(&inner, session_id);
             let started = self.start_turn_on_record_with_environment(
@@ -882,6 +883,7 @@ impl AppState {
                 host_only,
                 project_environment,
                 read_only_git,
+                gemini_review,
             );
             let mut started = match started {
                 Ok(started) => started,

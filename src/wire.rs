@@ -531,13 +531,10 @@ impl Agent {
         }
     }
 
-    /// Returns whether the adapter can authenticate the MCP tool that submits
-    /// the authoritative result for a delegated reviewer. Kimi can: its ACP
-    /// tool calls carry the server-qualified `mcp__<server>__<tool>` name and
-    /// the host answers every permission request of a read-only Kimi child
-    /// (docs/features/kimi-cli-integration.md, "Read-only delegation children").
+    /// These adapters authenticate reviewer results through either the
+    /// provider tool boundary or Gemini's dedicated structured-output pipe.
     pub(crate) fn supports_structured_review_results(self) -> bool {
-        matches!(self, Self::Codex | Self::Claude | Self::Kimi)
+        matches!(self, Self::Codex | Self::Claude | Self::Kimi | Self::Gemini)
     }
 
     /// Returns whether the adapter may run an acceptance evaluator. Evaluators
@@ -1775,6 +1772,8 @@ pub(crate) struct DelegationResult {
 pub(crate) struct DelegationReviewMailboxResult {
     pub(crate) schema_version: u32,
     pub(crate) kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) gemini_origin: Option<GeminiReviewOrigin>,
     pub(crate) delegation_id: String,
     pub(crate) child_session_id: String,
     pub(crate) submission_attempt: u32,

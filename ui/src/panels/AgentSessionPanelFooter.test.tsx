@@ -917,7 +917,7 @@ describe("AgentSessionPanelFooter", () => {
     await waitFor(() => expect(textarea).toHaveValue(""));
   });
 
-  it.each(["Cursor", "Gemini", "OpenCode"] satisfies Session["agent"][])(
+  it.each(["Cursor", "OpenCode"] satisfies Session["agent"][])(
     "shows Explorer and an unavailable Reviewer option for %s",
     (agent) => {
       render(
@@ -933,7 +933,7 @@ describe("AgentSessionPanelFooter", () => {
       );
       expect(
         screen.getByRole("menuitemradio", {
-          name: "Delegate · Reviewer — requires Claude, Codex or Kimi",
+          name: "Delegate · Reviewer — requires Claude, Codex, Kimi or Gemini Neon High",
         }),
       ).toBeDisabled();
       fireEvent.click(

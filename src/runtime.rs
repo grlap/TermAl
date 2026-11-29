@@ -501,6 +501,8 @@ impl AcpPendingApproval {
 ///   call. Outside that window it must be false.
 #[derive(Default)]
 pub(crate) struct AcpRuntimeState {
+    /// Pinned when a Gemini Plan runtime starts, including for read-only children.
+    pub(crate) gemini_plan_required: bool,
     // Set by the serialized prompt writer before the request is flushed.
     // Reader events retain this owner rather than borrowing a successor's.
     pub(crate) observation_turn_generation: Option<u64>,

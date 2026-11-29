@@ -453,7 +453,7 @@ describe("SessionPaneView composer delegation click-through", () => {
     );
     expect(
       screen.getByRole("menuitemradio", {
-        name: "Delegate · Reviewer — requires Claude, Codex or Kimi",
+        name: "Delegate · Reviewer — requires Claude, Codex, Kimi or Gemini Neon High",
       }),
     ).toBeDisabled();
     await clickAndSettle(

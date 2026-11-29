@@ -57,7 +57,7 @@ identity. Current runtimes also diverge in their extensions: Cursor has emitted
 a flat `toolName`, Gemini emits the standard nested tool call without a name,
 and OpenCode uses its permission category as the title. TermAl therefore does
 not infer control-plane authority from any of those presentation fields.
-`mode: reviewer` is accepted for Claude, Codex and Kimi. Cursor, Gemini, and
+Gemini Neon High reviews a committed diff through a private headless process with strict permissions. Its validated structured result carries the provider conversation ID and the reviewed revisions. Claude, Codex and Kimi submit reviewer results through their authenticated tool paths. Cursor and
 OpenCode can still use `mode: explorer` where their write policy is supported.
 Kimi is the exception among the ACP agents, pinned to Kimi Code 2.0.2. It names
 MCP tools `mcp__<server>__<tool>` and streams each call's complete arguments

@@ -609,7 +609,8 @@ local mock API and a disposable trusted workspace, separately from Rust tests
 that pin the launch arguments and host decisions.
 
 The composer makes this boundary visible. Claude and Codex preselect Reviewer.
-Cursor and Gemini preselect Explorer and keep Reviewer visible but disabled with
+Gemini preselects Explorer and offers Neon High for read-only review.
+Cursor preselects Explorer and keeps Reviewer visible but disabled with
 an explanation. OpenCode also preselects Explorer and uses an isolated worktree,
 because its delegated children do not support the shared read-only policy.
 

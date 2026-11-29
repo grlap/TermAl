@@ -1,5 +1,4 @@
-// Antigravity CLI boundary for the Gemini harness: native executable discovery
-// and launch arguments only. The shared ACP adapter owns the protocol.
+// Antigravity CLI discovery, launch and Gemini-specific ACP settings.
 // Authentication and settings belong to the CLI; never inspect or rewrite them.
 
 use super::*;
@@ -53,18 +52,36 @@ pub(crate) fn gemini_acp_command(
     let mut command = Command::new(executable);
     command.arg("acp");
     match approval_mode.unwrap_or(GeminiApprovalMode::Default) {
-        GeminiApprovalMode::Default => {}
+        // Plan is a session setting in agy ACP. Confirm it over JSON-RPC
+        // before each prompt, including prompts in resumed conversations.
+        GeminiApprovalMode::Default | GeminiApprovalMode::Plan => {}
         GeminiApprovalMode::Yolo => {
             command.arg("--dangerously-skip-permissions");
         }
         GeminiApprovalMode::AutoEdit => {
             command.args(["--mode", "accept-edits"]);
         }
-        GeminiApprovalMode::Plan => {
-            command.args(["--mode", "plan"]);
-        }
     }
     Ok(command)
+}
+
+pub(crate) fn confirm_gemini_plan(
+    writer: &mut impl Write,
+    pending: &AcpPendingRequestMap,
+    session_id: &str,
+) -> Result<()> {
+    let response = send_acp_json_rpc_request(
+        writer,
+        pending,
+        "session/set_config_option",
+        json!({"sessionId": session_id, "configId": "mode", "value": "plan"}),
+        ACP_SESSION_SETUP_TIMEOUT,
+        AcpAgent::Gemini,
+    )?;
+    if current_acp_config_option_value(&response, "mode").as_deref() != Some("plan") {
+        bail!("Gemini did not confirm Plan mode for this session; the prompt was withheld");
+    }
+    Ok(())
 }
 
 // Cached sign-in is consumed by agy itself. Only noninteractive methods with

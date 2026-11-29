@@ -42,7 +42,7 @@ through the ordinary runtime environment path.
 | Default (or unspecified) | `agy acp` |
 | Yolo | `agy acp --dangerously-skip-permissions` |
 | AutoEdit | `agy acp --mode accept-edits` |
-| Plan | `agy acp --mode plan` |
+| Plan | `agy acp`. Before each prompt the host sets the ACP session's mode to `plan` and checks the mode in the reply. |
 
 Yolo also answers ordinary incoming ACP permission requests without a manual
 card when they offer exactly one valid `allow_once` option. The original opaque
@@ -110,3 +110,19 @@ capabilities, without a second prompt or an extra session.
 
 The deterministic probe-controller test uses a fake stdio peer and consumes
 no provider quota. With the opt-in environment absent, the live test is skipped.
+
+## Neon High reviewer
+
+Create a local Gemini reviewer with `mode: reviewer`, `writePolicy: readOnly`
+and the root of a clean candidate worktree. The host selects
+`gemini-4-neon-high`. It reads the UTF-8 Git diff between the commit and its
+sole parent, up to 1 MiB. Binary patches require another reviewer.
+
+The reviewer runs once in a private empty directory. Before sending the
+brief and diff, TermAl checks the provider's stream for the selected model,
+strict tool permissions, conversation ID and review schema. The provider
+receives no interactive approvals. A successful exit with one validated
+result for that conversation delivers the review to the parent's usual
+result view. The durable submission retains both Git revisions and the
+original conversation ID. Unsupported clients and incomplete results fail
+the review. See the [Antigravity headless protocol](https://antigravity.google/docs/cli/headless/).

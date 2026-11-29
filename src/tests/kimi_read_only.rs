@@ -921,7 +921,8 @@ fn kimi_may_review_and_evaluators_stay_claude_or_codex() {
     assert!(!Agent::Kimi.supports_acceptance_evaluations());
     assert!(Agent::Codex.supports_acceptance_evaluations());
     assert!(Agent::Claude.supports_acceptance_evaluations());
-    for agent in [Agent::Cursor, Agent::Gemini, Agent::OpenCode] {
+    assert!(Agent::Gemini.supports_structured_review_results());
+    for agent in [Agent::Cursor, Agent::OpenCode] {
         assert!(!agent.supports_structured_review_results());
     }
 }

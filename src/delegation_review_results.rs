@@ -338,6 +338,15 @@ impl AppState {
         child_session_id: &str,
         request: SubmitDelegationReviewResultRequest,
     ) -> std::result::Result<ValidatedDelegationReviewMailboxSubmission, ApiError> {
+        self.validate_review_submission_from(child_session_id, request, None)
+    }
+
+    pub(crate) fn validate_review_submission_from(
+        &self,
+        child_session_id: &str,
+        request: SubmitDelegationReviewResultRequest,
+        provider: Option<(&GeminiReviewAttempt, &RuntimeToken, GeminiReviewOrigin)>,
+    ) -> std::result::Result<ValidatedDelegationReviewMailboxSubmission, ApiError> {
         validate_delegation_review_result_request(&request)?;
         let inner = self.inner.lock().expect("state mutex poisoned");
         let delegation_index = inner
@@ -391,6 +400,19 @@ impl AppState {
             ));
         }
 
+        let gemini_origin = match (delegation.agent, provider) {
+            (Agent::Gemini, Some((attempt, token, origin)))
+                if attempt.matches(delegation, child, token) =>
+            {
+                Some(origin)
+            }
+            (Agent::Gemini, _) | (_, Some(_)) => {
+                return Err(ApiError::conflict(
+                    "Gemini requires the original review process and active delegation attempt",
+                ));
+            }
+            (_, None) => None,
+        };
         let findings = request
             .findings
             .iter()
@@ -412,6 +434,7 @@ impl AppState {
         let envelope = DelegationReviewMailboxResult {
             schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
             kind: DELEGATION_REVIEW_RESULT_KIND.to_owned(),
+            gemini_origin,
             delegation_id: delegation.id.clone(),
             child_session_id: child_session_id.to_owned(),
             submission_attempt: delegation.review_result_submission_attempt,
@@ -608,6 +631,12 @@ pub(crate) fn delegation_result_from_review_envelope(
     envelope: &DelegationReviewMailboxResult,
 ) -> DelegationResult {
     let mut notes = envelope.notes.clone();
+    if let Some(origin) = &envelope.gemini_origin {
+        notes.push(format!(
+            "TermAl observed Gemini {} reviewing {} against {} in provider conversation {}.",
+            origin.model, origin.candidate, origin.base, origin.conversation_id
+        ));
+    }
     notes.extend(
         envelope
             .suggested_tracker_updates
@@ -615,7 +644,10 @@ pub(crate) fn delegation_result_from_review_envelope(
             .map(|update| format!("Suggested tracker update: {update}")),
     );
     DelegationResult {
-        base_revision: None,
+        base_revision: envelope
+            .gemini_origin
+            .as_ref()
+            .map(|origin| origin.base.clone()),
         worktree_path: None,
         worker_output_unavailable: None,
         reviewer_mcp_observations: Vec::new(),

@@ -962,6 +962,11 @@ impl AppState {
             ));
         }
         let agent = inner.sessions[index].session.agent;
+        if GeminiReviewAttempt::for_child(&inner, session_id).is_some() {
+            return Err(ApiError::conflict(
+                "the model of a Gemini review process is fixed",
+            ));
+        }
         let read_only_git = session_is_read_only_delegation_child_locked(&inner, session_id);
         let project_environment = AppliedProjectEnvironment {
             values: project_environment_for_session_locked(&inner, session_id),

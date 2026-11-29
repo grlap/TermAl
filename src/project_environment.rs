@@ -332,6 +332,7 @@ impl AppState {
             host_only,
             ProjectEnvironment::default(),
             false,
+            None,
         )
     }
 }

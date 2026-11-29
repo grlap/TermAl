@@ -1416,8 +1416,8 @@ async fn delegation_routes_create_status_and_unavailable_result() {
 // only the structured-result submission and no unrelated tool. Reject ACP
 // reviewers before creating either child state or runtime resources.
 #[tokio::test]
-async fn acp_reviewer_delegations_are_rejected_before_child_creation() {
-    for agent in ["Cursor", "Gemini", "OpenCode"] {
+async fn unsupported_acp_reviewer_delegations_are_rejected_before_child_creation() {
+    for agent in ["Cursor", "OpenCode"] {
         let state = test_app_state();
         let parent_session_id = test_session_id(&state, Agent::Codex);
         let session_count_before = state
@@ -1496,7 +1496,7 @@ async fn inherited_acp_agent_and_default_reviewer_mode_are_rejected_before_creat
     assert!(
         response
             .error
-            .contains("reviewer mode requires Claude, Codex or Kimi")
+            .contains("reviewer mode requires Claude, Codex, Kimi or Gemini Neon High")
             && response.error.contains("pass mode `explorer`"),
         "the rejection must name both the constraint and the supported fix: {}",
         response.error

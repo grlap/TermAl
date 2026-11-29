@@ -348,6 +348,7 @@ impl AppState {
         if *host_shutdown {
             return Ok(None);
         }
+        let gemini_review = GeminiReviewAttempt::for_child(inner, &session_id);
         let read_only_git = session_is_read_only_delegation_child_locked(inner, &session_id);
         let project_environment = project_environment_for_session_locked(inner, &session_id);
         let mut started = self
@@ -364,6 +365,7 @@ impl AppState {
                 host_mcp_servers_only,
                 project_environment,
                 read_only_git,
+                gemini_review,
             )
             .map_err(|error| {
                 annotate_queued_followup_start_failure(
@@ -444,6 +446,7 @@ impl AppState {
         host_mcp_servers_only: bool,
         project_environment: ProjectEnvironment,
         read_only_git: bool,
+        gemini_review: Option<GeminiReviewAttempt>,
     ) -> std::result::Result<StartedTurn, ApiError> {
         if record.session.agent == Agent::Codex {
             self.codex_account.check_dispatch()?;
@@ -768,6 +771,11 @@ impl AppState {
                     .acp_runtime()
                     .ok_or_else(|| ApiError::internal("missing ACP runtime config"))?;
                 let handle = match &record.runtime {
+                    SessionRuntime::Acp(_) if gemini_review.is_some() => {
+                        return Err(ApiError::conflict(
+                            "the previous Gemini review process is still attached",
+                        ));
+                    }
                     SessionRuntime::Acp(handle) if handle.agent == expected_acp_agent => {
                         handle.clone()
                     }
@@ -790,8 +798,11 @@ impl AppState {
                         let applied = AppliedProjectEnvironment {
                             values: project_environment.clone(),
                         };
-                        let handle = self
-                            .start_acp_runtime_for_turn(
+                        let private_review = gemini_review.is_some();
+                        let handle = if let Some(attempt) = gemini_review {
+                            spawn_gemini_review(self.clone(), attempt)
+                        } else {
+                            self.start_acp_runtime_for_turn(
                                 record.session.id.clone(),
                                 record.session.workdir.clone(),
                                 expected_acp_agent,
@@ -800,17 +811,24 @@ impl AppState {
                                 &applied,
                                 read_only_git,
                             )
-                            .map_err(|err| {
-                                ApiError::internal(format!(
-                                    "failed to start persistent {} session: {err:#}",
-                                    agent.name()
-                                ))
-                            })?;
+                        }
+                        .map_err(|err| {
+                            ApiError::internal(format!(
+                                "failed to start persistent {} session: {err:#}",
+                                agent.name()
+                            ))
+                        })?;
                         record.runtime = SessionRuntime::Acp(handle.clone());
-                        record.project_environment = applied;
+                        record.project_environment = if private_review {
+                            AppliedProjectEnvironment::default()
+                        } else {
+                            applied
+                        };
                         record.register_dedicated_runtime();
-                        record.engram_mcp_installed =
-                            engram_mcp.as_ref().map(|config| config.installed.clone());
+                        record.engram_mcp_installed = engram_mcp
+                            .as_ref()
+                            .filter(|_| !private_review)
+                            .map(|config| config.installed.clone());
                         handle
                     }
                 };
@@ -2367,6 +2385,7 @@ impl AppState {
             let engram_mcp = engram_mcp_runtime_config_for_session_locked(&inner, session_id);
             let host_mcp_servers_only =
                 session_is_acceptance_evaluator_child_locked(&inner, session_id);
+            let gemini_review = GeminiReviewAttempt::for_child(&inner, session_id);
             let read_only_git = session_is_read_only_delegation_child_locked(&inner, session_id);
             let project_environment = project_environment_for_session_locked(&inner, session_id);
             let mut started = self.start_turn_on_record_with_environment(
@@ -2382,6 +2401,7 @@ impl AppState {
                 host_mcp_servers_only,
                 project_environment,
                 read_only_git,
+                gemini_review,
             )?;
             EngramHost::turn_started(&mut inner, index);
             started.message_delta.session_mutation_stamp = inner.sessions[index].mutation_stamp;
@@ -2461,6 +2481,7 @@ impl AppState {
         let engram_mcp = engram_mcp_runtime_config_for_session_locked(&inner, session_id);
         let host_mcp_servers_only =
             session_is_acceptance_evaluator_child_locked(&inner, session_id);
+        let gemini_review = GeminiReviewAttempt::for_child(&inner, session_id);
         let read_only_git = session_is_read_only_delegation_child_locked(&inner, session_id);
         let project_environment = project_environment_for_session_locked(&inner, session_id);
         let mut started = self.start_turn_on_record_with_environment(
@@ -2476,6 +2497,7 @@ impl AppState {
             host_mcp_servers_only,
             project_environment,
             read_only_git,
+            gemini_review,
         )?;
         EngramHost::turn_started(&mut inner, index);
         started.message_delta.session_mutation_stamp = inner.sessions[index].mutation_stamp;

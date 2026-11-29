@@ -73,7 +73,7 @@ const DELEGATION_COMPOSER_TITLE_ELLIPSIS = "...";
 export type ComposerDelegationMode = "reviewer" | "explorer";
 
 export const COMPOSER_REVIEWER_UNAVAILABLE_MESSAGE =
-  "Reviewer requires Claude, Codex or Kimi. Select Explorer instead.";
+  "Reviewer requires Claude, Codex, Kimi or Gemini Neon High. Select Explorer instead.";
 
 export type CreateComposerDelegationOptions = {
   title?: string;
@@ -304,16 +304,18 @@ export function createComposerDelegationRequest(
   prompt: string,
   options: CreateComposerDelegationOptions = {},
 ): CreateDelegationRequest {
-  // Claude, Codex and Kimi support authenticated read-only reviews. Other ACP
-  // parents default to explorer; OpenCode also requires an isolated worktree.
+  const mode = options.mode ?? defaultComposerDelegationMode(parentSession.agent);
+  // Gemini uses one dedicated model for structured review.
   // Other delegation entry points should add their own builder instead of
   // treating this composer default as a generic request factory.
   return {
     title: options.title?.trim() || delegationTitleFromPrompt(prompt),
     prompt,
     agent: parentSession.agent,
-    model: options.model ?? parentSession.model,
-    mode: options.mode ?? defaultComposerDelegationMode(parentSession.agent),
+    model: parentSession.agent === "Gemini" && mode === "reviewer"
+      ? "gemini-4-neon-high"
+      : options.model ?? parentSession.model,
+    mode,
     writePolicy:
       options.writePolicy ??
       defaultComposerDelegationWritePolicy(parentSession.agent),
@@ -321,13 +323,13 @@ export function createComposerDelegationRequest(
 }
 
 export function supportsComposerReviewer(agent: Session["agent"]): boolean {
-  return agent === "Claude" || agent === "Codex" || agent === "Kimi";
+  return agent === "Claude" || agent === "Codex" || agent === "Kimi" || agent === "Gemini";
 }
 
 export function defaultComposerDelegationMode(
   agent: Session["agent"],
 ): ComposerDelegationMode {
-  return supportsComposerReviewer(agent) ? "reviewer" : "explorer";
+  return agent !== "Gemini" && supportsComposerReviewer(agent) ? "reviewer" : "explorer";
 }
 
 export function defaultComposerDelegationWritePolicy(

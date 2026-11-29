@@ -430,6 +430,14 @@ describe("delegation command surface", () => {
     ).toEqual({ outcome: "available" });
   });
 
+  it("selects Neon High for an explicit Gemini read-only review", () => {
+    const session = makeSession({ agent: "Gemini", model: "gemini-4-neon-medium" });
+    expect(resolveComposerDelegationAvailability(session, { remoteId: "local" }, "reviewer"))
+      .toEqual({ outcome: "available" });
+    expect(createComposerDelegationRequest(session, "Review this commit", { mode: "reviewer" }))
+      .toMatchObject({ model: "gemini-4-neon-high", mode: "reviewer", writePolicy: { kind: "readOnly" } });
+  });
+
   it.each([
     [
       "local project session",

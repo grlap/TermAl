@@ -1808,6 +1808,8 @@ mod telegram_settings;
 use telegram_settings::*;
 mod agent_readiness;
 use agent_readiness::*;
+mod gemini_review;
+use gemini_review::*;
 mod gemini;
 use gemini::*;
 mod opencode;

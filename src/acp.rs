@@ -135,7 +135,11 @@ pub(crate) fn spawn_acp_runtime_with_environment(
             let _ = observer.send(pending_requests.clone());
         }
     });
-    let runtime_state = Arc::new(Mutex::new(AcpRuntimeState::default()));
+    let runtime_state = Arc::new(Mutex::new(AcpRuntimeState {
+        gemini_plan_required: agent == AcpAgent::Gemini
+            && gemini_approval_mode == Some(GeminiApprovalMode::Plan),
+        ..Default::default()
+    }));
     let turn_lifecycle: AcpTurnLifecycle = Arc::new((Mutex::new(false), Condvar::new()));
     let runtime_engram_mcp = engram_mcp.cloned();
 
@@ -941,7 +945,7 @@ fn ensure_acp_session_ready_for_runtime(
     agent: AcpAgent,
     command: &AcpPromptCommand,
 ) -> Result<String> {
-    ensure_acp_session_ready_inner(
+    let external_session_id = ensure_acp_session_ready_inner(
         writer,
         pending_requests,
         state,
@@ -954,7 +958,16 @@ fn ensure_acp_session_ready_for_runtime(
         agent,
         command,
         AcpSessionPurpose::Prompt,
-    )
+    )?;
+    if agent == AcpAgent::Gemini
+        && runtime_state
+            .lock()
+            .expect("ACP runtime state mutex poisoned")
+            .gemini_plan_required
+    {
+        confirm_gemini_plan(writer, pending_requests, &external_session_id)?;
+    }
+    Ok(external_session_id)
 }
 
 #[cfg(test)]

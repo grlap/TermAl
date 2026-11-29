@@ -2719,13 +2719,55 @@ fn delegation_write_policy_input_schema() -> Value {
     })
 }
 
+pub(crate) fn delegation_review_result_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schemaVersion", "status", "summary", "findings", "commandsRun", "filesInspected", "notes", "suggestedTrackerUpdates"],
+        "properties": {
+            "schemaVersion": { "type": "integer", "const": 1 },
+            "status": { "type": "string", "enum": ["completed", "failed"] },
+            "summary": { "type": "string", "minLength": 1 },
+            "findings": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["severity", "message"],
+                    "properties": {
+                        "severity": { "type": "string", "enum": ["Critical", "High", "Medium", "Low", "Note"] },
+                        "file": { "type": "string" },
+                        "line": { "type": "integer", "minimum": 1 },
+                        "message": { "type": "string", "minLength": 1 }
+                    }
+                }
+            },
+            "commandsRun": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["command", "status"],
+                    "properties": {
+                        "command": { "type": "string", "minLength": 1 },
+                        "status": { "type": "string", "enum": ["success", "error"] }
+                    }
+                }
+            },
+            "filesInspected": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "notes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "suggestedTrackerUpdates": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
+    })
+}
+
 pub(crate) fn mcp_tools_list_result() -> Value {
     let write_policy_input_schema = delegation_write_policy_input_schema();
     let mut result = json!({
         "tools": [
             {
                 "name": "termal_spawn_session",
-                "description": "Create a TermAl child delegation under the current parent session. Returns compact metadata, delegationId and childSessionId by default; includeSession:true opts into the full response. Single-line prompts matching a known slash command are resolved before spawning. Mode defaults to reviewer when omitted, and reviewer mode supports only Claude, Codex or Kimi. Cursor and Gemini callers should pass explorer instead. OpenCode callers should pass explorer or worker together with isolatedWorktree because OpenCode does not support writePolicy readOnly.",
+                "description": "Create a TermAl child delegation under the current parent session. Returns compact metadata, delegationId and childSessionId by default; includeSession:true opts into the full response. Single-line prompts matching a known slash command are resolved before spawning. Mode defaults to reviewer when omitted, and reviewer mode supports Claude, Codex, Kimi and read-only Gemini Neon High. Cursor callers should pass explorer instead. OpenCode callers should pass explorer or worker together with isolatedWorktree because OpenCode does not support writePolicy readOnly.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["prompt"],
@@ -2742,7 +2784,7 @@ pub(crate) fn mcp_tools_list_result() -> Value {
                         "agent": {
                             "type": "string",
                             "enum": ["Codex", "Claude", "Cursor", "Gemini", "OpenCode", "Kimi"],
-                            "description": "Reviewer mode requires Claude, Codex or Kimi. Use explorer for Cursor or Gemini; use explorer or worker with isolatedWorktree for OpenCode."
+                            "description": "Gemini reviewer mode uses gemini-4-neon-high and readOnly. Use explorer for Cursor; use explorer or worker with isolatedWorktree for OpenCode."
                         },
                         "model": { "type": "string" },
                         "mode": {
@@ -2867,45 +2909,7 @@ pub(crate) fn mcp_tools_list_result() -> Value {
                     "idempotentHint": true,
                     "openWorldHint": false
                 },
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["schemaVersion", "status", "summary", "findings", "commandsRun", "filesInspected", "notes", "suggestedTrackerUpdates"],
-                    "properties": {
-                        "schemaVersion": { "type": "integer", "const": 1 },
-                        "status": { "type": "string", "enum": ["completed", "failed"] },
-                        "summary": { "type": "string", "minLength": 1 },
-                        "findings": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": ["severity", "message"],
-                                "properties": {
-                                    "severity": { "type": "string", "enum": ["Critical", "High", "Medium", "Low", "Note"] },
-                                    "file": { "type": "string" },
-                                    "line": { "type": "integer", "minimum": 1 },
-                                    "message": { "type": "string", "minLength": 1 }
-                                }
-                            }
-                        },
-                        "commandsRun": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": ["command", "status"],
-                                "properties": {
-                                    "command": { "type": "string", "minLength": 1 },
-                                    "status": { "type": "string", "enum": ["success", "error"] }
-                                }
-                            }
-                        },
-                        "filesInspected": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                        "notes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-                        "suggestedTrackerUpdates": { "type": "array", "items": { "type": "string", "minLength": 1 } }
-                    }
-                }
+                "inputSchema": delegation_review_result_schema()
             },
             {
                 "name": "termal_send_to_session",

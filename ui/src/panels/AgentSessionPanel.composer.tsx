@@ -355,7 +355,7 @@ export const SessionComposer = memo(function SessionComposer({
       mode: "reviewer",
       label: composerReviewerAvailable
         ? "Delegate · Reviewer"
-        : "Delegate · Reviewer — requires Claude, Codex or Kimi",
+        : "Delegate · Reviewer — requires Claude, Codex, Kimi or Gemini Neon High",
       disabled: !composerReviewerAvailable,
     },
     { mode: "explorer", label: "Delegate · Explorer" },

@@ -414,7 +414,7 @@ pub(crate) fn running_read_only_delegation_index_entry(
 }
 
 pub(crate) const OPENCODE_READ_ONLY_DELEGATION_ERROR: &str = "OpenCode delegations do not support writePolicy `readOnly`; use `isolatedWorktree` for bounded writable work";
-pub(crate) const ACP_REVIEWER_DELEGATION_ERROR: &str = "reviewer mode requires Claude, Codex or Kimi because Cursor, Gemini and OpenCode permission requests do not provide an authenticated MCP tool identity; for those agents pass mode `explorer` with a supported write policy";
+pub(crate) const ACP_REVIEWER_DELEGATION_ERROR: &str = "reviewer mode requires Claude, Codex, Kimi or Gemini Neon High; for Cursor or OpenCode pass mode `explorer` with a supported write policy";
 const ACP_EVALUATOR_DELEGATION_ERROR: &str = "acceptance evaluators require Claude or Codex because ACP permission requests do not provide an authenticated MCP tool identity; pass agent `Claude` or `Codex`";
 const EVALUATOR_DELEGATION_HOST_ONLY_ERROR: &str = "evaluator delegations are created only by an acceptance evaluation request (`termal_evaluate_acceptance` or POST /api/sessions/{id}/acceptance-evaluations), never by a delegation create request";
 
@@ -606,6 +606,17 @@ impl AppState {
         // `create_session`, app defaults, and session settings would all
         // reject. Inherited parent models flow through the same gate.
         let model = match model {
+            model if agent == Agent::Gemini && mode == DelegationMode::Reviewer => {
+                if model
+                    .as_deref()
+                    .is_some_and(|value| value != GEMINI_REVIEW_MODEL)
+                {
+                    return Err(ApiError::bad_request(
+                        "native Gemini review requires gemini-4-neon-high",
+                    ));
+                }
+                Some(GEMINI_REVIEW_MODEL.to_owned())
+            }
             Some(model) if agent.supports_opencode_settings() => Some(
                 normalize_opencode_model(&model)
                     .map_err(|err| ApiError::bad_request(err.to_string()))?,
@@ -2900,6 +2911,12 @@ pub(crate) fn build_delegation_prompt(record: &DelegationRecord) -> String {
 /// is set. Only `build_delegation_prompt` passes the real platform, so tests
 /// reach both the Windows and the other branch on any host.
 pub(crate) fn build_delegation_prompt_on(record: &DelegationRecord, windows: bool) -> String {
+    if record.agent == Agent::Gemini && record.mode == DelegationMode::Reviewer {
+        return format!(
+            "{} `{}`.\nChild session: `{}`\nReview the supplied committed diff against its sole parent. Report any inspection gaps. Return your review in the supplied JSON schema.\n\nTask:\n{}",
+            DELEGATED_CHILD_SESSION_MARKER, record.id, record.child_session_id, record.prompt
+        );
+    }
     let write_policy = delegation_prompt_write_policy(&record.write_policy);
     // Keep the leading marker, `DelegationRecord::id`, and child-session line in
     // lockstep with startup repair in `state_inner.rs`.
@@ -3006,6 +3023,14 @@ pub(crate) fn validate_delegation_agent_admission(
     mode: DelegationMode,
     write_policy: &DelegationWritePolicy,
 ) -> Result<(), ApiError> {
+    if mode == DelegationMode::Reviewer
+        && agent == Agent::Gemini
+        && *write_policy != DelegationWritePolicy::ReadOnly
+    {
+        return Err(ApiError::bad_request(
+            "native Gemini review requires readOnly",
+        ));
+    }
     if mode == DelegationMode::Reviewer && !agent.supports_structured_review_results() {
         return Err(ApiError::bad_request(ACP_REVIEWER_DELEGATION_ERROR));
     }
@@ -3050,6 +3075,7 @@ pub(crate) fn delegation_control_plane_capability_allowed_locked(
         }
         DelegationControlPlaneCapability::SubmitReviewResult => {
             delegation.child_session_id == child_session_id
+                && delegation.agent != Agent::Gemini
                 && delegation.mode == DelegationMode::Reviewer
                 && delegation.status == DelegationStatus::Running
                 && inner

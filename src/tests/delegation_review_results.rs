@@ -740,6 +740,183 @@ fn structured_review_result_uses_durable_mailbox_and_bypasses_prose_parser() {
 }
 
 #[test]
+fn gemini_review_binds_private_submission_and_recovers_identical_result() {
+    let (state, _, parent) = mailbox_test_state();
+    let (delegation, child) = install_required_review_delegation(&state, &parent);
+    let (_, other) = install_required_review_delegation(&state, &parent);
+    let (runtime, _commands) = test_acp_runtime_handle(AcpAgent::Gemini, "original-review-process");
+    let token = RuntimeToken::Acp(runtime.runtime_id.clone());
+    let scope = {
+        let mut inner = state.inner.lock().unwrap();
+        let d = inner.find_delegation_index(&delegation).unwrap();
+        inner.delegations[d].agent = Agent::Gemini;
+        let c = inner.find_session_index(&child).unwrap();
+        let record = &mut inner.sessions[c];
+        record.session.agent = Agent::Gemini;
+        record.session.model = GEMINI_REVIEW_MODEL.into();
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+        GeminiReviewAttempt::for_child(&inner, &child).unwrap()
+    };
+    let origin = GeminiReviewOrigin {
+        model: GEMINI_REVIEW_MODEL.into(),
+        conversation_id: Uuid::new_v4().to_string(),
+        candidate: "a".repeat(40),
+        base: "b".repeat(40),
+    };
+    assert!(
+        state
+            .submit_delegation_review_result(&child, structured_review_request())
+            .is_err()
+    );
+    for (recipient, presented) in [
+        (&other, token.clone()),
+        (&child, RuntimeToken::Acp("different".into())),
+    ] {
+        assert!(
+            state
+                .validate_review_submission_from(
+                    recipient,
+                    structured_review_request(),
+                    Some((&scope, &presented, origin.clone()))
+                )
+                .is_err()
+        );
+    }
+    let validated = state
+        .validate_review_submission_from(
+            &child,
+            structured_review_request(),
+            Some((&scope, &token, origin.clone())),
+        )
+        .unwrap();
+    let first = state
+        .persist_validated_delegation_review_submission(&validated)
+        .unwrap();
+    let retry = state
+        .persist_validated_delegation_review_submission(&validated)
+        .unwrap();
+    assert!(retry.duplicate);
+    assert_eq!(first.message_id, retry.message_id);
+    let stored = state
+        .mailbox_store
+        .read_delegation_review_result_for_recovery(
+            &child,
+            &delegation_review_result_idempotency_key(&delegation, 1),
+        )
+        .unwrap()
+        .unwrap();
+    let envelope =
+        validated_review_submission_envelope(&stored, &parent, &child, &delegation, 1).unwrap();
+    assert_eq!(envelope.gemini_origin.as_ref(), Some(&origin));
+    finish_delegation_child_with_assistant_text(&state, &child, "ordinary provider prose");
+    let result = state
+        .get_delegation_result(&parent, &delegation)
+        .unwrap()
+        .result;
+    assert_eq!(result.status, DelegationStatus::Completed);
+    assert_eq!(result.summary, validated.envelope.summary);
+    assert_eq!(result.base_revision, Some(origin.base));
+    assert!(
+        result
+            .notes
+            .iter()
+            .any(|n| n.contains(&origin.conversation_id))
+    );
+}
+
+#[test]
+fn gemini_review_process_returns_the_original_committed_diff_to_parent() {
+    let (mut state, _, parent) = mailbox_test_state();
+    state.agent_runtime_spawning_enabled = true;
+    let repo = state.persistence_path.parent().unwrap().join("candidate");
+    fs::create_dir(&repo).unwrap();
+    init_git_document_test_repo(&repo);
+    run_git_test_command(&repo, &["commit", "--allow-empty", "-m", "base"]);
+    let base = run_git_test_command_output(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("change.txt"), "committed review example\n").unwrap();
+    run_git_test_command(&repo, &["add", "change.txt"]);
+    run_git_test_command(&repo, &["commit", "-m", "candidate"]);
+    let candidate = run_git_test_command_output(&repo, &["rev-parse", "HEAD"]);
+    let (delegation, child) = install_required_review_delegation(&state, &parent);
+    let scope = {
+        let mut inner = state.inner.lock().unwrap();
+        let d = inner.find_delegation_index(&delegation).unwrap();
+        inner.delegations[d].agent = Agent::Gemini;
+        inner.delegations[d].cwd = repo.to_string_lossy().into_owned();
+        let c = inner.find_session_index(&child).unwrap();
+        let record = &mut inner.sessions[c];
+        record.session.agent = Agent::Gemini;
+        record.session.model = GEMINI_REVIEW_MODEL.into();
+        record.session.status = SessionStatus::Active;
+        GeminiReviewAttempt::for_child(&inner, &child).unwrap()
+    };
+    let mock = r#"
+const [schema, model, candidate, base] = process.argv.slice(1);
+const json_schema = JSON.parse(schema);
+const conversation_id = '12345678-1234-4234-8234-123456789abc';
+const send = frame => console.log(JSON.stringify(frame));
+send({event:'init', conversation_id, init:{model,json_schema,permission_mode:'strict'}});
+let input = '';
+process.stdin.setEncoding('utf8').on('data', data => input += data).on('end', () => {
+    const {event, message} = JSON.parse(input);
+    if (event !== 'user' || ![candidate,base,'+committed review example'].every(part => message.content.includes(part))) process.exit(2);
+    send({event:'result',result:{conversation_id,status:'SUCCESS',json_schema,response:'ignored prose',
+        structured_output:{schemaVersion:1,status:'completed',summary:'Inspected committed change',findings:[],
+            commandsRun:[],filesInspected:['change.txt'],notes:[],suggestedTrackerUpdates:[]}}});
+});"#;
+    let mut command = Command::new("node");
+    command.args([
+        "-e",
+        mock,
+        &delegation_review_result_schema().to_string(),
+        GEMINI_REVIEW_MODEL,
+        &candidate,
+        &base,
+    ]);
+    TEST_DEDICATED_COMMAND.with(|slot| *slot.borrow_mut() = Some(command));
+    let handle = spawn_gemini_review(state.clone(), scope).unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let c = inner.find_session_index(&child).unwrap();
+        inner.sessions[c].runtime = SessionRuntime::Acp(handle.clone());
+    }
+    handle
+        .input_tx
+        .send(AcpRuntimeCommand::Prompt(AcpPromptCommand {
+            cwd: repo.to_string_lossy().into_owned(),
+            cursor_mode: None,
+            model: GEMINI_REVIEW_MODEL.into(),
+            opencode_effort: None,
+            opencode_mode: None,
+            prompt: "Review the candidate".into(),
+            resume_session_id: None,
+        }))
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(reply) = state.get_delegation_result(&parent, &delegation) {
+            if delegation_is_terminal(reply.result.status) {
+                assert_eq!(
+                    reply.result.status,
+                    DelegationStatus::Completed,
+                    "{}",
+                    reply.result.summary
+                );
+                assert_eq!(reply.result.summary, "Inspected committed change");
+                assert_eq!(reply.result.base_revision.as_deref(), Some(base.as_str()));
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Gemini result did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn structured_review_submission_rejects_a_rearmed_attempt_before_recording() {
     let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
     let (_delegation_id, child_session_id) =

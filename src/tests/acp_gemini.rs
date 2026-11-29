@@ -822,10 +822,7 @@ fn gemini_launches_antigravity_acp_with_each_approval_mode() {
             Some(GeminiApprovalMode::AutoEdit),
             vec!["acp", "--mode", "accept-edits"],
         ),
-        (
-            Some(GeminiApprovalMode::Plan),
-            vec!["acp", "--mode", "plan"],
-        ),
+        (Some(GeminiApprovalMode::Plan), vec!["acp"]),
     ] {
         let command = gemini_acp_command(Some(exe.clone()), mode).unwrap();
         assert_eq!(command.get_program(), exe.as_os_str());

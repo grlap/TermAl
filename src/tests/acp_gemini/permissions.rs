@@ -35,6 +35,80 @@ fn ordinary_permission() -> Value {
     serde_json::from_str(include_str!("../fixtures/agy-tool-permission.json")).unwrap()
 }
 
+#[test]
+fn resumed_gemini_plan_requires_provider_confirmation_before_prompt() {
+    let (state, id, handle, _rx) = session(GeminiApprovalMode::Plan);
+    let token = RuntimeToken::Acp(handle.runtime_id.clone());
+    let runtime = Arc::new(Mutex::new(AcpRuntimeState {
+        current_session_id: Some("resumed-plan".into()),
+        gemini_plan_required: true,
+        ..Default::default()
+    }));
+    let pending = Arc::new(Mutex::new(HashMap::new()));
+    let lifecycle = Arc::new((Mutex::new(false), Condvar::new()));
+    for mode in ["default", "plan"] {
+        let mut writer = SharedBufferWriter::default();
+        let output = writer.clone();
+        std::thread::scope(|scope| {
+            let dispatch = scope.spawn(|| {
+                handle_acp_prompt_command(
+                    &mut writer,
+                    &pending,
+                    &state,
+                    &id,
+                    &runtime,
+                    &lifecycle,
+                    &token,
+                    None,
+                    AcpAgent::Gemini,
+                    AcpPromptCommand {
+                        cwd: state.default_workdir.clone(),
+                        cursor_mode: None,
+                        model: "auto".into(),
+                        opencode_effort: None,
+                        opencode_mode: None,
+                        prompt: "Review the candidate".into(),
+                        resume_session_id: Some("resumed-plan".into()),
+                    },
+                )
+            });
+            let (_, response) = take_pending_acp_request(&pending);
+            response
+                .send(Ok(json!({
+                    "configOptions": [{"id":"mode", "currentValue":mode}]
+                })))
+                .unwrap();
+            let outcome = dispatch.join().unwrap();
+            let frames: Vec<Value> = output
+                .contents()
+                .lines()
+                .map(|s| serde_json::from_str(s).unwrap())
+                .collect();
+            assert_eq!(frames[0]["method"], "session/set_config_option");
+            assert_eq!(
+                frames[0]["params"],
+                json!({
+                    "sessionId":"resumed-plan", "configId":"mode", "value":"plan"
+                })
+            );
+            if mode == "default" {
+                assert!(
+                    outcome
+                        .unwrap_err()
+                        .to_string()
+                        .contains("did not confirm Plan")
+                );
+                assert_eq!(frames.len(), 1);
+            } else {
+                outcome.unwrap();
+                assert_eq!(frames[1]["method"], "session/prompt");
+                let (_, response) = take_pending_acp_request(&pending);
+                response.send(Ok(json!({"stopReason":"end_turn"}))).unwrap();
+            }
+        });
+    }
+}
+
 fn route(state: &AppState, id: &str, runtime: &AcpRuntimeHandle, message: &Value) {
     handle_acp_message(
         message,
