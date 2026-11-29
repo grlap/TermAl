@@ -560,10 +560,23 @@ pub(crate) async fn get_session_source_owner(
     State(state): State<AppState>,
     AxumPath(session): AxumPath<String>,
     request: axum::extract::Request,
-) -> Result<Json<EngramSourceOwnerPin>, ApiError> {
-    if request.uri().query().is_some()
-        || axum::body::to_bytes(request.into_body(), 0).await.is_err()
-    {
+) -> Result<Response, ApiError> {
+    let (parts, body) = request.into_parts();
+    let launch_admission = parts
+        .headers
+        .get("x-termal-launch-admission")
+        .is_some_and(|value| value == "1");
+    let process_header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| !v.is_empty() && v.len() <= 256)
+            .map(str::to_owned)
+    };
+    let process =
+        process_header("x-termal-codex-thread").zip(process_header("x-termal-codex-call"));
+    if parts.uri.query().is_some() || axum::body::to_bytes(body, 0).await.is_err() {
         return Err(ApiError::bad_request(
             "source owner metadata accepts no query or body parameters",
         ));
@@ -576,11 +589,24 @@ pub(crate) async fn get_session_source_owner(
         })?;
     let deadline =
         EngramSourcePhasePlan::from(std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET);
+    let stamp = if launch_admission {
+        state
+            .codex_launch_stamp_for_process(&session, process)
+            .await?
+    } else {
+        None
+    };
     run_blocking_api(move || {
         let _permit = _permit;
-        state
-            .source_owner_metadata_until(&session, deadline)
-            .map(Json)
+        let pin = state.source_owner_metadata_until(&session, deadline)?;
+        let mut response = Json(pin).into_response();
+        if let Some(stamp) = stamp {
+            response.headers_mut().insert(
+                "x-termal-typed-launch",
+                stamp.to_string().parse().expect("UUID header is valid"),
+            );
+        }
+        Ok(response)
     })
     .await
 }

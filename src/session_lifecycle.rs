@@ -394,6 +394,21 @@ impl AppState {
             .expect("session index should be valid");
         let original_len = record.queued_prompts.len();
         let removed_head = handing_off_head(record);
+        // Keep the cancellation in the same durable session row as the queue.
+        // A delayed retry or boot scan still has the original message identity.
+        let cancelled_typed = record
+            .queued_prompts
+            .iter()
+            .find(|row| {
+                row.pending_prompt.id == prompt_id && row.source == QueuedPromptSource::TypedMailbox
+            })
+            .and_then(|row| row.pending_prompt.source.as_ref()?.mailbox.as_ref())
+            .map(|source| source.message_id.clone());
+        if let Some(message) = &cancelled_typed {
+            record
+                .cancelled_typed_mailbox_messages
+                .insert(message.clone());
+        }
         // A delivery history row keeps its receipt, gaining a durable one if
         // it only had the view its queue entry projected.
         let removed_history = keep_delivery_history_of_removed_row(record, prompt_id);
@@ -451,6 +466,10 @@ impl AppState {
             Ok((inner.revision, DelegationWaitRefresh::default()))
         };
         let revision = inner.revision;
+        let cancellation_row = cancelled_typed.map(|_| HumanPromptPersistenceImage {
+            session_id: session_id.to_owned(),
+            minimum: PersistSessionWriteStamp::capture(&inner.sessions[index]),
+        });
         drop(inner);
         let (wait_error, waits) = match wait_commit {
             Ok((_, waits)) => (None, waits),
@@ -462,6 +481,7 @@ impl AppState {
         committed.map_err(|err| {
             ApiError::internal(format!("failed to persist session state: {err:#}"))
         })?;
+        self.confirm_human_prompt_persistence(cancellation_row)?;
         if let Some(error) = wait_error {
             return Err(ApiError::internal(format!(
                 "failed to persist delegation wait: {error:#}"

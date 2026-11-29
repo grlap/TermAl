@@ -3373,6 +3373,66 @@ fn an_unsent_frozen_body_unreadable_now_is_retried_and_one_not_utf8_is_refused()
 }
 
 #[test]
+fn a_typed_run_receipt_settles_only_on_its_original_execution() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let mut fixture = RegisteredLauncherTurn::committed();
+    fixture.background_reply();
+    let state = &fixture.turn.state;
+    let competing_id = "competing-launch-execution".to_owned();
+    let original = {
+        let mut inner = state.inner.lock().unwrap();
+        let original_id = inner
+            .test_run_observations
+            .index()
+            .artifact_run(&fixture.run_id)
+            .next()
+            .unwrap()
+            .clone();
+        let original = inner.test_run_observations.remove(&original_id).unwrap();
+        let mut competing = original.clone();
+        competing.execution_id.clone_from(&competing_id);
+        competing.summary.run_id.clone_from(&competing_id);
+        inner
+            .test_run_observations
+            .insert(competing_id.clone(), competing);
+        inner
+            .test_run_registrations
+            .update(&fixture.run_id, |registration| {
+                registration.causal_binding = Some(TestRunCausalBinding::TypedWake {
+                    launch_stamp: Uuid::new_v4(),
+                    execution_id: original_id,
+                });
+                registration.typed_launch_admitted = true;
+            });
+        original
+    };
+    let (_, settlement) = fixture.receive_until(true, None);
+    assert_eq!(settlement, EngramVerificationRecordSettlement::NoLaunchRow);
+    let registration = {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .insert(original.execution_id.clone(), original);
+        inner.test_run_registrations[&fixture.run_id].clone()
+    };
+    let EngramVerificationRecordPrepared::ReceiptHeld { frozen, receipt } =
+        engram_verification_record_prepare(&registration)
+    else {
+        panic!("receipt should be held for the original execution");
+    };
+    assert_eq!(
+        state.complete_engram_verification_record(&registration, &frozen.body, &receipt),
+        EngramVerificationRecordSettlement::Settled
+    );
+    assert!(
+        state.inner.lock().unwrap().test_run_observations[&competing_id]
+            .evidence
+            .iter()
+            .all(|entry| entry.verification_record_id.is_none())
+    );
+}
+
+#[test]
 fn a_held_receipt_no_launch_row_carries_is_kept_and_found_again_after_a_restart() {
     let _placement = TestTempRootDirectoryScope::repository_local();
     // No launch reply carries the run's locator, so no launch row of the

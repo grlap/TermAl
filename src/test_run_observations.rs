@@ -1662,6 +1662,17 @@ pub(crate) fn test_run_observation_matches_run(
     TEST_TEST_RUN_ASSOCIATION_VISITS.with(|count| count.set(count.get() + 1));
     row.artifact.as_ref().is_some_and(|artifact| {
         run.owner_session_id == row.summary.owner_session_id
+            && inner
+                .projection_registrations()
+                .get(&run.run_id)
+                .or_else(|| {
+                    inner
+                        .projection_compacted()
+                        .get(&run.run_id)?
+                        .registration
+                        .as_ref()
+                })
+                .is_none_or(|registration| registration.permits_execution(&row.execution_id))
             && test_run_path_key(&run.worktree) == test_run_path_key(&row.summary.worktree)
             && artifact.run_id == run.run_id
             && test_run_path_key(&artifact.run_directory) == test_run_path_key(&run.run_dir)

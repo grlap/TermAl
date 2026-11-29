@@ -585,6 +585,7 @@ pub(crate) struct MailboxNotificationDelivery {
     pub(crate) mailbox_id: String,
     pub(crate) session_id: String,
     pub(crate) through_sequence: u64,
+    pub(crate) typed_test_request: bool,
 }
 
 /// Defines the turn dispatch variants.
@@ -958,6 +959,7 @@ pub(crate) struct SharedCodexSessionState {
     /// Item routing may learn an id before the handshake proves it.
     pub(crate) turn_id_provisional: bool,
     pub(crate) deferred_terminals: Vec<DeferredCodexTerminal>,
+    pub(crate) launch_calls: CodexLaunchCalls,
     pub(crate) terminal_identity_unresolved: bool,
     /// Defense against delayed starts/terminals across subsequent requests.
     pub(crate) retired_turn_ids: VecDeque<(String, String)>,

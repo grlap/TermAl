@@ -8,6 +8,8 @@ pub(crate) enum TestRunCausalAdmission {
     Api {
         selector: Option<String>,
         message: Option<TestRunSelectedMessage>,
+        typed_stamp: Option<Uuid>,
+        typed_launch: Option<TypedLauncherEvidence>,
     },
 }
 
@@ -24,6 +26,7 @@ pub(crate) struct TestRunCausalCapture {
     pub(crate) causal: TestRunCausalRequest,
     pub(crate) project_id: String,
     pub(crate) peer: Option<FederationPeerSnapshot>,
+    pub(crate) typed_launch: Option<TypedLauncherEvidence>,
 }
 
 pub(crate) fn test_run_request_message_id(request: &Value) -> Result<Option<&str>, ApiError> {
@@ -54,11 +57,10 @@ pub(crate) fn test_run_retained_registration<'a>(
 }
 
 impl TestRunCausalCapture {
-    pub(crate) fn validate_locked(
+    pub(crate) fn validate_authority_locked(
         &self,
         inner: &StateInner,
         session: &str,
-        run: &str,
     ) -> Result<(), ApiError> {
         let record = federation_mailbox_root_locked(inner, session)?;
         let runner = &self.causal.runner;
@@ -79,6 +81,19 @@ impl TestRunCausalCapture {
                 ));
             }
         }
+        if let Some(launch) = &self.typed_launch {
+            launch.validate_current_locked(inner, session)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_locked(
+        &self,
+        inner: &StateInner,
+        session: &str,
+        run: &str,
+    ) -> Result<(), ApiError> {
+        self.validate_authority_locked(inner, session)?;
         // Both maps are durable survivors of this same registration owner.
         // This check and insertion share StateInner; concurrent new runs cannot
         // consume one request twice. No separate reservation ledger is needed.
@@ -143,48 +158,103 @@ impl AppState {
         &self,
         session: &str,
         run: &str,
-        selector: Option<String>,
+        mut selector: Option<String>,
+        typed_stamp: Option<Uuid>,
+        run_directory: &str,
     ) -> Result<TestRunCausalAdmission, ApiError> {
-        let Some(value) = selector.as_deref() else {
-            return Ok(TestRunCausalAdmission::Api {
-                selector,
-                message: None,
-            });
-        };
-        if !mailbox_test_message_selector_valid(value) {
+        let mut typed_launch = None;
+        if typed_stamp.is_some() && selector.is_some() {
+            return Err(ApiError::bad_request(
+                "typed launch cannot supply an explicit request selector",
+            ));
+        }
+        if selector
+            .as_deref()
+            .is_some_and(|id| !mailbox_test_message_selector_valid(id))
+        {
             return Err(ApiError::bad_request(
                 "invalid_request: malformed requestMessageId",
             ));
         }
-        {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            if let Some(earlier) = test_run_retained_registration(&inner, run) {
-                if test_run_causal_request(earlier)
-                    .is_none_or(|old| old.request_message_id != value)
-                    || earlier.initiating_session_id != session
-                {
-                    return Err(ApiError::conflict(
-                        "an existing run cannot adopt or change its original test request",
-                    ));
-                }
+        if selector.is_some() || typed_stamp.is_some() {
+            let app = self.clone();
+            let session = session.to_owned();
+            let run = run.to_owned();
+            let selected = selector.clone();
+            let retained = run_blocking_api(move || {
+                let inner = app.inner.lock().expect("state mutex poisoned");
+                let Some(earlier) = test_run_retained_registration(&inner, &run) else {
+                    return Ok(None);
+                };
+                let causal = test_run_causal_request(earlier)
+                    .filter(|old| {
+                        selected
+                            .as_ref()
+                            .is_none_or(|id| id == &old.request_message_id)
+                    })
+                    .filter(|_| {
+                        earlier.initiating_session_id == session
+                            && earlier
+                                .causal_binding
+                                .as_ref()
+                                .map(TestRunCausalBinding::launch_stamp)
+                                == typed_stamp
+                    })
+                    .ok_or_else(|| {
+                        ApiError::conflict(
+                            "an existing run cannot adopt or change its original test request",
+                        )
+                    })?;
+                // A pending pair still needs a live launcher and the original
+                // home read before it can be admitted, even after reload.
+                Ok((typed_stamp.is_none() || earlier.typed_launch_admitted)
+                    .then(|| causal.request_message_id.clone()))
+            })
+            .await?;
+            if retained.is_some() {
                 return Ok(TestRunCausalAdmission::Api {
-                    selector,
+                    selector: retained,
                     message: None,
+                    typed_stamp,
+                    typed_launch: None,
                 });
             }
         }
+        if let Some(stamp) = typed_stamp {
+            let evidence = self
+                .wait_for_typed_launcher(session, stamp, run_directory)
+                .await?;
+            selector = Some(evidence.request.selector.clone());
+            typed_launch = Some(evidence);
+        }
+        let Some(value) = selector.as_deref() else {
+            return Ok(TestRunCausalAdmission::Api {
+                selector,
+                message: None,
+                typed_stamp,
+                typed_launch,
+            });
+        };
         let message = if let Some(locator) = MailboxRelayLocator::decode(value, true)? {
-            let runner = self.native_mailbox_relay_descriptor(session)?.principal;
-            let project_id = self.selected_test_project(session)?;
-            let peer = if locator.home.host != runner.host {
-                let inner = self.inner.lock().expect("state mutex poisoned");
-                Some(federation_snapshot_locked(
-                    &inner,
-                    &locator.home.host.host_id,
-                )?)
-            } else {
-                None
-            };
+            let app = self.clone();
+            let session_id = session.to_owned();
+            let home = locator.home.host.clone();
+            let (runner, project_id, peer) = run_blocking_api(move || {
+                let runner = app.native_mailbox_relay_descriptor(&session_id)?.principal;
+                let inner = app.inner.lock().expect("state mutex poisoned");
+                let project_id = federation_mailbox_root_locked(&inner, &session_id)?
+                    .session
+                    .project_id
+                    .clone()
+                    .ok_or_else(|| {
+                        ApiError::conflict("selected test-request runner has no local project")
+                    })?;
+                let peer = (home != runner.host)
+                    .then(|| federation_snapshot_locked(&inner, &home.host_id))
+                    .transpose()?;
+                Ok((runner, project_id, peer))
+            })
+            .await?;
             let canonical = locator.id.clone();
             let message = self
                 .read_native_mailbox_relay_message(session, locator)
@@ -206,6 +276,8 @@ impl AppState {
         Ok(TestRunCausalAdmission::Api {
             selector,
             message: Some(message),
+            typed_stamp,
+            typed_launch,
         })
     }
 
@@ -217,26 +289,62 @@ impl AppState {
         identity: &str,
         admission: TestRunCausalAdmission,
     ) -> Result<Option<TestRunCausalCapture>, ApiError> {
-        let selected = test_run_request_message_id(request)?;
-        let prepared = match admission {
-            TestRunCausalAdmission::Direct => None,
-            TestRunCausalAdmission::Api { selector, message } => {
-                if selector.as_deref() != selected {
+        let explicit = test_run_request_message_id(request)?;
+        let stamp = test_run_typed_launch_stamp(request)?;
+        let (selector, prepared, typed_launch) = match admission {
+            TestRunCausalAdmission::Direct if stamp.is_some() => {
+                return Err(ApiError::conflict(
+                    "typed launch requires its original host admission",
+                ));
+            }
+            TestRunCausalAdmission::Direct => (explicit.map(str::to_owned), None, None),
+            TestRunCausalAdmission::Api {
+                selector,
+                message,
+                typed_stamp,
+                typed_launch,
+            } => {
+                if typed_stamp != stamp
+                    || (stamp.is_none() && selector.as_deref() != explicit)
+                    || (stamp.is_some() && (explicit.is_some() || selector.is_none()))
+                {
                     return Err(ApiError::conflict(
                         "registration selector differs from its immutable launcher request",
                     ));
                 }
-                message
+                if selector.is_none()
+                    && test_run_request_is_committed_input(request)
+                    && request.get("detached").and_then(Value::as_bool) == Some(false)
+                    && request.get("full").and_then(Value::as_bool).is_some()
+                    && request.get("scope").is_none()
+                    && request.get("liveEngram").is_none()
+                {
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    if test_run_retained_registration(&inner, run).is_none()
+                        && current_typed_launch_turn(&inner, session).is_some()
+                    {
+                        return Err(ApiError::conflict(
+                            "typed launch requires its original startup stamp; no tests started",
+                        ));
+                    }
+                }
+                (selector, message, typed_launch)
             }
         };
-        let Some(selector) = selected else {
+        let Some(selector) = selector.as_deref() else {
             return Ok(None);
         };
         let current_runner = self.native_mailbox_relay_descriptor(session)?.principal;
         {
             let inner = self.inner.lock().expect("state mutex poisoned");
             if let Some(earlier) = test_run_retained_registration(&inner, run) {
-                if earlier.request_identity != identity || earlier.initiating_session_id != session
+                if earlier.request_identity != identity
+                    || earlier.initiating_session_id != session
+                    || earlier
+                        .causal_binding
+                        .as_ref()
+                        .map(TestRunCausalBinding::launch_stamp)
+                        != stamp
                 {
                     return Err(ApiError::conflict(
                         "existing test run has different immutable content",
@@ -256,7 +364,8 @@ impl AppState {
                     project_id: earlier.project_id.clone().ok_or_else(|| {
                         ApiError::conflict("retained request project unavailable")
                     })?,
-                    peer: None,
+                    peer: prepared.as_ref().and_then(|message| message.peer.clone()),
+                    typed_launch,
                 };
                 capture.validate_locked(&inner, session, run)?;
                 return Ok(Some(capture));
@@ -271,7 +380,11 @@ impl AppState {
                 "selected mailbox read returned another original message",
             ));
         }
-        if selected.runner != current_runner {
+        if selected.runner != current_runner
+            || typed_launch
+                .as_ref()
+                .is_some_and(|launch| launch.request.runner != current_runner)
+        {
             return Err(ApiError::conflict(
                 "selected test-request runner or store changed during its read",
             ));
@@ -333,6 +446,7 @@ impl AppState {
             causal,
             project_id: selected.project_id,
             peer: selected.peer,
+            typed_launch,
         };
         let inner = self.inner.lock().expect("state mutex poisoned");
         capture.validate_locked(&inner, session, run)?;

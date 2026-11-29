@@ -555,6 +555,7 @@ pub(crate) fn handle_shared_codex_app_server_message(
         .then(|| message.pointer("/params/turn/id").and_then(Value::as_str))
         .flatten();
     let mut deferred_terminal = None;
+    let mut proven_request = None;
     if method == "turn/started" && explicit_start.is_none() && session_state.turn_id_provisional {
         // An id-less duplicate start cannot turn an item-routing candidate
         // into proof or consume the pending response needed to resolve it.
@@ -580,6 +581,7 @@ pub(crate) fn handle_shared_codex_app_server_message(
                 session_state.active_turn_generation,
                 Some(start_id),
             );
+            proven_request = Some(request_id);
         }
         if session_state.turn_id_provisional {
             session_state.turn_id = None;
@@ -741,6 +743,9 @@ pub(crate) fn handle_shared_codex_app_server_message(
         thread_sessions,
         session_state,
     )?;
+    if let Some(request) = proven_request {
+        confirm_codex_launch_calls(state, &session_id, &runtime_token, session_state, &request);
+    }
     let deferred_effect = if let Some(terminal) = deferred_terminal {
         let terminal_method = terminal.get("method").and_then(Value::as_str).unwrap_or("");
         apply_owned_shared_codex_notification(
@@ -1089,7 +1094,7 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                         }
                         std::collections::hash_map::Entry::Occupied(mut entry) => {
                             if !entry.get().same_start(&output.check) {
-                                entry.get_mut().invalid = true;
+                                entry.get_mut().invalidate();
                             }
                         }
                     }

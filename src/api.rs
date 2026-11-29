@@ -482,6 +482,12 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         Ok(authority) => authority.flatten(),
         Err(error) => return reject_federation(error),
     };
+    let typed_request = match state
+        .typed_launcher_handoff_request(mailbox_notification.as_ref(), relay_handoff.as_ref())
+    {
+        Ok(request) => request,
+        Err(error) => return reject_federation(error),
+    };
     let admission = match relay_handoff
         .as_ref()
         .map(|authority| authority.lock())
@@ -678,6 +684,20 @@ pub(crate) fn handoff_prepared_turn_dispatch(
             active_turn_generation,
             sent.is_ok(),
         );
+    }
+    if sent.is_ok() {
+        let turns = &mut inner.test_runs.typed_launch_turns;
+        if let Some(previous) = turns.remove(&session_id) {
+            previous.wake_waiters();
+        }
+        if agent == "Codex"
+            && let Some(request) = typed_request
+        {
+            turns.insert(
+                session_id.clone(),
+                TypedTestLaunchTurn::new(runtime_token.clone(), active_turn_generation, request),
+            );
+        }
     }
     if let Err(error) = sent {
         drop(inner);

@@ -71,6 +71,15 @@ fn append_to_central_target(
     key: &str,
     target_id: &str,
 ) -> (MailboxRelayAppend, MailboxAppendReceipt) {
+    append_to_central_target_with_request(fixture, key, target_id, None)
+}
+
+fn append_to_central_target_with_request(
+    fixture: &Fixture,
+    key: &str,
+    target_id: &str,
+    request: Option<&MailboxTestRequest>,
+) -> (MailboxRelayAppend, MailboxAppendReceipt) {
     let sender = fixture
         .satellite
         .native_mailbox_relay_descriptor(&fixture.native)
@@ -80,7 +89,11 @@ fn append_to_central_target(
         .native_mailbox_relay_descriptor(target_id)
         .unwrap();
     let append = MailboxRelayAppend {
-        test_request: None,
+        test_request: fixture
+            .satellite
+            .prepare_mailbox_test_request(&fixture.native, key, request)
+            .unwrap()
+            .map(|custody| custody.for_recipient(&target.principal).unwrap().payload),
         requested_target: target.principal.participant_key(),
         conversation: MailboxRelayConversation::new(
             fixture.central.native_mailbox_relay_home().unwrap(),
@@ -153,7 +166,7 @@ fn acknowledge_at_home(
     fixture
         .central
         .refresh_native_mailbox_relay_acknowledgement(
-            &fixture.native,
+            &append.target.native_session_id,
             &MailboxRelayLocator {
                 version: MAILBOX_RELAY_VERSION,
                 home: append.conversation.home.clone(),

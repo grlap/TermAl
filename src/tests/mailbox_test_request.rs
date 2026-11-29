@@ -25,6 +25,81 @@ fn native_fixture() -> (AppState, String, String) {
 }
 
 #[test]
+fn acknowledged_local_typed_wake_keeps_the_exact_readable_request() {
+    let (state, sender, target) = native_fixture();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.session_mut(&target).unwrap().session.status = SessionStatus::Active;
+    }
+    let request = typed_request(MailboxTestMode::Focused);
+    let input = mailbox_send_request(&target);
+    let custody = state
+        .prepare_mailbox_test_request(&sender, &input.idempotency_key, Some(&request))
+        .unwrap()
+        .unwrap();
+    let receipt = state
+        .append_native_mailbox_message_with_test_custody(
+            &sender,
+            input,
+            NativeMailboxNamespace::Local,
+            Some(custody),
+        )
+        .unwrap();
+    let page = state
+        .mailbox_store
+        .read_range(&target, &receipt.mailbox_id, None, 1)
+        .unwrap();
+    let message = page
+        .messages
+        .first()
+        .expect("recipient received the request");
+    assert_eq!(message.id, receipt.message_id);
+    assert!(message.test_request.is_some());
+    state
+        .acknowledge_mailbox_and_refresh_covered_wakeups(
+            &target,
+            &receipt.mailbox_id,
+            page.processed_through,
+            message.sequence,
+        )
+        .unwrap();
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .session_mut(&target)
+        .unwrap()
+        .session
+        .status = SessionStatus::Idle;
+    state
+        .revalidate_queued_mailbox_wakeups_before_dispatch(&target)
+        .unwrap();
+    let inner = state.inner.lock().unwrap();
+    let row = &inner.sessions[inner.find_session_index(&target).unwrap()].queued_prompts[0];
+    assert_eq!(row.source, QueuedPromptSource::TypedMailbox);
+    let source = row
+        .pending_prompt
+        .source
+        .as_ref()
+        .unwrap()
+        .mailbox
+        .as_ref()
+        .unwrap();
+    assert_eq!(source.message_id, receipt.message_id);
+    assert_eq!(source.unread_count, 0);
+    assert!(row.pending_prompt.text.contains(&receipt.message_id));
+    drop(inner);
+    assert!(
+        state
+            .mailbox_store
+            .read_message(&target, &receipt.message_id)
+            .unwrap()
+            .test_request
+            .is_some()
+    );
+}
+
+#[test]
 fn typed_send_captures_each_target_once_and_retains_the_original_on_retry() {
     let (state, sender, target) = native_fixture();
     let request = typed_request(MailboxTestMode::Focused);

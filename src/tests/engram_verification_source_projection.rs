@@ -532,7 +532,8 @@ fn receipt_settlement_compares_complete_source_not_its_presentation_label() {
                 &mut inner,
                 settlements,
                 &store(),
-                &binding()
+                &binding(),
+                None,
             )
             .is_empty()
         );
@@ -559,7 +560,8 @@ fn receipt_settlement_compares_complete_source_not_its_presentation_label() {
             &mut inner,
             settlements,
             &store(),
-            &binding()
+            &binding(),
+            None,
         )
         .len(),
         1

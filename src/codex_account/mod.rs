@@ -136,7 +136,9 @@ impl CodexAccountControl {
         if record.is_local_session()
             && matches!(
                 queued.source,
-                QueuedPromptSource::Mailbox | QueuedPromptSource::Orchestrator
+                QueuedPromptSource::Mailbox
+                    | QueuedPromptSource::TypedMailbox
+                    | QueuedPromptSource::Orchestrator
             )
             && !queued_prompt_held_for_durability(record, queued)
             && let Some(owner) =

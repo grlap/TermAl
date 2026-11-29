@@ -14,7 +14,30 @@ artifact adapter: see [Declared Test Commands](declared-test-commands.md).
 
 ## Shared registration and command visibility
 
-### Selecting an original test request
+### Running an original test request
+
+After a native typed test request wakes a Codex session, run the usual
+foreground launcher command from the checkout for that request. Use
+`node scripts/test-launcher.mjs full --input commit` for a full gate, or
+`node scripts/test-launcher.mjs focused --input commit -- COMMAND ARGS` for a
+focused check. The host binds the exact wake, provider command and printed
+`RUN` directory before allowing stages to start. The request sender can
+recover the result through the original request after a disconnect.
+
+During this wake the runner can start one foreground committed run in the
+requested mode. The launcher uses the thread and tool-call identities supplied
+by the native Codex shell. An acknowledged wake includes the exact message ID
+so the runner can still read the original request. Use `--input plain` for an
+additional local check during that turn.
+
+If the original launch authority ends before its registration and provider
+observation are saved, the launcher refuses to start any stage. A retry of the
+same registration can recover a lost acknowledgement for a saved pair. To
+start a replacement after a refusal, send a new typed request. A missing
+terminal artifact remains unknown; a retained terminal artifact provides its
+actual passed or failed result.
+
+### Selecting a request explicitly
 
 `full` and `focused` accept optional `--request-message-id MESSAGE_ID` for an
 actual retained native mailbox request. The exact selector is a lowercase

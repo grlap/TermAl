@@ -556,6 +556,10 @@ impl AppState {
                 mailbox_id: mailbox.mailbox_id.clone(),
                 session_id: record.session.id.clone(),
                 through_sequence: mailbox.sequence,
+                typed_test_request: record.queued_prompts.iter().any(|queued| {
+                    queued.pending_prompt.id == message_id
+                        && queued.source == QueuedPromptSource::TypedMailbox
+                }),
             });
         record.active_turn_mailbox_notification = mailbox_notification.clone();
         let dispatch = match record.session.agent {
@@ -965,7 +969,7 @@ impl AppState {
                             err.message
                         );
                         match started.queued.source {
-                            QueuedPromptSource::Mailbox => {
+                            QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox => {
                                 self.retry_orphaned_workflow_after_rejected_mailbox_wake(
                                     &session_id,
                                 );
@@ -1835,7 +1839,16 @@ impl AppState {
         request: SendMessageRequest,
         followup: Option<&DelegationRecord>,
     ) -> std::result::Result<DispatchTurnResult, ApiError> {
-        self.dispatch_or_queue_turn_with_followup(session_id, request, followup)
+        self.dispatch_or_queue_turn_with_followup(session_id, request, followup, false)
+    }
+
+    pub(crate) fn dispatch_typed_mailbox_turn(
+        &self,
+        session_id: &str,
+        request: SendMessageRequest,
+    ) -> Result<DispatchTurnResult, ApiError> {
+        let _guard = self.reserve_direct_requester_acceptance_prompt(session_id, &request)?;
+        self.dispatch_or_queue_turn_with_followup(session_id, request, None, true)
     }
 
     fn dispatch_or_queue_turn_with_followup(
@@ -1843,6 +1856,7 @@ impl AppState {
         session_id: &str,
         request: SendMessageRequest,
         followup: Option<&DelegationRecord>,
+        typed_request: bool,
     ) -> std::result::Result<DispatchTurnResult, ApiError> {
         // Where the session writes, for the overlap marks its turn start
         // makes under the lock.
@@ -1930,6 +1944,22 @@ impl AppState {
         }
         self.refresh_engram_project_declaration_for_session_off_lock(session_id);
         self.schedule_engram_context_nudge(session_id);
+        let mut segment = MailboxRelayWakeSegment::default();
+        if !typed_request
+            && let Some(mailbox) = request.source_mailbox.as_ref()
+            && !mailbox.mailbox_id.starts_with("relay-mailbox-")
+            && let Some(owner) = self
+                .local_mailbox_storage_key(session_id, &mailbox.mailbox_id)
+                .map_err(mailbox_api_error)?
+        {
+            segment = MailboxRelayWakeSegment::local(
+                &*self.mailbox_store.connection().map_err(mailbox_api_error)?,
+                &owner,
+                &mailbox.mailbox_id,
+                mailbox.sequence,
+            )
+            .map_err(mailbox_api_error)?;
+        }
         // Capture outside StateInner, then hold link -> state through all
         // direct promotions. A pre-context proof alone cannot authorize them.
         let relay_authority = self.prepare_front_mailbox_relay_authority(session_id);
@@ -2091,7 +2121,10 @@ impl AppState {
                 ordinary_queue_entry_is_runnable(&inner.sessions[index], queued)
                     && queued.source == QueuedPromptSource::Human
             });
-        let queued_prompt_source = if source
+        let typed_request = typed_request && inner.sessions[index].session.agent == Agent::Codex;
+        let queued_prompt_source = if typed_request {
+            QueuedPromptSource::TypedMailbox
+        } else if source
             .as_ref()
             .is_some_and(|message_source| message_source.is_mailbox())
         {
@@ -2105,8 +2138,10 @@ impl AppState {
         // notifications must join the durable queue even when it was empty at
         // the moment of Stop; only a later user prompt may lift the latch.
         let blocked_automatic_prompt = orchestrator_auto_dispatch_blocked
-            && (queued_prompt_source == QueuedPromptSource::Mailbox
-                || capacity_automatic_prompt
+            && (matches!(
+                queued_prompt_source,
+                QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox
+            ) || capacity_automatic_prompt
                 || paused_human_queue);
 
         let mut message_id = inner.next_message_id();
@@ -2182,7 +2217,7 @@ impl AppState {
             })?;
             return Ok(DispatchTurnResult::Queued);
         }
-        if session_is_busy || has_queued_prompts || blocked_automatic_prompt {
+        if !typed_request && (session_is_busy || has_queued_prompts || blocked_automatic_prompt) {
             if let Some(mailbox_id) = source
                 .as_ref()
                 .and_then(|source| source.mailbox.as_ref())
@@ -2194,16 +2229,26 @@ impl AppState {
                 // An entry enqueued with a durability prerequisite keeps
                 // its proven content; a wake never rewrites it.
                 let durability_holds = &record.queued_prompt_durability_holds;
-                if let Some(existing) = record.queued_prompts.iter_mut().find(|queued| {
-                    !durability_holds.contains_key(&queued.pending_prompt.id)
-                        && !queued.has_stored_history()
-                        && queued
-                            .pending_prompt
-                            .source
-                            .as_ref()
-                            .and_then(|source| source.mailbox.as_ref())
-                            .is_some_and(|mailbox| mailbox.mailbox_id == mailbox_id)
-                }) {
+                let start = record
+                    .queued_prompts
+                    .iter()
+                    .rposition(|queued| queued.source == QueuedPromptSource::TypedMailbox)
+                    .map_or(0, |pos| pos + 1);
+                if let Some(existing) =
+                    record.queued_prompts.iter_mut().skip(start).find(|queued| {
+                        !durability_holds.contains_key(&queued.pending_prompt.id)
+                            && !queued.has_stored_history()
+                            && queued
+                                .pending_prompt
+                                .source
+                                .as_ref()
+                                .and_then(|source| source.mailbox.as_ref())
+                                .is_some_and(|mailbox| {
+                                    mailbox.mailbox_id == mailbox_id
+                                        && segment.contains(mailbox.sequence)
+                                })
+                    })
+                {
                     let existing_sequence = existing
                         .pending_prompt
                         .source
@@ -2402,7 +2447,7 @@ impl AppState {
             return Ok(DispatchTurnResult::Dispatched(started.dispatch));
         }
 
-        if session_is_busy || has_queued_prompts || blocked_automatic_prompt {
+        if typed_request || session_is_busy || has_queued_prompts || blocked_automatic_prompt {
             queue_prompt_on_record_with_source(
                 inner
                     .session_mut_by_index(index)
@@ -2453,8 +2498,12 @@ impl AppState {
                     return Err(self.finish_queued_followup_start_error(error));
                 }
             };
+            let started_original = typed_request && started.message_delta.message_id == message_id;
             self.publish_started_turn_message_delta(&inner, revision, started.message_delta);
             drop(inner);
+            if started_original {
+                return Ok(DispatchTurnResult::Dispatched(started.dispatch));
+            }
             return Ok(DispatchTurnResult::DispatchedAfterQueue(started.dispatch));
         }
 

@@ -1499,6 +1499,7 @@ fn receipt_from_another_store_binding_source_or_action_never_settles_the_origina
                 )]),
                 &receipt_store,
                 &receipt_binding,
+                None,
             );
             assert!(
                 changed.is_empty(),

@@ -11,6 +11,7 @@ impl AppState {
         target_runtime_session_id: &str,
         input: &MailboxAppendInput,
         appended: MailboxAppendResult,
+        typed_request: bool,
     ) -> Result<MailboxAppendReceipt, ApiError> {
         let sender_name = &input.sender_name;
         let MailboxAppendResult {
@@ -70,8 +71,12 @@ impl AppState {
         // A wake held before hand-off is not woken: its row stays recoverable
         // whatever its receipt names (`record_held_dispatch_outcome`).
         let mut held_before_hand_off = false;
-        let disposition = match self.dispatch_turn(target_runtime_session_id, notification_request)
-        {
+        let dispatch = if typed_request {
+            self.dispatch_typed_mailbox_turn(target_runtime_session_id, notification_request)
+        } else {
+            self.dispatch_turn(target_runtime_session_id, notification_request)
+        };
+        let disposition = match dispatch {
             Ok(DispatchTurnResult::Dispatched(dispatch)) => {
                 match deliver_turn_dispatch(self, dispatch) {
                     TurnDispatchDeliveryOutcome::Delivered

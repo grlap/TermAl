@@ -771,6 +771,7 @@ fn push_remote_proxy_session_record(
         pending_acp_approvals: HashMap::new(),
         pending_acp_approval_order: VecDeque::new(),
         queued_prompts: VecDeque::new(),
+        cancelled_typed_mailbox_messages: BTreeSet::new(),
         queued_peer_messages: HashMap::new(),
         queued_prompt_durability_holds: BTreeMap::new(),
         prompt_deliveries: BTreeMap::new(),

@@ -2535,6 +2535,7 @@ pub(crate) struct SessionRecord {
     pub(crate) pending_acp_approval_order: VecDeque<String>,
     /// FIFO follow-up prompts collected while the runtime is busy.
     pub(crate) queued_prompts: VecDeque<QueuedPromptRecord>,
+    pub(crate) cancelled_typed_mailbox_messages: BTreeSet<String>,
     /// Original peer messages represented by a coalesced queued prompt, keyed
     /// by that prompt's stable id. Ordinary queued prompts have no entry.
     pub(crate) queued_peer_messages: HashMap<String, Vec<PendingPrompt>>,

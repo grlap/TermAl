@@ -2375,8 +2375,8 @@ fn shared_codex_turn_started_event_cancels_the_real_waiter_watchdog() {
     let _ = process.wait();
 }
 
-#[test]
-fn idless_turn_started_before_response_reconciles_without_arming_watchdog() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idless_turn_started_before_response_reconciles_without_arming_watchdog() {
     let state = test_app_state();
     let session_id = test_session_id(&state, Agent::Codex);
     let (runtime, input_rx, process) =
@@ -2483,6 +2483,11 @@ fn idless_turn_started_before_response_reconciles_without_arming_watchdog() {
         assert!(session.turn_started_watchdog_cancel_tx.is_none());
     }
 
+    handle_shared_codex_app_server_message(
+        &json!({"method":"item/started","params":{"threadId":"thread-idless-before-response",
+            "turnId":"turn-idless-before-response","item":{"type":"commandExecution","id":"original-call","command":"echo ready"}}}),
+        &state, &runtime.runtime_id, &pending_requests, &runtime.sessions, &runtime.thread_sessions, &runtime.input_tx,
+    ).unwrap();
     response_tx
         .send(Ok(json!({
             "turn": { "id": "turn-idless-before-response" }
@@ -2510,6 +2515,19 @@ fn idless_turn_started_before_response_reconciles_without_arming_watchdog() {
             "response waiter should reconcile the early notification"
         ));
     }
+    assert_eq!(
+        state
+            .codex_launch_stamp_for_process(
+                &session_id,
+                Some((
+                    "thread-idless-before-response".into(),
+                    "original-call".into()
+                ))
+            )
+            .await
+            .unwrap(),
+        None
+    );
     assert!(matches!(
         input_rx.recv_timeout(Duration::from_millis(200)),
         Err(mpsc::RecvTimeoutError::Timeout)
