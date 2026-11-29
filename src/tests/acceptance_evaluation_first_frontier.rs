@@ -83,14 +83,7 @@ fn evaluation_first_frontier(held: bool) {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let (state, project, parent, root) = fixture();
     install_store(&state, &project, &root);
-    super::source::make_workdir_a_worktree(&root);
-    fs::write(
-        root.join(".gitignore"),
-        ".engram-project\nprojects/\nwork-read-args.txt\n.worktrees/\n",
-    )
-    .unwrap();
-    run_git_test_command(&root, &["add", ".gitignore"]);
-    run_git_test_command(&root, &["commit", "--quiet", "-m", "ignore worktrees"]);
+    super::source::make_workdir_a_worktree_ignoring(&root, ".worktrees/\n");
     let worktree = root.join(".worktrees").join("wt");
     run_git_test_command(
         &root,
