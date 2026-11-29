@@ -1,0 +1,29 @@
+{
+  "id": "01a22580-330b-7b53-94c9-7a5f058552c8",
+  "external_ref": null,
+  "title": "Expose the admitted producer source identity to a read-only Kimi reviewer through its evidence route",
+  "outcome": "An admitted read-only reviewer can consume the exact parent-supplied producer source identity needed by its review protocol without broad filesystem access or identity recapture.",
+  "acceptance": [
+    "A read-only reviewer with an admitted producer source record can read that exact identity through the supported evidence/admission route, including after supported session recovery, with a meaningful behavior check.",
+    "The correction preserves read-only boundaries and denies unrelated .git paths; it requires no broad grant, manual hash recapture or test rerun."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "evidence",
+    "permissions",
+    "reviewer"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

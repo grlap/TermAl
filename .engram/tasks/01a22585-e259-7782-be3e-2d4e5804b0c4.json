@@ -1,0 +1,29 @@
+{
+  "id": "01a22585-e259-7782-be3e-2d4e5804b0c4",
+  "external_ref": null,
+  "title": "Diagnose Kimi ACP session.stale when an admitted reviewer starts after recovery",
+  "outcome": "A read-only Kimi review startup either uses its current provider session safely or reports a precise recoverable stale-session outcome without a false verdict or duplicate attempt.",
+  "acceptance": [
+    "The reported stale provider-session startup is traced to actual client/session ownership evidence, and a bounded correction or provider-side diagnosis is recorded with a behavior check where host behavior changes.",
+    "No stale startup is counted as a review verdict; recovery preserves read-only authority, existing Codex results and the original candidate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "kimi",
+    "recovery",
+    "reviewer"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

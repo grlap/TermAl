@@ -1,0 +1,29 @@
+{
+  "id": "01a22580-32c3-77d0-9a7c-f27a1f3a6103",
+  "external_ref": null,
+  "title": "Align exposed reviewer writePolicy tool schema with the tagged policy accepted by TermAl",
+  "outcome": "A caller following the advertised termal_spawn_session schema can create the intended read-only reviewer without a validation retry or policy weakening.",
+  "acceptance": [
+    "The exposed writePolicy schema and accepted backend representation agree for a read-only reviewer, with a behavior check through the published tool boundary.",
+    "Invalid policy values remain rejected before child creation; the fix adds no writable or tool authority to read-only reviewers."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "delegation",
+    "reviewer",
+    "schema"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
