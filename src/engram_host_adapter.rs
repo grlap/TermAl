@@ -889,6 +889,7 @@ pub(crate) enum EngramTransportErrorKind {
 
 #[derive(Clone, Debug)]
 pub(crate) struct EngramTransportError {
+    pub(crate) observation_scope_mismatch: Option<RuntimeScopeMismatch>,
     pub(crate) causal_failure: Option<EngramCausalFailure>,
     pub(crate) kind: EngramTransportErrorKind,
     pub(crate) code: Option<String>,
@@ -939,6 +940,7 @@ impl EngramTransportError {
             refused_field: None,
             process_never_started: true,
             request_never_sent: false,
+            observation_scope_mismatch: None,
             control_process: None,
         }
     }
@@ -954,6 +956,7 @@ impl EngramTransportError {
             refused_field: None,
             process_never_started: false,
             request_never_sent: false,
+            observation_scope_mismatch: None,
             control_process: None,
         }
     }
@@ -977,6 +980,7 @@ impl EngramTransportError {
             refused_field: None,
             process_never_started: false,
             request_never_sent: false,
+            observation_scope_mismatch: None,
             control_process: None,
         }
     }
@@ -1027,6 +1031,7 @@ impl EngramTransportError {
             refused_field: None,
             process_never_started: false,
             request_never_sent: false,
+            observation_scope_mismatch: None,
             control_process: None,
         }
     }
@@ -1042,6 +1047,7 @@ impl EngramTransportError {
             refused_field: None,
             process_never_started: false,
             request_never_sent: false,
+            observation_scope_mismatch: None,
             control_process: None,
         }
     }
@@ -1117,6 +1123,35 @@ pub(crate) struct EngramConnectionConfig {
     pub(crate) actor_id: String,
     pub(crate) actor_context: Option<String>,
     pub(crate) session_id: String,
+}
+
+impl EngramConnectionConfig {
+    /// A runtime report retains its opening model and effort as attribution.
+    /// All remaining fields identify the connection authorized to deliver it.
+    pub(crate) fn same_observation_authority(&self, other: &Self) -> bool {
+        fn authority(
+            c: &EngramConnectionConfig,
+        ) -> (&FsPath, &FsPath, &FsPath, &FsPath, &str, &str) {
+            let EngramConnectionConfig {
+                binary_path,
+                project_file,
+                home,
+                project_root,
+                actor_id,
+                session_id,
+                actor_context: _,
+            } = c;
+            (
+                binary_path,
+                project_file,
+                home,
+                project_root,
+                actor_id,
+                session_id,
+            )
+        }
+        authority(self) == authority(other)
+    }
 }
 
 pub(crate) trait EngramControlTransport: Send + Sync {

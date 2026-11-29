@@ -3097,6 +3097,8 @@ impl AppState {
         if let Some((_, reply)) = &transition {
             drop(inner);
             self.publish_engram_authority_until(&store, &reply.owner, deadline)?;
+            #[cfg(test)]
+            self.test_engram_authority_ack_boundary("after_naming_publication");
             inner = self.inner.lock().expect("state mutex poisoned");
         } else if let Some(owner) = inner
             .engram_work_naming_history

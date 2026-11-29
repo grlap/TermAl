@@ -595,6 +595,10 @@ fn adopted_edit_reaches_accounted_observation_with_exact_end_binding_and_basis()
         "tool_use_result": {"type": "update", "filePath": fixture.turn.root.join("README.md")}}),
     );
     let after = fixture.turn.revision();
+    fixture.turn.record_mut(|record| {
+        record.session.model = "model-after-source-edit".into();
+        record.runtime_reset_required = true;
+    });
     fixture.finish();
     let observed = fixture.observation();
     assert!(

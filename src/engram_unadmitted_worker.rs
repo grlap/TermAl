@@ -653,14 +653,13 @@ impl AppState {
                 .scope
                 .require_current(&inner, session_id)
                 .map_err(|error| anyhow::anyhow!("{}", error.message))?;
-            let mut current = EngramRuntimeClosingScope::capture_with_binding(
+            let current = EngramRuntimeClosingScope::capture_with_binding(
                 &inner,
                 session_id,
                 scope.binding.as_ref(),
             )
             .map_err(anyhow::Error::msg)?;
-            current.historical_fields = scope.historical_fields.clone();
-            if &current != scope {
+            if scope.mismatch(&current).is_some() {
                 return Ok(());
             }
         }
@@ -791,8 +790,12 @@ impl AppState {
                         "runtime_observation_source_refused" => "source capture was refused",
                         _ => "report preparation failed",
                     };
+                    let detail = error
+                        .observation_scope_mismatch
+                        .as_ref()
+                        .map_or_else(String::new, |mismatch| format!(" ({mismatch})"));
                     let mut notice = format!(
-                        "Runtime-started turn {} not reported to Engram ({code}): {reason}. Its checks remain uncredited.",
+                        "Runtime-started turn {} not reported to Engram ({code}): {reason}{detail}. Its checks remain uncredited.",
                         expected.trace.host_turn_ref
                     );
                     if exhausted {

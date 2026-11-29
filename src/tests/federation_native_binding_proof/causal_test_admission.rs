@@ -546,6 +546,73 @@ async fn unknown_write_recovers_same_bytes_after_reopen_and_reordered_newer_deli
 }
 
 #[tokio::test]
+async fn remote_pass_recovers_its_original_receipt_across_model_and_effort_changes() {
+    let mut fixture = Fixture::production_shape().await;
+    let (mut server, handles) = super::causal_test_completion::connect(&fixture).await;
+    let (input, transport, scope) = destination(fixture.central.clone(), &fixture.native);
+    let (run, directory, selector) = original(&fixture, "rotation-retry", input).await;
+    finish(
+        &fixture.satellite,
+        &run,
+        &directory,
+        native_test_completion::Verdict::Pass,
+        source(),
+        source(),
+    );
+    let delivery = completion(&fixture.central).await;
+    let accepted = receipt(None);
+    for attempt in 0..3 {
+        if attempt > 0 {
+            let mut inner = fixture.central.inner.lock().unwrap();
+            let index = inner.find_session_index(&fixture.native).unwrap();
+            let record = &mut inner.sessions[index];
+            let previous_context = engram_actor_context(&record.session);
+            record.runtime_reset_required = true;
+            if attempt == 1 {
+                record.session.model = "changed-model".into();
+            } else {
+                record.session.reasoning_effort = Some(
+                    if record.session.reasoning_effort == Some(CodexReasoningEffort::Low) {
+                        CodexReasoningEffort::High
+                    } else {
+                        CodexReasoningEffort::Low
+                    },
+                );
+            }
+            let target = AppState::engram_source_root_target_locked(&inner, &fixture.native)
+                .unwrap()
+                .unwrap();
+            assert_ne!(target.connection.actor_context, previous_context);
+        }
+        let reply = if attempt == 2 {
+            Ok(accepted.clone())
+        } else {
+            Err(EngramTransportError::protocol("lost response"))
+        };
+        script(&transport, &scope, &fixture.native, reply, true);
+        fixture
+            .central
+            .settle_causal_test_completion(&delivery)
+            .unwrap();
+        let sent = writes(&transport);
+        assert_eq!(sent.len(), attempt + 1);
+        assert_eq!(sent[attempt].request, sent[0].request);
+        assert_eq!(sent[attempt].connection, sent[0].connection);
+    }
+    let saved = fixture
+        .central
+        .mailbox_store
+        .causal_test_settlement(&selector, Some(&scope))
+        .unwrap()
+        .unwrap();
+    assert!(saved.complete());
+    assert_eq!(saved.admissions[0].receipt.as_ref(), Some(&accepted));
+    drop(handles);
+    server.finish().await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn missing_capability_never_writes_and_recorded_uncredited_reasons_are_final() {
     let mut fixture = Fixture::production_shape().await;
     let (mut server, handles) = super::causal_test_completion::connect(&fixture).await;

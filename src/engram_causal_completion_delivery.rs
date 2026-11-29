@@ -184,13 +184,13 @@ impl AppState {
             let before = saved.clone();
             let target = self
                 .causal_test_admission_target(delivery)
-                .and_then(|target| {
-                    if saved.admissions[index]
-                        .connection
-                        .as_ref()
-                        .is_some_and(|original| original != &target.connection)
-                    {
-                        return Err(Check::DestinationConnectionChanged);
+                .and_then(|mut target| {
+                    if let Some(original) = &saved.admissions[index].connection {
+                        if !original.same_observation_authority(&target.connection) {
+                            return Err(Check::DestinationConnectionChanged);
+                        }
+                        // Retried writes carry the attribution of the first attempt.
+                        target.connection.clone_from(original);
                     }
                     Ok(target)
                 });
@@ -247,7 +247,9 @@ impl AppState {
                 let now = self
                     .causal_test_admission_target(delivery)
                     .map_err(Failure::Pending)?;
-                if now.connection != target.connection
+                if !now
+                    .connection
+                    .same_observation_authority(&target.connection)
                     || !now.settings.same_work_service_settings(&target.settings)
                     || now.runtime_snapshot != target.runtime_snapshot
                 {

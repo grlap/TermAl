@@ -222,7 +222,7 @@ fn verification_retry_route_current(
         .ok()
         .flatten()
         .is_some_and(|target| {
-            &target.connection == connection
+            target.connection.same_observation_authority(connection)
                 && target.settings.authority_store_key == registration.authority_store
         })
 }

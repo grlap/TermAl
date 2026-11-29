@@ -36,7 +36,7 @@ fn naming_report_has_scope(
     binding: &EngramControlWorkBinding,
 ) -> bool {
     report.store == *store
-        && report.connection == *connection
+        && report.connection.same_observation_authority(connection)
         && !report.envelopes.is_empty()
         && report
             .envelopes
@@ -56,7 +56,7 @@ pub(super) fn engram_naming_has_pending_scope(
         job.terminal_failure.is_none()
             && job.scope.binding.as_ref() == Some(binding)
             && job.scope.store == *store
-            && job.scope.connection == *connection
+            && job.scope.connection.same_observation_authority(connection)
     }) || record.engram.unadmitted_reports.iter().any(|report| {
         !report.is_settled()
             && !record
@@ -158,7 +158,7 @@ fn stage_engram_named_root_selection_locked(
             if job.terminal_failure.is_none()
                 && job.scope.binding.as_ref() == Some(previous)
                 && job.scope.store == *store
-                && job.scope.connection == *connection
+                && job.scope.connection.same_observation_authority(connection)
                 && naming_job_has_durable_scope(durable_row, job)?
             {
                 predecessors.push(EngramNamingPredecessor {
@@ -218,7 +218,7 @@ fn stage_engram_named_root_selection_locked(
                             && job.terminal_failure.is_none()
                             && job.scope.binding == record.engram.work_binding
                             && job.scope.store == *store
-                            && job.scope.connection == *connection
+                            && job.scope.connection.same_observation_authority(connection)
                             && job.trace.opening_scope.as_ref() == Some(&job.scope)
                     })
                     .and_then(|job| job.trace.opening_scope.clone())
@@ -328,10 +328,11 @@ impl AppState {
             && Self::engram_source_root_target_locked(&inner, session)
                 .map_err(ApiError::conflict)?
                 .is_some_and(|now| {
-                    now.connection == target.connection
+                    now.connection
+                        .same_observation_authority(&target.connection)
                         && now.settings.same_work_service_settings(&target.settings)
                         && now.settings.authority_store_key.as_ref() == Some(store)
-                        && now.connection == *connection
+                        && now.connection.same_observation_authority(connection)
                         && now.runtime_snapshot == target.runtime_snapshot
                         && now.project_id == target.project_id
                         && now.project_reset_owner_generation
@@ -379,7 +380,9 @@ pub(crate) fn apply_engram_named_root_selection_locked(
         .ok()
         .flatten()
         .is_some_and(|target| {
-            target.connection == selection.connection
+            target
+                .connection
+                .same_observation_authority(&selection.connection)
                 && target.settings.authority_store_key.as_ref() == Some(&selection.store)
                 && target.work_binding == selection.previous
                 && record.engram.named_root == selection.previous_root
@@ -646,7 +649,10 @@ fn mark_engram_adopted_naming_predecessor_locked(inner: &mut StateInner, index: 
             && job.trace.opening_scope.as_ref() == Some(&job.scope)
             && job.scope.binding == selection.previous
             && job.scope.store == selection.store
-            && job.scope.connection == selection.connection
+            && job
+                .scope
+                .connection
+                .same_observation_authority(&selection.connection)
         {
             // This marks only live jobs present at the acknowledgement cut.
             // Restored jobs wait through their old owner without this marker.

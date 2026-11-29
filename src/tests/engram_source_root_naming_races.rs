@@ -90,13 +90,13 @@ fn assert_predecessor_capture_then_b(fixture: &TwoClaims, turn_ref: &str) {
     fixture.wait_for_recorded_while_active(&job, &successor);
     fixture.turn.record(|record| {
         assert!(record.engram.pending_naming_selection.is_none());
-        assert!(
-            record
-                .engram
-                .unadmitted_reports
-                .iter()
-                .any(|report| report.host_turn_ref == turn_ref)
-        );
+        let report = record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .find(|report| report.host_turn_ref == turn_ref)
+            .unwrap();
+        assert_eq!(report.connection, job.scope.connection);
     });
     fixture.check_in("B-after-racing-name", &fixture.second_root);
     fixture
@@ -130,6 +130,60 @@ fn a_turn_ending_during_naming_keeps_its_report_before_b_opens() {
 }
 
 #[test]
+fn model_rotation_after_publication_stages_b_with_the_original_naming_attribution() {
+    let fixture = TwoClaims::new("name-B-then-rotate-model");
+    fixture.turn.begin("A owns the naming turn.");
+    fixture.check_first("A-before-B-publication");
+    let (turn_ref, original_actor) = fixture.turn.record_mut(|record| {
+        record.engram.unadmitted_worker_running = true;
+        (
+            record
+                .engram
+                .unadmitted_active_turn
+                .as_ref()
+                .unwrap()
+                .host_turn_ref
+                .clone(),
+            engram_actor_context(&record.session),
+        )
+    });
+    let state = fixture.turn.state.clone();
+    let session = fixture.turn.session_id.clone();
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = Some(Arc::new(move |phase| {
+        if phase == "after_naming_publication" {
+            let mut inner = state.inner.lock().unwrap();
+            let record = inner.session_mut(&session).unwrap();
+            assert!(record.engram.pending_naming_selection.is_none());
+            record.session.model = "changed-after-publication".into();
+            record.session.reasoning_effort = Some(CodexReasoningEffort::Low);
+        }
+    }));
+    fixture.name_other();
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = None;
+    assert_exact_predecessor_pending(&fixture, &turn_ref);
+    fixture.turn.record(|record| {
+        assert_ne!(engram_actor_context(&record.session), original_actor);
+        let pending = record.engram.pending_naming_selection.as_ref().unwrap();
+        assert_eq!(pending.binding, fixture.second);
+        assert_eq!(pending.connection.actor_context, original_actor);
+    });
+    fixture.turn.end();
+    assert_predecessor_capture_then_b(&fixture, &turn_ref);
+}
+
+#[test]
 fn naming_between_turns_preserves_the_predecessor_already_waiting_for_capture() {
     let fixture = TwoClaims::new("name-between-turns-before-capture");
     fixture
@@ -148,9 +202,24 @@ fn naming_between_turns_preserves_the_predecessor_already_waiting_for_capture() 
     fixture
         .turn
         .record_mut(|record| record.engram.unadmitted_worker_running = true);
+    let opening_actor = fixture.turn.record_mut(|record| {
+        let actor = engram_actor_context(&record.session);
+        record.session.model = "next-model".into();
+        assert_ne!(engram_actor_context(&record.session), actor);
+        actor
+    });
     fixture.turn.end();
     fixture.name_other();
     assert_exact_predecessor_pending(&fixture, &turn_ref);
+    fixture.turn.record(|record| {
+        let job = record
+            .engram
+            .unadmitted_closing_jobs
+            .iter()
+            .find(|job| job.trace.host_turn_ref == turn_ref)
+            .unwrap();
+        assert_eq!(job.scope.connection.actor_context, opening_actor);
+    });
     assert_predecessor_capture_then_b(&fixture, &turn_ref);
 }
 

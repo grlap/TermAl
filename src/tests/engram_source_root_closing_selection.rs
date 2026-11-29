@@ -454,6 +454,9 @@ fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
     let fixture = TwoClaims::new("adopted-before-predecessor-capture");
     fixture.turn.begin("A runs before the unsolicited turn.");
     fixture.check_first("A-before-adopted");
+    fixture.turn.record_mut(|record| {
+        record.session.model = "model-at-naming".into();
+    });
     fixture.name_other();
     fixture
         .turn

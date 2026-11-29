@@ -1059,6 +1059,36 @@ fn only_a_plain_code_from_an_ordinary_exit_is_kept_as_the_refusal_code() {
 }
 
 #[test]
+fn committed_registration_keeps_its_named_claim_if_the_model_changes_during_the_read() {
+    let fixture = RunFixture::new("registration-model-rotation");
+    let (session, store) = engram_owner(&fixture);
+    let binding = claim("held-model-rotation");
+    name_root(
+        &fixture,
+        &store,
+        &binding,
+        &session,
+        &canonical_root(&fixture),
+        1,
+    );
+    let transport = ScriptedEngramControlTransport::new([]);
+    transport.replace_held_claims([Ok(current_held_claim(&binding))]);
+    let state = fixture.state.clone();
+    let owner = session.clone();
+    transport.on_next_held_claim_read(move |_| {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&owner).unwrap();
+        inner.sessions[index].session.model = "model-after-claim-read".into();
+        inner.sessions[index].runtime_reset_required = true;
+    });
+    fixture.state.install_test_engram_transport(transport);
+    let registration = register_run(&fixture, &session, "test-rotation-registered", true);
+    assert_eq!(registration.work_binding, Some(binding));
+    assert_eq!(registration.authority_store, Some(store));
+    assert_eq!(registration.named_root.unwrap().generation, 1);
+}
+
+#[test]
 fn committed_registration_rechecks_the_named_root_after_the_held_read() {
     for fence_only in [false, true] {
         let fixture = RunFixture::new("registration-root-change-during-read");

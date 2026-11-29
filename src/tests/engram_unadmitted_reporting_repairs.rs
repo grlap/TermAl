@@ -1539,6 +1539,106 @@ fn retirement_joins_post_check_capture_and_delivery_installs_before_restore() {
 }
 
 #[test]
+fn model_and_effort_changes_keep_the_original_observed_check_and_actor() {
+    let mut fixture = ReportingTurn::new("closing-model", true, ReplyMode::Recorded, false);
+    let opening = fixture.turn.record(|record| {
+        record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .unwrap()
+            .opening_scope
+            .as_ref()
+            .unwrap()
+            .connection
+            .clone()
+    });
+    fixture.check("model-rotation-check", false);
+    fixture.turn.record_mut(|record| {
+        record.session.model = "successor-model".into();
+        record.runtime_reset_required = true;
+        assert_ne!(engram_actor_context(&record.session), opening.actor_context);
+    });
+    let barrier = InstallBarrier::new(&fixture.turn.state, "capture");
+    fixture.finish();
+    barrier.entered.recv_timeout(DEADLOCK_GUARD).unwrap();
+    fixture.turn.record_mut(|record| {
+        record.session.reasoning_effort = Some(CodexReasoningEffort::Low);
+        record.runtime_reset_required = true;
+    });
+    barrier.release();
+    let observed = fixture.observation();
+    assert!(observed.durable_before_send);
+    assert_eq!(
+        occurrence(&observed)["observed_checks"][0]["observed_result"],
+        "passed"
+    );
+    assert_eq!(
+        observed.receipt["observed_checks"][0]["credit"],
+        "uncredited"
+    );
+    let report = fixture
+        .turn
+        .record(|record| record.engram.unadmitted_reports.last().unwrap().clone());
+    assert!(occurrence(&observed)["source_change"].is_null());
+    assert_eq!(observed.receipt["accounting"]["kind"], "no_source_change");
+    assert_eq!(report.connection, opening);
+    assert_eq!(occurrence(&observed)["host_turn_ref"], report.host_turn_ref);
+}
+
+#[test]
+fn a_changed_actor_cannot_report_the_original_turns_check() {
+    let mut fixture = ReportingTurn::new("closing-actor", true, ReplyMode::Recorded, false);
+    fixture.check("actor-rotation-check", false);
+    let barrier = InstallBarrier::new(&fixture.turn.state, "capture");
+    {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        inner.preferences.engram.developer_name = "different-private-operator".into();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        inner.sessions[index].runtime_reset_required = true;
+    }
+    fixture.finish();
+    barrier.entered.recv_timeout(DEADLOCK_GUARD).unwrap();
+    barrier.release();
+    barrier.idle.recv_timeout(DEADLOCK_GUARD).unwrap();
+    assert!(fixture.producer.requests().is_empty());
+    let notices = fixture.turn.record(system_notices).join("\n");
+    assert!(
+        notices.contains("connection authority changed"),
+        "{notices}"
+    );
+    assert!(!notices.contains("different-private-operator"));
+}
+
+#[test]
+fn a_canonical_revision_change_reports_both_revisions_without_reattribution() {
+    let mut fixture = ReportingTurn::new("closing-revision", true, ReplyMode::Recorded, false);
+    fixture.check("revision-check", false);
+    let barrier = InstallBarrier::new(&fixture.turn.state, "capture");
+    fixture.finish();
+    barrier.entered.recv_timeout(DEADLOCK_GUARD).unwrap();
+    let original = fixture
+        .turn
+        .record(|record| record.engram.work_binding.clone().unwrap());
+    let mut changed = original.clone();
+    changed.work_revision += 1;
+    *fixture.producer.binding.write().unwrap() = Some(changed.clone());
+    barrier.release();
+    barrier.idle.recv_timeout(DEADLOCK_GUARD).unwrap();
+    assert!(fixture.producer.requests().is_empty());
+    let notices = fixture.turn.record(system_notices).join("\n");
+    assert!(
+        notices.contains(&format!(
+            "work revision changed from {} to {}",
+            original.work_revision, changed.work_revision
+        )),
+        "{notices}"
+    );
+    assert!(!notices.contains(&original.claim_id));
+    assert!(!notices.contains("canonical claim"));
+}
+
+#[test]
 fn a_binding_change_after_close_is_visible_and_never_rescopes_the_report() {
     let mut fixture =
         ReportingTurn::new("unadmitted-closing-scope", true, ReplyMode::Recorded, false);
@@ -1566,7 +1666,8 @@ fn a_binding_change_after_close_is_visible_and_never_rescopes_the_report() {
     );
     let notices = fixture.turn.record(system_notices).join("\n");
     assert!(
-        notices.contains("runtime_observation_scope_changed"),
+        notices.contains("runtime_observation_scope_changed")
+            && notices.contains("work item changed"),
         "{notices}"
     );
     assert!(

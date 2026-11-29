@@ -34,7 +34,9 @@ impl AppState {
                     .ok()
                     .flatten()
                     .is_some_and(|target| {
-                        target.connection == job.scope.connection
+                        target
+                            .connection
+                            .same_observation_authority(&job.scope.connection)
                             && target.settings.authority_store_key.as_ref()
                                 == Some(&job.scope.store)
                     })

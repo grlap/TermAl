@@ -635,7 +635,9 @@ impl EngramOtherRootNoticeRead {
                 .ok()
                 .flatten()
                 .is_some_and(|current| {
-                    current.connection == self.target.connection
+                    current
+                        .connection
+                        .same_observation_authority(&self.target.connection)
                         && current.project_id == self.target.project_id
                         && current.work_binding == self.target.work_binding
                         && current

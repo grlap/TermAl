@@ -135,7 +135,9 @@ impl MailboxTestSendCustody {
                 .ok()
                 .flatten()
                 .ok_or_else(|| ApiError::conflict("test-request authority unavailable"))?;
-            if now.connection != service.connection
+            if !now
+                .connection
+                .same_observation_authority(&service.connection)
                 || self.sender_scope.as_ref().is_some_and(|scope| {
                     now.project_id != scope.project_id
                         || now.settings.authority_store_key.as_ref() != Some(&scope.store)

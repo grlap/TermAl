@@ -296,7 +296,15 @@ fn typed_binding_refusals_wait_for_the_original_holder_and_workspace_then_replay
         transport.script(Ok(ready_binding(&run, &session, workspace)));
         let state_path = fixture.state.persistence_path.clone();
         let run_id = run.registration.run_id.clone();
+        let host = fixture.state.clone();
+        let owner = session.clone();
         *transport.observe.lock().unwrap() = Some(Box::new(move |request| {
+            if let EngramControlRequest::NamedRootRead { .. } = request {
+                let mut inner = host.inner.lock().unwrap();
+                let index = inner.find_session_index(&owner).unwrap();
+                inner.sessions[index].session.model = "changed-while-checking-resend".into();
+                inner.sessions[index].runtime_reset_required = true;
+            }
             if let EngramControlRequest::VerificationRecord { .. } = request {
                 let (state, _) = load_state_for_boot(&state_path).unwrap();
                 assert!(matches!(

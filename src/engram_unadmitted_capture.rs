@@ -482,7 +482,119 @@ pub(crate) struct EngramRuntimeClosingScope {
     pub(crate) workdir: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservationRootSummary {
+    Unnamed,
+    Bound(i64),
+    Released(i64),
+    Unknown,
+}
+
+impl From<&EngramNamedRootState> for ObservationRootSummary {
+    fn from(root: &EngramNamedRootState) -> Self {
+        match root {
+            EngramNamedRootState::Bound { generation, .. } => Self::Bound(*generation),
+            EngramNamedRootState::UnboundByRelease {
+                last_generation, ..
+            } => Self::Released(*last_generation),
+            EngramNamedRootState::None => Self::Unnamed,
+            EngramNamedRootState::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl std::fmt::Display for ObservationRootSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bound(generation) => write!(f, "bound at generation {generation}"),
+            Self::Released(generation) => write!(f, "released at generation {generation}"),
+            Self::Unnamed => f.write_str("unnamed"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+
+/// Only host-defined categories and numeric facts are shown in the transcript.
+#[derive(Clone, Debug)]
+pub(crate) enum RuntimeScopeMismatch {
+    Work,
+    ClaimFence(i64, i64),
+    Claim,
+    Revision(i64, i64),
+    Root(ObservationRootSummary, ObservationRootSummary),
+    Workdir,
+    Store,
+    Connection,
+}
+
+impl RuntimeScopeMismatch {
+    pub(crate) fn binding(
+        pinned: &EngramControlWorkBinding,
+        current: &EngramControlWorkBinding,
+    ) -> Self {
+        if pinned.work_id != current.work_id {
+            Self::Work
+        } else if pinned.claim_fence != current.claim_fence {
+            Self::ClaimFence(pinned.claim_fence, current.claim_fence)
+        } else if pinned.claim_id != current.claim_id
+            || pinned.run_id != current.run_id
+            || pinned.root_execution_id != current.root_execution_id
+        {
+            Self::Claim
+        } else {
+            Self::Revision(pinned.work_revision, current.work_revision)
+        }
+    }
+
+    pub(crate) fn root(pinned: &EngramNamedRootState, current: &EngramNamedRootState) -> Self {
+        Self::Root(pinned.into(), current.into())
+    }
+}
+
+impl std::fmt::Display for RuntimeScopeMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Work => f.write_str("work item changed"),
+            Self::ClaimFence(old, new) => write!(f, "claim fence changed from {old} to {new}"),
+            Self::Claim => f.write_str("claim or execution changed"),
+            Self::Revision(old, new) => write!(f, "work revision changed from {old} to {new}"),
+            Self::Root(old, new) if old == new => {
+                write!(
+                    f,
+                    "named root details changed within the same state ({old})"
+                )
+            }
+            Self::Root(old, new) => write!(f, "named root changed (pinned {old}, current {new})"),
+            Self::Workdir => f.write_str("working directory changed"),
+            Self::Store => f.write_str("authority store changed"),
+            Self::Connection => f.write_str("connection authority changed"),
+        }
+    }
+}
+
 impl EngramRuntimeClosingScope {
+    pub(crate) fn mismatch(&self, current: &Self) -> Option<RuntimeScopeMismatch> {
+        if self.store != current.store {
+            Some(RuntimeScopeMismatch::Store)
+        } else if !self
+            .connection
+            .same_observation_authority(&current.connection)
+        {
+            Some(RuntimeScopeMismatch::Connection)
+        } else if self.binding != current.binding {
+            Some(match (&self.binding, &current.binding) {
+                (Some(old), Some(new)) => RuntimeScopeMismatch::binding(old, new),
+                _ => RuntimeScopeMismatch::Claim,
+            })
+        } else if self.root != current.root {
+            Some(RuntimeScopeMismatch::root(&self.root, &current.root))
+        } else if self.workdir != current.workdir {
+            Some(RuntimeScopeMismatch::Workdir)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn capture(inner: &StateInner, session_id: &str) -> Result<Self, String> {
         Self::capture_with_binding(inner, session_id, None)
     }
@@ -561,12 +673,15 @@ impl EngramRuntimeClosingScope {
                     current.binding = None;
                     current.root = self.root.clone();
                 }
-                current.historical_fields = self.historical_fields.clone();
                 current
             });
-        if current.as_ref() == Ok(self) {
-            return Ok(());
-        }
+        let mismatch = match &current {
+            Ok(current) => match self.mismatch(current) {
+                None => return Ok(()),
+                mismatch => mismatch,
+            },
+            Err(_) => None,
+        };
         let current = current
             .map(|scope| scope.label())
             .unwrap_or_else(|reason| reason);
@@ -575,6 +690,7 @@ impl EngramRuntimeClosingScope {
             self.label(),
             current
         ));
+        error.observation_scope_mismatch = mismatch;
         error.code = Some("runtime_observation_scope_changed".to_owned());
         Err(error)
     }

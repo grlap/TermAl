@@ -374,12 +374,22 @@ impl AppState {
         // ordinary checkpoint; an existing ordinary comparison keeps priority.
         let baseline = inner.sessions[index].engram.runtime_checkpoint.take();
         let evaluation = inner.sessions[index].engram.evaluation_checkpoint.take();
-        let scope = EngramRuntimeClosingScope::capture(inner, &session_id).map(|terminal| {
+        let scope = EngramRuntimeClosingScope::capture(inner, &session_id).map(|mut terminal| {
             // Only this exact acknowledged name-B transition retains A's
             // opening image. Ordinary closes and explicit constructor callers
             // keep their terminal scope, including same-claim root changes.
             let record = &inner.sessions[index];
             let opening = trace.opening_scope.as_ref();
+            if let Some(opening) = opening
+                && opening
+                    .connection
+                    .same_observation_authority(&terminal.connection)
+            {
+                terminal
+                    .connection
+                    .actor_context
+                    .clone_from(&opening.connection.actor_context);
+            }
             let pending = record.engram.pending_naming_selection.as_ref();
             match (opening, pending) {
                 (Some(opening), Some(selection))
@@ -394,7 +404,9 @@ impl AppState {
                         && terminal.connection == opening.connection
                         && terminal.workdir == opening.workdir
                         && selection.store == opening.store
-                        && selection.connection == opening.connection
+                        && selection
+                            .connection
+                            .same_observation_authority(&opening.connection)
                         && record.engram.named_root == selection.previous_root =>
                 {
                     opening.clone()

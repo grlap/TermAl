@@ -501,7 +501,9 @@ impl TestRunCurrentNamedBinding {
                         .ok_or_else(|| {
                             ApiError::conflict("test run work service changed during its read")
                         })?;
-                    if now.connection != target.connection
+                    if !now
+                        .connection
+                        .same_observation_authority(&target.connection)
                         || !now.settings.same_work_service_settings(&target.settings)
                         || !Arc::ptr_eq(&now.adapter, &target.adapter)
                         || !inner.find_session_index(session_id).is_some_and(|index| {

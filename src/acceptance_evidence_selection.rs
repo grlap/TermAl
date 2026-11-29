@@ -1207,7 +1207,9 @@ impl AppState {
                 .map_err(ApiError::conflict)?;
             if current.is_none_or(|current| {
                 current.settings.authority_store_key.as_ref() != Some(store)
-                    || current.connection != opening.connection
+                    || !current
+                        .connection
+                        .same_observation_authority(&opening.connection)
                     || current.project_reset_owner_generation
                         != opening.project_reset_owner_generation
                     || !Arc::ptr_eq(&current.adapter, &opening.adapter)

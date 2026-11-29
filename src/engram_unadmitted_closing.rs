@@ -50,6 +50,18 @@ impl AppState {
         {
             return self.capture_adopted_predecessor_unadmitted(session_id, job);
         }
+        if job.trace.opening_scope.as_ref().is_some_and(|opening| {
+            !opening
+                .connection
+                .same_observation_authority(&job.scope.connection)
+        }) {
+            let mut error = runtime_observation_scope_changed(
+                &job.scope,
+                "connection authority changed during the turn",
+            );
+            error.observation_scope_mismatch = Some(RuntimeScopeMismatch::Connection);
+            return Err(error);
+        }
         let target = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             if inner.find_session_index(session_id).is_some_and(|index| {
@@ -70,14 +82,15 @@ impl AppState {
         let store = target.settings.authority_store_key.clone().ok_or_else(|| {
             EngramTransportError::local_state("runtime closing capture has no verified store")
         })?;
+        let connection = &job.scope.connection;
         let deadline = target.budget_clock.now() + target.settings.call_timeout();
         let timeout = || target.rpc_timeout_until(deadline);
         if job.scope.binding.is_none() {
             target
                 .adapter
-                .read_work_session(&target.connection, &store, timeout()?)?;
+                .read_work_session(connection, &store, timeout()?)?;
             let binding = target.adapter.read_work_binding(
-                &target.connection,
+                connection,
                 EngramBindingPreference {
                     current: target.work_binding.as_ref(),
                 },
@@ -133,6 +146,10 @@ impl AppState {
             let mut scope =
                 EngramRuntimeClosingScope::capture_with_binding(&inner, session_id, Some(&binding))
                     .map_err(EngramTransportError::local_state)?;
+            scope
+                .connection
+                .actor_context
+                .clone_from(&connection.actor_context);
             scope.historical_fields = job.scope.historical_fields.clone();
             return Ok(EngramRuntimeClosingOutcome::Binding(scope));
         }
@@ -144,11 +161,11 @@ impl AppState {
         let Some(policy) = job.policy.as_ref() else {
             return target
                 .adapter
-                .read_observation_policy(&target.connection, &store, timeout()?)
+                .read_observation_policy(connection, &store, timeout()?)
                 .map(EngramRuntimeClosingOutcome::Policy);
         };
         let binding = target.adapter.read_work_binding(
-            &target.connection,
+            connection,
             EngramBindingPreference {
                 current: Some(current),
             },
@@ -162,9 +179,7 @@ impl AppState {
         };
         let mut prospective_focus = None;
         if job.scope.binding.as_ref() != Some(&binding) && current.work_id != binding.work_id {
-            let held = target
-                .adapter
-                .read_held_claims(&target.connection, timeout()?)?;
+            let held = target.adapter.read_held_claims(connection, timeout()?)?;
             if select_engram_held_binding(
                 held.items.clone(),
                 held.omitted,
@@ -228,15 +243,18 @@ impl AppState {
             }
             // Other changes to the same work keep their existing refusal
             // and recovery requirements, including a new fence or run.
-            return Err(runtime_observation_scope_changed(
+            let mut error = runtime_observation_scope_changed(
                 &job.scope,
                 &format!("canonical claim {} / {}", binding.work_id, binding.claim_id),
-            ));
+            );
+            error.observation_scope_mismatch =
+                Some(RuntimeScopeMismatch::binding(current, &binding));
+            return Err(error);
         }
         let root = target
             .adapter
             .request(
-                &target.connection,
+                connection,
                 &EngramControlRequest::NamedRootRead {
                     run_id: binding.run_id.clone(),
                     claim_id: binding.claim_id.clone(),
@@ -244,14 +262,19 @@ impl AppState {
                 timeout()?,
             )
             .and_then(parse_engram_result::<EngramNamedRootReadResponse>)?;
-        if !runtime_observation_same_root(&root.named_root, &job.scope.root) {
-            return Err(runtime_observation_scope_changed(
-                &job.scope,
-                &format!("canonical root {:?}", root.named_root),
-            ));
-        }
         root.validate_authority(&store, &binding)
             .map_err(|error| EngramTransportError::protocol(error.message))?;
+        if !runtime_observation_same_root(&root.named_root, &job.scope.root) {
+            let mut error = runtime_observation_scope_changed(
+                &job.scope,
+                &format!("canonical root {:?}", root.named_root),
+            );
+            error.observation_scope_mismatch = Some(RuntimeScopeMismatch::root(
+                &job.scope.root,
+                &root.named_root,
+            ));
+            return Err(error);
+        }
         let root_basis: EngramObservationRootBasis = serde_json::from_value(json!({
             "capture_run_cut": root.read_cut.position,
             "latest_event": root.latest_event.as_ref().map(|event| &event.event),
@@ -384,7 +407,7 @@ impl AppState {
         };
         let observer = target
             .adapter
-            .read_work_session(&target.connection, &store, timeout()?)?;
+            .read_work_session(connection, &store, timeout()?)?;
         // The ordinary child's identity proves the observing session. No
         // control status, phase or leftover open grant enters this report.
         {
@@ -398,7 +421,7 @@ impl AppState {
             let current = Self::engram_source_root_target_locked(&inner, session_id)
                 .map_err(EngramTransportError::local_state)?;
             if current.as_ref().is_none_or(|current| {
-                current.connection != target.connection
+                !current.connection.same_observation_authority(connection)
                     || current
                         .work_binding
                         .as_ref()
@@ -425,7 +448,7 @@ impl AppState {
                 registered_check_baselines: job.registered_check_baselines.clone(),
                 policy: policy.clone(),
             },
-            target.connection.clone(),
+            connection.clone(),
             store,
             observer,
             target.settings.call_timeout(),
