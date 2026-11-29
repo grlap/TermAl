@@ -374,7 +374,7 @@ pub(crate) enum AcpRuntimeCommand {
     Cancel,
     RefreshSessionConfig {
         command: AcpPromptCommand,
-        response_tx: Sender<std::result::Result<(), String>>,
+        response_tx: AcpConfigRefreshReply,
     },
     ApplyOpenCodeConfig {
         selections: OpenCodeConfigSelections,
@@ -515,6 +515,17 @@ pub(crate) struct AcpRuntimeState {
     pub(crate) capabilities: Option<AcpCapabilities>,
     pub(crate) current_session_id: Option<String>,
     pub(crate) is_loading_history: bool,
+    pub(crate) gemini_config: Option<Value>,
+    pub(crate) gemini_rejected_efforts: HashSet<String>,
+    pub(crate) gemini_default_reset: GeminiDefaultReset,
+    // Local to the bound conversation. A known explicit override cannot
+    // become the provider default merely because no reset is advertised.
+    pub(crate) gemini_model_override_applied: bool,
+    pub(crate) gemini_model_only_discovery_complete: bool,
+    pub(crate) gemini_config_generation: u64,
+    pub(crate) gemini_pending_effort: Option<GeminiEffortSetter>,
+    pub(crate) gemini_refresh_active: bool,
+    pub(crate) gemini_config_notification_tx: Option<mpsc::SyncSender<()>>,
     /// Recent OpenCode authority/config snapshots reconciled from unsolicited
     /// updates. A bounded history breaks both exact duplicate and alternating
     /// A/B/A notification cycles without permanently suppressing a later
@@ -745,9 +756,25 @@ pub(crate) enum DispatchTurnResult {
 
 pub(crate) type CodexPendingRequestMap =
     Arc<Mutex<HashMap<String, Sender<std::result::Result<Value, CodexResponseError>>>>>;
-pub(crate) type AcpPendingRequestMap =
-    Arc<Mutex<HashMap<String, Sender<std::result::Result<Value, AcpResponseError>>>>>;
+pub(crate) type AcpPendingRequestMap = Arc<Mutex<HashMap<String, AcpPendingResponder>>>;
 pub(crate) type AcpTurnLifecycle = Arc<(Mutex<bool>, Condvar)>;
+
+pub(crate) struct AcpPendingResponder {
+    pub(crate) sender: Sender<std::result::Result<Value, AcpResponseError>>,
+    pub(crate) gemini_config_reply: Option<GeminiConfigReply>,
+}
+
+pub(crate) enum GeminiConfigReply {
+    NewSession,
+    Continuation(String),
+    Setter(String),
+}
+
+#[derive(Debug)]
+pub(crate) enum AcpConfigRefreshError {
+    Deferred,
+    Failed(String),
+}
 
 /// Represents the pending ACP JSON RPC request payload.
 pub(crate) struct PendingAcpJsonRpcRequest {
@@ -827,6 +854,7 @@ impl std::error::Error for AcpJsonRpcError {}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AcpResponseError {
     JsonRpc(AcpJsonRpcError),
+    GeminiUnsupportedEffort(AcpJsonRpcError),
     Transport(String),
 }
 
@@ -834,7 +862,7 @@ impl AcpResponseError {
     /// Returns the JSON-RPC error details when the request reached the ACP runtime.
     pub(crate) fn as_json_rpc(&self) -> Option<&AcpJsonRpcError> {
         match self {
-            Self::JsonRpc(error) => Some(error),
+            Self::JsonRpc(error) | Self::GeminiUnsupportedEffort(error) => Some(error),
             Self::Transport(_) => None,
         }
     }
@@ -843,7 +871,7 @@ impl AcpResponseError {
 impl std::fmt::Display for AcpResponseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::JsonRpc(error) => error.fmt(f),
+            Self::JsonRpc(error) | Self::GeminiUnsupportedEffort(error) => error.fmt(f),
             Self::Transport(detail) => f.write_str(detail),
         }
     }

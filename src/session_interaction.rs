@@ -125,6 +125,7 @@ pub(crate) fn set_record_external_session_id(
     external_session_id: Option<String>,
 ) {
     if record.external_session_id != external_session_id {
+        record.gemini_override_reservation = None;
         record.codex_terminal_archive = None;
     }
     record.external_session_id = external_session_id.clone();
