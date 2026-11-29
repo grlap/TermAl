@@ -1,6 +1,123 @@
 use super::*;
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn exact_predecessor_reports_durable_readback_separately_from_delivery() {
+    let state = crate::tests::test_app_state();
+    let retained = [pending(), local_failure(), recorded()].map(|delivery| {
+        let mut retained = report(vec![envelope(sighting(owner()), delivery)]);
+        retained.host_turn_ref = format!("runtime-turn-{}", Uuid::new_v4());
+        retained
+    });
+    let session = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.create_session(
+            Agent::Codex,
+            None,
+            state.default_workdir.clone(),
+            None,
+            None,
+        );
+        let session = inner.sessions[0].session.id.clone();
+        persist_state(&state.persistence_path, &inner).unwrap();
+        inner.sessions[0].engram.unadmitted_reports = retained.to_vec();
+        session
+    };
+    let inspect = |turn: String| {
+        let router = app_router(state.clone());
+        let uri = format!("/api/diagnostics/runtime-observations/{session}/{turn}");
+        async move {
+            let response = router
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(uri)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        }
+    };
+    assert_eq!(
+        inspect(retained[0].host_turn_ref.clone()).await,
+        json!({"observation":"report", "predecessorPending":null,
+            "reportReadback":"unknown", "reportDelivery":"pending"})
+    );
+    {
+        let inner = state.inner.lock().unwrap();
+        persist_state(&state.persistence_path, &inner).unwrap();
+    }
+    for (report, delivery) in retained
+        .iter()
+        .zip(["pending", "local_failure", "discharged"])
+    {
+        assert_eq!(
+            inspect(report.host_turn_ref.clone()).await,
+            json!({"observation":"report", "predecessorPending":null,
+                "reportReadback":"confirmed", "reportDelivery":delivery})
+        );
+    }
+    let inner = state.inner.lock().unwrap();
+    assert_eq!(inner.sessions[0].engram.unadmitted_reports, retained);
+}
+
+#[test]
+fn exact_predecessor_readback_does_not_join_stale_or_unavailable_report_custody() {
+    let state = crate::tests::test_app_state();
+    let mut retained = report(vec![envelope(sighting(owner()), pending())]);
+    let turn = format!("runtime-turn-{}", Uuid::new_v4());
+    retained.host_turn_ref = turn.clone();
+    let session = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.create_session(
+            Agent::Codex,
+            None,
+            state.default_workdir.clone(),
+            None,
+            None,
+        );
+        let session = inner.sessions[0].session.id.clone();
+        inner.sessions[0]
+            .engram
+            .unadmitted_reports
+            .push(retained.clone());
+        persist_state(&state.persistence_path, &inner).unwrap();
+        session
+    };
+    let failure = runtime_predecessor_diagnostic(&state, &session, &turn, || {
+        Err(EngramTransportError::local_state(
+            "fixture readback unavailable",
+        ))
+    })
+    .unwrap();
+    assert_eq!(failure.observation, PredecessorObservation::Report);
+    assert_eq!(
+        failure.report_readback,
+        Some(PredecessorReportReadback::Unknown)
+    );
+    let moved = runtime_predecessor_diagnostic(&state, &session, &turn, || {
+        let row = runtime_observation_session_row(&state.persistence_path, &session)?;
+        let mut inner = state.inner.lock().unwrap();
+        inner.sessions[0].engram.unadmitted_reports[0] = retained.next_version();
+        Ok(row)
+    })
+    .unwrap();
+    assert_eq!(
+        moved,
+        RuntimePredecessorDiagnostic {
+            observation: PredecessorObservation::ChangedDuringReadback,
+            predecessor_pending: None,
+            report_readback: None,
+            report_delivery: None,
+        }
+    );
+}
+
 fn envelope(
     occurrence: Value,
     delivery: EngramRuntimeObservationDelivery,

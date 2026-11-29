@@ -217,6 +217,187 @@ pub(crate) async fn get_runtime_observation_counts(
     .await
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PredecessorObservation {
+    ActiveTrace,
+    ClosingJob,
+    TerminalNoReport,
+    Report,
+    Unknown,
+    ChangedDuringReadback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PredecessorReportDelivery {
+    Pending,
+    Discharged,
+    LocalFailure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PredecessorReportReadback {
+    Confirmed,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RuntimePredecessorDiagnostic {
+    observation: PredecessorObservation,
+    predecessor_pending: Option<bool>,
+    report_readback: Option<PredecessorReportReadback>,
+    report_delivery: Option<PredecessorReportDelivery>,
+}
+
+impl RuntimePredecessorDiagnostic {
+    fn observe<'a>(
+        record: &'a SessionRecord,
+        turn: &str,
+    ) -> (Self, Option<&'a EngramRuntimeObservationReport>) {
+        let mut observed = Self {
+            observation: PredecessorObservation::Unknown,
+            predecessor_pending: engram_named_predecessor_pending(record, turn),
+            report_readback: None,
+            report_delivery: None,
+        };
+        if record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .is_some_and(|trace| trace.host_turn_ref == turn)
+        {
+            observed.observation = PredecessorObservation::ActiveTrace;
+        } else if let Some(job) = record
+            .engram
+            .unadmitted_closing_jobs
+            .iter()
+            .find(|job| job.trace.host_turn_ref == turn)
+        {
+            observed.observation = if job.terminal_failure.is_some() {
+                PredecessorObservation::TerminalNoReport
+            } else {
+                PredecessorObservation::ClosingJob
+            };
+        } else if let Some(report) = record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .find(|report| report.host_turn_ref == turn)
+        {
+            observed.observation = PredecessorObservation::Report;
+            observed.report_delivery = Some(if !report.is_settled() {
+                PredecessorReportDelivery::Pending
+            } else if report.is_discharged() {
+                PredecessorReportDelivery::Discharged
+            } else {
+                PredecessorReportDelivery::LocalFailure
+            });
+            return (observed, Some(report));
+        }
+        (observed, None)
+    }
+}
+
+// Selection can change without changing the public session revision.
+fn predecessor_selection_cut(
+    record: &SessionRecord,
+) -> Option<(
+    EngramControlWorkBinding,
+    EngramNamedRootState,
+    u64,
+    Option<u64>,
+)> {
+    record
+        .engram
+        .pending_naming_selection
+        .as_ref()
+        .map(|selection| {
+            (
+                selection.binding.clone(),
+                selection.root.clone(),
+                selection.named_in_generation,
+                selection.applied_in_generation,
+            )
+        })
+}
+
+pub(crate) fn runtime_predecessor_diagnostic(
+    state: &AppState,
+    session: &str,
+    turn: &str,
+    readback: impl FnOnce() -> Result<Option<Value>, EngramTransportError>,
+) -> Result<RuntimePredecessorDiagnostic, ApiError> {
+    let (mut observed, report, creation, stamp, generation, selection) = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(session)
+            .ok_or_else(|| ApiError::not_found("session not found"))?;
+        let record = &inner.sessions[index];
+        let (observed, report) = RuntimePredecessorDiagnostic::observe(record, turn);
+        let Some(report) = report else {
+            return Ok(observed);
+        };
+        (
+            observed,
+            report.clone(),
+            record.federation_native_creation_id.clone(),
+            record.mutation_stamp,
+            record.active_turn_generation,
+            predecessor_selection_cut(record),
+        )
+    };
+    let confirmed = readback().ok().flatten().is_some_and(|row| {
+        serde_json::to_value(&report).is_ok_and(|expected| {
+            runtime_observation_row_contains(Some(&row), "engramUnadmittedReports", &expected)
+        })
+    });
+    let inner = state.inner.lock().expect("state mutex poisoned");
+    let unchanged = inner.find_session_index(session).is_some_and(|index| {
+        let record = &inner.sessions[index];
+        record.federation_native_creation_id == creation
+            && record.mutation_stamp == stamp
+            && record.active_turn_generation == generation
+            && predecessor_selection_cut(record) == selection
+            && RuntimePredecessorDiagnostic::observe(record, turn) == (observed, Some(&report))
+    });
+    if !unchanged {
+        return Ok(RuntimePredecessorDiagnostic {
+            observation: PredecessorObservation::ChangedDuringReadback,
+            predecessor_pending: None,
+            report_readback: None,
+            report_delivery: None,
+        });
+    }
+    observed.report_readback = Some(if confirmed {
+        PredecessorReportReadback::Confirmed
+    } else {
+        PredecessorReportReadback::Unknown
+    });
+    Ok(observed)
+}
+
+pub(crate) async fn get_runtime_observation_predecessor(
+    State(state): State<AppState>,
+    AxumPath((session, turn)): AxumPath<(String, String)>,
+) -> Result<Json<RuntimePredecessorDiagnostic>, ApiError> {
+    if !turn
+        .strip_prefix("runtime-turn-")
+        .is_some_and(|id| Uuid::parse_str(id).is_ok_and(|uuid| uuid.hyphenated().to_string() == id))
+    {
+        return Err(ApiError::bad_request("expected a runtime turn reference"));
+    }
+    run_blocking_api(move || {
+        runtime_predecessor_diagnostic(&state, &session, &turn, || {
+            runtime_observation_session_row(&state.persistence_path, &session)
+        })
+        .map(Json)
+    })
+    .await
+}
+
 #[cfg(test)]
 #[path = "tests/engram_runtime_observation_counts.rs"]
 mod runtime_observation_counts_tests;
