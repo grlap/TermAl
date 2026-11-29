@@ -120,7 +120,7 @@ fn durable_native_test_run_from_rows(
 
 // The caller holds one SQLite snapshot. Read only the consumed keyed unit and
 // its object descriptor, never a collection or a legacy whole-state document.
-fn read_native_completion_unit<T: serde::de::DeserializeOwned>(
+pub(crate) fn read_native_completion_unit<T: serde::de::DeserializeOwned>(
     connection: &rusqlite::Connection,
     field: &str,
     key: &str,

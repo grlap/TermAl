@@ -714,8 +714,12 @@ export async function createRun({
   }
   let sourceOwner;
   let sourceBinary;
+  let typedLaunchStamp;
   try {
-    sourceOwner = await sourceOwnerMetadata(env);
+    const launchAdmission = requestMessageId === undefined && scope === undefined && liveEngram === undefined;
+    const startup = await sourceOwnerMetadata(env, { launchAdmission });
+    sourceOwner = launchAdmission ? startup?.pin : startup;
+    typedLaunchStamp = launchAdmission ? startup?.typedLaunchStamp : undefined;
     sourceBinary = sourceOwner?.binaryPath ?? sourceBinaryPath(env);
   } catch (error) {
     // Registering for credit needs the same metadata, which an unconfigured
@@ -743,6 +747,9 @@ export async function createRun({
       plainInputReason = boundedInputReason(`committed-input admission unavailable: ${error.message}`);
     }
   }
+  if (typedLaunchStamp !== undefined && (runInput !== "commit" || detached)) {
+    throw refusedBeforeRegistration(new Error("automatic typed launches require a foreground committed input"));
+  }
   const runId = `test-${randomUUID()}`;
   let runDir;
   try {
@@ -767,6 +774,7 @@ export async function createRun({
     // staged/freeze lane.
     ...(runInput === "commit" ? { input: runInput } : {}),
     ...(requestMessageId === undefined ? {} : { requestMessageId }),
+    ...(typedLaunchStamp === undefined ? {} : { typedLaunchStamp }),
     // Read by TermAl's run index (docs/features/test-runs.md): whether the
     // stages run in a detached worker, and the process that stands for the
     // run until a worker records its own pid in results.json.

@@ -151,7 +151,7 @@ fn mailbox_relay_review_notification_duplicate_does_not_rebase_its_first_accepta
         topic: None,
     };
     store
-        .receive_mailbox_relay_notification(&wake, &peer, || Ok(()))
+        .receive_mailbox_relay_notification(&wake, &peer, false, || Ok(()))
         .unwrap();
     drop(store);
     let store = MailboxStore::open(&path).unwrap();
@@ -159,7 +159,7 @@ fn mailbox_relay_review_notification_duplicate_does_not_rebase_its_first_accepta
     changed.transport_generation += 1;
     changed.record_generation += 1;
     store
-        .receive_mailbox_relay_notification(&wake, &changed, || Ok(()))
+        .receive_mailbox_relay_notification(&wake, &changed, false, || Ok(()))
         .unwrap();
     let original = store
         .mailbox_relay_notification(&wake.target, &mailbox, 1)
@@ -169,7 +169,7 @@ fn mailbox_relay_review_notification_duplicate_does_not_rebase_its_first_accepta
     changed.enrollment_generation += 1;
     assert!(
         store
-            .receive_mailbox_relay_notification(&wake, &changed, || Ok(()))
+            .receive_mailbox_relay_notification(&wake, &changed, false, || Ok(()))
             .is_err()
     );
     assert_eq!(count(&store, "mailbox_relay_notifications"), 1);
@@ -212,7 +212,7 @@ fn mailbox_relay_ack_before_delayed_native_wake_survives_store_reload_without_un
         topic: None,
     };
     let retained = store
-        .receive_mailbox_relay_notification(&wake, &peer, || Ok(()))
+        .receive_mailbox_relay_notification(&wake, &peer, false, || Ok(()))
         .unwrap();
     assert!(retained.acknowledged);
     assert!(
@@ -227,6 +227,72 @@ fn mailbox_relay_ack_before_delayed_native_wake_survives_store_reload_without_un
         count(&store, "mailbox_messages"),
         0,
         "only wake metadata lives at this receiver"
+    );
+}
+
+#[test]
+fn routine_handoff_cannot_cover_an_earlier_typed_wake_after_reload() {
+    let (_root, path, store) = store();
+    let (relay, peer) = envelope(&store);
+    let mailbox = format!("mailbox-{}", Uuid::new_v4());
+    store
+        .remember_mailbox_relay(
+            &relay.conversation,
+            &mailbox,
+            &["A".into(), "B".into()],
+            || Ok(()),
+        )
+        .unwrap();
+    for (sequence, typed) in [(1, true), (2, false), (3, true)] {
+        let wake = MailboxRelayWake {
+            version: MAILBOX_RELAY_VERSION,
+            conversation: relay.conversation.clone(),
+            sender: relay.target.clone(),
+            target: relay.sender.clone(),
+            mailbox_id: mailbox.clone(),
+            message_id: format!("mailbox-message-{}", Uuid::new_v4()),
+            sequence,
+            unread_count: 1,
+            sender_name: "Peer".into(),
+            topic: None,
+        };
+        store
+            .receive_mailbox_relay_notification(&wake, &peer, typed, || Ok(()))
+            .unwrap();
+    }
+    store
+        .mark_mailbox_relay_notification(&relay.sender, &mailbox, 3, false, || Ok(()))
+        .unwrap();
+    drop(store);
+    let store = MailboxStore::open(&path).unwrap();
+    store
+        .mark_mailbox_relay_notification(&relay.sender, &mailbox, 2, true, || Ok(()))
+        .unwrap();
+    for (sequence, typed) in [(1, true), (2, false), (3, true)] {
+        let retained = store
+            .mailbox_relay_notification(&relay.sender, &mailbox, sequence)
+            .unwrap()
+            .unwrap();
+        assert!(retained.acknowledged);
+        assert_eq!(retained.typed_test_request, typed);
+        assert_eq!(retained.handed_off, sequence == 2);
+    }
+    store
+        .mark_mailbox_relay_notification(&relay.sender, &mailbox, 3, true, || Ok(()))
+        .unwrap();
+    assert!(
+        !store
+            .mailbox_relay_notification(&relay.sender, &mailbox, 1)
+            .unwrap()
+            .unwrap()
+            .handed_off
+    );
+    assert!(
+        store
+            .mailbox_relay_notification(&relay.sender, &mailbox, 3)
+            .unwrap()
+            .unwrap()
+            .handed_off
     );
 }
 

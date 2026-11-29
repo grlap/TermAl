@@ -100,7 +100,7 @@ fn actual_enqueue(source: QueuedPromptSource, receiver_closed: bool) {
         match source {
             QueuedPromptSource::User => "user",
             QueuedPromptSource::Human => "human",
-            QueuedPromptSource::Mailbox => "mailbox",
+            QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox => "mailbox",
             QueuedPromptSource::Orchestrator => "orchestrator",
         }
     );
