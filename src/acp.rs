@@ -8,7 +8,7 @@
 // protocol types (`AcpRuntimeCommand`,
 // `AcpPromptCommand`, `AcpPendingApproval`, `AcpRuntimeState`, `AcpTurnState`,
 // `AcpJsonRpcError`, `AcpResponseError`, `PendingAcpJsonRpcRequest`) stay in
-// runtime.rs next to the Codex + Claude types — this file owns only the
+// runtime.rs next to the Codex + Claude types â€” this file owns only the
 // implementation.
 //
 // Extracted from runtime.rs into its own module so the ACP
@@ -22,23 +22,23 @@
 // subprocess and then drives the handshake through these phases in
 // sequence, failing the runtime (and the session) if any phase errors:
 //
-// 1. **initialize** — send `initialize` with our protocol version and
+// 1. **initialize** â€” send `initialize` with our protocol version and
 //    capability declaration; receive the agent's capabilities +
 //    supported auth methods.
-// 2. **authenticate** (optional) — if the agent advertises an auth
+// 2. **authenticate** (optional) â€” if the agent advertises an auth
 //    method, send `authenticate` and wait for success before
 //    proceeding. Gemini is the typical caller; Claude Code usually
 //    skips this phase.
-// 3. **session/resume, session/load, or session/new** — use resume when
+// 3. **session/resume, session/load, or session/new** â€” use resume when
 //    explicitly advertised, otherwise use explicitly advertised load support.
 //    A saved id with neither capability is an error, not permission to probe
 //    or start over. Continuation failures preserve the id for every agent;
 //    session/new is only for a conversation without an existing external id.
-// 4. **session/set_mode** + **session/set_model** — apply the user's
+// 4. **session/set_mode** + **session/set_model** â€” apply the user's
 //    saved approval-mode / model preferences before the first prompt
 //    so the agent doesn't default to something the user didn't pick.
-// 5. **normal operation** — `session/prompt`, `session/request_permission`
-//    (from agent → TermAl), `session/update` notifications, etc.
+// 5. **normal operation** â€” `session/prompt`, `session/request_permission`
+//    (from agent â†’ TermAl), `session/update` notifications, etc.
 //
 // Pending JSON-RPC request ownership
 // ----------------------------------
@@ -48,7 +48,7 @@
 // by `id` and removes the entry. If the subprocess exits before a
 // response arrives, the reader thread drains the pending map and
 // cancels each entry with a runtime-exit error. Callers that await
-// those channels therefore always wake up — no response can be lost
+// those channels therefore always wake up â€” no response can be lost
 // in the dead-process path.
 //
 // Timeouts
@@ -57,8 +57,8 @@
 // The initialize + session/load handshake uses a short timeout
 // (`ACP_HANDSHAKE_TIMEOUT`) because a misbehaving agent would
 // otherwise keep the session stuck in spawn-pending forever.
-// `session/prompt` runs without a hard timeout — agents may
-// legitimately take minutes for a single turn — but the writer
+// `session/prompt` runs without a hard timeout â€” agents may
+// legitimately take minutes for a single turn â€” but the writer
 // enforces a stdin-write watchdog so a hung pipe fails fast.
 //
 // Continuity rules for session load/resume
@@ -215,30 +215,18 @@ pub(crate) fn spawn_acp_runtime_with_environment(
                     AcpRuntimeCommand::RefreshSessionConfig {
                         command,
                         response_tx,
-                    } => {
-                        let refresh_result = handle_acp_session_config_refresh_for_runtime(
-                            &mut stdin,
-                            &writer_pending_requests,
-                            &writer_state,
-                            &writer_session_id,
-                            &writer_runtime_state,
-                            &writer_runtime_token,
-                            writer_engram_mcp.as_ref(),
-                            agent,
-                            command,
-                        )
-                        .map_err(|err| format!("{err:#}"));
-                        match refresh_result {
-                            Ok(()) => {
-                                let _ = response_tx.send(Ok(()));
-                                Ok(())
-                            }
-                            Err(detail) => {
-                                let _ = response_tx.send(Err(detail.clone()));
-                                Err(anyhow!(detail))
-                            }
-                        }
-                    }
+                    } => handle_acp_session_config_refresh_for_runtime_bounded(
+                        &mut stdin,
+                        &writer_pending_requests,
+                        &writer_state,
+                        &writer_session_id,
+                        &writer_runtime_state,
+                        &writer_runtime_token,
+                        writer_engram_mcp.as_ref(),
+                        agent,
+                        command,
+                        response_tx,
+                    ),
                     AcpRuntimeCommand::ApplyOpenCodeConfig {
                         selections,
                         execution_deadline,
@@ -272,6 +260,14 @@ pub(crate) fn spawn_acp_runtime_with_environment(
                 };
 
                 if let Err(err) = command_result {
+                    if err.is::<GeminiPromptDeferred>() {
+                        let _ = writer_state.fail_turn_if_runtime_matches(
+                            &writer_session_id,
+                            &writer_runtime_token,
+                            &format!("{err:#}"),
+                        );
+                        continue;
+                    }
                     let _ = writer_state.handle_runtime_exit_if_matches(
                         &writer_session_id,
                         &writer_runtime_token,
@@ -595,24 +591,47 @@ pub(crate) fn handle_acp_prompt_command(
             )),
         );
     };
-    let external_session_id = match ensure_acp_session_ready_for_runtime(
+    let discovery = if agent == AcpAgent::Gemini
+        && state
+            .gemini_requested_effort(session_id, Some(runtime_token))
+            .is_some_and(|(requested, inherited)| {
+                requested.is_some()
+                    || inherited.is_some_and(|effort| effort != GEMINI_PROVIDER_DEFAULT_EFFORT)
+            }) {
+        Some(GeminiPromptDiscovery::begin(
+            runtime_state,
+            std::time::Instant::now() + ACP_SESSION_SETUP_TIMEOUT,
+        ))
+    } else {
+        None
+    };
+    let PreparedAcpSession {
+        external_id,
+        gemini_config_generation,
+    } = match prepare_acp_session_with_budget(
         writer,
         pending_requests,
         state,
         session_id,
         runtime_state,
-        runtime_token,
-        runtime_engram_mcp,
+        AcpEngramMcpSource::Runtime {
+            token: runtime_token,
+            engram: runtime_engram_mcp,
+        },
         agent,
         &command,
+        AcpSessionPurpose::Prompt,
+        None,
+        discovery.as_ref(),
     ) {
-        Ok(external_session_id) => external_session_id,
+        Ok(prepared) => prepared,
         Err(err) => {
             set_acp_turn_active(turn_lifecycle, false);
             reject_unsent(&err);
             return Err(err);
         }
     };
+    drop(discovery);
 
     // Kimi can retain any mode across continuation. Set the effective mode
     // before every prompt, including already-running sessions: `default` for
@@ -620,22 +639,20 @@ pub(crate) fn handle_acp_prompt_command(
     if agent == AcpAgent::Kimi {
         set_kimi_mode_gate_armed(runtime_state, false);
         if let Err(err) = state.kimi_effective_mode(session_id).and_then(|mode| {
-            configure_kimi_mode(writer, pending_requests, &external_session_id, mode).and_then(
-                |config| {
-                    state.admit_kimi_thinking(
-                        writer,
-                        pending_requests,
-                        session_id,
-                        &external_session_id,
-                        mode,
-                        &config,
-                        Some(runtime_token),
-                    )?;
-                    // The ACK is the most direct evidence of Kimi's mode, so
-                    // the displayed mode never lags behind what TermAl set.
-                    state.record_kimi_current_mode(session_id, runtime_token, mode.as_str())
-                },
-            )
+            configure_kimi_mode(writer, pending_requests, &external_id, mode).and_then(|config| {
+                state.admit_kimi_thinking(
+                    writer,
+                    pending_requests,
+                    session_id,
+                    &external_id,
+                    mode,
+                    &config,
+                    Some(runtime_token),
+                )?;
+                // The ACK is the most direct evidence of Kimi's mode, so
+                // the displayed mode never lags behind what TermAl set.
+                state.record_kimi_current_mode(session_id, runtime_token, mode.as_str())
+            })
         }) {
             set_acp_turn_active(turn_lifecycle, false);
             reject_unsent(&err);
@@ -652,17 +669,19 @@ pub(crate) fn handle_acp_prompt_command(
     // enqueue so stop cannot race this writer-side activation point.
     set_acp_turn_active(turn_lifecycle, true);
     // Host guidance is a separate wire-only content block, never task text.
-    // Only the serialized writer changes the latch; a failed write cannot
-    // consume teaching. Resumed conversations retain the provider's history,
-    // so only a fresh external session receives a new teaching block.
+    // A retained Gemini conversation can still be awaiting its first frame.
     let guidance_sent = runtime_state
         .lock()
         .expect("ACP runtime state mutex poisoned")
         .host_guidance_sent;
-    let guidance = if guidance_sent || command.resume_session_id.is_some() {
-        None
-    } else {
+    let guidance_owed = gemini_config_generation.is_some()
+        && state
+            .gemini_conversation(session_id, &external_id)
+            .is_some_and(|conversation| conversation.guidance_owed);
+    let guidance = if !guidance_sent && (command.resume_session_id.is_none() || guidance_owed) {
         termal_root_mailbox_guidance(state, session_id)
+    } else {
+        None
     };
     let mut prompt_blocks = Vec::with_capacity(2);
     let observation_turn_generation = {
@@ -686,19 +705,32 @@ pub(crate) fn handle_acp_prompt_command(
     if let Some(guidance) = &guidance {
         prompt_blocks.push(json!({"type": "text", "text": guidance}));
     }
-    let pending_prompt_request = match start_acp_json_rpc_request(
-        writer,
-        pending_requests,
-        "session/prompt",
-        json!({
-            "sessionId": external_session_id,
-            "prompt": prompt_blocks,
-        }),
-        agent,
-    ) {
+    let params = json!({ "sessionId": external_id, "prompt": prompt_blocks });
+    let prompt_request = if let Some(generation) = gemini_config_generation {
+        start_gemini_prompt_request(
+            writer,
+            pending_requests,
+            state,
+            session_id,
+            runtime_state,
+            runtime_token,
+            &external_id,
+            generation,
+            command.resume_session_id.is_none(),
+            guidance.is_some(),
+            params,
+        )
+    } else {
+        start_acp_json_rpc_request(writer, pending_requests, "session/prompt", params, agent)
+    };
+    let pending_prompt_request = match prompt_request {
         Ok(pending) => pending,
         Err(err) => {
             set_acp_turn_active(turn_lifecycle, false);
+            if !acp_error_is_transport_failure(&err) {
+                reject_unsent(&err);
+                return Err(err);
+            }
             // Part of the request may have reached the runtime: a receipted
             // prompt's delivery is unknown (prompt_delivery.rs).
             state.note_prompt_delivery_outcome(
@@ -839,8 +871,209 @@ pub(crate) fn wait_for_acp_turn_settle(
     !*active
 }
 
+#[derive(Debug)]
+pub(crate) struct GeminiConfigRefreshDeferred;
+
+#[derive(Debug)]
+pub(crate) enum GeminiPromptDeferred {
+    ModelResetUnsettled,
+    ConfigChanged,
+    ConversationNotDurable,
+}
+
+impl std::fmt::Display for GeminiPromptDeferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ModelResetUnsettled => {
+                "Gemini has not confirmed the provider-default model; select a model or retry the reset"
+            }
+            Self::ConfigChanged => "Gemini configuration changed before the prompt was written",
+            Self::ConversationNotDurable => "Gemini conversation could not be confirmed in storage",
+        })
+    }
+}
+
+impl std::error::Error for GeminiPromptDeferred {}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_GEMINI_DISCOVERY_WAITING: std::cell::RefCell<Option<mpsc::Sender<()>>> =
+        const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_GEMINI_PROMPT_PREPARING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct GeminiPromptDiscovery<'a> {
+    runtime: &'a Mutex<AcpRuntimeState>,
+    receiver: mpsc::Receiver<()>,
+    deadline: std::time::Instant,
+    #[cfg(test)]
+    before_wait: Option<mpsc::Sender<()>>,
+}
+
+impl<'a> GeminiPromptDiscovery<'a> {
+    pub(crate) fn begin(runtime: &'a Mutex<AcpRuntimeState>, deadline: std::time::Instant) -> Self {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        runtime
+            .lock()
+            .expect("ACP runtime state mutex poisoned")
+            .gemini_config_notification_tx = Some(sender);
+        Self {
+            runtime,
+            receiver,
+            deadline,
+            #[cfg(test)]
+            before_wait: TEST_GEMINI_DISCOVERY_WAITING.with(|sender| sender.borrow_mut().take()),
+        }
+    }
+
+    /// False closes the discovery window. The caller still reads the cache
+    /// once more before choosing the provider's existing effort.
+    pub(crate) fn wait(&self) -> Result<bool> {
+        #[cfg(test)]
+        if let Some(sender) = &self.before_wait {
+            let _ = sender.send(());
+        }
+        match self.receiver.recv_timeout(
+            self.deadline
+                .saturating_duration_since(std::time::Instant::now()),
+        ) {
+            Ok(()) => Ok(std::time::Instant::now() < self.deadline),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(false),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                bail!("Gemini reasoning discovery channel closed")
+            }
+        }
+    }
+}
+
+impl Drop for GeminiPromptDiscovery<'_> {
+    fn drop(&mut self) {
+        self.runtime
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .gemini_config_notification_tx = None;
+    }
+}
+
+impl std::fmt::Display for GeminiConfigRefreshDeferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gemini session settings or turn state changed before model refresh")
+    }
+}
+
+impl std::error::Error for GeminiConfigRefreshDeferred {}
+
+pub(crate) const GEMINI_MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug)]
+struct GeminiRefreshExpired;
+
+impl std::fmt::Display for GeminiRefreshExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gemini model refresh reached its deadline")
+    }
+}
+
+impl std::error::Error for GeminiRefreshExpired {}
+
+pub(crate) struct GeminiRefreshBudget {
+    deadline: std::time::Instant,
+    terminal: Mutex<GeminiRefreshTerminal>,
+    #[cfg(test)]
+    clock: Option<Arc<dyn Fn() -> std::time::Instant + Send + Sync>>,
+}
+
+#[derive(PartialEq, Eq)]
+enum GeminiRefreshTerminal {
+    Pending,
+    PublicationAdmitted,
+    Expired,
+}
+
+impl GeminiRefreshBudget {
+    pub(crate) fn new(deadline: std::time::Instant) -> Self {
+        Self {
+            deadline,
+            terminal: Mutex::new(GeminiRefreshTerminal::Pending),
+            #[cfg(test)]
+            clock: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock(
+        deadline: std::time::Instant,
+        clock: impl Fn() -> std::time::Instant + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            clock: Some(Arc::new(clock)),
+            ..Self::new(deadline)
+        }
+    }
+
+    pub(crate) fn remaining(&self) -> Result<Duration> {
+        let now = std::time::Instant::now();
+        #[cfg(test)]
+        let now = self.clock.as_ref().map_or(now, |clock| clock());
+        let remaining = self.deadline.saturating_duration_since(now);
+        if remaining.is_zero() {
+            return Err(GeminiRefreshExpired.into());
+        }
+        Ok(remaining)
+    }
+
+    pub(crate) fn publish(&self, publish: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut terminal = self.terminal.lock().expect("Gemini refresh mutex poisoned");
+        self.remaining()?;
+        match *terminal {
+            GeminiRefreshTerminal::Expired => return Err(GeminiRefreshExpired.into()),
+            GeminiRefreshTerminal::PublicationAdmitted => {
+                bail!("Gemini model refresh already admitted terminal publication");
+            }
+            GeminiRefreshTerminal::Pending => {
+                *terminal = GeminiRefreshTerminal::PublicationAdmitted;
+            }
+        }
+        drop(terminal);
+        publish()
+    }
+
+    /// Returns whether expiry owns the terminal outcome.
+    pub(crate) fn expire(&self) -> bool {
+        let mut terminal = self.terminal.lock().expect("Gemini refresh mutex poisoned");
+        if *terminal == GeminiRefreshTerminal::PublicationAdmitted {
+            return false;
+        }
+        *terminal = GeminiRefreshTerminal::Expired;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publication_admitted(&self) -> bool {
+        *self.terminal.lock().expect("Gemini refresh mutex poisoned")
+            == GeminiRefreshTerminal::PublicationAdmitted
+    }
+}
+
+pub(crate) struct AcpConfigRefreshReply {
+    pub(crate) tx: Sender<std::result::Result<(), AcpConfigRefreshError>>,
+    pub(crate) gemini_budget: Option<Arc<GeminiRefreshBudget>>,
+}
+
+impl AcpConfigRefreshReply {
+    pub(crate) fn send(
+        &self,
+        result: std::result::Result<(), AcpConfigRefreshError>,
+    ) -> std::result::Result<(), mpsc::SendError<std::result::Result<(), AcpConfigRefreshError>>>
+    {
+        self.tx.send(result)
+    }
+}
+
 /// Handles ACP session config refresh.
-fn handle_acp_session_config_refresh_for_runtime(
+#[cfg(test)]
+pub(crate) fn handle_acp_session_config_refresh_for_runtime(
     writer: &mut impl Write,
     pending_requests: &AcpPendingRequestMap,
     state: &AppState,
@@ -850,8 +1083,38 @@ fn handle_acp_session_config_refresh_for_runtime(
     runtime_engram_mcp: Option<&TermalDelegationMcpStdioConfig>,
     agent: AcpAgent,
     command: AcpPromptCommand,
+    response_tx: Sender<std::result::Result<(), AcpConfigRefreshError>>,
 ) -> Result<()> {
-    handle_acp_session_config_refresh_inner(
+    handle_acp_session_config_refresh_for_runtime_bounded(
+        writer,
+        pending_requests,
+        state,
+        session_id,
+        runtime_state,
+        runtime_token,
+        runtime_engram_mcp,
+        agent,
+        command,
+        AcpConfigRefreshReply {
+            tx: response_tx,
+            gemini_budget: None,
+        },
+    )
+}
+
+fn handle_acp_session_config_refresh_for_runtime_bounded(
+    writer: &mut impl Write,
+    pending_requests: &AcpPendingRequestMap,
+    state: &AppState,
+    session_id: &str,
+    runtime_state: &Arc<Mutex<AcpRuntimeState>>,
+    runtime_token: &RuntimeToken,
+    runtime_engram_mcp: Option<&TermalDelegationMcpStdioConfig>,
+    agent: AcpAgent,
+    command: AcpPromptCommand,
+    response: AcpConfigRefreshReply,
+) -> Result<()> {
+    let result = handle_acp_session_config_refresh_bounded(
         writer,
         pending_requests,
         state,
@@ -863,7 +1126,26 @@ fn handle_acp_session_config_refresh_for_runtime(
         },
         agent,
         command,
-    )
+        response.gemini_budget.as_deref(),
+    );
+    match result {
+        Ok(()) => {
+            let _ = response.send(Ok(()));
+            Ok(())
+        }
+        Err(error) if error.is::<GeminiConfigRefreshDeferred>() => {
+            let _ = response.send(Err(AcpConfigRefreshError::Deferred));
+            Ok(())
+        }
+        Err(error) => {
+            let _ = response.send(Err(AcpConfigRefreshError::Failed(format!("{error:#}"))));
+            if agent == AcpAgent::Gemini && !acp_error_is_transport_failure(&error) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -888,6 +1170,7 @@ pub(crate) fn handle_acp_session_config_refresh(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn handle_acp_session_config_refresh_inner(
     writer: &mut impl Write,
     pending_requests: &AcpPendingRequestMap,
@@ -898,14 +1181,56 @@ pub(crate) fn handle_acp_session_config_refresh_inner(
     agent: AcpAgent,
     command: AcpPromptCommand,
 ) -> Result<()> {
-    if runtime_state
-        .lock()
-        .expect("ACP runtime state mutex poisoned")
-        .current_session_id
-        .is_some()
+    handle_acp_session_config_refresh_bounded(
+        writer,
+        pending_requests,
+        state,
+        session_id,
+        runtime_state,
+        engram_mcp_source,
+        agent,
+        command,
+        None,
+    )
+}
+
+pub(crate) fn handle_acp_session_config_refresh_bounded(
+    writer: &mut impl Write,
+    pending_requests: &AcpPendingRequestMap,
+    state: &AppState,
+    session_id: &str,
+    runtime_state: &Arc<Mutex<AcpRuntimeState>>,
+    engram_mcp_source: AcpEngramMcpSource<'_>,
+    agent: AcpAgent,
+    command: AcpPromptCommand,
+    gemini_budget: Option<&GeminiRefreshBudget>,
+) -> Result<()> {
+    if let Some(budget) = gemini_budget {
+        budget.remaining()?;
+    }
+    let _gemini_refresh =
+        (agent == AcpAgent::Gemini).then(|| GeminiRefreshPublicationWindow::begin(runtime_state));
+    if agent == AcpAgent::Gemini {
+        let token = match &engram_mcp_source {
+            AcpEngramMcpSource::Runtime { token, .. } => Some(*token),
+            #[cfg(test)]
+            AcpEngramMcpSource::LiveState => None,
+        };
+        if let Some(token) = token
+            && !state.gemini_refresh_is_current(session_id, token, &command.model)
+        {
+            return Err(GeminiConfigRefreshDeferred.into());
+        }
+    }
+    if agent != AcpAgent::Gemini
+        && runtime_state
+            .lock()
+            .expect("ACP runtime state mutex poisoned")
+            .current_session_id
+            .is_some()
     {
         if !matches!(agent, AcpAgent::OpenCode | AcpAgent::Kimi) {
-            // Cursor and Gemini do not expose a live config-query method.
+            // Cursor does not expose a live config-query method.
             // Preserve their historical successful no-op; OpenCode and Kimi use the
             // controlled restart path in `refresh_session_model_options`.
             return Ok(());
@@ -915,7 +1240,7 @@ pub(crate) fn handle_acp_session_config_refresh_inner(
             agent.label()
         );
     }
-    ensure_acp_session_ready_inner(
+    prepare_acp_session_with_budget(
         writer,
         pending_requests,
         state,
@@ -925,36 +1250,31 @@ pub(crate) fn handle_acp_session_config_refresh_inner(
         agent,
         &command,
         AcpSessionPurpose::ConfigRefresh,
+        gemini_budget,
+        None,
     )?;
     Ok(())
 }
 
-/// Ensures ACP session ready.
-fn ensure_acp_session_ready_for_runtime(
-    writer: &mut impl Write,
-    pending_requests: &AcpPendingRequestMap,
-    state: &AppState,
-    session_id: &str,
-    runtime_state: &Arc<Mutex<AcpRuntimeState>>,
-    runtime_token: &RuntimeToken,
-    runtime_engram_mcp: Option<&TermalDelegationMcpStdioConfig>,
-    agent: AcpAgent,
-    command: &AcpPromptCommand,
-) -> Result<String> {
-    ensure_acp_session_ready_inner(
-        writer,
-        pending_requests,
-        state,
-        session_id,
-        runtime_state,
-        AcpEngramMcpSource::Runtime {
-            token: runtime_token,
-            engram: runtime_engram_mcp,
-        },
-        agent,
-        command,
-        AcpSessionPurpose::Prompt,
-    )
+struct GeminiRefreshPublicationWindow<'a>(&'a Mutex<AcpRuntimeState>);
+
+impl<'a> GeminiRefreshPublicationWindow<'a> {
+    fn begin(runtime: &'a Mutex<AcpRuntimeState>) -> Self {
+        runtime
+            .lock()
+            .expect("ACP runtime state mutex poisoned")
+            .gemini_refresh_active = true;
+        Self(runtime)
+    }
+}
+
+impl Drop for GeminiRefreshPublicationWindow<'_> {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .gemini_refresh_active = false;
+    }
 }
 
 #[cfg(test)]
@@ -991,6 +1311,64 @@ pub(crate) fn ensure_acp_session_ready_inner(
     command: &AcpPromptCommand,
     purpose: AcpSessionPurpose,
 ) -> Result<String> {
+    prepare_acp_session(
+        writer,
+        pending_requests,
+        state,
+        session_id,
+        runtime_state,
+        engram_mcp_source,
+        agent,
+        command,
+        purpose,
+    )
+    .map(|prepared| prepared.external_id)
+}
+
+pub(crate) struct PreparedAcpSession {
+    pub(crate) external_id: String,
+    pub(crate) gemini_config_generation: Option<u64>,
+}
+
+pub(crate) fn prepare_acp_session(
+    writer: &mut impl Write,
+    pending_requests: &AcpPendingRequestMap,
+    state: &AppState,
+    session_id: &str,
+    runtime_state: &Arc<Mutex<AcpRuntimeState>>,
+    engram_mcp_source: AcpEngramMcpSource<'_>,
+    agent: AcpAgent,
+    command: &AcpPromptCommand,
+    purpose: AcpSessionPurpose,
+) -> Result<PreparedAcpSession> {
+    prepare_acp_session_with_budget(
+        writer,
+        pending_requests,
+        state,
+        session_id,
+        runtime_state,
+        engram_mcp_source,
+        agent,
+        command,
+        purpose,
+        None,
+        None,
+    )
+}
+
+pub(crate) fn prepare_acp_session_with_budget(
+    writer: &mut impl Write,
+    pending_requests: &AcpPendingRequestMap,
+    state: &AppState,
+    session_id: &str,
+    runtime_state: &Arc<Mutex<AcpRuntimeState>>,
+    engram_mcp_source: AcpEngramMcpSource<'_>,
+    agent: AcpAgent,
+    command: &AcpPromptCommand,
+    purpose: AcpSessionPurpose,
+    gemini_budget: Option<&GeminiRefreshBudget>,
+    gemini_discovery: Option<&GeminiPromptDiscovery<'_>>,
+) -> Result<PreparedAcpSession> {
     let (existing_session_id, session_load_allowed, session_resume_allowed) = {
         let state = runtime_state
             .lock()
@@ -1007,7 +1385,32 @@ pub(crate) fn ensure_acp_session_ready_inner(
         )
     };
     if let Some(existing_session_id) = existing_session_id {
-        return Ok(existing_session_id);
+        let gemini_config_generation = if agent == AcpAgent::Gemini {
+            let token = match &engram_mcp_source {
+                AcpEngramMcpSource::Runtime { token, .. } => Some(*token),
+                #[cfg(test)]
+                AcpEngramMcpSource::LiveState => None,
+            };
+            Some(configure_gemini_acp_session(
+                writer,
+                pending_requests,
+                state,
+                session_id,
+                &existing_session_id,
+                runtime_state,
+                token,
+                &command.model,
+                purpose == AcpSessionPurpose::Prompt,
+                gemini_budget,
+                gemini_discovery,
+            )?)
+        } else {
+            None
+        };
+        return Ok(PreparedAcpSession {
+            external_id: existing_session_id,
+            gemini_config_generation,
+        });
     }
     // The runtime snapshot carries identity even when Engram is disabled;
     // only the test shim can publish without a runtime token.
@@ -1032,7 +1435,7 @@ pub(crate) fn ensure_acp_session_ready_inner(
     }
     let session_result =
         if let Some(resume_session_id) = resume_session_id.filter(|_| session_resume_allowed) {
-            let result = send_acp_json_rpc_request(
+            let result = send_acp_config_request(
                 writer,
                 pending_requests,
                 "session/resume",
@@ -1043,11 +1446,9 @@ pub(crate) fn ensure_acp_session_ready_inner(
                 }),
                 ACP_SESSION_SETUP_TIMEOUT,
                 agent,
+                gemini_budget,
             );
-            match result {
-                Ok(value) => (resume_session_id.to_owned(), value),
-                Err(err) => return Err(acp_continuity_error(agent, err)),
-            }
+            result.map(|value| (resume_session_id.to_owned(), value))
         } else if let Some(resume_session_id) = resume_session_id.filter(|_| session_load_allowed) {
             {
                 let mut state = runtime_state
@@ -1055,7 +1456,7 @@ pub(crate) fn ensure_acp_session_ready_inner(
                     .expect("ACP runtime state mutex poisoned");
                 state.is_loading_history = true;
             }
-            let result = send_acp_json_rpc_request(
+            let result = send_acp_config_request(
                 writer,
                 pending_requests,
                 "session/load",
@@ -1066,6 +1467,7 @@ pub(crate) fn ensure_acp_session_ready_inner(
                 }),
                 ACP_SESSION_SETUP_TIMEOUT,
                 agent,
+                gemini_budget,
             );
             {
                 let mut state = runtime_state
@@ -1073,10 +1475,7 @@ pub(crate) fn ensure_acp_session_ready_inner(
                     .expect("ACP runtime state mutex poisoned");
                 state.is_loading_history = false;
             }
-            match result {
-                Ok(value) => (resume_session_id.to_owned(), value),
-                Err(err) => return Err(acp_continuity_error(agent, err)),
-            }
+            result.map(|value| (resume_session_id.to_owned(), value))
         } else {
             start_acp_session(
                 writer,
@@ -1084,10 +1483,23 @@ pub(crate) fn ensure_acp_session_ready_inner(
                 agent,
                 &command.cwd,
                 mcp_servers.clone(),
-            )?
+                gemini_budget,
+            )
         };
 
-    let (external_session_id, session_config) = session_result;
+    let (external_session_id, session_config) = session_result.map_err(|error| {
+        if resume_session_id.is_none() {
+            return error;
+        }
+        if agent == AcpAgent::Gemini {
+            runtime_state
+                .lock()
+                .expect("ACP runtime state mutex poisoned")
+                .discard_gemini_continuation();
+        }
+        acp_continuity_error(agent, error)
+    })?;
+    let mut gemini_config_generation = None;
     // Publish continuity as soon as the agent allocates or resumes it.
     // Configuration reconciliation may block or fail independently; stop
     // must still be able to cancel the live session, and a later runtime must
@@ -1101,7 +1513,7 @@ pub(crate) fn ensure_acp_session_ready_inner(
     let discovery_only = agent == AcpAgent::Cursor
         && purpose == AcpSessionPurpose::ConfigRefresh
         && resume_session_id.is_none();
-    if !discovery_only {
+    if !discovery_only && agent != AcpAgent::Gemini {
         state.set_external_session_id(session_id, external_session_id.clone())?;
         runtime_state
             .lock()
@@ -1157,6 +1569,26 @@ pub(crate) fn ensure_acp_session_ready_inner(
                 false,
             )?;
         }
+    } else if agent == AcpAgent::Gemini {
+        if purpose == AcpSessionPurpose::ConfigRefresh
+            && let Some(token) = source_runtime
+            && !state.gemini_refresh_is_current(session_id, token, &command.model)
+        {
+            return Err(GeminiConfigRefreshDeferred.into());
+        }
+        gemini_config_generation = Some(configure_gemini_acp_session(
+            writer,
+            pending_requests,
+            state,
+            session_id,
+            &external_session_id,
+            runtime_state,
+            source_runtime,
+            &command.model,
+            purpose == AcpSessionPurpose::Prompt,
+            gemini_budget,
+            gemini_discovery,
+        )?);
     } else if agent == AcpAgent::OpenCode {
         reconcile_opencode_config(
             writer,
@@ -1198,7 +1630,10 @@ pub(crate) fn ensure_acp_session_ready_inner(
             acp_model_options(&session_config, agent),
         )?;
     }
-    Ok(external_session_id)
+    Ok(PreparedAcpSession {
+        external_id: external_session_id,
+        gemini_config_generation,
+    })
 }
 
 /// Keeps ACP continuity failures visible and non-destructive.
@@ -1229,8 +1664,9 @@ fn start_acp_session(
     agent: AcpAgent,
     cwd: &str,
     mcp_servers: Value,
+    gemini_budget: Option<&GeminiRefreshBudget>,
 ) -> Result<(String, Value)> {
-    let result = send_acp_json_rpc_request(
+    let result = send_acp_config_request(
         writer,
         pending_requests,
         "session/new",
@@ -1240,6 +1676,7 @@ fn start_acp_session(
         }),
         ACP_SESSION_SETUP_TIMEOUT,
         agent,
+        gemini_budget,
     )?;
     let created_session_id = result
         .get("sessionId")
@@ -1287,7 +1724,7 @@ pub(crate) fn configure_acp_session(
                     "sessionId": session_id,
                     // ACP `session/set_config_option` identifies the option by
                     // `configId`. `optionId` belongs to `session/request_permission`
-                    // and is rejected here with -32602 Invalid params — verified
+                    // and is rejected here with -32602 Invalid params â€” verified
                     // against opencode 1.18.8, where `configId` succeeds and both
                     // `optionId` and `id` fail. Do not "unify" these two names.
                     "configId": "model",
@@ -1350,19 +1787,41 @@ pub(crate) fn handle_acp_message(
     if let Some(response_id) = message.get("id") {
         if message.get("result").is_some() || message.get("error").is_some() {
             let key = acp_request_id_key(response_id);
-            let sender = pending_requests
+            let responder = pending_requests
                 .lock()
                 .expect("ACP pending requests mutex poisoned")
                 .remove(&key);
-            if let Some(sender) = sender {
+            if let Some(responder) = responder {
                 let response = if let Some(result) = message.get("result") {
-                    Ok(result.clone())
+                    if let Some(scope) = responder.gemini_config_reply {
+                        let mut runtime = runtime_state
+                            .lock()
+                            .expect("ACP runtime state mutex poisoned");
+                        runtime
+                            .receive_gemini_config_reply(scope, result, |external_id| {
+                                state.gemini_conversation(session_id, external_id)
+                            })
+                            .map(|()| result.clone())
+                    } else {
+                        Ok(result.clone())
+                    }
                 } else {
-                    Err(AcpResponseError::JsonRpc(parse_acp_json_rpc_error(
-                        message.get("error").unwrap_or(&Value::Null),
-                    )))
+                    let error =
+                        parse_acp_json_rpc_error(message.get("error").unwrap_or(&Value::Null));
+                    let unsupported = match responder.gemini_config_reply {
+                        Some(GeminiConfigReply::Setter(expected)) => runtime_state
+                            .lock()
+                            .expect("ACP runtime state mutex poisoned")
+                            .receive_gemini_effort_refusal(&expected, &error),
+                        _ => false,
+                    };
+                    Err(if unsupported {
+                        AcpResponseError::GeminiUnsupportedEffort(error)
+                    } else {
+                        AcpResponseError::JsonRpc(error)
+                    })
                 };
-                let _ = sender.send(response);
+                let _ = responder.sender.send(response);
             }
             return Ok(());
         }
@@ -1510,6 +1969,55 @@ pub(crate) fn handle_acp_message(
             before_fallback(state, session_id);
         }
         return handle_admitted_acp_request(message, input_tx, recorder, agent, cursor_mode);
+    }
+
+    if agent == AcpAgent::Gemini
+        && method == "session/update"
+        && let Some(update) = message.pointer("/params/update")
+        && update
+            .get("sessionUpdate")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| is_acp_config_update_kind(kind, agent))
+    {
+        let Some(external_id) = message.pointer("/params/sessionId").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let mut runtime = runtime_state
+            .lock()
+            .expect("ACP runtime state mutex poisoned");
+        if !runtime.accepts_gemini_config_update(update) {
+            return Ok(());
+        }
+        if runtime.current_session_id.as_deref() == Some(external_id) {
+            runtime.store_gemini_config(update.clone());
+            if runtime.gemini_refresh_active {
+                return Ok(());
+            }
+            return state.observe_gemini_acp_config(
+                session_id,
+                Some(runtime_token),
+                None,
+                update,
+                true,
+                runtime.gemini_default_observation_settled(update),
+                &runtime.gemini_rejected_efforts,
+            );
+        }
+        if runtime.current_session_id.is_none()
+            && pending_requests
+                .lock()
+                .expect("ACP pending requests mutex poisoned")
+                .values()
+                .any(|pending| {
+                    matches!(&pending.gemini_config_reply,
+                        Some(GeminiConfigReply::Continuation(id)) if id == external_id)
+                })
+        {
+            // Keep scoped config during load without replaying transcript deltas.
+            // The writer publishes the catalog after continuation succeeds.
+            runtime.store_gemini_config(update.clone());
+        }
+        return Ok(());
     }
 
     handle_acp_notification(
@@ -1890,10 +2398,10 @@ pub(crate) fn handle_acp_notification(
 /// Both the reader-side OpenCode wake-up path and the writer-side dispatcher
 /// must use this predicate so a newly supported protocol spelling cannot wake
 /// only one half of the model-dependent config flow.
-/// Kimi's singular spelling is scoped to Kimi, not added to other adapters.
+/// Gemini and Kimi also use ACP's singular spelling.
 pub(crate) fn is_acp_config_update_kind(kind: &str, agent: AcpAgent) -> bool {
     matches!(kind, "config_options_update" | "config_update")
-        || (agent == AcpAgent::Kimi && kind == "config_option_update")
+        || (matches!(agent, AcpAgent::Gemini | AcpAgent::Kimi) && kind == "config_option_update")
 }
 
 /// Handles ACP session update.
@@ -2094,8 +2602,8 @@ fn acp_tool_cwd(update: &Value) -> Option<&str> {
 }
 
 /// The output text a Kimi terminal tool update carries. Kimi 2.1.1 sends
-/// `rawOutput` as the command's combined output in a bare string — with no
-/// stdout, stderr or exitCode fields — and the same text again as the update's
+/// `rawOutput` as the command's combined output in a bare string â€” with no
+/// stdout, stderr or exitCode fields â€” and the same text again as the update's
 /// first text content block; other ACP agents carry a `rawOutput` object.
 pub(crate) fn acp_kimi_tool_output_text(update: &Value) -> Option<String> {
     if let Some(text) = update.get("rawOutput").and_then(Value::as_str) {
@@ -2257,6 +2765,58 @@ pub(crate) fn send_acp_json_rpc_request_without_timeout(
     send_acp_json_rpc_request_inner(writer, pending_requests, method, params, None, agent)
 }
 
+#[derive(Debug)]
+pub(crate) struct GeminiConfigNotSent;
+
+impl std::fmt::Display for GeminiConfigNotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gemini config request expired before dispatch")
+    }
+}
+/// Uses one request budget across Gemini refresh setup and configuration.
+pub(crate) fn send_acp_config_request(
+    writer: &mut impl Write,
+    pending_requests: &AcpPendingRequestMap,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    agent: AcpAgent,
+    budget: Option<&GeminiRefreshBudget>,
+) -> Result<Value> {
+    let Some(budget) = budget else {
+        return send_acp_json_rpc_request(writer, pending_requests, method, params, timeout, agent);
+    };
+    budget.remaining().context(GeminiConfigNotSent)?;
+    let request = start_acp_json_rpc_request(writer, pending_requests, method, params, agent)?;
+    let remaining = match budget.remaining() {
+        Ok(remaining) => remaining,
+        Err(error) => {
+            pending_requests
+                .lock()
+                .expect("ACP pending requests mutex poisoned")
+                .remove(&request.request_id);
+            return Err(error);
+        }
+    };
+    let result = wait_for_acp_json_rpc_response(
+        pending_requests,
+        request,
+        method,
+        Some(timeout.min(remaining)),
+        agent,
+    );
+    // A protocol refusal proves the mutation did not take effect, even if
+    // the refresh can no longer publish its result.
+    if result
+        .as_ref()
+        .is_err_and(|err| acp_json_rpc_response_error(err).is_some())
+    {
+        return result;
+    }
+    budget.remaining()?;
+    result
+}
+
 /// Starts ACP JSON RPC request.
 pub(crate) fn start_acp_json_rpc_request(
     writer: &mut impl Write,
@@ -2265,23 +2825,160 @@ pub(crate) fn start_acp_json_rpc_request(
     params: Value,
     agent: AcpAgent,
 ) -> Result<PendingAcpJsonRpcRequest> {
+    start_acp_json_rpc_request_with_writer(pending_requests, method, params, agent, |message| {
+        write_acp_json_rpc_message(writer, message, agent)
+            .map_err(|error| anyhow!(AcpResponseError::Transport(format!("{error:#}"))))
+    })
+}
+
+pub(crate) fn start_gemini_prompt_request(
+    writer: &mut impl Write,
+    pending_requests: &AcpPendingRequestMap,
+    state: &AppState,
+    session_id: &str,
+    runtime_state: &Arc<Mutex<AcpRuntimeState>>,
+    runtime_token: &RuntimeToken,
+    external_id: &str,
+    generation: u64,
+    promote_conversation: bool,
+    guidance_in_first_frame: bool,
+    params: Value,
+) -> Result<PendingAcpJsonRpcRequest> {
+    let agent = AcpAgent::Gemini;
+    let request = start_acp_json_rpc_request_with_writer(
+        pending_requests,
+        "session/prompt",
+        params,
+        agent,
+        |message| {
+            let transport = |error| anyhow!(AcpResponseError::Transport(format!("{error:#}")));
+            let mut frame = serde_json::to_vec(message)
+                .context("failed to encode Gemini ACP prompt")
+                .map_err(transport)?;
+            frame.push(b'\n');
+            let model_override_applied = runtime_state
+                .lock()
+                .expect("ACP runtime state mutex poisoned")
+                .gemini_model_override_applied;
+            #[cfg(test)]
+            if let Some(hook) = TEST_GEMINI_PROMPT_PREPARING.with(|hook| hook.borrow_mut().take()) {
+                hook();
+            }
+            // The configuration may change while the owning row is being saved.
+            let expected = state
+                .save_gemini_conversation(
+                    session_id,
+                    runtime_token,
+                    external_id,
+                    model_override_applied,
+                    promote_conversation,
+                    std::time::Instant::now() + SQLITE_BUSY_TIMEOUT,
+                )
+                .context(GeminiPromptDeferred::ConversationNotDurable)?;
+            let admitted = {
+                let runtime = runtime_state
+                    .lock()
+                    .expect("ACP runtime state mutex poisoned");
+                if runtime.current_session_id.as_deref() != Some(external_id)
+                    || runtime.gemini_config_generation != generation
+                {
+                    return Err(GeminiPromptDeferred::ConfigChanged.into());
+                }
+                if !state.gemini_prompt_owns_conversation(
+                    session_id,
+                    runtime_token,
+                    external_id,
+                    expected.as_ref(),
+                ) {
+                    return Err(GeminiPromptDeferred::ConfigChanged.into());
+                }
+                // Admit this exact frame to the sole writer. Subsequent
+                // reader observations are ordered after this admission.
+                AdmittedGeminiPrompt(frame)
+            };
+            let written = admitted.write(writer).map_err(transport);
+            // On a pipe error the frame can have reached Gemini. Clear the
+            // guidance obligation after an attempted write, including ambiguity.
+            if guidance_in_first_frame
+                && let Err(error) =
+                    state.set_gemini_guidance_owed(session_id, runtime_token, external_id, false)
+            {
+                eprintln!(
+                    "Could not save Gemini guidance state for session {session_id}: {error:#}"
+                );
+            }
+            written
+        },
+    );
+    if promote_conversation
+        && guidance_in_first_frame
+        && request
+            .as_ref()
+            .is_err_and(|error| error.is::<GeminiPromptDeferred>())
+        && let Err(error) =
+            state.set_gemini_guidance_owed(session_id, runtime_token, external_id, true)
+    {
+        eprintln!(
+            "Could not save deferred Gemini guidance state for session {session_id}: {error:#}"
+        );
+    }
+    request
+}
+
+struct AdmittedGeminiPrompt(Vec<u8>);
+
+impl AdmittedGeminiPrompt {
+    fn write(self, writer: &mut impl Write) -> Result<()> {
+        // The provider may write to stdout before it drains stdin. Keep the
+        // reader able to apply those messages while this write is blocked.
+        writer
+            .write_all(&self.0)
+            .context("failed to write Gemini ACP prompt")?;
+        writer.flush().context("failed to flush Gemini ACP stdin")
+    }
+}
+
+fn start_acp_json_rpc_request_with_writer(
+    pending_requests: &AcpPendingRequestMap,
+    method: &str,
+    params: Value,
+    agent: AcpAgent,
+    write: impl FnOnce(&Value) -> Result<()>,
+) -> Result<PendingAcpJsonRpcRequest> {
     let request_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::channel();
+    let gemini_config_reply = if agent == AcpAgent::Gemini {
+        let session = params["sessionId"].as_str().map(str::to_owned);
+        match method {
+            "session/new" => Some(GeminiConfigReply::NewSession),
+            "session/load" | "session/resume" => session.map(GeminiConfigReply::Continuation),
+            "session/set_config_option" => session.map(GeminiConfigReply::Setter),
+            _ => None,
+        }
+    } else {
+        None
+    };
     pending_requests
         .lock()
         .expect("ACP pending requests mutex poisoned")
-        .insert(request_id.clone(), tx);
+        .insert(
+            request_id.clone(),
+            AcpPendingResponder {
+                sender: tx,
+                gemini_config_reply,
+            },
+        );
 
-    if let Err(err) = write_acp_json_rpc_message(
-        writer,
-        &json_rpc_request_message(request_id.clone(), method, params),
-        agent,
-    ) {
+    if let Err(err) = write(&json_rpc_request_message(
+        request_id.clone(),
+        method,
+        params,
+    )) {
         pending_requests
             .lock()
             .expect("ACP pending requests mutex poisoned")
             .remove(&request_id);
-        return Err(anyhow!(AcpResponseError::Transport(format!("{err:#}"))));
+        return Err(err);
     }
 
     Ok(PendingAcpJsonRpcRequest {
@@ -2377,7 +3074,7 @@ pub(crate) fn fail_pending_acp_requests(pending_requests: &AcpPendingRequestMap,
         .lock()
         .expect("ACP pending requests mutex poisoned")
         .drain()
-        .map(|(_, sender)| sender)
+        .map(|(_, responder)| responder.sender)
         .collect::<Vec<_>>();
 
     for sender in senders {
