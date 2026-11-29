@@ -184,6 +184,7 @@ fn queued_bound_native_wake_records_delivery_and_drops_an_acknowledged_successor
         );
     }
     state.mark_mailbox_notification_delivered(&MailboxNotificationDelivery {
+        typed_test_request: false,
         session_id: b.clone(),
         mailbox_id: sent.mailbox_id.clone(),
         through_sequence: sent.sequence,

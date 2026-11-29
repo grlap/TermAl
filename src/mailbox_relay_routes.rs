@@ -224,7 +224,11 @@ impl AppState {
             return serde_json::from_value(value)
                 .map_err(|_| ApiError::internal("invalid local native mailbox history reply"));
         }
-        let (handle, lease, _) = self.mailbox_relay_peer(actor, conversation)?;
+        let app = self.clone();
+        let owner = actor.clone();
+        let mailbox = conversation.clone();
+        let (handle, lease, _) =
+            run_blocking_api(move || app.mailbox_relay_peer(&owner, &mailbox)).await?;
         let value = if conversation.home.host == actor.host {
             let app = self.clone();
             let origin = actor.host.clone();
@@ -238,7 +242,9 @@ impl AppState {
             self.request_mailbox_relay(&handle, &lease, operation)
                 .await?
         };
-        self.mailbox_relay_current_native(actor)?;
+        let app = self.clone();
+        let owner = actor.clone();
+        run_blocking_api(move || app.mailbox_relay_current_native(&owner)).await?;
         Ok(value)
     }
 

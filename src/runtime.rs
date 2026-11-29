@@ -585,6 +585,7 @@ pub(crate) struct MailboxNotificationDelivery {
     pub(crate) mailbox_id: String,
     pub(crate) session_id: String,
     pub(crate) through_sequence: u64,
+    pub(crate) typed_test_request: bool,
 }
 
 /// Defines the turn dispatch variants.

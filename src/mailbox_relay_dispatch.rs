@@ -29,7 +29,7 @@ pub(crate) fn mailbox_fifo_entry_is_runnable(
     record: &SessionRecord,
     queued: &QueuedPromptRecord,
 ) -> bool {
-    queued.source == QueuedPromptSource::Mailbox
+    queued.source.is_mailbox()
         && !queued.has_stored_history()
         && !queued_prompt_held_for_durability(record, queued)
         && ordinary_queue_entry_is_runnable(record, queued)
@@ -78,6 +78,8 @@ pub(crate) fn local_mailbox_head_for_relay(
     home: &MailboxRelayHome,
     mailbox: &str,
     sequence: u64,
+    typed: bool,
+    segment: MailboxRelayWakeSegment,
 ) -> Option<QueuedTurnOwner> {
     let carrier = record.queued_prompts.iter().find(|queued| {
         queued
@@ -86,7 +88,8 @@ pub(crate) fn local_mailbox_head_for_relay(
             .as_ref()
             .and_then(|source| source.mailbox.as_ref())
             .is_some_and(|source| {
-                source.sequence >= sequence
+                segment.contains(source.sequence)
+                    && relay_wake_covers_boundary(queued, source.sequence, sequence, typed)
                     && MailboxRelayLocator::decode(&source.mailbox_id, false)
                         .ok()
                         .flatten()
@@ -155,6 +158,8 @@ impl MailboxRelayDrainOwner {
     pub(crate) fn capture(
         record: &SessionRecord,
         wake: &MailboxRelayWake,
+        typed: bool,
+        segment: MailboxRelayWakeSegment,
         signal: Arc<FederationExecutorWakeSignal>,
     ) -> Option<Self> {
         Self::capture_boundary(
@@ -162,6 +167,8 @@ impl MailboxRelayDrainOwner {
             &wake.conversation.home,
             &wake.mailbox_id,
             wake.sequence,
+            typed,
+            segment,
             signal,
         )
     }
@@ -171,19 +178,21 @@ impl MailboxRelayDrainOwner {
         home: &MailboxRelayHome,
         mailbox: &str,
         sequence: u64,
+        typed: bool,
+        segment: MailboxRelayWakeSegment,
         signal: Arc<FederationExecutorWakeSignal>,
     ) -> Option<Self> {
         let queue = QueuedTurnOwner::capture(record)?;
-        let source = record
+        let head = record
             .queued_prompts
-            .get(ordinary_queue_position(record)?)?
-            .pending_prompt
-            .source
-            .as_ref()?
-            .mailbox
-            .as_ref()?;
+            .get(ordinary_queue_position(record)?)?;
+        let source = head.pending_prompt.source.as_ref()?.mailbox.as_ref()?;
         let locator = MailboxRelayLocator::decode(&source.mailbox_id, false).ok()??;
-        if source.sequence < sequence || locator.id != mailbox || &locator.home != home {
+        if !segment.contains(source.sequence)
+            || !relay_wake_covers_boundary(head, source.sequence, sequence, typed)
+            || locator.id != mailbox
+            || &locator.home != home
+        {
             return None;
         }
         Some(Self {
@@ -211,6 +220,19 @@ impl MailboxRelayDrainOwner {
                         && source.message_id == self.message
                         && source.sequence == self.sequence
                 })
+    }
+}
+
+pub(crate) fn relay_wake_covers_boundary(
+    queued: &QueuedPromptRecord,
+    queued_sequence: u64,
+    sequence: u64,
+    typed: bool,
+) -> bool {
+    if typed || queued.source == QueuedPromptSource::TypedMailbox {
+        typed && queued.source == QueuedPromptSource::TypedMailbox && queued_sequence == sequence
+    } else {
+        queued_sequence >= sequence
     }
 }
 
@@ -269,6 +291,7 @@ pub(crate) struct MailboxRelayDispatchAuthority {
     pub(crate) wake: MailboxRelayWake,
     pub(crate) peer: FederationPeerSnapshot,
     pub(crate) lease: Option<FederationLinkLease>,
+    pub(crate) typed_test_request: bool,
 }
 
 impl MailboxRelayDispatchAuthority {
@@ -360,6 +383,8 @@ impl AppState {
                                 session_id: session.to_owned(),
                                 mailbox_id: source.mailbox_id.clone(),
                                 through_sequence: source.sequence,
+                                typed_test_request: queued.source
+                                    == QueuedPromptSource::TypedMailbox,
                             },
                         )
                     })
@@ -437,8 +462,10 @@ impl AppState {
         if retained.wake.conversation.home != locator.home {
             return Err(ApiError::conflict("native relay wake home changed"));
         }
-        self.mailbox_relay_dispatch_authority(&retained.wake, retained.peer, None)
-            .map(Some)
+        let mut authority =
+            self.mailbox_relay_dispatch_authority(&retained.wake, retained.peer, None)?;
+        authority.typed_test_request = retained.typed_test_request;
+        Ok(Some(authority))
     }
 
     pub(crate) fn mailbox_relay_dispatch_authority(
@@ -474,6 +501,7 @@ impl AppState {
             wake: wake.clone(),
             peer,
             lease,
+            typed_test_request: false,
         };
         {
             let _guard = authority.lock().map_err(mailbox_api_error)?;
