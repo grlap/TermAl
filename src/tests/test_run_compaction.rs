@@ -130,6 +130,43 @@ fn reload(fixture: &RunFixture) {
 }
 
 #[tokio::test]
+async fn registration_confirmation_retains_the_bound_execution_after_compaction_and_reload() {
+    let fixture = RunFixture::new("typed-registration-compaction");
+    let session = running_owner(&fixture, "typed-registration-runtime");
+    let (run, execution, _) = registered_alias(&fixture, &session, "typed-provider");
+    let binding = TestRunCausalBinding::TypedWake {
+        launch_stamp: Uuid::new_v4(),
+        execution_id: execution,
+    };
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner.test_run_registrations.update(&run, |registration| {
+            registration.causal_binding = Some(binding.clone());
+            registration.typed_launch_admitted = true;
+        });
+        fixture.state.commit_locked(&mut inner).unwrap();
+    }
+    fill_safe(&fixture, &session, TEST_RUN_TERMINAL_RUNS_PER_PROJECT + 1);
+    fixture.refresh(&[]);
+    reload(&fixture);
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert!(!inner.test_run_registrations.contains_key(&run));
+        assert!(inner.test_run_compacted[&run].compacted);
+    }
+    let (status, body): (_, Value) = request_json(
+        &app_router(fixture.state.clone()),
+        Request::builder()
+            .uri(format!("/api/test-runs/{run}?view=registration"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["run"]["causalBinding"], json!(binding));
+}
+
+#[tokio::test]
 async fn merged_resolved_detail_is_bounded_with_counts_lookup_and_registration_identity() {
     let fixture = RunFixture::new("compaction-mixed-history");
     let session = running_owner(&fixture, "compaction-mixed-runtime");

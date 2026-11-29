@@ -124,6 +124,11 @@ pub(crate) fn test_run_compacted_summary(
 ) -> TestRunSummary {
     let index = inner.projection_index();
     let mut summary = row.summary.clone();
+    summary.registration.causal_binding = row
+        .registration
+        .as_ref()
+        .filter(|registration| registration.typed_launch_admitted)
+        .and_then(|registration| registration.causal_binding.clone());
     summary.registration.history_compacted = Some(row.compacted);
     summary.registration.artifact_unavailable = if !row.compacted && !index.scanned_once {
         None

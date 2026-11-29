@@ -59,6 +59,7 @@ fn stop_keeps_exact_queued_content_and_prevents_the_old_provider_handoff() {
         .queue_mailbox_wakeups_for_session_outcome(
             &turn.session,
             vec![MailboxUnreadWakeup {
+                typed_test_request: false,
                 mailbox_id: "later-mailbox".into(),
                 message_id: "mail-1".into(),
                 sequence: 1,
@@ -156,6 +157,7 @@ fn stopped_mailbox_content_and_its_successor_are_not_merged_or_replayed() {
             .queue_mailbox_wakeups_for_session_outcome(
                 &turn.session,
                 vec![MailboxUnreadWakeup {
+                    typed_test_request: false,
                     mailbox_id: "same-mailbox".into(),
                     message_id: format!("mail-{sequence}"),
                     sequence,
@@ -421,6 +423,7 @@ fn stale_prepared_turn_cannot_clear_successor_bookkeeping_or_passive_history() {
         record.session.status = SessionStatus::Active;
         record.active_turn_start_message_count = Some(999);
         record.active_turn_mailbox_notification = Some(MailboxNotificationDelivery {
+            typed_test_request: false,
             mailbox_id: "successor-mailbox".into(),
             session_id: record.session.id.clone(),
             through_sequence: 18,
@@ -711,6 +714,7 @@ fn selected_frozen_mailbox_history_never_resumes_the_newer_wake_instead() {
         .queue_mailbox_wakeups_for_session_outcome(
             &turn.session,
             vec![MailboxUnreadWakeup {
+                typed_test_request: false,
                 mailbox_id: "selected-mailbox".into(),
                 message_id: "first".into(),
                 sequence: 7,
@@ -729,6 +733,7 @@ fn selected_frozen_mailbox_history_never_resumes_the_newer_wake_instead() {
         .queue_mailbox_wakeups_for_session_outcome(
             &turn.session,
             vec![MailboxUnreadWakeup {
+                typed_test_request: false,
                 mailbox_id: "selected-mailbox".into(),
                 message_id: "second".into(),
                 sequence: 8,

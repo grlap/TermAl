@@ -123,9 +123,10 @@ pub(crate) fn queued_prompt_kept_standalone(
     record: &SessionRecord,
     queued: &QueuedPromptRecord,
 ) -> bool {
-    record
-        .queued_prompt_durability_holds
-        .contains_key(&queued.pending_prompt.id)
+    queued.source == QueuedPromptSource::TypedMailbox
+        || record
+            .queued_prompt_durability_holds
+            .contains_key(&queued.pending_prompt.id)
 }
 
 /// Drops the holds whose entries left the queue (promoted, Stop, Cancel,

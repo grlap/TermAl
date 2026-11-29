@@ -83,7 +83,7 @@ export async function registrationHost(callback, {
   status = 201, registered = true, autoAcknowledge = false, acceptRegistration = true,
   acknowledgement, rawAcknowledgement, queryStatus = 200, queryTransform,
   loseFirstReply = false, loseAllReplies = false, loseReply = () => false,
-  errorReason,
+  errorReason, sourceOwnerHeaders,
 } = {}) {
   const received = barrier();
   const acknowledge = barrier();
@@ -97,7 +97,7 @@ export async function registrationHost(callback, {
     response.setHeader("connection", "close");
     try {
       if (request.method === "GET" && /^\/api\/sessions\/[^/]+\/source-owner$/u.test(request.url)) {
-        response.writeHead(200, { "content-type": "application/json" });
+        response.writeHead(200, { "content-type": "application/json", ...sourceOwnerHeaders });
         response.end(JSON.stringify(sourceOwnerFixture()));
         return;
       }

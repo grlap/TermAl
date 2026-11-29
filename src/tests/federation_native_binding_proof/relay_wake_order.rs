@@ -4,9 +4,13 @@ use super::*;
 
 fn append_from_new_sender(fixture: &Fixture, key: &str) -> MailboxAppendReceipt {
     let sender_id = test_session_id(&fixture.satellite, Agent::Codex);
+    append_from_sender(fixture, &sender_id, key)
+}
+
+fn append_from_sender(fixture: &Fixture, sender_id: &str, key: &str) -> MailboxAppendReceipt {
     let sender = fixture
         .satellite
-        .native_mailbox_relay_descriptor(&sender_id)
+        .native_mailbox_relay_descriptor(sender_id)
         .unwrap();
     let target = fixture
         .central
@@ -43,6 +47,215 @@ fn append_from_new_sender(fixture: &Fixture, key: &str) -> MailboxAppendReceipt 
             .unwrap(),
     )
     .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_acknowledged_typed_wake_stays_cancelled_after_reload() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let fixture = Fixture::new(false).await;
+    let _handles = central_handle(&fixture);
+    let runner = test_session_id(&fixture.central, Agent::Codex);
+    let request = crate::tests::mailboxes::test_request::typed_request(MailboxTestMode::Focused);
+    let (append, receipt) =
+        append_to_central_target_with_request(&fixture, "typed-cancel", &runner, Some(&request));
+    fixture
+        .central
+        .inner
+        .lock()
+        .unwrap()
+        .session_mut(&runner)
+        .unwrap()
+        .session
+        .status = SessionStatus::Active;
+    let json: String = fixture
+        .central
+        .mailbox_store
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT wake_json FROM mailbox_relay_wakes WHERE message_id=?1",
+            [&receipt.message_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let wake: MailboxRelayWake = serde_json::from_str(&json).unwrap();
+    let typed = fixture
+        .central
+        .classify_mailbox_test_wake(&wake)
+        .await
+        .unwrap();
+    assert!(typed);
+    fixture
+        .central
+        .queue_classified_native_mailbox_relay_wake(&wake, None, typed)
+        .unwrap();
+    acknowledge_at_home(&fixture, &append, &receipt);
+    let prompt = {
+        let inner = fixture.central.inner.lock().unwrap();
+        let row = inner.sessions[inner.find_session_index(&runner).unwrap()]
+            .queued_prompts
+            .front()
+            .unwrap();
+        assert_eq!(row.source, QueuedPromptSource::TypedMailbox);
+        row.pending_prompt.id.clone()
+    };
+    fixture
+        .central
+        .cancel_queued_prompt(&runner, &prompt)
+        .unwrap();
+    let booted = AppState {
+        inner: Arc::new(StateMutex::new(
+            load_state(&fixture.central.persistence_path)
+                .unwrap()
+                .unwrap(),
+        )),
+        mailbox_store: Arc::new(MailboxStore::open(&fixture.central.mailbox_store.path).unwrap()),
+        ..fixture.central.clone()
+    };
+    booted
+        .reconcile_mailbox_relay_notifications_after_boot(&mut MailboxRelayBootRecovery::default())
+        .await
+        .unwrap();
+    booted.run_mailbox_relay_wake_batch(0, 0).await;
+    let typed = booted.classify_mailbox_test_wake(&wake).await.unwrap();
+    assert!(typed);
+    booted
+        .queue_classified_native_mailbox_relay_wake(&wake, None, typed)
+        .unwrap();
+    let retained = booted
+        .mailbox_store
+        .mailbox_relay_notification(&append.target, &receipt.mailbox_id, receipt.sequence)
+        .unwrap()
+        .unwrap();
+    assert!(retained.acknowledged && !retained.handed_off);
+    {
+        let inner = booted.inner.lock().unwrap();
+        let root = &inner.sessions[inner.find_session_index(&runner).unwrap()];
+        assert!(root.queued_prompts.is_empty());
+        assert!(root.active_turn_mailbox_notification.is_none());
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_wakes_stay_in_fifo_between_coalesced_routine_wakes() {
+    for order in [[1, 2, 4, 0, 3], [0, 3, 1, 2, 4]] {
+        assert_typed_wake_order(order).await;
+    }
+}
+
+async fn assert_typed_wake_order(order: [usize; 5]) {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let fixture = Fixture::new(false).await;
+    let _handles = central_handle(&fixture);
+    {
+        let mut inner = fixture.central.inner.lock().unwrap();
+        inner.session_mut(&fixture.native).unwrap().session.status = SessionStatus::Active;
+    }
+    let sender = test_session_id(&fixture.satellite, Agent::Codex);
+    let mut wakes = Vec::new();
+    for key in [
+        "routine-before",
+        "typed-one",
+        "typed-two",
+        "routine-after",
+        "routine-later",
+    ] {
+        let receipt = append_from_sender(&fixture, &sender, key);
+        let raw: String = fixture
+            .central
+            .mailbox_store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT wake_json FROM mailbox_relay_wakes WHERE message_id=?1",
+                [&receipt.message_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let wake: MailboxRelayWake = serde_json::from_str(&raw).unwrap();
+        wakes.push(wake);
+    }
+    // An earlier ordinary wake can arrive late, or the gap between two
+    // ordinary wakes can turn out to contain a delayed typed request.
+    for position in order {
+        let typed = matches!(position, 1 | 2);
+        assert!(
+            fixture
+                .central
+                .queue_classified_native_mailbox_relay_wake(&wakes[position], None, typed)
+                .unwrap()
+        );
+    }
+    let actual: Vec<_> = {
+        let inner = fixture.central.inner.lock().unwrap();
+        inner.sessions[inner.find_session_index(&fixture.native).unwrap()]
+            .queued_prompts
+            .iter()
+            .map(|queued| {
+                let sequence = queued
+                    .pending_prompt
+                    .source
+                    .as_ref()
+                    .unwrap()
+                    .mailbox
+                    .as_ref()
+                    .unwrap()
+                    .sequence;
+                (sequence, queued.source)
+            })
+            .collect()
+    };
+    assert_eq!(
+        actual,
+        [
+            (wakes[0].sequence, QueuedPromptSource::Mailbox),
+            (wakes[1].sequence, QueuedPromptSource::TypedMailbox),
+            (wakes[2].sequence, QueuedPromptSource::TypedMailbox),
+            (wakes[4].sequence, QueuedPromptSource::Mailbox),
+        ]
+    );
+    let progress = |wake: &MailboxRelayWake| {
+        fixture
+            .central
+            .observe_native_mailbox_relay_target(
+                &wake.sender,
+                &wake.conversation,
+                &wake.target,
+                &wake.mailbox_id,
+                wake.sequence,
+                None,
+            )
+            .unwrap()
+    };
+    assert!(matches!(
+        progress(&wakes[1]),
+        MailboxRelayTargetProgress::Observed {
+            currently_queued: true,
+            ..
+        }
+    ));
+    {
+        let mut inner = fixture.central.inner.lock().unwrap();
+        let root = inner.session_mut(&fixture.native).unwrap();
+        root.queued_prompts.remove(1).unwrap();
+        sync_pending_prompts(root);
+    }
+    assert!(matches!(
+        progress(&wakes[1]),
+        MailboxRelayTargetProgress::Observed {
+            currently_queued: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        progress(&wakes[2]),
+        MailboxRelayTargetProgress::Observed {
+            currently_queued: true,
+            ..
+        }
+    ));
+    fixture.finish().await;
 }
 
 fn queued_order(fixture: &Fixture) -> Vec<String> {

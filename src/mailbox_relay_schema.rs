@@ -206,7 +206,7 @@ pub(crate) fn validate_mailbox_relay_records(connection: &rusqlite::Connection) 
     })?;
     for record in records {
         let (version, mailbox, target, sequence, json, peer) = record?;
-        let wake: MailboxRelayWake = serde_json::from_str(&json)?;
+        let (wake, _) = decode_stored_mailbox_relay_wake(&json)?;
         wake.validate().map_err(|error| anyhow!(error.message))?;
         validate_mailbox_relay_wake_peer(&wake, &serde_json::from_str(&peer)?, false)?;
         if version != 1

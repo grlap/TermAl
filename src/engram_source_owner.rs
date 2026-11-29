@@ -560,7 +560,11 @@ pub(crate) async fn get_session_source_owner(
     State(state): State<AppState>,
     AxumPath(session): AxumPath<String>,
     request: axum::extract::Request,
-) -> Result<Json<EngramSourceOwnerPin>, ApiError> {
+) -> Result<Response, ApiError> {
+    let launch_admission = request
+        .headers()
+        .get("x-termal-launch-admission")
+        .is_some_and(|value| value == "1");
     if request.uri().query().is_some()
         || axum::body::to_bytes(request.into_body(), 0).await.is_err()
     {
@@ -578,9 +582,18 @@ pub(crate) async fn get_session_source_owner(
         EngramSourcePhasePlan::from(std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET);
     run_blocking_api(move || {
         let _permit = _permit;
-        state
-            .source_owner_metadata_until(&session, deadline)
-            .map(Json)
+        let stamp = launch_admission
+            .then(|| state.typed_launch_stamp(&session))
+            .flatten();
+        let pin = state.source_owner_metadata_until(&session, deadline)?;
+        let mut response = Json(pin).into_response();
+        if let Some(stamp) = stamp {
+            response.headers_mut().insert(
+                "x-termal-typed-launch",
+                stamp.to_string().parse().expect("UUID header is valid"),
+            );
+        }
+        Ok(response)
     })
     .await
 }

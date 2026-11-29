@@ -1871,7 +1871,7 @@ pub(crate) fn queued_prompt_intent_fingerprint(
     let source_kind = match queued_source {
         QueuedPromptSource::User => "user",
         QueuedPromptSource::Human => "human",
-        QueuedPromptSource::Mailbox => "mailbox",
+        QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox => "mailbox",
         QueuedPromptSource::Orchestrator => "orchestrator",
     };
     let attachment_digests = attachments

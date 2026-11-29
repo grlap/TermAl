@@ -209,11 +209,13 @@ pub(crate) struct MailboxUnreadWakeup {
     pub(crate) sender_session_id: String,
     pub(crate) sender_name: String,
     pub(crate) topic: Option<String>,
+    pub(crate) typed_test_request: bool,
 }
 
 /// The queue head as dispatch-time revalidation saw it under the state lock.
 #[derive(Clone, Debug)]
 pub(crate) struct FrontMailboxHead {
+    pub(crate) typed: bool,
     pub(crate) prompt_id: String,
     pub(crate) mailbox_id: String,
     pub(crate) message_id: String,
@@ -360,7 +362,7 @@ pub(crate) struct MailboxStore {
     pub(crate) executor_reservations: Mutex<FederationExecutorReservationCache>,
     // Live admission evidence bridges primary queue exposure and a failed
     // coordination marker write. Not handoff authority or a boot tombstone.
-    pub(crate) relay_live_queued: Mutex<HashMap<(String, String), u64>>,
+    pub(crate) relay_live_queued: Mutex<HashSet<(String, String, u64)>>,
     /// Process-local refusals of home wake obligations, for diagnostics only.
     pub(crate) relay_home_wake_refusals: MailboxRelayHomeWakeRefusals,
     /// Bounded home-side 5xx metadata; cleared on restart, never persisted.
@@ -591,6 +593,7 @@ impl AppState {
             &input.target_session_id,
             &input,
             appended,
+            custody.is_some(),
         )
     }
 
@@ -740,10 +743,11 @@ impl AppState {
         else {
             return Ok(false);
         };
-        let Some(wakeup) = self.mailbox_store.unread_wakeup_for_mailbox_through(
+        let Some(wakeup) = self.mailbox_store.failed_mailbox_wakeup(
             &storage_key,
             &notification.mailbox_id,
             notification.through_sequence,
+            notification.typed_test_request && known_rejected,
         )?
         else {
             return Ok(false);
@@ -837,7 +841,31 @@ impl AppState {
             // Queue insertion retains its root/lease guards below. A missing
             // store row must not change accepted carrier ordering; only a
             // proven storage owner may receive the recovery bookkeeping.
-            owned_wakeups.push((wakeup, key));
+            let segment = if let Some((principal, _, _)) = expected_relay
+                && !wakeup.typed_test_request
+                && let Some(locator) = MailboxRelayLocator::decode(&wakeup.mailbox_id, false)
+                    .map_err(|error| anyhow!(error.message))?
+            {
+                MailboxRelayWakeSegment::read(
+                    &*self.mailbox_store.connection()?,
+                    principal,
+                    &locator.id,
+                    wakeup.sequence,
+                )?
+            } else if expected_relay.is_none()
+                && !wakeup.typed_test_request
+                && let Some(key) = &key
+            {
+                MailboxRelayWakeSegment::local(
+                    &*self.mailbox_store.connection()?,
+                    key,
+                    &wakeup.mailbox_id,
+                    wakeup.sequence,
+                )?
+            } else {
+                MailboxRelayWakeSegment::default()
+            };
+            owned_wakeups.push((wakeup, key, segment));
         }
         let wakeups = owned_wakeups;
         if wakeups.is_empty() {
@@ -867,6 +895,7 @@ impl AppState {
                         (
                             id.clone(),
                             MailboxNotificationDelivery {
+                                typed_test_request: false,
                                 session_id: session_id.to_owned(),
                                 mailbox_id: mailbox.clone(),
                                 through_sequence: *sequence,
@@ -1004,14 +1033,36 @@ impl AppState {
                 .collect::<Vec<_>>();
             let mut changed = false;
             let mut recovered_through = Vec::with_capacity(wakeups.len());
-            for (wakeup, storage_key) in wakeups {
-                recovered_through.push((wakeup.mailbox_id.clone(), wakeup.sequence, storage_key));
+            for (wakeup, storage_key, segment) in wakeups {
+                let typed = wakeup.typed_test_request
+                    && (expected_relay.is_some()
+                        || inner.sessions[index].session.agent == Agent::Codex);
+                if inner.sessions[index]
+                    .cancelled_typed_mailbox_messages
+                    .contains(&wakeup.message_id)
+                {
+                    continue;
+                }
+                recovered_through.push((
+                    wakeup.mailbox_id.clone(),
+                    wakeup.sequence,
+                    storage_key,
+                    typed,
+                    segment,
+                ));
                 if inner.sessions[index]
                     .active_turn_mailbox_notification
                     .as_ref()
                     .is_some_and(|active| {
                         active.mailbox_id == wakeup.mailbox_id
-                            && active.through_sequence >= wakeup.sequence
+                            && if typed {
+                                active.typed_test_request
+                                    && active.through_sequence == wakeup.sequence
+                            } else {
+                                !active.typed_test_request
+                                    && active.through_sequence >= wakeup.sequence
+                                    && segment.contains(active.through_sequence)
+                            }
                     })
                 {
                     // A successor turn already owns this mailbox boundary. The
@@ -1048,10 +1099,27 @@ impl AppState {
                 let record = inner
                     .session_mut_by_index(index)
                     .expect("session index should be valid");
+                if typed
+                    && record.queued_prompts.iter().any(|queued| {
+                        queued.source == QueuedPromptSource::TypedMailbox
+                            && queued
+                                .pending_prompt
+                                .source
+                                .as_ref()
+                                .and_then(|source| source.mailbox.as_ref())
+                                .zip(source.mailbox.as_ref())
+                                .is_some_and(|(saved, incoming)| {
+                                    saved.message_id == incoming.message_id
+                                })
+                    })
+                {
+                    continue;
+                }
                 // A retained request is immutable, but it still covers its original
                 // boundary. Recovery of that same wake must not append a duplicate.
                 if record.queued_prompts.iter().any(|queued| {
-                    queued.has_stored_history()
+                    !typed
+                        && queued.has_stored_history()
                         && queued
                             .pending_prompt
                             .source
@@ -1059,7 +1127,13 @@ impl AppState {
                             .and_then(|source| source.mailbox.as_ref())
                             .is_some_and(|mailbox| {
                                 mailbox.mailbox_id == wakeup.mailbox_id
-                                    && mailbox.sequence >= wakeup.sequence
+                                    && segment.contains(mailbox.sequence)
+                                    && relay_wake_covers_boundary(
+                                        queued,
+                                        mailbox.sequence,
+                                        wakeup.sequence,
+                                        typed,
+                                    )
                             })
                 }) {
                     continue;
@@ -1067,16 +1141,49 @@ impl AppState {
                 // An entry enqueued with a durability prerequisite keeps the
                 // content proven durable; it is never rewritten as a wake.
                 let durability_holds = &record.queued_prompt_durability_holds;
-                if let Some(existing_index) = record.queued_prompts.iter().position(|queued| {
-                    !queued.has_stored_history()
-                        && !durability_holds.contains_key(&queued.pending_prompt.id)
-                        && queued
-                            .pending_prompt
-                            .source
-                            .as_ref()
-                            .and_then(|candidate| candidate.mailbox.as_ref())
-                            .is_some_and(|mailbox| mailbox.mailbox_id == wakeup.mailbox_id)
-                }) {
+                let following = record
+                    .queued_prompts
+                    .iter()
+                    .position(|queued| {
+                        queued.source == QueuedPromptSource::TypedMailbox
+                            && queued
+                                .pending_prompt
+                                .source
+                                .as_ref()
+                                .and_then(|source| source.mailbox.as_ref())
+                                .is_some_and(|source| {
+                                    source.mailbox_id == wakeup.mailbox_id
+                                        && source.sequence > wakeup.sequence
+                                })
+                    })
+                    .unwrap_or(record.queued_prompts.len());
+                let coalescing_floor = record
+                    .queued_prompts
+                    .iter()
+                    .take(following)
+                    .rposition(|queued| queued.source == QueuedPromptSource::TypedMailbox)
+                    .map_or(0, |position| position + 1);
+                if let Some((existing_index, _)) = record
+                    .queued_prompts
+                    .iter()
+                    .enumerate()
+                    .take(following)
+                    .skip(coalescing_floor)
+                    .find(|(_, queued)| {
+                        !typed
+                            && !queued.has_stored_history()
+                            && !durability_holds.contains_key(&queued.pending_prompt.id)
+                            && queued
+                                .pending_prompt
+                                .source
+                                .as_ref()
+                                .and_then(|candidate| candidate.mailbox.as_ref())
+                                .is_some_and(|mailbox| {
+                                    mailbox.mailbox_id == wakeup.mailbox_id
+                                        && segment.contains(mailbox.sequence)
+                                })
+                    })
+                {
                     let mut existing = record
                         .queued_prompts
                         .remove(existing_index)
@@ -1135,11 +1242,16 @@ impl AppState {
                                 .as_ref()
                                 .and_then(|source| source.mailbox.as_ref())
                                 .is_some_and(|mailbox| {
-                                    fenced_relays.iter().any(|(id, name, sequence)| {
-                                        *id == queued.pending_prompt.id
-                                            && *name == mailbox.mailbox_id
-                                            && *sequence == mailbox.sequence
-                                    })
+                                    (mailbox.mailbox_id == wakeup.mailbox_id
+                                        && mailbox.sequence > wakeup.sequence
+                                        && (typed
+                                            || queued.source == QueuedPromptSource::TypedMailbox
+                                            || !segment.contains(mailbox.sequence)))
+                                        || fenced_relays.iter().any(|(id, name, sequence)| {
+                                            *id == queued.pending_prompt.id
+                                                && *name == mailbox.mailbox_id
+                                                && *sequence == mailbox.sequence
+                                        })
                                 })
                     }) {
                         insert_at += 1;
@@ -1155,7 +1267,11 @@ impl AppState {
                         engram_bind: None,
                         engram_evaluate: None,
                         engram_interrupted: false,
-                        source: QueuedPromptSource::Mailbox,
+                        source: if typed {
+                            QueuedPromptSource::TypedMailbox
+                        } else {
+                            QueuedPromptSource::Mailbox
+                        },
                         attachments: Vec::new(),
                         pending_prompt: PendingPrompt {
                             engram_interrupted: false,
@@ -1174,7 +1290,7 @@ impl AppState {
             let mut relay_owner = None;
             let mut local_head_owner = None;
             if let Some((principal, _, _)) = expected_relay {
-                for (mailbox, sequence, _) in &recovered_through {
+                for (mailbox, sequence, _, typed, segment) in &recovered_through {
                     let Some(locator) = MailboxRelayLocator::decode(mailbox, false)
                         .map_err(|error| anyhow!(error.message))?
                     else {
@@ -1188,7 +1304,14 @@ impl AppState {
                             .as_ref()
                             .and_then(|source| source.mailbox.as_ref())
                             .is_some_and(|source| {
-                                source.mailbox_id == *mailbox && source.sequence >= *sequence
+                                source.mailbox_id == *mailbox
+                                    && segment.contains(source.sequence)
+                                    && relay_wake_covers_boundary(
+                                        queued,
+                                        source.sequence,
+                                        *sequence,
+                                        *typed,
+                                    )
                             })
                     });
                     if covered {
@@ -1205,6 +1328,8 @@ impl AppState {
                                 &locator.home,
                                 &locator.id,
                                 *sequence,
+                                *typed,
+                                *segment,
                                 self.federation_executor_wake_signal.clone(),
                             )
                         });
@@ -1216,6 +1341,8 @@ impl AppState {
                                 &locator.home,
                                 &locator.id,
                                 *sequence,
+                                *typed,
+                                *segment,
                             );
                         }
                     }
@@ -1230,7 +1357,7 @@ impl AppState {
             }
             drop(inner);
             drop(relay_link);
-            for (mailbox_id, sequence, storage_key) in recovered_through {
+            for (mailbox_id, sequence, storage_key, _, _) in recovered_through {
                 if expected_relay.is_some() {
                     continue;
                 }
@@ -1305,6 +1432,7 @@ impl AppState {
                 .and_then(|queued| {
                     let mailbox = queued.pending_prompt.source.as_ref()?.mailbox.as_ref()?;
                     Some(FrontMailboxHead {
+                        typed: queued.source == QueuedPromptSource::TypedMailbox,
                         prompt_id: queued.pending_prompt.id.clone(),
                         mailbox_id: mailbox.mailbox_id.clone(),
                         message_id: mailbox.message_id.clone(),
@@ -1325,9 +1453,17 @@ impl AppState {
         else {
             return Ok(None);
         };
-        let wakeup = self
-            .mailbox_store
-            .unread_wakeup_for_mailbox(&storage_key, &head.mailbox_id)?;
+        let wakeup = if head.typed {
+            self.mailbox_store
+                .unread_wakeup_for_mailbox_through(&storage_key, &head.mailbox_id, head.sequence)?
+                .filter(|row| row.message_id == head.message_id)
+        } else {
+            self.mailbox_store.unread_wakeup_before_next_typed(
+                &storage_key,
+                &head.mailbox_id,
+                Some(head.sequence),
+            )?
+        };
         let boundary = match wakeup {
             Some(_) => None,
             None => self.mailbox_store.mailbox_wake_boundary(
@@ -1417,8 +1553,7 @@ impl AppState {
                 head_sequence,
                 boundary,
             );
-            if changed || queued.source != QueuedPromptSource::Mailbox {
-                queued.source = QueuedPromptSource::Mailbox;
+            if changed {
                 sync_pending_prompts(record);
                 self.commit_locked(&mut inner)?;
             }
@@ -1451,12 +1586,10 @@ impl AppState {
         );
         if queued.pending_prompt.text != text
             || queued.pending_prompt.source.as_ref() != Some(&source)
-            || queued.source != QueuedPromptSource::Mailbox
         {
             queued.pending_prompt.timestamp = stamp_now();
             queued.pending_prompt.text = text;
             queued.pending_prompt.source = Some(source);
-            queued.source = QueuedPromptSource::Mailbox;
             sync_pending_prompts(record);
             self.commit_locked(&mut inner)?;
         }
@@ -2235,7 +2368,7 @@ impl MailboxStore {
             dispatch_finalization: Arc::new(MailboxDispatchFinalization::default()),
             delegation_review_recovery_guard: Mutex::new(()),
             executor_reservations: Mutex::new(FederationExecutorReservationCache::default()),
-            relay_live_queued: Mutex::new(HashMap::new()),
+            relay_live_queued: Mutex::new(HashSet::new()),
             relay_home_wake_refusals: MailboxRelayHomeWakeRefusals::default(),
             relay_home_rpc_failures: MailboxRelayHomeRpcFailures::default(),
             #[cfg(test)]
@@ -2266,7 +2399,7 @@ impl MailboxStore {
             dispatch_finalization: Arc::new(MailboxDispatchFinalization::default()),
             delegation_review_recovery_guard: Mutex::new(()),
             executor_reservations: Mutex::new(FederationExecutorReservationCache::default()),
-            relay_live_queued: Mutex::new(HashMap::new()),
+            relay_live_queued: Mutex::new(HashSet::new()),
             relay_home_wake_refusals: MailboxRelayHomeWakeRefusals::default(),
             relay_home_rpc_failures: MailboxRelayHomeRpcFailures::default(),
             before_native_wake: Mutex::new(None),
@@ -3075,15 +3208,18 @@ impl MailboxStore {
     ) -> Result<usize> {
         let _write_guard = self.lock_internal_writer();
         let connection = self.connection()?;
+        let first =
+            MailboxRelayWakeSegment::local(&connection, session_id, mailbox_id, through_sequence)?
+                .first_covered(through_sequence);
         let updated = connection
             .execute(
                 "UPDATE mailbox_messages
                  SET notification_disposition = 'deliveredToIdleSession'
                  WHERE mailbox_id = ?1
                    AND target_session_id = ?2
-                   AND sequence <= ?3
+                   AND sequence BETWEEN ?4 AND ?3
                    AND notification_disposition != 'deliveredToIdleSession'",
-                rusqlite::params![mailbox_id, session_id, through_sequence],
+                rusqlite::params![mailbox_id, session_id, through_sequence, first],
             )
             .context("failed to mark mailbox notifications delivered")?;
         Ok(updated)
@@ -3101,15 +3237,18 @@ impl MailboxStore {
         // retryable 503 instead of pinning a request thread indefinitely.
         let _write_guard = self.lock_writer("reactivating a mailbox participant")?;
         let connection = self.connection()?;
+        let first =
+            MailboxRelayWakeSegment::local(&connection, session_id, mailbox_id, through_sequence)?
+                .first_covered(through_sequence);
         let updated = match recovery {
             MailboxWakeupRecovery::NeverWoken => connection.execute(
                 "UPDATE mailbox_messages
                  SET notification_disposition = 'recoveredWake'
                  WHERE mailbox_id = ?1
                    AND target_session_id = ?2
-                   AND sequence <= ?3
+                   AND sequence BETWEEN ?4 AND ?3
                    AND notification_disposition = 'durableButNotWoken'",
-                rusqlite::params![mailbox_id, session_id, through_sequence],
+                rusqlite::params![mailbox_id, session_id, through_sequence, first],
             ),
             MailboxWakeupRecovery::AllUnreadAfterBoot => connection.execute(
                 "UPDATE mailbox_messages
@@ -3124,9 +3263,9 @@ impl MailboxStore {
                        AND participant.left_at IS NULL
                        AND mailbox_messages.sequence > participant.processed_through
                    )
-                   AND sequence <= ?3
+                   AND sequence BETWEEN ?4 AND ?3
                    AND notification_disposition != 'recoveredWake'",
-                rusqlite::params![mailbox_id, session_id, through_sequence],
+                rusqlite::params![mailbox_id, session_id, through_sequence, first],
             ),
         }
         .with_context(|| {
@@ -3146,13 +3285,16 @@ impl MailboxStore {
     ) -> Result<usize> {
         let _write_guard = self.lock_writer("recovering a failed mailbox delivery")?;
         let connection = self.connection()?;
+        let first =
+            MailboxRelayWakeSegment::local(&connection, session_id, mailbox_id, through_sequence)?
+                .first_covered(through_sequence);
         connection
             .execute(
                 "UPDATE mailbox_messages
                  SET notification_disposition = 'recoveredWake'
                  WHERE mailbox_id = ?1
                    AND target_session_id = ?2
-                   AND sequence <= ?3
+                   AND sequence BETWEEN ?4 AND ?3
                    AND sequence > COALESCE((
                      SELECT processed_through
                      FROM mailbox_participants
@@ -3161,7 +3303,7 @@ impl MailboxStore {
                        AND left_at IS NULL
                    ), 0)
                    AND notification_disposition = 'deliveredToIdleSession'",
-                rusqlite::params![mailbox_id, session_id, through_sequence],
+                rusqlite::params![mailbox_id, session_id, through_sequence, first],
             )
             .context("failed to mark the failed mailbox delivery recovered")
     }
@@ -3295,6 +3437,15 @@ impl MailboxStore {
         session_id: &str,
         mailbox_id: &str,
     ) -> Result<Option<MailboxUnreadWakeup>> {
+        self.unread_wakeup_before_next_typed(session_id, mailbox_id, None)
+    }
+
+    fn unread_wakeup_before_next_typed(
+        &self,
+        session_id: &str,
+        mailbox_id: &str,
+        head: Option<u64>,
+    ) -> Result<Option<MailboxUnreadWakeup>> {
         let Some(connection) = self.connection_if_enabled() else {
             return Ok(None);
         };
@@ -3319,6 +3470,11 @@ impl MailboxStore {
                   AND candidate.sequence > mine.processed_through
                   AND candidate.target_session_id = ?1
                   AND COALESCE(candidate.topic, '') NOT GLOB ?3
+                  AND (?4 IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM mailbox_messages barrier
+                    WHERE barrier.mailbox_id = candidate.mailbox_id AND barrier.target_session_id = ?1
+                      AND barrier.test_request_json IS NOT NULL
+                      AND barrier.sequence > ?4 AND barrier.sequence <= candidate.sequence))
               )
              WHERE mine.session_id = ?1
                AND mine.mailbox_id = ?2
@@ -3326,10 +3482,11 @@ impl MailboxStore {
             rusqlite::params![
                 session_id,
                 mailbox_id,
-                DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN
+                DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, head
             ],
             |row| {
                 Ok(MailboxUnreadWakeup {
+                    typed_test_request: false,
                     mailbox_id: mailbox_id.to_owned(),
                     message_id: row.get(0)?,
                     sequence: row.get(1)?,
@@ -3356,6 +3513,16 @@ impl MailboxStore {
         mailbox_id: &str,
         through_sequence: u64,
     ) -> Result<Option<MailboxUnreadWakeup>> {
+        self.failed_mailbox_wakeup(session_id, mailbox_id, through_sequence, false)
+    }
+
+    fn failed_mailbox_wakeup(
+        &self,
+        session_id: &str,
+        mailbox_id: &str,
+        through_sequence: u64,
+        retry_exact_typed: bool,
+    ) -> Result<Option<MailboxUnreadWakeup>> {
         let Some(connection) = self.connection_if_enabled() else {
             return Ok(None);
         };
@@ -3370,7 +3537,8 @@ impl MailboxStore {
                         AND unread.sequence <= ?3
                         AND COALESCE(unread.topic, '') NOT GLOB ?4
                     ),
-                    message.sender_session_id, message.sender_name, message.topic
+                    message.sender_session_id, message.sender_name, message.topic,
+                    message.test_request_json IS NOT NULL
              FROM mailbox_participants mine
              JOIN mailbox_messages message
                ON message.mailbox_id = mine.mailbox_id
@@ -3378,7 +3546,8 @@ impl MailboxStore {
                 SELECT MAX(candidate.sequence)
                 FROM mailbox_messages candidate
                 WHERE candidate.mailbox_id = mine.mailbox_id
-                  AND candidate.sequence > mine.processed_through
+                  AND ((?5=0 AND candidate.sequence > mine.processed_through)
+                       OR (?5=1 AND candidate.sequence=?3 AND candidate.test_request_json IS NOT NULL))
                   AND candidate.sequence <= ?3
                   AND candidate.target_session_id = ?1
                   AND COALESCE(candidate.topic, '') NOT GLOB ?4
@@ -3390,10 +3559,12 @@ impl MailboxStore {
                 session_id,
                 mailbox_id,
                 through_sequence,
-                DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN
+                DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN,
+                retry_exact_typed
             ],
             |row| {
                 Ok(MailboxUnreadWakeup {
+                    typed_test_request: row.get(6)?,
                     mailbox_id: mailbox_id.to_owned(),
                     message_id: row.get(0)?,
                     sequence: row.get(1)?,
@@ -3429,38 +3600,27 @@ impl MailboxStore {
         };
         let mut statement = connection
             .prepare(
-                "SELECT m.id, message.id, message.sequence,
-                        (
-                          SELECT COUNT(*)
-                          FROM mailbox_messages unread
-                          WHERE unread.mailbox_id = m.id
-                            AND unread.target_session_id = ?1
-                            AND unread.sequence > mine.processed_through
-                            AND COALESCE(unread.topic, '') NOT GLOB ?3
-                        ),
-                        message.sender_session_id, message.sender_name, message.topic
-                 FROM mailboxes m
-                 JOIN mailbox_participants mine
-                   ON mine.mailbox_id = m.id
-                  AND mine.session_id = ?1
-                  AND mine.left_at IS NULL
-                 JOIN mailbox_messages message
-                   ON message.mailbox_id = m.id
-                  AND message.sequence = (
-                    SELECT MAX(candidate.sequence)
-                    FROM mailbox_messages candidate
-                    WHERE candidate.mailbox_id = m.id
-                      AND candidate.sequence > mine.processed_through
-                      AND candidate.target_session_id = ?1
-                      AND COALESCE(candidate.topic, '') NOT GLOB ?3
-                      AND (
-                        ?2 = 1
-                        OR (?2 = 0 AND candidate.notification_disposition = 'durableButNotWoken')
-                      )
+                "WITH unread AS (
+                    SELECT msg.mailbox_id, msg.id, msg.sequence, msg.sender_session_id, msg.sender_name,
+                           msg.topic, msg.notification_disposition, msg.test_request_json IS NOT NULL AS typed,
+                           COUNT(*) OVER (PARTITION BY msg.mailbox_id) AS depth,
+                           MAX(msg.created_at) OVER (PARTITION BY msg.mailbox_id) AS newest,
+                           COUNT(msg.test_request_json) OVER (
+                               PARTITION BY msg.mailbox_id ORDER BY msg.sequence
+                           ) AS segment
+                    FROM mailbox_participants mine JOIN mailbox_messages msg ON msg.mailbox_id=mine.mailbox_id
+                    WHERE mine.session_id=?1 AND mine.left_at IS NULL AND msg.target_session_id=?1
+                      AND msg.sequence>mine.processed_through AND COALESCE(msg.topic,'') NOT GLOB ?3
+                 ), eligible AS (
+                    SELECT *, ROW_NUMBER() OVER (
+                        PARTITION BY mailbox_id, segment, typed ORDER BY sequence DESC
+                    ) AS position
+                    FROM unread WHERE ?2=1 OR notification_disposition='durableButNotWoken'
                  )
-                 WHERE message.sequence IS NOT NULL
-                 ORDER BY message.created_at DESC, m.id
-                 LIMIT CASE WHEN ?2 = 1 THEN -1 ELSE 16 END",
+                 SELECT mailbox_id,id,sequence,depth,sender_session_id,sender_name,topic,typed
+                 FROM eligible WHERE position=1
+                 ORDER BY newest DESC,mailbox_id,sequence
+                 LIMIT CASE WHEN ?2=1 THEN -1 ELSE 16 END",
             )
             .context("failed to prepare unread mailbox wake-up query")?;
         let rows = statement
@@ -3472,6 +3632,7 @@ impl MailboxStore {
                 ],
                 |row| {
                     Ok(MailboxUnreadWakeup {
+                        typed_test_request: row.get(7)?,
                         mailbox_id: row.get(0)?,
                         message_id: row.get(1)?,
                         sequence: row.get(2)?,

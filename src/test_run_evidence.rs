@@ -91,6 +91,7 @@ impl AppState {
         settlements: HashMap<&str, Vec<(&EngramExecutionObservationInput, &String)>>,
         store: &EngramAuthorityStoreKey,
         binding: &EngramControlWorkBinding,
+        execution_id: Option<&str>,
     ) -> Vec<TestRunCommandObservation> {
         if settlements.is_empty() {
             return Vec::new();
@@ -101,6 +102,7 @@ impl AppState {
         let rows: BTreeSet<String> = settlements
             .keys()
             .flat_map(|observation_id| inner.test_run_observations.index().producer(observation_id))
+            .filter(|key| execution_id.is_none_or(|id| key.as_str() == id))
             .cloned()
             .collect();
         #[cfg(test)]

@@ -83,6 +83,7 @@ fn settlement_candidates(unrelated: usize, distractors: usize) -> usize {
             )]),
             &store,
             &binding,
+            None,
         );
         assert_eq!(changed.len(), 1);
     });

@@ -76,6 +76,8 @@ fn registered_history(count: usize) -> RunFixture {
             let disk = Arc::make_mut(&mut entry.disk);
             disk.locator_identity = Some(format!("fixture-locator-{ordinal}"));
             TestRunRegistration {
+                causal_binding: None,
+                typed_launch_admitted: false,
                 run_id: disk.run_id.clone(),
                 native_origin: None,
                 native_completion: None,
