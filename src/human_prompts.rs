@@ -749,7 +749,7 @@ impl AppState {
                     .iter()
                     .find(|queued| queued.pending_prompt.id == prompt_id)
                     .is_some_and(|queued| ordinary_queue_entry_is_runnable(record, queued));
-                let recovery = if unsent {
+                let hint = if unsent {
                     "Resume retries the retained prompt."
                 } else {
                     "Content retained; delivery confirmation requires recovery before replay."
@@ -758,7 +758,7 @@ impl AppState {
                     "Persistence acknowledgement missed its deadline. Resume the queued prompt."
                         .to_owned()
                 } else {
-                    format!("Human prompt queued; start failed: {reason}. {recovery}")
+                    format!("Human prompt queued; start failed: {reason}. {hint}")
                 };
                 inner.stamp_session_at_index(index);
                 if let Err(error) = self.commit_session_locked(&mut inner, session_id) {
@@ -1293,7 +1293,6 @@ pub(crate) fn human_prompt_persistence_fence(
     }))
 }
 impl AppState {
-    #[cfg(test)]
     pub(crate) fn confirm_human_prompt_persistence(
         &self,
         image: Option<HumanPromptPersistenceImage>,

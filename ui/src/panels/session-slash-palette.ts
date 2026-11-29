@@ -68,6 +68,7 @@ export type SlashPaletteSession = Pick<
   | "codexFastMode"
   | "cursorMode"
   | "geminiApprovalMode"
+  | "geminiReasoning"
   | "opencodeApprovalMode"
   | "opencodeCurrentEffort"
   | "opencodeCurrentMode"
@@ -195,7 +196,7 @@ export const SLASH_COMMANDS: ReadonlyArray<{
     detail: "Change the effort for the next prompt",
     id: "effort",
     label: "/effort",
-    supports: ["Claude", "Codex", "OpenCode", "Kimi"],
+    supports: ["Claude", "Codex", "Gemini", "OpenCode", "Kimi"],
   },
   {
     command: "/fast",
@@ -951,6 +952,41 @@ export function opencodeEffortSlashState(
   };
 }
 
+function geminiEffortSlashState(
+  session: SlashPaletteSession,
+  query: string,
+  isRefreshing: boolean,
+  errorMessage: string | null,
+): SlashChoiceState {
+  const title = "Gemini reasoning effort";
+  if (session.status === "active" || session.status === "approval" || session.status === "stopping") {
+    return { title, items: [], emptyMessage: "Change Gemini reasoning effort between turns.", hint: "" };
+  }
+  const reasoning = session.geminiReasoning;
+  const options = reasoning?.options ?? [];
+  const selected = reasoning?.requested ?? reasoning?.inherited ?? "auto";
+  const reset = options.some(option => option.value === "auto" || option.value === "default");
+  const definitions = options.filter(option => option.value !== "auto" && option.value !== "default")
+    .map(option => ({ value: option.value, label: option.label, detail: option.description ?? "" }));
+  if (options.length || selected !== "auto") {
+    definitions.unshift({
+      value: "auto", label: reset ? "Provider default" : "Keep current provider setting",
+      detail: "Clear the selected reasoning effort",
+    });
+  }
+  return {
+    title, isRefreshing, errorMessage,
+    supportsLiveRefresh: true,
+    requiresLiveRefresh: !reasoning?.catalogObserved && options.length === 0,
+    refreshActionLabel: "Refresh reasoning choices",
+    hint: "Choose the reasoning effort for the next Gemini prompt.",
+    emptyMessage: options.length ? `No Gemini reasoning efforts match "${query}".`
+      : isRefreshing ? "Loading Gemini reasoning choices…"
+      : "Gemini has not reported reasoning choices for this model.",
+    items: makeSlashChoices(definitions, "geminiEffort", selected, query),
+  };
+}
+
 export function kimiEffortSlashState(session: SlashPaletteSession, query: string): SlashChoiceState {
   const busy = session.status === "active" || session.status === "approval" || session.status === "stopping";
   const unavailable = session.kimiEffort && !(session.kimiEffortOptions ?? [])
@@ -1184,7 +1220,9 @@ export function buildSlashPaletteState(
                     ? opencodeEffortSlashState(session, rawOptionQuery)
                     : session.agent === "Kimi"
                       ? kimiEffortSlashState(session, rawOptionQuery)
-                      : null
+                      : session.agent === "Gemini"
+                        ? geminiEffortSlashState(session, rawOptionQuery, isRefreshingModelOptions, modelOptionsError)
+                        : null
               : activeCommand.id === "fast"
                 ? session.agent === "Codex"
                   ? codexFastSlashState(

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -592,12 +592,30 @@ describe("AgentDefaultModelControl", () => {
   });
 });
 
+it("lets a user choose a Neon default reasoning effort before starting a Gemini session", () => {
+  const onSelectEffort = vi.fn();
+  function FreshPreferences() {
+    const [model, setModel] = useState("default");
+    return <GeminiPreferencesPanel defaultGeminiModel={model} onSelectModel={setModel}
+      defaultGeminiApprovalMode="default" onSelectApprovalMode={vi.fn()} onSelectEffort={onSelectEffort} />;
+  }
+  render(<FreshPreferences />);
+  fireEvent.click(screen.getByRole("combobox", { name: "Gemini default model" }));
+  fireEvent.click(screen.getByRole("option", { name: "Gemini 4 Neon" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Default Gemini reasoning effort" }));
+  for (const label of ["Provider default", "Low", "Medium", "High", "Extra"]) {
+    expect(screen.getByRole("option", { name: label })).toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole("option", { name: "Extra" }));
+  expect(onSelectEffort).toHaveBeenCalledWith("xhigh");
+});
+
 it("Gemini Preferences offers the default model’s advertised reasoning choices", async () => {
   const base = { emoji: "", agent: "Gemini" as const, workdir: "/tmp", status: "idle" as const, preview: "", messages: [] };
   const { onSelectEffort } = renderGeminiPanel({
-    defaultModel: "gemini-pro",
+    defaultModel: "gemini-4-neon",
     sessions: [
-      { ...base, id: "pro", name: "Pro", model: "gemini-pro", geminiReasoning: { options: [{ label: "High", value: "high" }] } },
+      { ...base, id: "neon", name: "Neon", model: "gemini-4-neon", geminiReasoning: { options: [{ label: "High", value: "high" }] } },
       { ...base, id: "flash", name: "Flash", model: "gemini-flash", geminiReasoning: { options: [{ label: "Low", value: "low" }] } },
     ],
   });

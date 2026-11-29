@@ -90,6 +90,8 @@ palette.
 ### Gemini
 
 - Model and reasoning choices come from the Antigravity CLI ACP session. Reasoning choices can vary by model and runtime version.
+- Before discovery, Preferences offers Gemini 4 Neon with the expected Low, Medium, High and Extra levels. A live catalog takes precedence, and Gemini applies the saved level only if the selected model advertises it.
+- Between turns, type `/effort` in the composer to choose a reasoning level for the next prompt. The session tab's status tooltip shows the level Gemini last reported and any differing preference.
 - Preferences saves a Gemini reasoning default for new sessions. TermAl tries the explicit session choice first, then the inherited default if the model supports it, and otherwise leaves the provider’s setting in place.
 - Reasoning changes apply before the next prompt. The session offers Provider default when the runtime advertises a reset. Otherwise it offers Keep current provider setting. A saved default of Provider default leaves the runtime’s choice alone, including on newly created remote sessions.
 - Model selection is session-scoped and uses the live session model list.

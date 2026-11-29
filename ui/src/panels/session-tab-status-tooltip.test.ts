@@ -45,7 +45,30 @@ function createProject(overrides: Partial<Project> = {}): Project {
   };
 }
 
+it("shows Gemini's reported level separately from a pending reasoning choice", () => {
+  const session = createSessionSummary({
+    agent: "Gemini",
+    geminiReasoning: {
+      current: "xhigh", requested: "low",
+      options: [{ value: "xhigh", label: "Extra" }, { value: "low", label: "Low" }],
+    },
+  });
+  const rows = buildSessionTooltipRows(session, new Map(), new Map());
+  expect(rows).toContainEqual({ key: "Reasoning", value: "Extra" });
+  expect(rows).toContainEqual({ key: "Requested reasoning", value: "Low" });
+});
+
 describe("session tab status tooltip location", () => {
+  it("shows an explicit provider reset while Gemini still reports High", () => {
+    const session = createSessionSummary({
+      agent: "Gemini",
+      geminiReasoning: { current: "high", requested: "auto", options: [{ value: "default", label: "Default" }] },
+    });
+    expect(buildSessionTooltipRows(session, new Map(), new Map())).toContainEqual({
+      key: "Requested reasoning", value: "Provider default",
+    });
+  });
+
   const remoteLookup = new Map<string, RemoteConfig>([
     ["local", createBuiltinLocalRemote()],
     ["ssh-lab", createRemote()],

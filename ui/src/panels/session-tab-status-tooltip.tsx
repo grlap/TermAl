@@ -304,11 +304,22 @@ export function buildSessionTooltipRows(
     });
   }
 
-  if (session.agent === "Gemini" && session.geminiApprovalMode) {
-    rows.push({
-      key: "Approval",
-      value: formatTooltipEnumLabel(session.geminiApprovalMode),
-    });
+  if (session.agent === "Gemini") {
+    if (session.geminiApprovalMode) {
+      rows.push({ key: "Approval", value: formatTooltipEnumLabel(session.geminiApprovalMode) });
+    }
+    const reasoning = session.geminiReasoning;
+    const effortLabel = (value: string) =>
+      reasoning?.options?.find(option => option.value === value)?.label ?? formatTooltipEnumLabel(value);
+    const current = reasoning?.current;
+    const preferred = reasoning?.requested ?? reasoning?.inherited;
+    rows.push({ key: "Reasoning", value: current ? effortLabel(current) : "Not reported" });
+    if (reasoning?.requested === "auto" && current !== "auto" && current !== "default") {
+      const canReset = reasoning.options?.some(option => option.value === "auto" || option.value === "default");
+      rows.push({ key: "Requested reasoning", value: canReset ? "Provider default" : "Keep current provider setting" });
+    } else if (preferred && preferred !== "auto" && preferred !== current) {
+      rows.push({ key: reasoning?.requested ? "Requested reasoning" : "Default reasoning", value: effortLabel(preferred) });
+    }
   }
 
   if (session.agent === "OpenCode") {

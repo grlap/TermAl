@@ -56,6 +56,7 @@ import type {
   RemoteConfig,
   SandboxMode,
   Session,
+  SessionModelOption,
 } from "./types";
 import {
   AgentDefaultModelControl,
@@ -1480,6 +1481,13 @@ export function CursorPreferencesPanel({
   );
 }
 
+const NEON_STARTUP_EFFORT_OPTIONS: readonly SessionModelOption[] = [
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra" },
+];
+
 export function GeminiPreferencesPanel({
   defaultGeminiApprovalMode,
   defaultGeminiModel,
@@ -1504,8 +1512,14 @@ export function GeminiPreferencesPanel({
 
   const effortOptions = useMemo(() => {
     const followsProvider = defaultGeminiModel === "default" || defaultGeminiModel === "auto";
-    const advertised = sessions
-      .filter(session => session.agent === "Gemini" && (followsProvider || session.model === defaultGeminiModel))
+    const matchingSessions = sessions.filter(session =>
+      session.agent === "Gemini" && (followsProvider || session.model === defaultGeminiModel));
+    const hasCatalog = matchingSessions.some(({ geminiReasoning }) =>
+      geminiReasoning?.catalogObserved || geminiReasoning?.options?.length);
+    if (defaultGeminiModel === "gemini-4-neon" && !hasCatalog) {
+      return NEON_STARTUP_EFFORT_OPTIONS;
+    }
+    const advertised = matchingSessions
       .flatMap(session => session.geminiReasoning?.options ?? [])
       .filter(option => option.value !== "auto" && option.value !== "default");
     return [...new Map(advertised.map(option => [option.value, option])).values()];
@@ -1553,6 +1567,7 @@ export function GeminiPreferencesPanel({
             />
             <p className="session-control-hint">
               {unavailableEffort ? "Gemini has not advertised the saved effort for the default model. New sessions fall back when it is unavailable."
+                : effortOptions === NEON_STARTUP_EFFORT_OPTIONS ? "Expected Neon levels. Gemini confirms available choices when the session starts."
                 : effortOptions.length === 0 ? "Refresh a Gemini session's model options to discover reasoning choices."
                   : "New sessions use this effort when their model supports it."}
             </p>

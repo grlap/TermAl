@@ -4387,6 +4387,39 @@ Please add tests.`,
     expect(screen.getByRole("listbox", { name: "Codex reasoning effort" })).toBeInTheDocument();
   });
 
+  it("discovers Gemini reasoning choices on /effort even when the model list is loaded", async () => {
+    const onRefreshSessionModelOptions = vi.fn();
+    render(renderFooter({
+      onRefreshSessionModelOptions,
+      committedDraft: "/effort",
+      session: makeSession("session-a", {
+        agent: "Gemini", model: "gemini-4-neon",
+        modelOptions: [{ label: "Gemini 4 Neon", value: "gemini-4-neon" }],
+      }),
+    }));
+    await waitFor(() => expect(onRefreshSessionModelOptions).toHaveBeenCalledWith("session-a"));
+  });
+
+  it("selects an advertised Gemini effort from the prompt", () => {
+    const onSessionSettingsChange = vi.fn();
+    render(renderFooter({
+      onSessionSettingsChange,
+      session: makeSession("session-a", {
+        agent: "Gemini",
+        model: "gemini-4-neon",
+        geminiReasoning: {
+          current: "high",
+          options: [{ value: "high", label: "High" }, { value: "xhigh", label: "Extra" }],
+        },
+      }),
+    }));
+    const textarea = screen.getByLabelText("Message session-a");
+    fireEvent.change(textarea, { target: { value: "/effort extra" } });
+    expect(screen.getByRole("listbox", { name: "Gemini reasoning effort" })).toBeInTheDocument();
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSessionSettingsChange).toHaveBeenCalledWith("session-a", "geminiEffort", "xhigh");
+  });
+
   it("shows a pending slash state while session settings are applying", () => {
     render(
       renderFooter({

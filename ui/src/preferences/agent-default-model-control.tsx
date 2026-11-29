@@ -87,7 +87,10 @@ export function defaultModelOptionsFromSessions(
     );
 
   return {
-    options: defaultModelComboboxOptions(agent, value, liveModelOptions),
+    options: defaultModelComboboxOptions(agent, value,
+      agent === "Gemini" && liveModelOptions.length === 0
+        ? [{ value: "gemini-4-neon", label: "Gemini 4 Neon" }]
+        : liveModelOptions),
   };
 }
 
