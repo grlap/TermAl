@@ -9,7 +9,7 @@ Follow the host-injected mailbox protocol and [agent mailbox documentation](../.
 
 Read from the durable cursor, process every message in order, send necessary replies, then acknowledge the unchanged page receipt. Use stable idempotency keys for sends and preserve the original intent and route on retry. A saved send is separate from recipient wake or completion. Read the exact message's current status before acting on an unconfirmed wake. Use the tool's structured arguments or a literal file for message bodies, notes, and commit messages so shell interpolation cannot execute their contents.
 
-For an outstanding dependency, follow [waits and handoffs](references/waits.md). For restart or cutover holds, use [Greg-operated restart coordination](references/restart.md). A mailbox delivery, session status, or queued result grants no capacity, provider override, or permission to begin new work.
+For an outstanding dependency, follow [waits and handoffs](references/waits.md). For restart or cutover holds, use [Greg-operated restart coordination](references/restart.md). A mailbox delivery, session status, or queued result grants neither a provider override nor permission to begin new work.
 
 Before assigning work or routing a handoff to a replacement session, verify
 its exact session ID, project, tracker binding, and write policy. Coordinate

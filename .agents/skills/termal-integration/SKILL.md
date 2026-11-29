@@ -7,7 +7,7 @@ description: Prepare, review, gate, publish, and land exact TermAl candidates, i
 
 Read the [Commit and push policy](references/landing-authority.md) before committing, pushing, installing, or changing authority text. It carries Greg's standing authorization, its limits, and its precedence over conflicting repository procedures. Read [remote test refs](references/test-refs.md) before publishing or consuming an author or integration test ref.
 
-For code review, run [review-changes](../../../.claude/commands/review-changes.md) in the active writable parent. Use TermAl's read-only [review-code](../../../.claude/commands/review-code.md) leaves. A review round counts at most two independent reviews. Use at most one authorized Kimi substitute and at most three spawns. A leaf runs no gates, makes no edits, writes nothing to the tracker and spawns no nested reviewers. A Central pair needs the assigned integration scheduler's named `SPAWN NOW` for the exact candidate under [scheduled capacity](../termal-coordination/references/waits.md#scheduled-capacity). An early-review request alone grants no slot.
+For code review, run [review-changes](../../../.claude/commands/review-changes.md) in the active writable parent. Use TermAl's read-only [review-code](../../../.claude/commands/review-code.md) leaves. A review round counts at most two independent reviews. Use at most one authorized Kimi substitute and at most three spawns. A leaf runs no gates, makes no edits, writes nothing to the tracker and spawns no nested reviewers.
 
 Use an exact clean, recorded input throughout. Identify the reviewer scope
 with the Git base, candidate, and changed paths. The launcher binds a run

@@ -313,6 +313,12 @@ impl ContendedHistory {
         query: SessionHistorySelector<'_>,
         mut on_backoff: impl FnMut(&Self),
     ) -> Result<LocalSessionHistorySnapshot, ApiError> {
+        // A backoff can resume later than requested. Exercise real SQLite
+        // contention on both sides of the warning, at the writer's release,
+        // and just before expiry without reopening SQLite every 25 ms.
+        let mut wake_times = [9_999, 10_000, 50_000, 59_999, 60_000]
+            .into_iter()
+            .map(Duration::from_millis);
         self.state.capture_local_session_history_with_wait(
             &self.id,
             query,
@@ -336,7 +342,9 @@ impl ContendedHistory {
                     });
                     assert!(progressed, "history backoff held StateInner");
                 }
-                self.elapsed.set(self.elapsed.get() + delay);
+                let wake = wake_times.next().expect("capture exceeded its deadline");
+                assert!(!delay.is_zero() && self.elapsed.get() + delay <= wake);
+                self.elapsed.set(wake);
                 on_backoff(self);
             },
             |spent| {

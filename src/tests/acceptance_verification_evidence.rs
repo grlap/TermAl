@@ -38,6 +38,17 @@ impl EngramControlTransport for VerificationPages {
             assert_eq!(binding["basis"]["work_revision"], *expected_work_revision);
             return Ok(binding.clone());
         }
+        self.next_verification_page(request)
+    }
+
+    fn shutdown_session(&self, _: &str) {}
+}
+
+impl VerificationPages {
+    fn next_verification_page(
+        &self,
+        request: &EngramControlRequest,
+    ) -> Result<Value, EngramTransportError> {
         assert!(matches!(
             request,
             EngramControlRequest::AcceptanceVerificationRead { .. }
@@ -60,8 +71,6 @@ impl EngramControlTransport for VerificationPages {
         }
         Ok(page)
     }
-
-    fn shutdown_session(&self, _: &str) {}
 }
 
 fn row(position: i64, source: &EngramSourceId) -> Value {
@@ -87,31 +96,22 @@ fn read(
 ) -> (
     Result<(), ApiError>,
     AcceptanceEvaluationTask,
-    Arc<VerificationPages>,
+    VerificationPages,
 ) {
-    let (state, project, parent, root) = fixture();
-    install_store(&state, &project, &root);
-    let transport = Arc::new(VerificationPages {
+    let transport = VerificationPages {
         binding: None,
         pages: Mutex::new(pages.into()),
         requests: Mutex::new(Vec::new()),
-    });
-    state.install_test_engram_transport(transport.clone());
-    let store = established_store(&state, &project).unwrap();
-    let mut discovery = state
-        .acceptance_evidence_discovery_target(&parent, &store)
-        .unwrap();
-    discovery.identity =
-        acceptance_core_identity(&evidence_selection::canonical_core_receipt()).unwrap();
-    let (show, full, _) = evidence_selection::canonical_binding_receipts();
+    };
+    let (show, full, closure) = evidence_selection::canonical_binding_receipts();
+    let basis = serde_json::from_value(closure["basis"].clone()).unwrap();
     let mut task = parse_acceptance_evaluation_task(show, full).unwrap();
     let now = std::time::Instant::now();
-    let result = state.read_acceptance_verification_evidence(
-        &store,
-        &mut task,
-        &discovery,
+    let result = task.read_private_verification_pages(
+        basis,
         now + Duration::from_secs(120),
         &|| now,
+        |request, _| transport.next_verification_page(request),
     );
     (result, task, transport)
 }
@@ -150,7 +150,13 @@ fn verify_private_source_markers(current: EngramSourceId, older: EngramSourceId)
     show["status"]["work"]["evaluation_mode"] = json!("independent_session");
     let transport = Arc::new(VerificationPages {
         binding: Some(closure),
-        pages: Mutex::new(vec![page(vec![row(2, &current), row(4, &older)], 0, 0, None)].into()),
+        pages: Mutex::new(
+            vec![
+                page(vec![row(4, &older)], 0, 1, Some("current-evidence")),
+                page(vec![row(6, &current)], 1, 0, None),
+            ]
+            .into(),
+        ),
         requests: Mutex::new(Vec::new()),
     });
     state.install_test_engram_transport(transport.clone());
@@ -173,12 +179,33 @@ fn verify_private_source_markers(current: EngramSourceId, older: EngramSourceId)
             },
         )
         .unwrap();
-    let AcceptanceEvaluationRequestResponse::Spawned { delegation, .. } = response else {
+    let AcceptanceEvaluationRequestResponse::Spawned {
+        delegation,
+        criterion_evidence,
+        ..
+    } = response
+    else {
         panic!("independent evaluator required");
     };
     let brief = &delegation.delegation.prompt;
-    for (position, matches) in [(2, true), (4, false)] {
+    for (position, matches) in [(4, false), (6, true)] {
         let locator = format!("{position:032x}");
+        let criteria: Vec<_> = criterion_evidence
+            .iter()
+            .filter(|association| association.locators.contains(&locator))
+            .map(|association| association.criterion)
+            .collect();
+        assert_eq!(
+            criteria,
+            [2],
+            "each verification belongs to the bound criterion"
+        );
+        assert!(
+            brief.lines().any(
+                |line| line.trim_start().starts_with("Criterion 2:") && line.contains(&locator)
+            ),
+            "the evaluator must receive the criterion association for {locator}"
+        );
         let lines = brief
             .lines()
             .filter(|line| line.contains(&locator) && line.contains("(verification "))
@@ -197,7 +224,9 @@ fn verify_private_source_markers(current: EngramSourceId, older: EngramSourceId)
             .unwrap()
             .contains("private-path.txt")
     );
-    assert_eq!(transport.requests.lock().unwrap().len(), 1);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["after"], "current-evidence");
 }
 
 #[test]

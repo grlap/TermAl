@@ -69,10 +69,37 @@ fn after_token(command: &Value) -> String {
     words.next().expect("a token after --after").to_owned()
 }
 
-/// Requests an independent evaluation whose criterion 1 cites `record`. Its
-/// exact read carries `first` as the record's assessment; an `--after` read
-/// returns the page `pages` maps its token to, and any other token fails as a
-/// transport failure.
+fn record_reply(
+    record: &str,
+    first: &Value,
+    pages: &[(String, Value)],
+    args: &[String],
+) -> Option<Result<Value, EngramTransportError>> {
+    let at = args.iter().position(|arg| arg == "--note")?;
+    assert_eq!(args[at + 1], record, "only the cited record is read");
+    Some(match args.iter().position(|arg| arg == "--after") {
+        None => Ok(json!({"work_ref": "w-task", "note": verification_note(record, Some(first))})),
+        Some(after) => pages
+            .iter()
+            .find(|(token, _)| *token == args[after + 1])
+            .map(|(_, page)| json!({"work_ref": "w-task", "locator": record, "assessment": page}))
+            .ok_or_else(|| EngramTransportError::transport("the tracker process exited")),
+    })
+}
+
+fn read_summary(record: &str, first: Value, pages: Vec<(String, Value)>) -> Value {
+    let summaries = read_records(
+        reader_task(record),
+        |args| record_reply(record, &first, &pages, args).expect("an exact record read"),
+        later(),
+    );
+    let [summary] = summaries.as_slice() else {
+        panic!("expected one assessment for {record}");
+    };
+    serde_json::to_value(summary).unwrap()
+}
+
+/// Requests an independent evaluation whose criterion 1 cites `record`.
 fn evaluate_record(
     record: &'static str,
     first: Value,
@@ -88,29 +115,10 @@ fn evaluate_record(
         "criterionEvidence": [{"criterion": 1, "locators": [record]}]}))
     .unwrap();
     let show = show_receipt(None);
-    let mut note = json!({
-        "locator": record, "kind": "verification", "family": "notes",
-        "by": "peer-holder (agent=claude)", "created_at": "2026-10-05T01:18:16Z",
-        "summary": "`node scripts/test-launcher.mjs full` exited 0\nfull gate passed: 5 stages",
-        "body_bytes": 617, "non_holder": false,
-        "verification": {"check_kind": "test", "producer_outcome": "succeeded",
-            "result": "passed", "source_revision": "content-v1:e053bbdf"}
-    });
-    note["assessment"] = first;
     let response = state
         .request_acceptance_evaluation_with_runner(&parent, request, move |_, args, _| {
-            if let Some(at) = args.iter().position(|arg| arg == "--note") {
-                assert_eq!(args[at + 1], record, "only the cited record is read");
-                return match args.iter().position(|arg| arg == "--after") {
-                    None => Ok(json!({"work_ref": "w-task", "note": note.clone()})),
-                    Some(after) => pages
-                        .iter()
-                        .find(|(token, _)| *token == args[after + 1])
-                        .map(|(_, page)| {
-                            json!({"work_ref": "w-task", "locator": record, "assessment": page})
-                        })
-                        .ok_or_else(|| EngramTransportError::transport("the tracker process exited")),
-                };
+            if let Some(reply) = record_reply(record, &first, &pages, args) {
+                return reply;
             }
             if args.iter().any(|arg| arg == "inspect") {
                 Ok(super::super::evidence_selection::canonical_core_receipt())
@@ -380,9 +388,7 @@ fn a_malformed_summary_page_stops_the_read() {
         let mut first = captured_assessment(ONE_PAGE_SUMMARY);
         break_page(&mut first);
 
-        let (wire, _) = evaluate_record(ONE_PAGE_RECORD, first, Vec::new());
-
-        let summary = &wire["obligationAssessments"][0];
+        let summary = read_summary(ONE_PAGE_RECORD, first, Vec::new());
         assert_eq!(
             summary["incompleteReason"],
             json!("malformed_page"),
@@ -421,9 +427,7 @@ fn a_rejected_first_summary_page_leaves_nothing_counted() {
         let mut first = captured_assessment(TWO_PAGE_FIRST);
         break_page(&mut first);
 
-        let (wire, _) = evaluate_record(TWO_PAGE_RECORD, first, Vec::new());
-
-        let summary = &wire["obligationAssessments"][0];
+        let summary = read_summary(TWO_PAGE_RECORD, first, Vec::new());
         assert_eq!(
             summary["incompleteReason"],
             json!(reason),
@@ -478,13 +482,12 @@ fn a_later_summary_page_from_another_cut_or_with_a_bad_row_stops_the_read() {
         let mut second = captured_assessment(TWO_PAGE_SECOND);
         break_page(&mut second);
 
-        let (wire, _) = evaluate_record(
+        let summary = read_summary(
             TWO_PAGE_RECORD,
             first.clone(),
             vec![(token.clone(), second)],
         );
 
-        let summary = &wire["obligationAssessments"][0];
         assert_eq!(
             summary["incompleteReason"],
             json!(reason),
@@ -504,7 +507,7 @@ fn a_later_summary_page_from_another_cut_or_with_a_bad_row_stops_the_read() {
             "{case}: {summary}"
         );
         assert!(
-            has_group(summary, "left_out", "not_yet_defined", 40),
+            has_group(&summary, "left_out", "not_yet_defined", 40),
             "{case}: {summary}"
         );
         assert_eq!(

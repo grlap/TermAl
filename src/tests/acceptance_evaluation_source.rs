@@ -220,14 +220,7 @@ fn acceptance_requested_claim_controls_the_root_even_when_another_claim_is_bound
     for case in ["shared", "distinct", "unnamed", "unconfirmed"] {
         let (state, project, parent, root) = fixture();
         install_store(&state, &project, &root);
-        make_workdir_a_worktree(&root);
-        fs::write(
-            root.join(".gitignore"),
-            ".engram-project\nprojects/\nwork-read-args.txt\n.worktrees/\n",
-        )
-        .unwrap();
-        run_git_test_command(&root, &["add", ".gitignore"]);
-        run_git_test_command(&root, &["commit", "--quiet", "-m", "ignore worktrees"]);
+        make_workdir_a_worktree_ignoring(&root, ".worktrees/\n");
         let first = root.join(".worktrees/first");
         run_git_test_command(
             &root,
@@ -512,10 +505,14 @@ fn acceptance_does_not_fall_back_to_workdir_when_the_authoritative_root_has_no_s
 /// request runs; they are ignored, as a real store outside the repository
 /// never shows in its revision.
 pub(super) fn make_workdir_a_worktree(root: &FsPath) {
+    make_workdir_a_worktree_ignoring(root, "");
+}
+
+pub(super) fn make_workdir_a_worktree_ignoring(root: &FsPath, extra_patterns: &str) {
     init_git_document_test_repo(root);
     fs::write(
         root.join(".gitignore"),
-        ".engram-project\nprojects/\nwork-read-args.txt\n",
+        format!(".engram-project\nprojects/\nwork-read-args.txt\n{extra_patterns}"),
     )
     .unwrap();
     fs::write(root.join("judged.txt"), "the judged content\n").unwrap();

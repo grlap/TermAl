@@ -35,8 +35,7 @@ absolute `--engram-binary` and `--engram-sha256`; never substitute an unpinned
 binary. The launcher never installs, builds production UI, mutates `ui/dist`,
 restarts a host, or changes live-store policy.
 
-Use [scheduled capacity](../../termal-coordination/references/waits.md#scheduled-capacity)
-for Central slots. Its named grant and END routing apply to the exact scheduled Central job. On DL560 and Windows B, check actual resources and input conflicts before launching independent work.
+For concurrent runs, follow [Starting work](../../termal-coordination/references/waits.md#starting-work).
 
 ### Failed gate investigation
 

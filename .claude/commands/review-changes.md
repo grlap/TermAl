@@ -101,10 +101,6 @@ verifies the required preflight and completes the applicable final-diff audit
 before publishing the ref, then obtains the remote gate on that pushed
 candidate. New Markdown-only candidates use the local exact link check below.
 
-Before starting a scheduled focused check or final gate, follow
-[scheduled capacity](../../.agents/skills/termal-coordination/references/waits.md#scheduled-capacity)
-and obtain the assigned scheduler's exact `LAUNCH NOW` for that run.
-
 Run the maintained launcher from the clean candidate checkout:
 
 ```bash
@@ -126,10 +122,8 @@ input checks, fail-fast execution, logs and diagnostic summary. Do not run the
 individual gates manually. Do not import launcher functions from inline Node,
 override its stage array, reconstruct the sequence, or write another runner.
 
-Launch with a supported completion wake. For a scheduled launch, complete the
-[scheduler handoff](../../.agents/skills/termal-coordination/references/waits.md#scheduled-capacity)
-before yielding. End the turn immediately after launch acknowledgement and
-any required handoff. Resume only on that completion notification. Do not
+Launch with a supported completion wake. End the turn after the launcher acknowledges the start.
+Resume only on that completion notification. Do not
 keep the turn alive with repeated execution waits, poll processes, tail logs,
 count passing tests, or narrate unchanged status.
 
@@ -186,30 +180,6 @@ action.
 
 ## Step 3: Spawn delegated reviewers
 
-For a Central pair, obtain the assigned TermAl integration scheduler's named
-`SPAWN NOW` for the exact candidate before spawning either child. Use the
-[scheduled capacity procedure](../../.agents/skills/termal-coordination/references/waits.md#scheduled-capacity)
-for the slot. The parent sends START to the scheduler when the first child
-is created. Before spawning any Kimi stand-in, including after Step 5 fan-in,
-confirm the named grant explicitly covers that stand-in. If it does not and
-no child was created on the grant, report NO START or the refusal to close
-that unused grant before requesting a new named grant for the outstanding
-reviewers on the same candidate. Use only the new grant for further spawns.
-If the grant does not cover the stand-in and a child has started, request
-a named continuation on the occupied slot for the same candidate. Wait for
-the scheduler's decision before spawning under a new grant or continuation.
-If the scheduler declines, report the missing reviewer, wait for any
-children still outstanding and close any open grant under the rules below.
-
-The parent releases the slot when the round finishes or is abandoned. Send
-NO START for a still-open grant under which no child was created. Once any
-child starts, send END only after all started children, including any
-stand-in, are terminal and the parent
-has recovered and verified their original result packets under Step 5 or
-confirmed them unavailable. A held child remains outstanding. Keep the slot
-open through initial fan-in while a stand-in or the scheduler's decision on
-it is pending.
-
 Using `termal_spawn_session`, create two child delegation sessions from the current parent session:
 
 1. Codex reviewer
@@ -252,8 +222,7 @@ An `attentionRequired` wake ends the wait with a reviewer still held. Follow
 for the actions offered by the hold. After an authorized resume or cancellation
 clears the hold, register a new fan-in for any outstanding children. If all
 started children are terminal, continue to Step 5. If the hold persists, record
-the recovery owner and wake route. The held reviewer remains outstanding under
-Step 3's rule for END.
+the recovery owner and wake route. The held reviewer remains outstanding for fan-in.
 
 While the reviewers run, keep the reviewed files unchanged: reviewers read the live working tree, so an edit during the review makes it cover a moving target. Make independent edits in another worktree. A deliberate edit to the reviewed files needs a new gate and a new review; do not read the earlier result as covering it.
 

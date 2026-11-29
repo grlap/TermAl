@@ -27,14 +27,7 @@ const SIGHTED_WORK_ID: &str = "01a0b6c5-4b4f-7b41-9e32-edc597077acf";
 fn named_root_parent() -> (AppState, String, EngramAuthorityStoreKey, String) {
     let (state, project, parent, root) = fixture();
     install_store(&state, &project, &root);
-    source::make_workdir_a_worktree(&root);
-    fs::write(
-        root.join(".gitignore"),
-        ".engram-project\nprojects/\nwork-read-args.txt\n.worktrees/\n",
-    )
-    .unwrap();
-    run_git_test_command(&root, &["add", ".gitignore"]);
-    run_git_test_command(&root, &["commit", "--quiet", "-m", "ignore worktrees"]);
+    source::make_workdir_a_worktree_ignoring(&root, ".worktrees/\n");
     let worktree = root.join(".worktrees").join("wt");
     run_git_test_command(
         &root,
