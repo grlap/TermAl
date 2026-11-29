@@ -41,6 +41,240 @@ fn stamp_new_codex_thread_generation(
 }
 
 impl AppState {
+    pub(crate) fn gemini_conversation(
+        &self,
+        session_id: &str,
+        external_id: &str,
+    ) -> Option<GeminiConversationState> {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let record = &inner.sessions[inner.find_session_index(session_id)?];
+        record.gemini_conversation_for(external_id).cloned()
+    }
+
+    // A replacement may bind the conversation while its predecessor is saving a
+    // speculative model change. Do not use that bit until the writer settles it.
+    pub(crate) fn settled_gemini_conversation(
+        &self,
+        session_id: &str,
+        external_id: &str,
+    ) -> Result<Option<GeminiConversationState>> {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(record) = inner
+            .find_session_index(session_id)
+            .map(|i| &inner.sessions[i])
+        else {
+            return Ok(None);
+        };
+        if record.external_session_id.as_deref() != Some(external_id) {
+            return Ok(None);
+        }
+        if record.gemini_override_reservation.is_some() {
+            return Err(GeminiPromptDeferred::ConfigChanged.into());
+        }
+        Ok(record.gemini_conversation_for(external_id).cloned())
+    }
+
+    pub(crate) fn save_gemini_conversation(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        external_id: &str,
+        model_override_applied: bool,
+        promotion: Option<(bool, Option<GeminiResetConfirmation>)>,
+        reservation: Option<Uuid>,
+        deadline: std::time::Instant,
+    ) -> Result<Option<GeminiConversationState>> {
+        let (expected, dispatch) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let index = inner
+                .find_session_index(session_id)
+                .ok_or(GeminiPromptDeferred::ConfigChanged)?;
+            let record = &mut inner.sessions[index];
+            if !record.runtime.matches_runtime_token(token) || record.runtime_stop_in_progress {
+                return Err(GeminiPromptDeferred::ConfigChanged.into());
+            }
+            let binding = record.external_session_id.as_deref();
+            let newly_bound = binding.is_none() && promotion.is_some();
+            if binding != Some(external_id) && !newly_bound {
+                return Ok(None);
+            }
+            if record.gemini_override_reservation.is_some() {
+                return Err(GeminiPromptDeferred::ConfigChanged.into());
+            }
+            record.gemini_override_reservation = reservation;
+            let previous = record.gemini_conversation_for(external_id);
+            let expected = GeminiConversationState {
+                external_id: external_id.to_owned(),
+                model_override_applied,
+                confirmed_reset: if newly_bound {
+                    promotion.as_ref().and_then(|(_, reset)| reset.clone())
+                } else {
+                    previous.and_then(|row| row.confirmed_reset.clone())
+                },
+                guidance_owed: if newly_bound {
+                    promotion.is_some_and(|(owed, _)| owed)
+                } else {
+                    previous.is_some_and(|previous| previous.guidance_owed)
+                },
+            };
+            let dispatch = if previous == Some(&expected) {
+                None
+            } else {
+                if newly_bound {
+                    set_record_external_session_id(record, Some(external_id.to_owned()));
+                }
+                record.gemini_conversation = Some(expected.clone());
+                inner.stamp_session_at_index(index);
+                let outcome = if newly_bound {
+                    self.commit_gemini_snapshot_locked(&mut inner)?
+                } else {
+                    self.persist_internal_locked_with_outcome(&inner)?
+                };
+                outcome.require_session_saved(session_id)?;
+                Some(outcome.dispatch)
+            };
+            (expected, dispatch)
+        };
+        let target = PersistFenceTarget::GeminiConversation {
+            session_id: session_id.to_owned(),
+            expected: expected.clone(),
+        };
+        if dispatch != Some(PersistDispatch::Synchronous) {
+            let (fence, waiter) = PersistFence::new(target.clone(), deadline);
+            if self
+                .persist_tx
+                .send(PersistRequest::Fence(Box::new(fence)))
+                .is_ok()
+            {
+                waiter.wait().map_err(|error| {
+                    anyhow!("Gemini conversation row was not acknowledged: {error:?}")
+                })?;
+                return Ok(Some(expected));
+            }
+            if dispatch == Some(PersistDispatch::BackgroundQueued) {
+                bail!("Gemini conversation persistence worker is unavailable");
+            }
+        }
+        let connection = open_sqlite_state_read_connection(&self.persistence_path)?;
+        if !target.is_already_durable(&connection)? {
+            bail!("Gemini conversation was not confirmed in its saved row");
+        }
+        Ok(Some(expected))
+    }
+
+    // Called with the ACP reader's cache locked after fencing the protected row.
+    // Commit the clear only while the same runtime owns that acknowledged row.
+    pub(crate) fn save_confirmed_gemini_reset(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        expected: &GeminiConversationState,
+        confirmation: GeminiResetConfirmation,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(session_id)
+            .ok_or(GeminiPromptDeferred::ConfigChanged)?;
+        let record = &mut inner.sessions[index];
+        if !record.runtime.matches_runtime_token(token)
+            || record.runtime_stop_in_progress
+            || record.gemini_override_reservation.is_some()
+            || record.gemini_conversation_for(&expected.external_id) != Some(expected)
+        {
+            return Err(GeminiPromptDeferred::ConfigChanged.into());
+        }
+        let conversation = record
+            .gemini_conversation
+            .as_mut()
+            .expect("matched Gemini conversation");
+        if !conversation.model_override_applied
+            && conversation.confirmed_reset.as_ref() == Some(&confirmation)
+        {
+            return Ok(());
+        }
+        conversation.confirmed_reset = Some(confirmation);
+        conversation.model_override_applied = false;
+        inner.stamp_session_at_index(index);
+        if let Err(error) = self.persist_session_internal_locked(&inner, session_id) {
+            inner.sessions[index].gemini_conversation = Some(expected.clone());
+            inner.stamp_session_at_index(index);
+            return Err(error.context(GeminiPromptDeferred::ConversationNotDurable));
+        }
+        Ok(())
+    }
+
+    // Queue the correction behind any in-flight row write, even if its fence
+    // expired. The next prompt still fences the exact owning row before use.
+    pub(crate) fn settle_gemini_override_reservation(
+        &self,
+        session_id: &str,
+        reservation: Uuid,
+        external_id: &str,
+        undo: bool,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return Ok(());
+        };
+        let record = &mut inner.sessions[index];
+        if record.gemini_override_reservation != Some(reservation) {
+            return Ok(());
+        }
+        record.gemini_override_reservation = None;
+        if !undo || record.gemini_conversation_for(external_id).is_none() {
+            return Ok(());
+        }
+        if let Some(conversation) = &mut record.gemini_conversation {
+            conversation.model_override_applied = false;
+        }
+        inner.stamp_session_at_index(index);
+        self.persist_session_internal_locked(&inner, session_id)
+    }
+
+    // Reserve the first guidance frame only after the owning row is durable.
+    // Stop before admission leaves the obligation attached to the external ID.
+    pub(crate) fn admit_gemini_prompt(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        external_id: &str,
+        expected: Option<&GeminiConversationState>,
+        includes_guidance: bool,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return Err(GeminiPromptDeferred::ConfigChanged.into());
+        };
+        let record = &mut inner.sessions[index];
+        if !record.runtime.matches_runtime_token(token)
+            || record.runtime_stop_in_progress
+            || record.external_session_id.as_deref() != Some(external_id)
+            || record.gemini_override_reservation.is_some()
+            || record.gemini_conversation_for(external_id) != expected
+        {
+            return Err(GeminiPromptDeferred::ConfigChanged.into());
+        }
+        if includes_guidance {
+            let Some(conversation) = record
+                .gemini_conversation
+                .as_mut()
+                .filter(|c| c.guidance_owed)
+            else {
+                return Err(GeminiPromptDeferred::ConfigChanged.into());
+            };
+            conversation.guidance_owed = false;
+            inner.stamp_session_at_index(index);
+            if let Err(error) = self.persist_session_internal_locked(&inner, session_id) {
+                if let Some(conversation) = &mut inner.sessions[index].gemini_conversation {
+                    conversation.guidance_owed = true;
+                }
+                inner.stamp_session_at_index(index);
+                return Err(error.context(GeminiPromptDeferred::ConversationNotDurable));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a saved Codex thread whose history is lost may be replaced by
     /// a fresh thread: only when it was saved under the current account
     /// generation. After an account action a lost thread is never silently
