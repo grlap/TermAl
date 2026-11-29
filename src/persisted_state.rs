@@ -899,6 +899,8 @@ pub(crate) struct PersistedSessionRecord {
     pub(crate) codex_thread_account_generation: Option<u64>,
     pub(crate) external_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) gemini_conversation: Option<GeminiConversationState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) codex_terminal_archive: Option<CodexTerminalArchive>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     pub(crate) queued_prompts: VecDeque<QueuedPromptRecord>,
@@ -1039,6 +1041,7 @@ impl PersistedSessionRecord {
             codex_thread_profile: self.codex_thread_profile.clone(),
             codex_thread_account_generation: self.codex_thread_account_generation,
             external_session_id: self.external_session_id.clone(),
+            gemini_conversation: self.gemini_conversation.clone(),
             codex_terminal_archive: self.codex_terminal_archive.clone(),
             queued_prompts: self.queued_prompts.clone(),
             queued_peer_messages: self.queued_peer_messages.clone(),
@@ -1095,6 +1098,11 @@ impl PersistedSessionRecord {
             codex_thread_profile: record.codex_thread_profile,
             codex_thread_account_generation: record.codex_thread_account_generation,
             external_session_id: record.external_session_id.clone(),
+            gemini_conversation: record
+                .gemini_conversation
+                .as_ref()
+                .filter(|state| record.external_session_id.as_deref() == Some(&state.external_id))
+                .cloned(),
             codex_terminal_archive: record.codex_terminal_archive.clone(),
             queued_prompts: record.queued_prompts.clone(),
             queued_peer_messages: record.queued_peer_messages.clone(),
@@ -1195,6 +1203,10 @@ impl PersistedSessionRecord {
         }
         if remote_proxy_identity.is_none() {
             session.pending_prompts.clear();
+            if session.agent == Agent::Gemini {
+                session.model_options.clear();
+                session.gemini_reasoning.clear_observation();
+            }
         } else {
             // Cached proxies only carry the owner's list classification.
             // Discard a stale native link without changing the transcript.
@@ -1289,6 +1301,8 @@ impl PersistedSessionRecord {
             codex_thread_profile: self.codex_thread_profile,
             codex_thread_account_generation: self.codex_thread_account_generation,
             external_session_id: self.external_session_id,
+            gemini_conversation: self.gemini_conversation,
+            gemini_override_reservation: None,
             pending_claude_approvals: HashMap::new(),
             pending_claude_user_inputs: HashMap::new(),
             pending_codex_approvals: HashMap::new(),
