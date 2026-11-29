@@ -1,0 +1,30 @@
+{
+  "id": "01a2261c-9383-7f91-bd72-595409a2825d",
+  "external_ref": null,
+  "title": "Document definitive refusals in discharged predecessor delivery",
+  "outcome": "Operators can distinguish discharged delivery from Engram acceptance.",
+  "acceptance": [
+    "The feature documentation states that discharged means every envelope has a definitive recorded or refused outcome, including a report whose envelopes were all refused."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "docs",
+    "host-recording",
+    "named-root",
+    "review-follow-up",
+    "sync-path"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1dafa-3bd0-7232-a83f-2c1444fd1f49",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

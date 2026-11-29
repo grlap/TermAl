@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published reviewer writePolicy schema now matches the tagged backend policy. Exact reviewed and fully gated commit 603e0bed was fast-forwarded and pushed to master; its verified Windows release artifact is installed with a backup. Fresh independent acceptance passed 2/2. No host restart performed.",
+    "completed_at": "2026-11-29T08:22:45.905608800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

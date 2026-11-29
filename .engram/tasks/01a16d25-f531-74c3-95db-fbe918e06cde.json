@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed the read-only producer diagnosis under the three independently concurred criteria. Verified original independent evaluation cc89464f76ce4171b8becf522b14063c, attempt 1, work revision 2/evidence cut 82, latest and fresh, three PASS on judgment. Exact parent metadata establishes missing structured submissions and absent raw output where available. The peer unvalidated 409 and parent raw-output 404 have distinct causes in the result protocol. Actual provider causes and any pre-retention loss remain unknown. No failed fallback was treated as a verdict. Supported existing-attempt reads suffice for the bounded diagnosis, with no authored reporting change, regression run, provider probe or new reviewer. Criterion three passed as conditional; no test credit claimed. The unrecovered 4FAC R10 second-vendor review stays with the original Engram coordination. Central evaluator END reported to Merger2 at native #148.",
+    "completed_at": "2026-11-29T06:15:03.670054700Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
