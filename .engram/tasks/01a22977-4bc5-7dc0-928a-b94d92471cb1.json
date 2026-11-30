@@ -1,0 +1,29 @@
+{
+  "id": "01a22977-4bc5-7dc0-928a-b94d92471cb1",
+  "external_ref": null,
+  "title": "Avoid linear delegation history scan in worker_queued_followup_expanded_text",
+  "outcome": "Queued turn promotion on root and non-Worker sessions does not linearly scan retained delegation history under the state lock.",
+  "acceptance": [
+    "worker_queued_followup_expanded_text avoids scanning retained delegation history for sessions without a parent delegation (using parent_delegation_id short-circuit or indexed_delegation_for_child).",
+    "Existing Worker queued follow-up guidance regressions continue to pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "coding-workers",
+    "delegation",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

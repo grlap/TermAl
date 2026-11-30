@@ -1,0 +1,28 @@
+{
+  "id": "01a22ad5-431f-7332-80cb-2a34c8e57f07",
+  "external_ref": null,
+  "title": "Surface synchronous SQLite target-row rejection in session settings/role saves",
+  "outcome": "Session settings updates surface known synchronous SQLite target-row rejection before publishing state or returning HTTP 200.",
+  "acceptance": [
+    "When synchronous SQLite fallback rejects the target session row during POST /api/sessions/{id}/settings (such as a session role save), the handler surfaces the failure instead of publishing the change and returning HTTP 200.",
+    "A focused Rust test exercises the partial synchronous SQLite row-rejection path for session settings/role saves and verifies the error response and state consistency."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "persistence",
+    "session-metadata"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

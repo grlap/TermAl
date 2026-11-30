@@ -1,0 +1,27 @@
+{
+  "id": "01a22a3d-01f2-7152-9100-3d1c490ef424",
+  "external_ref": null,
+  "title": "Preserve transcript order for consecutive historical launcher cards and missing anchors",
+  "outcome": "On closed proof replay, consecutive tagged starts A/B can share a preceding message and currently insert B before A. A preceding message which existed but has since disappeared also incorrectly inserts the card at index zero.",
+  "acceptance": [
+    "Two genuine queued starts sharing an anchor appear A then B after proof, including when the transcript was initially empty. If a saved nonempty anchor has disappeared, append the card to the available transcript."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

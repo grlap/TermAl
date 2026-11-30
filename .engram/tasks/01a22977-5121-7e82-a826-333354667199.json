@@ -1,0 +1,28 @@
+{
+  "id": "01a22977-5121-7e82-a826-333354667199",
+  "external_ref": null,
+  "title": "Drop internal expanded_text.is_none() assertion in batched peer Worker guidance test",
+  "outcome": "Batched peer replacement Worker guidance test asserts observable behavior rather than internal queue expanded_text representation.",
+  "acceptance": [
+    "delegation_worker_handoff_batched_peer_replacement_preserves_guidance_at_dispatch asserts observable provider-delivered prompt and visible message behavior without pinning internal pending_prompt.expanded_text.is_none()."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "coding-workers",
+    "delegation",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

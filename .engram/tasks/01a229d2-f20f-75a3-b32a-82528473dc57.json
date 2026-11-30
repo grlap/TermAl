@@ -1,0 +1,27 @@
+{
+  "id": "01a229d2-f20f-75a3-b32a-82528473dc57",
+  "external_ref": null,
+  "title": "Specify and test foreground committed Dart association at the shared Codex capture limit",
+  "outcome": "Exercise a committed foreground Dart run when no shared Codex capture can be retained and document or preserve the supported receipt outcome. Cover a full current-turn capture table without admitting an ambiguous locator.",
+  "acceptance": [
+    "Exercise a committed foreground Dart run when no shared Codex capture can be retained and document or preserve the supported receipt outcome. Cover a full current-turn capture table without admitting an ambiguous locator."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a229f4-cd09-73e1-803e-72b98cfac16e",
+  "external_ref": null,
+  "title": "Verify custody when both a Codex delta and completion are retagged to a reused launcher item",
+  "outcome": "Exercise or establish producer evidence for both frames being retagged; prevent an already attributed directory from being credited to two launches while retaining valid successor evidence.",
+  "acceptance": [
+    "Exercise or establish producer evidence for both frames being retagged; prevent an already attributed directory from being credited to two launches while retaining valid successor evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

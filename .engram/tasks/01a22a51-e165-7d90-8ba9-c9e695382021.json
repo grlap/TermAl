@@ -1,0 +1,30 @@
+{
+  "id": "01a22a51-e165-7d90-8ba9-c9e695382021",
+  "external_ref": null,
+  "title": "Add optional persistent Session Role field and show it in the session tooltip",
+  "outcome": "Users can set, edit, and clear an optional short free-form Role on a session, TermAl persists and restores it across restarts without breaking existing sessions, and the existing session tooltip displays non-empty roles without changing permissions.",
+  "acceptance": [
+    "A session has an optional Role field storing short free-form text, and the user can set, edit, and clear it.",
+    "The Role value is part of durable session data: after a TermAl restart TermAl restores the last saved value, and existing sessions without a set role open normally.",
+    "A set role appears in the existing session tooltip, an empty role adds no row, and Role is purely a description of the session's function while permissions remain in the existing mechanism."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 1,
+  "labels": [
+    "greg-reported",
+    "session-metadata",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

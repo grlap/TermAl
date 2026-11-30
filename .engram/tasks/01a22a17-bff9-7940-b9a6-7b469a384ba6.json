@@ -1,0 +1,28 @@
+{
+  "id": "01a22a17-bff9-7940-b9a6-7b469a384ba6",
+  "external_ref": null,
+  "title": "Windows full gate: federation_prompt_policy_ack_rechecks_expiry_inside_real_mutation hits 5000 ms federation durability writer deadline",
+  "outcome": "federation_prompt_policy_ack_rechecks_expiry_inside_real_mutation does not fail with a 5000 ms federation durability writer deadline under Windows full-gate load.",
+  "acceptance": [
+    "federation_prompt_policy_ack_rechecks_expiry_inside_real_mutation completes issue_federation_prompt_consent reliably under Windows full-gate load without hitting a 5000 ms federation durability writer deadline."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "gate-load",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a22a17-9db0-7153-8eb9-c7ca2d749246",
+  "disposal_reason": "Duplicate of concurrently filed w-c7ca2d749246 by Termal::Tests for the exact same test-da849ed8 federation_prompt_policy_ack_rechecks_expiry_inside_real_mutation 5000 ms durability deadline failure.",
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a22ad5-45db-7b93-9856-b97bf04e6eb4",
+  "external_ref": null,
+  "title": "Add rendered wrapping test coverage for long Session Role values in SessionTabStatusTooltip",
+  "outcome": "SessionTabStatusTooltip tests verify rendered wrapping behavior for a long unbroken session role value.",
+  "acceptance": [
+    "A UI test renders SessionTabStatusTooltip with a long unbroken role value and asserts the rendered DOM value receives the wrapping class/behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "session-metadata",
+    "test-coverage",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

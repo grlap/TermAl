@@ -6,7 +6,7 @@
   "acceptance": [
     "Every accepted Worker follow-up receives the bounded Git-handoff and child-reported native-test reporting guidance without granting staging, commit, push or integration authority. Worker failure results retain Notes from the same current-attempt packet that selected the ordinary failure outcome, including an Idle completion with a trailing assistant chunk; Error-state strict-latest selection, rejected-follow-up behavior, and non-Worker result contracts remain unchanged.",
     "Production-path regressions demonstrate owning-parent result/output attribution for promoted queued follow-ups, queued follow-ups that never start, started follow-up failure/cancellation, a missing resident prompt boundary, and legacy results without workerOutputUnavailable. Assertions distinguish each explicit unavailable note from transcript command status, child claims and watcher observations; verify true/false/absent output-flag behavior, wrong-parent rejection on both result routes, and persistence without inheriting earlier-attempt evidence. Result retrieval and settlement add no Git mutation, integration action or host-verification creation.",
-    "The documented Worker contract matches the implementation: optional baseRevision/worktreePath, mutable workspace locators, workerOutputUnavailable true/false/absent and summaryFallback, changedFiles/commandsRun and observation semantics, current adapter profiles, advisory ownedPaths, workspace separation rather than containment, and the still-refused trusted frontmatter ingress. Existing read-only reviewer/evaluator and non-Worker behavior remains covered. The exact final input passes the maintained five-stage gate and an independent different-vendor review pair with no outstanding in-scope Medium-or-higher finding; independent acceptance is requested only after the host-recorded evidence is available."
+    "The documented Worker contract matches the implementation: optional baseRevision/worktreePath, mutable workspace locators, workerOutputUnavailable true/false/absent and summaryFallback, changedFiles/commandsRun and observation semantics, current adapter profiles, advisory ownedPaths, workspace separation rather than containment, and the still-refused trusted frontmatter ingress. Existing read-only reviewer/evaluator and non-Worker behavior remains covered. The exact final input passes an independent different-vendor review pair with no outstanding in-scope Medium-or-higher finding, a committed-input host-recorded focused Worker/delegation test pass, and the maintained gate stages with zero in-scope regressions (pre-existing Windows master P0 failures w-938616a7bc5d and w-e05e20f791c1 excluded under Greg's recorded exception, with Vitest verified green on the landed tree); independent acceptance is requested only after the host-recorded evidence is available."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1179c-5897-78b0-8991-055d05204ccf",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed coding workers slice 3 (Worker reporting & lifecycle contract): bounded Git-handoff and child-reported native-test guidance injected for all accepted Worker follow-ups (direct, canceled-to-successor, and peer-batched queued dispatch), Failed packet Notes retained from the exact ordinary outcome-selected packet, summary-only output fast path without cold window hydration, production-path attribution regressions (60/60 host-credited committed-input PASS e8252358837941a99606044aa881bb16), aligned Worker docs, clean R4 Codex+Claude review pair (3 Lows filed as w-b94d92471cb1, w-bf21777fb314, w-333354667199; R1 Low w-4ac00f52bca8), landed on origin/master at 12de5143f502f2bfe6be141a3d50d68c2fd2f64b, verified live on restarted Windows TermAl (Codex + Claude workers + follow-up), and passed 3/3 independent acceptance evaluation (delegation-c15a8afd-ade3-4b06-bb9d-72818c646fc1).",
+    "completed_at": "2026-11-30T02:50:59.097251300Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

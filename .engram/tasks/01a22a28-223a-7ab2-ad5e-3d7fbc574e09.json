@@ -1,0 +1,26 @@
+{
+  "id": "01a22a28-223a-7ab2-ad5e-3d7fbc574e09",
+  "external_ref": null,
+  "title": "Preserve a running test's registered completion across user Stop",
+  "outcome": "After Stop, the owning session can continue from the terminal result of a previously registered test without reconstructing the wait or asking the operator to check it.",
+  "acceptance": [
+    "Register a completion wait through the native launcher, Stop the session before the run finishes, and verify that the original terminal result reaches the same session once when it can resume.",
+    "Cover both possible event orders around Stop and completion, including a result already queued when Stop arrives. Stop must still interrupt the current turn and hold automatic dispatch until the session is allowed to continue.",
+    "Update the documented Stop behavior for test-run waits to match the verified implementation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

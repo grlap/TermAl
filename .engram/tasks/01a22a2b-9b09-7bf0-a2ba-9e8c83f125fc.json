@@ -1,0 +1,27 @@
+{
+  "id": "01a22a2b-9b09-7bf0-a2ba-9e8c83f125fc",
+  "external_ref": null,
+  "title": "Finish a reused launcher command card with no corroborating locator when completion ownership is unambiguous",
+  "outcome": "Claude Low at 76ee22fb9: reused command with no streamed locator, including startup refusal, can leave its card Running. Resolve the known card independently of artifact admission while keeping ambiguous mirrors from finishing other executions.",
+  "acceptance": [
+    "Finish a reused launcher command card with no corroborating locator when completion ownership is unambiguous is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

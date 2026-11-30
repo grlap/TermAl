@@ -1,0 +1,27 @@
+{
+  "id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "external_ref": null,
+  "title": "Defer final Unassociated settlement while the original detached launcher start awaits Codex turn proof",
+  "outcome": "src/engram_verification_record.rs:3384. An ordinarily registered detached worker can finish while its genuine tagged item/start and end exist only in the request queue. An early final Unassociated acknowledgement survives the eventual proof.",
+  "acceptance": [
+    "Use a registered detached run with an early worker receipt. While matching proof is pending the receipt remains eligible, after genuine proof it settles once with its own outcome, and foreign or expired proof grants no association."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a22ad5-488c-7f93-96dc-aef5f5f1a4d2",
+  "external_ref": null,
+  "title": "Move session-role restart persistence test out of src/tests/persist.rs into a focused module",
+  "outcome": "Session-role restart persistence coverage lives in a focused Rust test module and src/tests/persist.rs returns below 5,000 lines.",
+  "acceptance": [
+    "The session-role restart persistence test (and optionally related session-metadata persistence tests) is moved out of src/tests/persist.rs into a focused Rust test module, bringing src/tests/persist.rs back under 5,000 lines.",
+    "All moved persistence tests pass under the project test launcher."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "file-size",
+    "test-organization"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

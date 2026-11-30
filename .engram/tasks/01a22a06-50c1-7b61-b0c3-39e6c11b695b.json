@@ -1,0 +1,27 @@
+{
+  "id": "01a22a06-50c1-7b61-b0c3-39e6c11b695b",
+  "external_ref": null,
+  "title": "Suppress the phantom launch row for a TermAl detached startup refused for missing --notify",
+  "outcome": "Both original reviews of 01caa10e0 observed that TermAl's CLI rejects this envelope but the host persists an Unknown launch row. Select the producer-specific rule: the reported Engram invocation used --item with no --notify, actually started its worker and is the P0 acceptance case. A global lexical --notify prerequisite would regress it.",
+  "acceptance": [
+    "A refused detached TermAl invocation leaves no lasting unconfirmed launch or pending output, while a registered compatible Engram invocation without --notify can still attach its own result. Cover both producer behaviours."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

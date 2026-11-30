@@ -1,0 +1,27 @@
+{
+  "id": "01a22ac6-439c-7e21-85df-f4d67f2a3bd2",
+  "external_ref": null,
+  "title": "Preserve distinct pre-start and post-start Codex output losses on the same item and turn tag",
+  "outcome": "src/codex_launcher_output.rs:359 deduplicates a lost frame using its turn tag for the whole queue lifetime. A marker replayed before the genuine start can suppress a later loss for that execution. Codex Medium and Claude Low on 0a4162a93 are the delta and terminal variants of this defect.",
+  "acceptance": [
+    "Exercise both a lost delta and a lost terminal with the same tag/item on either side of the genuine start. Incomplete post-start output cannot attach a result, and an attributable lost end gives the card a timely unconfirmed disposition."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

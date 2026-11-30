@@ -1,0 +1,29 @@
+{
+  "id": "01a22977-4e79-7a52-9b0a-bf21777fb314",
+  "external_ref": null,
+  "title": "Remove redundant reconcile-time Worker guidance write in reconcile_removed_followup_prompt_locked",
+  "outcome": "Canceled Worker follow-up successor transfer relies solely on dispatch-time guidance injection without mutating stored queued prompt expanded_text.",
+  "acceptance": [
+    "reconcile_removed_followup_prompt_locked no longer mutates the successor queued prompt's expanded_text when dispatch-time Worker follow-up guidance injection already covers both ordinary and human queue promotions.",
+    "The existing human canceled-successor Worker follow-up regression exercises human_prompts.rs dispatch-time injection directly without mutating receipted_prompt_intent on stored queue entries, and all Worker follow-up regressions pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "coding-workers",
+    "delegation",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

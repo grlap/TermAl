@@ -53,12 +53,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed coding workers in fresh dedicated worktrees with ordinary Git handoff across all three required slices (w-3c0775859aff, w-44a905db9d7e, w-d3aafa2646d5 seal a4f0d42320414090a8504362149e4000), landed on origin/master at 12de5143f502f2bfe6be141a3d50d68c2fd2f64b, verified by 250/250 host-credited committed-input Worker + delegation tests (174e0eb0801047419bc91a52c956c03e, test-4cb1d894-244b-469c-87eb-f62e9ff09a43), live Windows Codex + Claude worker & follow-up smoke test on restarted ee1130bb5, and 5/5 independent acceptance evaluation (delegation-f32e8fcd-ea65-44e6-97da-309e5055fd11).",
+    "completed_at": "2026-11-30T03:12:36.483289300Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

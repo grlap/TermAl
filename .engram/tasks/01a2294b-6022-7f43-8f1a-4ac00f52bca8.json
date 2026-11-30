@@ -1,0 +1,30 @@
+{
+  "id": "01a2294b-6022-7f43-8f1a-4ac00f52bca8",
+  "external_ref": null,
+  "title": "Allow empty ownedPaths array in MCP isolatedWorktree writePolicy schema for Workers",
+  "outcome": "Schema-validating MCP clients can submit isolatedWorktree Worker delegations with ownedPaths: [] when no advisory path hints apply.",
+  "acceptance": [
+    "The isolatedWorktree alternative in delegation_write_policy_input_schema allows an empty ownedPaths array while preserving validation for sharedWorktree and invalid types.",
+    "An observable MCP spawn/schema regression covers an isolatedWorktree Worker request with ownedPaths: [] succeeding without fabricating a path hint."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "delegation",
+    "mcp",
+    "review-low",
+    "worker"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

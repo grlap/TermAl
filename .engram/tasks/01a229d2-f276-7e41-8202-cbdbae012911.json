@@ -1,0 +1,27 @@
+{
+  "id": "01a229d2-f276-7e41-8202-cbdbae012911",
+  "external_ref": null,
+  "title": "Exercise scheduled cleanup of the original Codex launcher output through turn completion",
+  "outcome": "Dispatch turn/completed, consume the terminal effect's scheduled cleanup, and verify that only that generation's pending executions retire after the durability budget.",
+  "acceptance": [
+    "Dispatch turn/completed, consume the terminal effect's scheduled cleanup, and verify that only that generation's pending executions retire after the durability budget."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

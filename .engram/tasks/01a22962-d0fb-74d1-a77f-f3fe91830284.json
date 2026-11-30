@@ -1,0 +1,27 @@
+{
+  "id": "01a22962-d0fb-74d1-a77f-f3fe91830284",
+  "external_ref": null,
+  "title": "Cover a legacy-first Codex launcher completion using the provider's legacy item shape",
+  "outcome": "A protocol fixture exercises the legacy terminal before the typed event and verifies the resulting launcher association and settlement.",
+  "acceptance": [
+    "Using the legacy wire fields supported by the provider, deliver the original legacy terminal first and then its typed counterpart. Assert the final disposition and that the worker result is recorded at most once."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

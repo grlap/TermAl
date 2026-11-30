@@ -1,0 +1,25 @@
+{
+  "id": "01a22a17-9db0-7153-8eb9-c7ca2d749246",
+  "external_ref": null,
+  "title": "Windows full suite can time out writing consent in federation prompt-policy expiry test",
+  "outcome": "Determine why consent setup exceeds the federation durability writer deadline under full-suite conditions, and fix the demonstrated cause.",
+  "acceptance": [
+    "Account for the full-suite failure and isolated success with evidence.",
+    "Verify consent setup and the existing expiry assertions on the affected path."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

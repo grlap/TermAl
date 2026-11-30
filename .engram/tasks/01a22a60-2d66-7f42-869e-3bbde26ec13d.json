@@ -1,0 +1,27 @@
+{
+  "id": "01a22a60-2d66-7f42-869e-3bbde26ec13d",
+  "external_ref": null,
+  "title": "Keep a transcript disposition for a held focused launcher when original capture or turn proof is unavailable",
+  "outcome": "Claude on 33b699608 (review-result-20245438b08ba21acf7fb25fdaebe8fa06bff8a316a5256d4118c5137edcb48a): when closed replay exceeds the grace period, capture/claim fails, or the response supplies no native turn ID, the held start can disappear from the transcript. Preserve the evidence boundaries and distinguish confirmed commands from unverified or foreign frames.",
+  "acceptance": [
+    "Exercise missing proof and refused closed launch capture through dispatch and verify an explicit transcript disposition for the established original, without assigning worker credit or another turn's activity."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

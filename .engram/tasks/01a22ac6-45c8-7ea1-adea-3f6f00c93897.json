@@ -1,0 +1,27 @@
+{
+  "id": "01a22ac6-45c8-7ea1-adea-3f6f00c93897",
+  "external_ref": null,
+  "title": "Close the original Running launcher card when a successor evicts its capture at capacity",
+  "outcome": "src/codex_events.rs:1314 retires the observation and removes the capture (including its card ID) on eviction. Later expiry cannot dispose of that card.",
+  "acceptance": [
+    "Fill the capture limit with completed-turn launches and start a successor during grace. Only the evicted execution's still-Running card becomes unconfirmed, and unaffected launches retain their cards, outcomes and ownership."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

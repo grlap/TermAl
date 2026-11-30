@@ -1,0 +1,27 @@
+{
+  "id": "01a22a82-c61e-7190-8f19-65567eed6fc9",
+  "external_ref": null,
+  "title": "Bound total memory and control fields retained for deferred Codex launcher frames",
+  "outcome": "Consolidated two Low findings on 39fcbaaae. Per-item budgets and lifecycle reserves do not account for all retained payload across streams, and compact control fields are copied at their original size.",
+  "acceptance": [
+    "Bound retained control values and combined buffered payload across items, preserve attribution and surface incomplete output on budget exhaustion. Verify the bounds and the observable result with a focused test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a22a17-0238-75f2-9fa6-1871e4cede2d",
+  "external_ref": null,
+  "title": "Give buffered launcher frames a terminal disposition on queue exhaustion or unavailable turn proof",
+  "outcome": "Claude Low on 7aeb6c0f9. The 64-frame / 64 KiB bound can evict required locator and completion, and a reply without native identity can leave a command Running. Reuse the existing output expiry and recorder, prevent false association and close known commands explicitly. The separate ordinary ID-less close followed by valid proof is owned on the parent.",
+  "acceptance": [
+    "Queue overflow, proof timeout and reply without a usable ID reach an observable final or explicitly unconfirmed disposition for an original launcher without credit from unrelated frames."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
