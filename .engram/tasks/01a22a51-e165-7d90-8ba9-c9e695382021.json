@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered optional persistent Session Role field (set/edit/clear via settings popover and POST /api/sessions/{id}/settings, persisted across SQLite restarts with backward-compatible loading of legacy sessions without role, displayed as a Role row in SessionTabStatusTooltip only when non-empty, without affecting permissions). Verified via focused UI/Rust runs, Round 4 Codex+Claude review pair, 3/3 independent acceptance evaluation 0040972d9dc04c3d9725b6e7a1dd717e, and fast-forward landing on origin/master at 85f7e896c37506a3fe0df66057a5d61f53fbe955.",
+    "completed_at": "2026-11-30T07:50:51.317504Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

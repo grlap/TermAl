@@ -1,0 +1,27 @@
+{
+  "id": "01a22b81-14dd-7c93-975b-dd1edb5a1426",
+  "external_ref": null,
+  "title": "Exclude later Codex launcher starts outside the receipt's eligible launch window",
+  "outcome": "A deferred start outside the locator admission time window cannot hold an older detached registration open solely because its command, session, runtime and worktree match.",
+  "acceptance": [
+    "With the same command and no causal binding, a later start outside the existing anti-replay window does not defer the older receipt. A start inside the admissible window remains eligible."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a22b81-15e6-7ba3-8a51-46a029ff5b06",
+  "external_ref": null,
+  "title": "Exercise held worker receipt retry and failed turn/start on the production retry path",
+  "outcome": "Extend early_detached_receipt_follows_matching_turn_proof to observe the failed worker outcome on the original evidence through the receipt retry tick, and the final disposition when the proof waiter errors. Clarify the hold-release comment.",
+  "acceptance": [
+    "A zero-exit launcher and a failed worker produce exactly one linked Failed worker record through retry. A turn/start RPC error ends the hold and produces a final Unassociated receipt without an evidence link."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
