@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a20d52-d410-72c2-9aa9-2d65d7b3abc5",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Preserved separate same-item/turn loss markers before and after retained starts, with bounded metadata and exact replay routing. Registered focused Rust 4/4 pass on 7d43ba09d; independent evaluation adc3a862fe96462d851608774e70cfed passed the single criterion. Integration owner Termal::Tests accepted READY in mailbox #20; final gate and landing are separate.",
+    "completed_at": "2026-11-30T07:28:58.755818600Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

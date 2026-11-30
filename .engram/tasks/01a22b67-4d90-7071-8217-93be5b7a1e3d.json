@@ -1,0 +1,25 @@
+{
+  "id": "01a22b67-4d90-7071-8217-93be5b7a1e3d",
+  "external_ref": null,
+  "title": "Remove the wall-clock race in the named-root file-capture test handshake",
+  "outcome": "The two named-root completion tests preserve their ordering assertions and finish reliably under Windows full-suite load.",
+  "acceptance": [
+    "Replace the fixture race between blocked capture and real turn completion with a deterministic handshake that reports an early worker error clearly.",
+    "Keep the late-summary and pre-close scope-fence assertions on the normal production path. Verify the affected tests together under relevant test-suite concurrency."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
