@@ -560,6 +560,7 @@ pub(crate) struct TestRunDisk {
     pub(crate) command: Option<Vec<String>>,
     pub(crate) command_truncated: bool,
     pub(crate) detached: Option<bool>,
+    pub(crate) committed_input: bool,
     pub(crate) creator_pid: Option<u32>,
     pub(crate) owner: Option<String>,
     pub(crate) notify_to: Option<String>,
@@ -584,6 +585,32 @@ pub(crate) struct TestRunDisk {
 }
 
 impl TestRunDisk {
+    /// The command shown in history is bounded. For a truncated display, compare
+    /// against the full stage from the same immutable request before attaching.
+    pub(crate) fn matches_focused_argv(&self, expected: &[String]) -> bool {
+        if !self.command_truncated {
+            return self.command.as_deref() == Some(expected);
+        }
+        let TestRunJson::Parsed(request, _, _) =
+            test_run_read_json(&self.run_dir.join("request.json"))
+        else {
+            return false;
+        };
+        let Some(stage) = request.pointer("/stages/0") else {
+            return false;
+        };
+        let Some(args) = stage.get("args").and_then(Value::as_array) else {
+            return false;
+        };
+        self.request_identity.is_some()
+            && test_run_registration_identity(&request).ok() == self.request_identity
+            && stage.get("command").and_then(Value::as_str) == expected.first().map(String::as_str)
+            && args
+                .iter()
+                .map(Value::as_str)
+                .eq(expected.iter().skip(1).map(|arg| Some(arg.as_str())))
+    }
+
     /// Reads `run_dir`; `previous` is the last read of the same directory.
     ///
     /// The launcher replaces its files by atomic rename, and a read can still
@@ -805,6 +832,7 @@ impl TestRunDisk {
             command,
             command_truncated,
             detached: request.get("detached").and_then(Value::as_bool),
+            committed_input: request.get("input").and_then(Value::as_str) == Some("commit"),
             creator_pid: test_run_pid(&request, "creatorPid"),
             owner,
             notify_to,

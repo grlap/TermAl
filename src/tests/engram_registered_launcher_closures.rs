@@ -4,6 +4,8 @@ use super::*;
 
 const COMMAND: &str =
     "node scripts/test-launcher.mjs focused -- node --test scripts/test-launcher.test.mjs";
+const DART_COMMAND: &str = "node scripts/test-launcher.mjs focused --input commit -- dart test";
+const DETACHED_COMMAND: &str = "node scripts/test-launcher.mjs focused --detach --notify coordinator -- node --test scripts/test-launcher.test.mjs";
 const KEY: &str = "live-launcher";
 const COMMITTED_COMMAND: &str = "node scripts/test-launcher.mjs focused --input commit -- node --test scripts/test-launcher.test.mjs";
 
@@ -66,7 +68,13 @@ impl RegisteredLauncherTurn {
         recorder
             .command_started_in(KEY, COMMITTED_COMMAND, Some(COMMITTED_COMMAND), Some(&cwd))
             .unwrap();
-        Self::after_start_with_stage(turn, recorder, true, &["scripts/check-doc-links.mjs"])
+        Self::after_start_with_stage(
+            turn,
+            recorder,
+            true,
+            &["node", "scripts/check-doc-links.mjs"],
+            COMMITTED_COMMAND,
+        )
     }
 
     fn committed_turn(label: &str) -> EOCheckedTurn {
@@ -111,7 +119,12 @@ impl RegisteredLauncherTurn {
             turn,
             recorder,
             committed,
-            &["--test", "scripts/test-launcher.test.mjs"],
+            &["node", "--test", "scripts/test-launcher.test.mjs"],
+            if committed {
+                COMMITTED_COMMAND
+            } else {
+                COMMAND
+            },
         )
     }
 
@@ -119,8 +132,10 @@ impl RegisteredLauncherTurn {
         turn: EOCheckedTurn,
         recorder: SessionRecorder,
         committed: bool,
-        args: &[&str],
+        argv: &[&str],
+        command: &str,
     ) -> Self {
+        let launch_only = matches!(command, DETACHED_COMMAND | DART_COMMAND);
         turn.wait_for_snapshots();
         let open = turn.record(|record| {
             record
@@ -130,10 +145,13 @@ impl RegisteredLauncherTurn {
                 .filter(|check| check.end.is_none())
                 .count()
         });
-        assert_eq!(open, 1);
+        assert_eq!(open, usize::from(!launch_only));
         let started = engram_command_started_at();
         let run_id = format!("test-{}", Uuid::new_v4());
         let root = turn.record(|record| {
+            if launch_only {
+                return PathBuf::from(&record.engram.observed_source_root().unwrap().root);
+            }
             record
                 .engram
                 .active_turn_checks
@@ -151,8 +169,8 @@ impl RegisteredLauncherTurn {
         let mut request = json!({
             "runId": run_id, "root": root.to_string_lossy(),
             "owner": turn.session_id, "creatorPid": std::process::id(),
-            "started": started, "full": false, "detached": false,
-            "stages": [{ "name": "focused", "command": "node", "args": args }],
+            "started": started, "full": false, "detached": command == DETACHED_COMMAND,
+            "stages": [{ "name": "focused", "command": argv[0], "args": &argv[1..] }],
         });
         let source_id = committed.then(|| receipt_source_fixture(&root));
         if let Some(source) = &source_id {
@@ -164,19 +182,13 @@ impl RegisteredLauncherTurn {
             serde_json::to_vec(&request).unwrap(),
         )
         .unwrap();
-        let command = if committed {
-            COMMITTED_COMMAND
-        } else {
-            COMMAND
-        }
-        .to_owned();
         let fixture = Self {
             turn,
             recorder,
             run_id,
             directory,
             started,
-            command,
+            command: command.to_owned(),
             source_id,
         };
         fixture.write_results("running");
@@ -323,11 +335,23 @@ impl RegisteredLauncherTurn {
             deadline.unwrap_or_else(|| std::time::Instant::now() + DEADLOCK_GUARD),
         );
         self.wait_for_received_notices();
-        assert!(matches!(
-            self.turn.state.inner.lock().unwrap().test_run_registrations[&self.run_id]
-                .verification_record,
-            Some(TestRunVerificationAck::Received { .. } | TestRunVerificationAck::Settled { .. })
-        ));
+        let inner = self.turn.state.inner.lock().unwrap();
+        let ack = inner.test_run_registrations[&self.run_id]
+            .verification_record
+            .as_ref();
+        if let EngramVerificationRecordSettlement::Unassociated { reason } = &settlement {
+            assert!(matches!(ack, Some(TestRunVerificationAck::Unassociated {
+                reason: stored, receipt: original, ..
+            }) if stored == reason && original == &receipt));
+        } else {
+            assert!(matches!(
+                ack,
+                Some(
+                    TestRunVerificationAck::Received { .. }
+                        | TestRunVerificationAck::Settled { .. }
+                )
+            ));
+        }
         (receipt, settlement)
     }
 
@@ -432,7 +456,7 @@ impl RegisteredLauncherTurn {
 
 #[test]
 fn a_registered_launcher_locator_in_a_codex_output_delta_keeps_its_exact_notice() {
-    let (associated, closed, line) = codex_delta_locator_notice("matching");
+    let (associated, closed, line) = codex_delta_locator_notice("matching", true);
     assert!(
         associated
             && !closed
@@ -457,7 +481,7 @@ fn a_codex_delta_locator_keeps_native_identity_and_output_boundaries() {
         "generation",
         "runtime",
     ] {
-        let (associated, closed, line) = codex_delta_locator_notice(case);
+        let (associated, closed, line) = codex_delta_locator_notice(case, case == "conflicting");
         assert!(
             closed
                 && !line.contains("correlated with")
@@ -470,22 +494,93 @@ fn a_codex_delta_locator_keeps_native_identity_and_output_boundaries() {
             "{case}: only an earlier valid locator remains historical"
         );
     }
-    let (associated, closed, line) = codex_delta_locator_notice("split");
+    let (associated, closed, line) = codex_delta_locator_notice("split", true);
     assert!(
         associated && !closed && line.contains("correlated with"),
         "{line}"
     );
 }
 
-fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
+#[test]
+fn detached_focused_codex_delta_is_bound_to_the_original_command() {
+    for (case, expected) in [
+        ("detached-split", true),
+        ("detached-conflict", false),
+        ("detached-conflict-final-valid", false),
+        ("detached-foreign", false),
+        ("detached-declined", false),
+        ("detached-command-changed", true),
+        ("detached-start-turnless", true),
+        ("detached-both-turnless", true),
+        ("detached-untagged-delta", true),
+        ("detached-idless-aggregate", true),
+        ("detached-idless-response-late", true),
+        ("detached-idless-response-buffered", true),
+        ("detached-idless-response-turnless-end", true),
+        ("detached-idless-response-closed", true),
+        ("detached-idless-response-tagged", true),
+        ("detached-idless-response-tagged-closed", true),
+        ("detached-idless-response-tagged-many-deltas", true),
+        ("detached-idless-response-tagged-large-end", true),
+        ("detached-idless-response-tagged-conflicting-tail", false),
+        ("detached-idless-response-tagged-delayed-proof", true),
+        ("detached-idless-response-foreign-loss", true),
+        ("detached-idless-response-reused-loss", true),
+        ("detached-idless-response-reused-cut-mirror", true),
+        ("detached-idless-response-route-distinct-command", false),
+        ("detached-idless-response-tagged-prestart-loss", false),
+        ("detached-idless-response-tagged-cut", false),
+        ("detached-idless-response-route-terminal", true),
+        ("detached-idless-response-route-conflict", false),
+        ("detached-idless-response-route-unconfirmed", false),
+        ("detached-idless-delta", true),
+        ("foreground-dart-idless", true),
+        ("detached-partial-final", true),
+        ("detached-complete-conflict", false),
+        ("detached-late-reused", true),
+        ("detached-late-two-launches", true),
+        ("detached-late-two-launches-turnless-start", true),
+        ("detached-monitor-refresh", true),
+        ("detached-full-turnless", false),
+        ("detached-full-legacy", false),
+        ("detached-other-turn", false),
+        ("detached-nonterminal", true),
+        ("detached-split-running", true),
+        ("detached-split-running-prefix", true),
+        ("detached-late", true),
+        ("detached-late-delta", true),
+        ("detached-late-no-locator", false),
+        ("detached-late-turnless", true),
+        ("detached-late-successor", true),
+        ("detached-late-expired", false),
+        ("detached-capacity", true),
+        ("foreground-dart", true),
+    ] {
+        assert_eq!(
+            codex_delta_locator_notice(case, expected).0,
+            expected,
+            "{case}"
+        );
+    }
+}
+
+fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bool, String) {
     let _placement = TestTempRootDirectoryScope::repository_local();
-    let committed = case == "received-delta";
+    let detached = case.starts_with("detached-");
+    let dart = case.starts_with("foreground-dart");
+    let idless = case.contains("idless");
+    let launch_only = detached || dart;
+    let committed = launch_only || case == "received-delta";
     let turn = if committed {
         RegisteredLauncherTurn::committed_turn("received-launcher-output-delta")
     } else {
         EOCheckedTurn::start("registered-launcher-output-delta", true)
     };
-    let command = if committed {
+    let command = if dart {
+        DART_COMMAND
+    } else if detached {
+        DETACHED_COMMAND
+    } else if committed {
         COMMITTED_COMMAND
     } else {
         COMMAND
@@ -508,11 +603,23 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
     });
     let thread = "registered-launcher-delta-thread";
     let native_turn = "registered-launcher-delta-turn";
+    let reused_loss = case == "detached-idless-response-reused-loss";
+    let cut_mirror = case == "detached-idless-response-reused-cut-mirror";
+    let distinct_command = case == "detached-idless-response-route-distinct-command";
+    let prestart_loss = case == "detached-idless-response-tagged-prestart-loss";
+    let reused_item = reused_loss || cut_mirror || distinct_command;
     runtime.sessions.lock().unwrap().insert(
         turn.session_id.clone(),
         SharedCodexSessionState {
             thread_id: Some(thread.to_owned()),
-            turn_id: Some(native_turn.to_owned()),
+            turn_id: Some(
+                if reused_item {
+                    "older-launch"
+                } else {
+                    native_turn
+                }
+                .to_owned(),
+            ),
             turn_started: true,
             active_turn_generation: Some(generation),
             ..SharedCodexSessionState::default()
@@ -536,16 +643,219 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
         )
         .unwrap();
     };
-    dispatch(
-        &turn,
-        json!({"method":"item/started", "params":{
-            "threadId":thread, "turnId":native_turn,
-            "item":{"type":"commandExecution", "id":KEY, "command":command,
-                "cwd":cwd, "status":"inProgress"}
-        }}),
-    );
+    let generation = if reused_item {
+        let mut old = json!({"method":"item/started","params":{"threadId":thread,"turnId":"older-launch",
+            "item":{"type":"commandExecution","id":KEY,"cwd":cwd,"command":command,"status":"inProgress"}}});
+        if distinct_command {
+            old["params"]["item"]["command"] = json!(format!("{command} --exact"));
+        }
+        dispatch(&turn, old.clone());
+        old["method"] = json!("item/completed");
+        old["params"]["item"]["status"] = json!("completed");
+        old["params"]["item"]["exitCode"] = json!(0);
+        dispatch(&turn, old);
+        turn.record_mut(|r| r.active_turn_generation += 1);
+        generation + 1
+    } else {
+        generation
+    };
+    let mixed = case.starts_with("detached-idless-response-");
+    let turnless_end = case == "detached-idless-response-turnless-end";
+    let tagged_start = case.starts_with("detached-idless-response-tagged");
+    let route_pressure = case.starts_with("detached-idless-response-route-");
+    let terminal_lost = distinct_command || case == "detached-idless-response-route-unconfirmed";
+    let buffered_end = !prestart_loss
+        && (cut_mirror
+            || route_pressure
+            || case == "detached-idless-response-foreign-loss"
+            || case == "detached-idless-response-buffered"
+            || turnless_end
+            || (tagged_start && !case.ends_with("-closed")));
+    let closed_before_proof = mixed && case.ends_with("-closed");
+    let mut rpc_id = None;
+    if mixed {
+        {
+            let mut sessions = runtime.sessions.lock().unwrap();
+            let session = sessions.get_mut(&turn.session_id).unwrap();
+            session.turn_id = None;
+            session.turn_started = false;
+        }
+        let mut wire = Vec::new();
+        handle_shared_codex_start_turn(
+            &mut wire,
+            &pending,
+            &turn.state,
+            &runtime.runtime_id,
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            None,
+            &turn.session_id,
+            thread,
+            None,
+            CodexPromptCommand {
+                active_turn_generation: generation,
+                approval_policy: CodexApprovalPolicy::Never,
+                attachments: vec![],
+                cwd: cwd.clone(),
+                model: "gpt-5.4".into(),
+                prompt: "Run the focused check".into(),
+                reasoning_effort: CodexReasoningEffort::Medium,
+                service_tier: None,
+                resume_thread_id: None,
+                sandbox_mode: CodexSandboxMode::WorkspaceWrite,
+                delivery_receipt: None,
+            },
+        )
+        .unwrap();
+        let request: Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(request["method"], "turn/start");
+        rpc_id = Some(request["id"].clone());
+        dispatch(
+            &turn,
+            json!({"method":"turn/started","params":{"threadId":thread,"turn":{}}}),
+        );
+        let sessions = runtime.sessions.lock().unwrap();
+        let session = &sessions[&turn.session_id];
+        assert!(
+            session.turn_started_before_response
+                && session.turn_started
+                && session.turn_id.is_none()
+        );
+    } else if idless {
+        let (cancel, watchdog) = mpsc::channel();
+        {
+            let mut sessions = runtime.sessions.lock().unwrap();
+            let s = sessions.get_mut(&turn.session_id).unwrap();
+            s.turn_id = None;
+            s.turn_started = false;
+            s.pending_turn_start_request_id = Some("idless-start".into());
+            s.turn_started_watchdog_cancel_tx = Some(cancel);
+        }
+        dispatch(
+            &turn,
+            json!({"method":"turn/started","params":{"threadId":thread,"turn":{}}}),
+        );
+        watchdog.try_recv().unwrap();
+        let sessions = runtime.sessions.lock().unwrap();
+        let s = &sessions[&turn.session_id];
+        assert!(s.turn_started && s.turn_id.is_none() && s.pending_turn_start_request_id.is_none());
+    }
+    if case == "detached-capacity" || case.starts_with("detached-full-") {
+        let fill_turn = if case == "detached-capacity" {
+            "previous"
+        } else {
+            native_turn
+        };
+        {
+            let mut shared = runtime.sessions.lock().unwrap();
+            shared.get_mut(&turn.session_id).unwrap().turn_id = Some(fill_turn.into());
+        }
+        for n in 0..ENGRAM_TURN_CHECK_LIMIT {
+            dispatch(
+                &turn,
+                json!({"method":"item/started", "params":{
+                    "threadId":thread, "turnId":fill_turn, "item":{"type":"commandExecution",
+                        "id":format!("lost-{n}"),"command":command,"cwd":cwd,"status":"inProgress"}
+                }}),
+            );
+        }
+        assert_eq!(
+            turn.record(|r| r.pending_launcher_outputs.len()),
+            ENGRAM_TURN_CHECK_LIMIT
+        );
+        let mut shared = runtime.sessions.lock().unwrap();
+        let s = shared.get_mut(&turn.session_id).unwrap();
+        if fill_turn != native_turn {
+            clear_codex_turn_state(&mut s.turn_state);
+            clear_shared_codex_turn_recorder_state(&mut s.recorder);
+            s.turn_id = Some(native_turn.into());
+        }
+    }
+    let mut start = json!({"method":"item/started", "params":{
+        "threadId":thread, "turnId":native_turn,
+        "item":{"type":"commandExecution", "id":KEY, "command":command, "cwd":cwd, "status":"inProgress"}
+    }});
+    if (idless && !tagged_start)
+        || matches!(
+            case,
+            "detached-start-turnless" | "detached-both-turnless" | "detached-untagged-delta"
+        )
+    {
+        start["params"].as_object_mut().unwrap().remove("turnId");
+    }
+    if mixed {
+        let mut old = start.clone();
+        old["params"]["turnId"] = json!("previous-turn");
+        dispatch(&turn, old.clone());
+        old["method"] = json!("item/completed");
+        old["params"]["item"]["status"] = json!("completed");
+        old["params"]["item"]["exitCode"] = json!(0);
+        dispatch(&turn, old);
+        assert!(turn.record(|r| r.pending_launcher_outputs.is_empty()));
+        assert!(
+            !runtime.sessions.lock().unwrap()[&turn.session_id]
+                .recorder
+                .command_messages
+                .contains_key(KEY)
+        );
+    }
+    if case == "detached-idless-response-late" {
+        dispatch(
+            &turn,
+            json!({"method":"item/started","params":{"threadId":thread,"turnId":"routing-hint",
+            "item":{"type":"commandExecution","id":"ordinary","command":"echo ready","cwd":cwd}}}),
+        );
+        assert!(runtime.sessions.lock().unwrap()[&turn.session_id].turn_id_provisional);
+    }
+    if prestart_loss {
+        let mut terminal = start.clone();
+        terminal["method"] = json!("item/completed");
+        terminal["params"]["item"]["status"] = json!("completed");
+        terminal["params"]["item"]["exitCode"] = json!(0);
+        terminal["params"]["item"]["aggregatedOutput"] =
+            json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
+        for n in 0..CODEX_DEFERRED_TERMINAL_LIMIT {
+            terminal["params"]["turnId"] = json!(format!("foreign-{n}"));
+            dispatch(&turn, terminal.clone());
+        }
+        terminal["params"]["turnId"] = json!(native_turn);
+        dispatch(&turn, terminal);
+    }
+    // Original invocation and registration precede proof by more than the
+    // replay tolerance; only the start and producer use this fixture clock.
+    let delayed_proof = case == "detached-idless-response-tagged-delayed-proof";
+    let earlier = (chrono::Utc::now()
+        - chrono::Duration::seconds(ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS + 10))
+    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let old_clock = delayed_proof
+        .then(|| TEST_ENGRAM_COMMAND_START_TIMING.with(|slot| slot.replace(Some((earlier, None)))));
+    dispatch(&turn, start);
+    let card = runtime.sessions.lock().unwrap()[&turn.session_id]
+        .recorder
+        .command_messages
+        .get(KEY)
+        .cloned();
+    assert_eq!(card.is_none(), tagged_start);
+    let mut original_card = card.unwrap_or_default();
     let recorder = turn.recorder();
-    let fixture = RegisteredLauncherTurn::after_start_with_input(turn, recorder, committed);
+    let fixture = if launch_only {
+        RegisteredLauncherTurn::after_start_with_stage(
+            turn,
+            recorder,
+            true,
+            if detached {
+                &["node", "--test", "scripts/test-launcher.test.mjs"]
+            } else {
+                &["dart", "test"]
+            },
+            command,
+        )
+    } else {
+        RegisteredLauncherTurn::after_start_with_input(turn, recorder, committed)
+    };
+    if let Some(previous) = old_clock {
+        TEST_ENGRAM_COMMAND_START_TIMING.with(|slot| slot.replace(previous));
+    }
     let original_runtime = fixture.turn.record(|record| record.runtime.clone());
     assert!(
         fixture
@@ -563,6 +873,34 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
         "threadId":thread, "turnId":native_turn, "itemId":KEY,
         "delta":format!("RUN {}\n", test_run_display_path(&fixture.directory))
     }});
+    if (idless && !buffered_end && !tagged_start && !reused_loss)
+        || case == "detached-untagged-delta"
+    {
+        delta["params"].as_object_mut().unwrap().remove("turnId");
+    }
+    if route_pressure {
+        if case.ends_with("-conflict") {
+            dispatch(&fixture.turn, delta.clone());
+        }
+        let mut foreign = delta.clone();
+        foreign["params"]["delta"] = json!("progress\n");
+        for n in 0..64 {
+            foreign["params"]["turnId"] = json!(format!("other-{n}"));
+            dispatch(&fixture.turn, foreign.clone());
+        }
+        if case.ends_with("-conflict") {
+            delta["params"].as_object_mut().unwrap().remove("turnId");
+            delta["params"]["delta"] = json!(format!(
+                "RUN {}\n",
+                fixture
+                    .directory
+                    .with_file_name(format!("test-{}", Uuid::new_v4()))
+                    .display()
+            ));
+        } else {
+            delta["params"]["delta"] = json!("");
+        }
+    }
     match case {
         "wrong-thread" => delta["params"]["threadId"] = json!("another-thread"),
         "wrong-turn" => delta["params"]["turnId"] = json!("another-turn"),
@@ -570,6 +908,27 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
         "missing-item" => {
             delta["params"].as_object_mut().unwrap().remove("itemId");
         }
+        "detached-idless-response-tagged-many-deltas" => {
+            let mut part = delta.clone();
+            assert!(delta["params"]["delta"].as_str().unwrap().chars().count() > 64);
+            for ch in delta["params"]["delta"].as_str().unwrap().chars() {
+                part["params"]["delta"] = json!(ch.to_string());
+                dispatch(&fixture.turn, part.clone());
+            }
+            delta["params"]["delta"] = json!("");
+        }
+        "detached-idless-response-tagged-prestart-loss" => {
+            delta["params"]["delta"] = json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
+        }
+        "detached-idless-response-foreign-loss" => {
+            delta["params"]["turnId"] = json!("unrelated-turn");
+            delta["params"]["delta"] = json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
+        }
+        "detached-idless-response-tagged-cut" => {
+            dispatch(&fixture.turn, delta.clone());
+            delta["params"]["delta"] = json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
+        }
+        "detached-idless-response-tagged-large-end" => delta["params"]["delta"] = json!(""),
         "partial" => delta["params"]["delta"] = json!("RUN "),
         "oversized" => delta["params"]["delta"] = json!("x".repeat(256 * 1024 + 1)),
         "cleared" => clear_codex_turn_state(
@@ -587,13 +946,105 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
         "runtime" => fixture
             .turn
             .record_mut(|record| record.runtime = SessionRuntime::None),
-        "split" => {
+        "split"
+        | "detached-split"
+        | "detached-conflict"
+        | "detached-conflict-final-valid"
+        | "detached-split-running"
+        | "detached-split-running-prefix"
+        | "detached-foreign" => {
+            if case == "detached-conflict-final-valid" {
+                delta["params"]["delta"] = json!(format!(
+                    "RUN {}\n",
+                    fixture.directory.with_file_name("different").display()
+                ));
+            }
             let rest = delta["params"]["delta"].as_str().unwrap()[2..].to_owned();
             delta["params"]["delta"] = json!("RU");
             dispatch(&fixture.turn, delta.clone());
+            if matches!(
+                case,
+                "detached-split-running" | "detached-split-running-prefix"
+            ) {
+                let snapshot = if case.ends_with("-prefix") {
+                    format!(
+                        "STARTED {}",
+                        fixture.directory.with_file_name("test-abc").display()
+                    )
+                } else {
+                    String::new()
+                };
+                dispatch(
+                    &fixture.turn,
+                    json!({"method":"item/completed", "params":{
+                        "threadId":thread, "turnId":native_turn,
+                        "item":{"type":"commandExecution","id":KEY,"command":command,
+                            "status":"inProgress","aggregatedOutput":snapshot}
+                    }}),
+                );
+            }
             delta["params"]["delta"] = json!(rest);
+            if case == "detached-foreign" {
+                delta["params"]["itemId"] = json!("other-item");
+            }
         }
-        "matching" | "conflicting" | "running" | "received-delta" => {}
+        "detached-partial-final" => {
+            delta["params"]["delta"] = json!(format!(
+                "RUN {}",
+                fixture.directory.with_file_name("test-abc").display()
+            ))
+        }
+        "detached-complete-conflict" => {
+            delta["params"]["delta"] = json!(format!(
+                "RUN {}",
+                fixture
+                    .directory
+                    .with_file_name(format!("test-{}", Uuid::new_v4()))
+                    .display()
+            ))
+        }
+        "detached-late-delta" => delta["params"]["delta"] = json!("RU"),
+        "detached-late"
+        | "detached-late-turnless"
+        | "detached-late-successor"
+        | "detached-late-expired"
+        | "detached-late-no-locator"
+        | "detached-nonterminal"
+        | "detached-late-reused"
+        | "detached-late-two-launches"
+        | "detached-late-two-launches-turnless-start"
+        | "detached-start-turnless"
+        | "detached-both-turnless"
+        | "detached-full-turnless"
+        | "detached-full-legacy"
+        | "detached-idless-aggregate"
+        | "foreground-dart-idless"
+        | "detached-monitor-refresh"
+        | "detached-other-turn" => delta["params"]["delta"] = json!(""),
+        "matching"
+        | "conflicting"
+        | "running"
+        | "received-delta"
+        | "foreground-dart"
+        | "detached-idless-delta"
+        | "detached-untagged-delta"
+        | "detached-idless-response-late"
+        | "detached-idless-response-tagged-delayed-proof"
+        | "detached-idless-response-tagged-conflicting-tail"
+        | "detached-idless-response-reused-cut-mirror"
+        | "detached-idless-response-route-distinct-command"
+        | "detached-idless-response-reused-loss"
+        | "detached-idless-response-route-terminal"
+        | "detached-idless-response-route-conflict"
+        | "detached-idless-response-route-unconfirmed"
+        | "detached-idless-response-buffered"
+        | "detached-idless-response-turnless-end"
+        | "detached-idless-response-closed"
+        | "detached-idless-response-tagged"
+        | "detached-idless-response-tagged-closed"
+        | "detached-capacity"
+        | "detached-declined"
+        | "detached-command-changed" => {}
         _ => panic!("unknown case {case}"),
     }
     dispatch(&fixture.turn, delta.clone());
@@ -617,6 +1068,589 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
         ));
         dispatch(&fixture.turn, delta);
     }
+    let mut successor_preview = None;
+    if launch_only {
+        let locator = format!("STARTED {}", fixture.directory.display());
+        let aggregate = match case {
+            "detached-idless-response-tagged-conflicting-tail" => format!(
+                "{}\nSTARTED {}",
+                "x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1),
+                fixture
+                    .directory
+                    .with_file_name(format!("test-{}", Uuid::new_v4()))
+                    .display()
+            ),
+            "detached-idless-response-tagged-large-end"
+            | "detached-idless-response-route-distinct-command"
+            | "detached-idless-response-route-unconfirmed" => {
+                format!(
+                    "{}\n{locator}",
+                    "x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1)
+                )
+            }
+            "detached-conflict" => format!(
+                "STARTED {}",
+                fixture.directory.with_file_name("different").display()
+            ),
+            "detached-late-turnless"
+            | "detached-late-successor"
+            | "detached-late-expired"
+            | "detached-late"
+            | "detached-conflict-final-valid"
+            | "detached-start-turnless"
+            | "detached-both-turnless"
+            | "detached-late-reused"
+            | "detached-late-two-launches"
+            | "detached-late-two-launches-turnless-start"
+            | "detached-partial-final"
+            | "detached-complete-conflict"
+            | "detached-full-turnless"
+            | "detached-full-legacy"
+            | "detached-idless-aggregate"
+            | "detached-idless-response-route-terminal"
+            | "detached-idless-response-foreign-loss"
+            | "detached-idless-response-tagged-prestart-loss"
+            | "detached-idless-response-reused-cut-mirror"
+            | "detached-idless-response-reused-loss"
+            | "detached-idless-response-route-conflict"
+            | "foreground-dart-idless"
+            | "detached-other-turn" => locator.clone(),
+            _ => String::new(),
+        };
+        let mut end = json!({"method":"item/completed","params":{
+            "threadId":thread, "turnId":native_turn, "item":{"type":"commandExecution","id":KEY,
+                "command":command,"status":"completed","exitCode":0,"aggregatedOutput":aggregate}
+        }});
+        if let Some(id) = rpc_id {
+            let mut early = end.clone();
+            early["params"]["turnId"] = json!("other-turn");
+            if reused_loss {
+                early["params"]["item"]["aggregatedOutput"] =
+                    json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
+            }
+            if terminal_lost || reused_loss {
+                for n in 1..CODEX_DEFERRED_TERMINAL_LIMIT {
+                    let mut other = early.clone();
+                    other["params"]["turnId"] = json!(format!("other-end-{n}"));
+                    dispatch(&fixture.turn, other);
+                }
+            }
+            dispatch(&fixture.turn, early.clone());
+            if reused_loss {
+                early["params"].as_object_mut().unwrap().remove("turnId");
+                dispatch(&fixture.turn, early);
+            }
+            if cut_mirror {
+                let mut stale = end.clone();
+                stale["params"]["item"]["aggregatedOutput"] = json!("x".repeat(256 * 1024 + 1));
+                dispatch(&fixture.turn, stale);
+            }
+            if buffered_end {
+                if turnless_end {
+                    end["params"].as_object_mut().unwrap().remove("turnId");
+                }
+                dispatch(&fixture.turn, end.clone());
+            }
+            assert_eq!(
+                fixture.turn.record(|r| r.pending_launcher_outputs.len()),
+                usize::from(!tagged_start)
+            );
+            assert_eq!(
+                fixture.turn.state.codex_command_card_running(
+                    &fixture.turn.session_id,
+                    &original_card,
+                    command
+                ),
+                !tagged_start
+            );
+            if closed_before_proof {
+                dispatch(
+                    &fixture.turn,
+                    json!({"method":"turn/completed","params":{"threadId":thread,"turn":{"status":"completed"}}}),
+                );
+                assert!(!runtime.sessions.lock().unwrap()[&fixture.turn.session_id].turn_started);
+            }
+            dispatch(
+                &fixture.turn,
+                json!({"id":id,"result":{"turn":{"id":native_turn}}}),
+            );
+            let guard = phase_sync::PollGuard::new();
+            loop {
+                let sessions = runtime.sessions.lock().unwrap();
+                let shared = &sessions[&fixture.turn.session_id];
+                let proven = if closed_before_proof {
+                    assert!(
+                        !shared.turn_started && shared.turn_id.is_none(),
+                        "late proof reopened the turn"
+                    );
+                    shared.turn_state.launcher_output.contains_key(&(
+                        thread.to_owned(),
+                        CodexLauncherTurn::Native(native_turn.to_owned()),
+                        KEY.to_owned(),
+                    ))
+                } else {
+                    shared.turn_id.as_deref() == Some(native_turn)
+                };
+                drop(sessions);
+                if proven {
+                    break;
+                }
+                guard.wait("turn/start reply reconciles original launcher generation");
+            }
+            if tagged_start {
+                original_card = fixture.turn.record(|r| {
+                    let cards: Vec<_> = r
+                        .session
+                        .messages
+                        .iter()
+                        .filter_map(|message| match message {
+                            Message::Command {
+                                id, command: text, ..
+                            } if text == command => Some(id.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(cards.len(), 1, "only the proven start creates a card");
+                    cards[0].clone()
+                });
+            }
+            if buffered_end {
+                assert_eq!(fixture.turn.record(|r| r.pending_launcher_outputs.len()), 0);
+                assert_eq!(
+                    fixture
+                        .turn
+                        .state
+                        .inner
+                        .lock()
+                        .unwrap()
+                        .test_run_observations
+                        .values()
+                        .any(|row| row
+                            .artifact
+                            .as_ref()
+                            .is_some_and(|a| a.run_id == fixture.run_id)),
+                    expect_association
+                );
+            }
+            if !closed_before_proof {
+                dispatch(
+                    &fixture.turn,
+                    json!({"method":"turn/completed","params":{
+                        "threadId":thread,"turn":{"id":native_turn,"status":"completed"}
+                    }}),
+                );
+            }
+            assert!(!runtime.sessions.lock().unwrap()[&fixture.turn.session_id].turn_started);
+            let mut foreign = end.clone();
+            foreign["params"]["turnId"] = json!("foreign");
+            dispatch(&fixture.turn, foreign);
+            assert_eq!(
+                fixture.turn.record(|r| r.pending_launcher_outputs.len()),
+                usize::from(!buffered_end)
+            );
+            assert_eq!(
+                fixture.turn.state.codex_command_card_running(
+                    &fixture.turn.session_id,
+                    &original_card,
+                    command
+                ),
+                !buffered_end
+            );
+        } else if idless {
+            end["params"].as_object_mut().unwrap().remove("turnId");
+        }
+        match case {
+            "detached-declined" => end["params"]["item"]["status"] = json!("declined"),
+            "detached-command-changed" => {
+                let mut running = end.clone();
+                running["params"]["item"]["status"] = json!("inProgress");
+                running["params"]["item"]["aggregatedOutput"] = json!("original output");
+                dispatch(&fixture.turn, running);
+                let mut unrelated = end.clone();
+                unrelated["params"]["item"]["command"] = json!(COMMITTED_COMMAND);
+                unrelated["params"]["item"]["aggregatedOutput"] = json!("unrelated output");
+                dispatch(&fixture.turn, unrelated);
+                fixture.turn.record(|r| assert!(r.session.messages.iter().any(|m| matches!(m,
+                    Message::Command { id, status: CommandStatus::Running, output, .. } if id == &original_card && output == "original output"))));
+                assert_eq!(fixture.turn.record(|r| r.pending_launcher_outputs.len()), 1);
+            }
+            "detached-late"
+            | "detached-late-delta"
+            | "detached-late-turnless"
+            | "detached-late-successor"
+            | "detached-late-expired"
+            | "detached-late-reused"
+            | "detached-late-two-launches"
+            | "detached-late-two-launches-turnless-start"
+            | "detached-late-no-locator" => {
+                let owner = {
+                    let sessions = runtime.sessions.lock().unwrap();
+                    SharedCodexTerminalIdentity::capture(
+                        &fixture.turn.state,
+                        &fixture.turn.session_id,
+                        &RuntimeToken::Codex(runtime.runtime_id.clone()),
+                        &sessions[&fixture.turn.session_id],
+                    )
+                    .unwrap()
+                };
+                dispatch(
+                    &fixture.turn,
+                    json!({"method":"turn/completed", "params":{
+                        "threadId":thread, "turn":{"id":native_turn,"status":"completed"}
+                    }}),
+                );
+                {
+                    let mut sessions = runtime.sessions.lock().unwrap();
+                    let session = sessions.get_mut(&fixture.turn.session_id).unwrap();
+                    assert!(!session.turn_started && session.turn_id.is_none());
+                    clear_codex_turn_state(&mut session.turn_state);
+                    clear_shared_codex_turn_recorder_state(&mut session.recorder);
+                }
+                if case == "detached-late-delta" {
+                    dispatch(
+                        &fixture.turn,
+                        json!({"method":"item/commandExecution/outputDelta", "params":{
+                            "threadId":thread, "turnId":native_turn, "itemId":KEY,
+                            "delta":format!("N {}\n", fixture.directory.display())
+                        }}),
+                    );
+                }
+                let mut foreign = end.clone();
+                foreign["params"]["turnId"] = json!("other-turn");
+                dispatch(&fixture.turn, foreign);
+                assert_eq!(fixture.turn.record(|r| r.pending_launcher_outputs.len()), 1);
+                if case == "detached-late-expired" {
+                    let executions = fixture
+                        .turn
+                        .record(|r| r.pending_launcher_outputs.keys().cloned().collect());
+                    let mut due = vec![SharedCodexCompletedTurnCleanup {
+                        owner,
+                        completed_turn_id: native_turn.into(),
+                        due_at: std::time::Instant::now(),
+                        launcher_outputs: Some((fixture.turn.state.clone(), executions)),
+                    }];
+                    assert!(run_due_shared_codex_completed_turn_cleanups(
+                        &Arc::downgrade(&runtime.sessions),
+                        &mut due
+                    ));
+                    fixture.turn.record(|r| {
+                        assert!(r.session.messages.iter().any(|m| matches!(m,
+                        Message::Command { id, status: CommandStatus::Error, output, .. }
+                            if id == &original_card && output.contains("could not be confirmed"))))
+                    });
+                    assert!(
+                        fixture
+                            .turn
+                            .record(|r| r.pending_launcher_outputs.is_empty())
+                    );
+                }
+                if matches!(
+                    case,
+                    "detached-late-turnless"
+                        | "detached-late-successor"
+                        | "detached-late-reused"
+                        | "detached-late-two-launches"
+                        | "detached-late-two-launches-turnless-start"
+                ) {
+                    let two_launches = case.starts_with("detached-late-two-launches");
+                    let reused = case == "detached-late-reused" || two_launches;
+                    if reused {
+                        fixture.turn.record_mut(|r| r.active_turn_generation += 1);
+                        runtime
+                            .sessions
+                            .lock()
+                            .unwrap()
+                            .get_mut(&fixture.turn.session_id)
+                            .unwrap()
+                            .active_turn_generation = Some(generation + 1);
+                    }
+                    let successor_key = if reused { KEY } else { "new-command" };
+                    dispatch(
+                        &fixture.turn,
+                        json!({"method":"turn/started","params":{
+                            "threadId":thread, "turn":{"id":"successor"}
+                        }}),
+                    );
+                    fixture
+                        .turn
+                        .record_mut(|r| r.session.status = SessionStatus::Active);
+                    let successor_command = if two_launches {
+                        command
+                    } else {
+                        "echo successor"
+                    };
+                    let mut start = json!({"method":"item/started","params":{
+                        "threadId":thread, "turnId":"successor", "item":{"type":"commandExecution",
+                            "id":successor_key, "command":successor_command,"cwd":cwd,"status":"inProgress"}
+                    }});
+                    if case.ends_with("-turnless-start") {
+                        start["params"].as_object_mut().unwrap().remove("turnId");
+                    }
+                    dispatch(&fixture.turn, start);
+                    if two_launches {
+                        let state = &fixture.turn.state;
+                        let session = &fixture.turn.session_id;
+                        let second_card = runtime.sessions.lock().unwrap()[session]
+                            .recorder
+                            .command_messages[KEY]
+                            .clone();
+                        assert_ne!(second_card, original_card);
+                        assert_eq!(fixture.turn.record(|r| r.pending_launcher_outputs.len()), 2);
+                        let mut ambiguous = end.clone();
+                        ambiguous["params"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("turnId");
+                        dispatch(&fixture.turn, ambiguous.clone());
+                        assert!(state.codex_command_card_running(session, &second_card, command));
+                        assert!(state.codex_command_card_running(session, &original_card, command));
+                        let second_id = format!("test-{}", Uuid::new_v4());
+                        let second_dir = fixture.directory.with_file_name(&second_id);
+                        fs::create_dir(&second_dir).unwrap();
+                        for file in ["request.json", "results.json"] {
+                            let mut data: Value = serde_json::from_slice(
+                                &fs::read(fixture.directory.join(file)).unwrap(),
+                            )
+                            .unwrap();
+                            data["runId"] = json!(second_id);
+                            fs::write(second_dir.join(file), serde_json::to_vec(&data).unwrap())
+                                .unwrap();
+                        }
+                        assert!(
+                            state
+                                .register_test_run(
+                                    session,
+                                    RegisterTestRunRequest {
+                                        run_id: second_id.clone(),
+                                        run_directory: test_run_display_path(&second_dir),
+                                    }
+                                )
+                                .unwrap()
+                                .registered
+                        );
+                        // A delayed original may falsely name the running successor.
+                        // No terminal label alone can distinguish these two open launches.
+                        let mut retagged = end.clone();
+                        retagged["params"]["turnId"] = json!("successor");
+                        let assert_open = || {
+                            assert_eq!(
+                                fixture.turn.record(|r| r.pending_launcher_outputs.len()),
+                                2
+                            );
+                            assert!(state.codex_command_card_running(
+                                session,
+                                &second_card,
+                                command
+                            ));
+                            assert!(state.codex_command_card_running(
+                                session,
+                                &original_card,
+                                command
+                            ));
+                            assert!(
+                                state
+                                    .inner
+                                    .lock()
+                                    .unwrap()
+                                    .test_run_observations
+                                    .values()
+                                    .all(|row| row.artifact.is_none())
+                            );
+                        };
+                        dispatch(&fixture.turn, retagged.clone());
+                        assert_open();
+                        dispatch(
+                            &fixture.turn,
+                            json!({"method":"item/commandExecution/outputDelta","params":{
+                                "threadId":thread, "turnId":"successor", "itemId":KEY, "delta":format!("RUN {}\n", second_dir.display())
+                            }}),
+                        );
+                        dispatch(&fixture.turn, retagged);
+                        assert_open();
+                        let mut second_end = end.clone();
+                        second_end["params"]["turnId"] = json!("successor");
+                        second_end["params"]["item"]["aggregatedOutput"] =
+                            json!(format!("STARTED {}", second_dir.display()));
+                        dispatch(&fixture.turn, second_end);
+                        assert!(state.codex_command_card_running(session, &original_card, command));
+                        assert!(!state.codex_command_card_running(session, &second_card, command));
+                        {
+                            let inner = state.inner.lock().unwrap();
+                            let row = inner
+                                .test_run_observations
+                                .values()
+                                .find(|r| r.turn_generation == generation + 1 && r.launch_only)
+                                .unwrap();
+                            assert_eq!(row.artifact.as_ref().unwrap().run_id, second_id);
+                        }
+                        dispatch(&fixture.turn, ambiguous);
+                        assert!(state.codex_command_card_running(session, &original_card, command));
+                    } else if reused {
+                        dispatch(
+                            &fixture.turn,
+                            json!({"method":"item/completed","params":{
+                                "threadId":thread,"turnId":"successor","item":{"type":"commandExecution",
+                                  "id":KEY,"command":"echo successor","status":"completed","exitCode":0,"aggregatedOutput":"successor"}
+                            }}),
+                        );
+                        assert_eq!(fixture.turn.record(|r| r.pending_launcher_outputs.len()), 1);
+                    } else {
+                        successor_preview =
+                            Some(fixture.turn.record(|r| r.session.preview.clone()));
+                    }
+                    if case.ends_with("-turnless") {
+                        end["params"].as_object_mut().unwrap().remove("turnId");
+                    } else if !reused {
+                        end["params"]["turnId"] = json!("successor");
+                    }
+                }
+            }
+            "detached-both-turnless" | "detached-untagged-delta" | "detached-full-turnless" => {
+                end["params"].as_object_mut().unwrap().remove("turnId");
+            }
+            "detached-full-legacy" => {
+                dispatch(
+                    &fixture.turn,
+                    json!({"method":"turn/completed","params":{
+                        "threadId":thread,"turn":{"id":native_turn,"status":"completed"}
+                    }}),
+                );
+                let mut legacy = end["params"]["item"].clone();
+                legacy["type"] = json!("CommandExecution");
+                dispatch(
+                    &fixture.turn,
+                    json!({"method":"codex/event/item_completed","params":{
+                        "conversationId":thread,"msg":{"turn_id":native_turn,"item":legacy}
+                    }}),
+                );
+            }
+            "detached-monitor-refresh" => {
+                // Exercise the lock reacquisition after disk validation. The index can
+                // already have performed the same projection during fixture registration.
+                let state = &fixture.turn.state;
+                let snapshot = {
+                    let mut inner = state.inner.lock().unwrap();
+                    let id = inner
+                        .test_run_observations
+                        .values()
+                        .find(|r| r.launch_only)
+                        .unwrap()
+                        .execution_id
+                        .clone();
+                    inner
+                        .test_run_observations
+                        .update(&id, |row| {
+                            row.summary.state = TestRunState::Running;
+                            row.summary.unknown_reason = None;
+                            row.summary.error = None;
+                            row.clone()
+                        })
+                        .unwrap()
+                };
+                state.step_test_command_observation_persistence();
+                let provenance = EngramObservationProvenance::Runtime {
+                    token: RuntimeToken::Codex(runtime.runtime_id.clone()),
+                    turn_generation: generation,
+                };
+                let artifact = TestRunObservedArtifact {
+                    run_id: fixture.run_id.clone(),
+                    run_directory: test_run_display_path(&fixture.directory),
+                    request_identity: TestRunDisk::read(&fixture.directory, None)
+                        .unwrap()
+                        .request_identity,
+                    terminal_digest: None,
+                };
+                let owner = Some(LauncherOutputOwner::CodexItem);
+                let session = &fixture.turn.session_id;
+                let current = || {
+                    state
+                        .inner
+                        .lock()
+                        .unwrap()
+                        .test_run_observations
+                        .get(&snapshot.execution_id)
+                        .unwrap()
+                        .clone()
+                };
+                assert_eq!(current().summary.state, TestRunState::Unknown);
+                assert!(!state.attach_validated_command_artifact(
+                    session,
+                    &provenance,
+                    snapshot.clone(),
+                    Some(LauncherOutputOwner::Recorder),
+                    artifact.clone()
+                ));
+                let mut different = snapshot.clone();
+                different.turn_generation += 1;
+                assert!(!state.attach_validated_command_artifact(
+                    session,
+                    &provenance,
+                    different,
+                    owner,
+                    artifact.clone()
+                ));
+                assert!(current().artifact.is_none());
+                assert!(state.attach_validated_command_artifact(
+                    session,
+                    &provenance,
+                    snapshot.clone(),
+                    owner,
+                    artifact
+                ));
+                assert_eq!(current().summary.state, TestRunState::Unknown);
+            }
+            "detached-other-turn" => end["params"]["turnId"] = json!("other-turn"),
+            "detached-nonterminal" => {
+                let mut running = end.clone();
+                running["params"]["item"]["status"] = json!("inProgress");
+                running["params"]["item"]["aggregatedOutput"] = json!(locator);
+                dispatch(&fixture.turn, running);
+                assert!(
+                    fixture
+                        .turn
+                        .record(|record| !record.pending_launcher_outputs.is_empty())
+                );
+            }
+            _ => {}
+        }
+        dispatch(&fixture.turn, end.clone());
+        if mixed
+            || case.starts_with("detached-full-")
+            || matches!(case, "detached-command-changed" | "detached-late-reused")
+        {
+            assert!(
+                fixture.turn.record(|r| {
+                    r.session.messages.iter().any(|m| {
+                        matches!(m,
+                Message::Command { id, status, output, .. } if id == &original_card
+                    && if terminal_lost { *status == CommandStatus::Error && output.contains("could not be confirmed") }
+                    else { *status == CommandStatus::Success })
+                    })
+                }),
+                "{case}"
+            );
+        }
+        // Provider delivery may repeat the terminal or send the legacy mirror.
+        // Both representations preserve the original execution's disposition.
+        dispatch(&fixture.turn, end.clone());
+        let mut legacy_item = end["params"]["item"].clone();
+        legacy_item["type"] = json!("CommandExecution");
+        dispatch(
+            &fixture.turn,
+            json!({"method":"codex/event/item_completed", "params":{
+                "conversationId":thread, "msg":{"turn_id":end["params"]["turnId"], "item":legacy_item}
+            }}),
+        );
+    }
+    if let Some(expected_preview) = successor_preview {
+        fixture.turn.record(|r| {
+            assert_eq!(r.session.preview, expected_preview);
+            let activity = r.session.live_activity.as_ref().unwrap();
+            assert_eq!(activity.command.as_deref(), Some("echo successor"));
+            assert_eq!(activity.command_status, Some(CommandStatus::Running));
+            assert!(r.session.messages.iter().any(|m| matches!(m, Message::Command {command: c, status: CommandStatus::Success, ..} if c == command)));
+        });
+    }
     let associated = fixture
         .turn
         .state
@@ -630,6 +1664,71 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
                 .as_ref()
                 .is_some_and(|artifact| artifact.run_id == fixture.run_id)
         });
+    if launch_only {
+        assert!(
+            fixture
+                .turn
+                .record(|record| record.engram.active_turn_checks.is_empty())
+        );
+        if idless {
+            assert!(
+                fixture
+                    .turn
+                    .record(|r| r.pending_launcher_outputs.is_empty())
+            );
+            if detached {
+                let settlement = fixture.receive_until(true, None).1;
+                if !expect_association {
+                    assert!(matches!(
+                        settlement,
+                        EngramVerificationRecordSettlement::Unassociated { .. }
+                    ));
+                } else {
+                    assert_eq!(
+                        settlement,
+                        EngramVerificationRecordSettlement::Settled,
+                        "{case}"
+                    );
+                }
+            }
+        }
+        if case.starts_with("detached-late") {
+            assert!(
+                fixture
+                    .turn
+                    .record(|r| r.pending_launcher_outputs.is_empty()),
+                "{case}"
+            );
+            if case == "detached-late-no-locator" {
+                let inner = fixture.turn.state.inner.lock().unwrap();
+                assert!(
+                    inner
+                        .test_run_observations
+                        .values()
+                        .any(|row| row.launch_only
+                            && row.summary.state == TestRunState::Unknown
+                            && row.artifact.is_none())
+                );
+            }
+            let (_, settlement) = fixture.receive_until(true, None);
+            match case {
+                "detached-late-turnless"
+                | "detached-late-successor"
+                | "detached-late"
+                | "detached-late-reused"
+                | "detached-late-two-launches"
+                | "detached-late-two-launches-turnless-start"
+                | "detached-late-delta" => {
+                    assert_eq!(settlement, EngramVerificationRecordSettlement::Settled)
+                }
+                _ => assert!(matches!(
+                    settlement,
+                    EngramVerificationRecordSettlement::Unassociated { .. }
+                )),
+            }
+        }
+        return (associated, false, String::new());
+    }
     if committed {
         fixture.receive(true);
     } else if case != "running" {
@@ -669,7 +1768,7 @@ fn codex_delta_locator_notice(case: &str) -> (bool, bool, String) {
 
 #[test]
 fn a_codex_delta_locator_preserves_running_writer_custody() {
-    let (associated, closed, line) = codex_delta_locator_notice("running");
+    let (associated, closed, line) = codex_delta_locator_notice("running", true);
     assert!(
         associated && !closed && line.contains("still running"),
         "{line}"
@@ -678,7 +1777,7 @@ fn a_codex_delta_locator_preserves_running_writer_custody() {
 
 #[test]
 fn a_codex_delta_locator_names_the_same_commands_received_verification() {
-    let (associated, closed, line) = codex_delta_locator_notice("received-delta");
+    let (associated, closed, line) = codex_delta_locator_notice("received-delta", true);
     assert!(
         associated
             && !closed

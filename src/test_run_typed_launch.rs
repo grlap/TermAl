@@ -433,6 +433,24 @@ impl AppState {
         current_typed_launch_turn(&inner, session).map(|turn| turn.stamp)
     }
 
+    pub(crate) fn invalidate_typed_codex_launcher_output(
+        &self,
+        session: &str,
+        runtime: &RuntimeToken,
+        generation: Option<u64>,
+        key: &str,
+    ) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        if let Some(turn) = inner.test_runs.typed_launch_turns.get_mut(session)
+            && &turn.runtime == runtime
+            && Some(turn.generation) == generation
+            && let Some(start) = turn.starts.get_mut(key)
+        {
+            start.output.invalid = true;
+            turn.changed.notify_waiters();
+        }
+    }
+
     /// Called only by the router for explicitly addressed, confirmed Codex
     /// thread/turn frames. It does not consult the measured check set.
     pub(crate) fn observe_typed_codex_launcher_frame(

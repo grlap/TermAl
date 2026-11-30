@@ -765,7 +765,7 @@ pub(crate) fn engram_check_worktree_from(
     })
 }
 
-pub(crate) fn engram_dart_observation_worktree(
+pub(crate) fn engram_launcher_observation_worktree(
     check: &EngramCheckCommand,
     workdir: &FsPath,
     directories: Option<&[Option<String>]>,

@@ -30,6 +30,12 @@ fn test_run_artifact_observation_matches_snapshot(
     &identity == expected
 }
 
+pub(crate) fn is_canonical_test_run_id(name: &str) -> bool {
+    name.strip_prefix("test-")
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .is_some_and(|id| name == format!("test-{id}"))
+}
+
 impl AppState {
     pub(crate) fn retain_test_command_artifact_refusal(
         &self,
@@ -257,14 +263,14 @@ impl AppState {
             return;
         }
         let Some(command) = EngramHost::recognized_check(line)
-            .or_else(|| engram_observed_dart_launcher(line, provenance))
+            .or_else(|| engram_observed_focused_launch(line, provenance))
             .filter(|command| command.simple && EngramHost::launcher_arguments(command).is_some())
         else {
             return;
         };
         let fingerprint = EngramHost::check_fingerprint(&command);
         let tool_identity = sha256_hex(key.as_bytes());
-        let row = {
+        let (row, output_owner) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
@@ -274,8 +280,11 @@ impl AppState {
                 row.summary.owner_session_id.as_deref() == Some(session_id)
                     && row.runtime_identity == runtime_identity
                     && row.runtime_identity.is_some()
+                    && !matches!(provenance, EngramObservationProvenance::Runtime { turn_generation, .. }
+                        if row.turn_generation != *turn_generation)
                     && row.tool_identity == tool_identity
                     && row.command_fingerprint == fingerprint
+                    && (matches!(provenance, EngramObservationProvenance::Runtime { .. }) || inner.sessions[index].pending_launcher_outputs.get(&row.execution_id) != Some(&LauncherOutputOwner::CodexItem))
             });
             let Some(row) = rows.next().cloned() else {
                 return;
@@ -283,7 +292,11 @@ impl AppState {
             if rows.next().is_some() {
                 return;
             }
-            row
+            let owner = inner.sessions[index]
+                .pending_launcher_outputs
+                .get(&row.execution_id)
+                .copied();
+            (row, owner)
         };
         // Native runs already own their original reservation and artifact.
         // Console locators, previews and persisted-output metadata cannot
@@ -350,14 +363,7 @@ impl AppState {
             refuse(ArtifactRunIdInvalid, &[(RunIdValid, false)]);
             return;
         };
-        let Some(uuid) = run_id
-            .strip_prefix("test-")
-            .and_then(|id| Uuid::parse_str(id).ok())
-        else {
-            refuse(ArtifactRunIdInvalid, &[(RunIdValid, false)]);
-            return;
-        };
-        if run_id != format!("test-{uuid}") {
+        if !is_canonical_test_run_id(run_id) {
             refuse(ArtifactRunIdInvalid, &[(RunIdValid, false)]);
             return;
         }
@@ -389,10 +395,10 @@ impl AppState {
             refuse(ArtifactRequestUnavailable, &[(RequestReadable, false)]);
             return;
         };
-        let dart_argv = engram_focused_launcher_words(&command.program, &command.argv[1..])
+        let launch = engram_focused_launcher(&command.program, &command.argv[1..])
             .and_then(Result::ok)
-            .filter(|argv| engram_supports_focused_dart_test(argv));
-        let worktree_matches = if dart_argv.is_some() {
+            .filter(|launch| launch.detached || engram_supports_focused_dart_test(launch.inner));
+        let worktree_matches = if launch.is_some() {
             engram_dart_worktree_matches(
                 FsPath::new(&row.summary.worktree),
                 FsPath::new(&disk.worktree),
@@ -424,10 +430,12 @@ impl AppState {
             refuse(ArtifactModeMismatch, &[(ModeMatches, false)]);
             return;
         }
-        // Bind the launch observation to the actual focused Dart request,
+        // Bind the launch observation to the actual worker request,
         // even if the shell decoded a word differently.
-        if let Some(planned) = dart_argv
-            && (disk.command_truncated || disk.command.as_deref() != Some(planned))
+        if let Some(launch) = launch
+            && (disk.preset != TestRunPreset::Focused
+                || (launch.detached && (disk.detached != Some(true) || !disk.committed_input))
+                || !disk.matches_focused_argv(launch.inner))
         {
             refuse(ArtifactRequestMismatch, &[(ObservationMatches, false)]);
             return;
@@ -473,21 +481,60 @@ impl AppState {
             request_identity: disk.request_identity.clone(),
             terminal_digest: None,
         };
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        if inner
-            .test_run_observations
-            .get(&row.execution_id)
-            .is_none_or(|current| !test_run_artifact_observation_matches_snapshot(current, &row))
-        {
-            return;
+        if self.attach_validated_command_artifact(
+            session_id,
+            provenance,
+            row,
+            output_owner,
+            artifact,
+        ) {
+            // Reuse the existing artifact reader/index, including for a background reply.
+            self.refresh_test_runs_from("command-artifact");
         }
-        let mut updated = row.clone();
+    }
+
+    pub(crate) fn attach_validated_command_artifact(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        mut snapshot: TestRunCommandObservation,
+        output_owner: Option<LauncherOutputOwner>,
+        artifact: TestRunObservedArtifact,
+    ) -> bool {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return false;
+        };
+        let record = &inner.sessions[index];
+        if record
+            .pending_launcher_outputs
+            .get(&snapshot.execution_id)
+            .copied()
+            != output_owner
+            || (output_owner == Some(LauncherOutputOwner::CodexItem)
+                && !matches!(provenance, EngramObservationProvenance::Runtime { token, turn_generation }
+                    if record.runtime.matches_runtime_token(token) && *turn_generation == snapshot.turn_generation))
+        {
+            return false;
+        }
+        let Some(current) = inner.test_run_observations.get(&snapshot.execution_id) else {
+            return false;
+        };
+        // A monitor can project a live launcher as unconfirmed during disk I/O.
+        // Only accept that exact transition; interruptions and custody changes still fail.
+        if snapshot.has_unconfirmed_launch() && current.summary.state == TestRunState::Unknown {
+            test_run_observation_launch_unconfirmed(&mut snapshot);
+        }
+        if !test_run_artifact_observation_matches_snapshot(current, &snapshot) {
+            return false;
+        }
+        let mut updated = current.clone();
         if updated
             .artifact
             .as_ref()
             .is_some_and(|earlier| earlier != &artifact)
         {
-            return;
+            return false;
         }
         updated.artifact = Some(artifact);
         updated.native_completion_refusal = None;
@@ -495,9 +542,6 @@ impl AppState {
             .test_run_observations
             .insert(updated.execution_id.clone(), updated.clone());
         self.persist_test_command_observation_locked(&mut inner, updated);
-        drop(inner);
-        // Reuse the existing artifact reader/index immediately, including for
-        // a provider's still-running/background reply. No new process probe.
-        self.refresh_test_runs_from("command-artifact");
+        true
     }
 }

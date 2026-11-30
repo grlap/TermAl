@@ -33,6 +33,12 @@ thread_local! {
     pub(crate) static TEST_TEST_RUN_WAIT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LauncherOutputOwner {
+    Recorder,
+    CodexItem,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TestRunCommandObservation {
@@ -718,26 +724,26 @@ impl AppState {
         let observation_command = recognised
             .as_ref()
             .or_else(|| declared.as_ref().map(|(command, _, _)| command));
-        let dart_observation = if observation_command.is_none() {
-            engram_observed_dart_launcher(ran, provenance)
+        let launch_observation = if observation_command.is_none() {
+            engram_observed_focused_launch(ran, provenance)
         } else {
             None
         };
-        let Some(command) = observation_command.or(dart_observation.as_ref()) else {
+        let Some(command) = observation_command.or(launch_observation.as_ref()) else {
             return TestCommandOriginalStart::ThisTurn;
         };
         if command.kind != EngramVerificationKind::Test {
             return TestCommandOriginalStart::ThisTurn;
         }
         let workdir = FsPath::new(&pending.workdir);
-        let target = if dart_observation.is_some() {
+        let target = if launch_observation.is_some() {
             // An explicit cwd at the start belongs to the original
             // invocation. A late frame can supply a previously missing cwd.
             let directories = match pending.directories.as_deref() {
                 Some(directories @ [Some(_)]) => Some(directories),
                 _ => places.as_deref(),
             };
-            engram_dart_observation_worktree(
+            engram_launcher_observation_worktree(
                 command,
                 workdir,
                 directories,
@@ -822,10 +828,9 @@ impl AppState {
         }
         let launch_only = native.is_none()
             && (EngramHost::is_launch_only(command, EngramCommandExit::Code(0))
-                || command
-                    .argv
-                    .get(1..)
-                    .is_some_and(|args| engram_is_observed_dart_launcher(&command.program, args)));
+                || command.argv.get(1..).is_some_and(|args| {
+                    engram_is_launch_only_focused_command(&command.program, args)
+                }));
         if native.is_none()
             && command.simple
             && EngramHost::launcher_arguments(command).is_some()
@@ -839,7 +844,8 @@ impl AppState {
         {
             inner.sessions[index]
                 .pending_launcher_outputs
-                .insert(execution_id.clone());
+                .entry(execution_id.clone())
+                .or_insert(LauncherOutputOwner::Recorder);
         }
         let observation = TestRunCommandObservation {
             execution_id: execution_id.clone(),
@@ -913,6 +919,22 @@ impl AppState {
         provenance: &EngramObservationProvenance,
         key: &str,
     ) -> Vec<String> {
+        Self::launcher_outputs_for_tool_locked(
+            inner,
+            index,
+            provenance,
+            key,
+            Some(LauncherOutputOwner::Recorder),
+        )
+    }
+
+    pub(crate) fn launcher_outputs_for_tool_locked(
+        inner: &StateInner,
+        index: usize,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        owner: Option<LauncherOutputOwner>,
+    ) -> Vec<String> {
         let record = &inner.sessions[index];
         if record.pending_launcher_outputs.is_empty() {
             return Vec::new();
@@ -933,6 +955,7 @@ impl AppState {
         record
             .pending_launcher_outputs
             .iter()
+            .filter_map(|(id, actual)| owner.is_none_or(|o| o == *actual).then_some(id))
             .filter(|id| {
                 inner.test_run_observations.get(*id).is_some_and(|row| {
                     row.runtime_identity == runtime
@@ -942,6 +965,33 @@ impl AppState {
             })
             .cloned()
             .collect()
+    }
+
+    /// A late provider end no longer has that turn's recorder. Close its exact
+    /// launch obligation and project the same unknown outcome for a missing artifact.
+    pub(crate) fn finish_late_launcher_output(&self, session_id: &str, execution: &str) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return;
+        };
+        if inner.sessions[index]
+            .pending_launcher_outputs
+            .remove(execution)
+            .is_some()
+            && let Some(Some(row)) = inner.test_run_observations.update(execution, |row| {
+                if row.launch_only
+                    && row.artifact.is_none()
+                    && row.summary.state == TestRunState::Running
+                {
+                    test_run_observation_launch_unconfirmed(row);
+                    Some(row.clone())
+                } else {
+                    None
+                }
+            })
+        {
+            self.persist_test_command_observation_locked(&mut inner, row);
+        }
     }
 
     pub(crate) fn finish_launcher_outputs(&self, session_id: &str, ids: Vec<String>) {
@@ -1034,6 +1084,10 @@ impl AppState {
                     && row.tool_identity == tool_identity
                     && turn.is_none_or(|turn| row.turn_generation == turn)
                     && row.summary.ended_at.is_none()
+                    && inner.sessions[index]
+                        .pending_launcher_outputs
+                        .get(&row.execution_id)
+                        != Some(&LauncherOutputOwner::CodexItem)
             })
             .map(|row| row.execution_id.clone())
             .collect();

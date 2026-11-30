@@ -88,6 +88,30 @@ fn focused_launcher_unsupported_test_form_gets_distinct_unwrapped_guidance() {
 }
 
 #[test]
+fn detached_focused_notice_matches_the_worker_verification_kind() {
+    let missing = engram_unsupported_focused_line(
+        "node scripts/test-launcher.mjs focused --detach -- cargo test",
+    )
+    .unwrap();
+    assert!(
+        missing.contains("--notify SESSION") && !missing.contains("run summary"),
+        "{missing}"
+    );
+    for (args, expected) in [
+        ("-- cargo test", "run summary"),
+        ("--input plain -- cargo test", "Plain input"),
+        ("-- flutter test", "No Test record"),
+        ("-- cargo build", "No Test record"),
+        ("-- cargo test --no-run", "No Test record"),
+    ] {
+        let command =
+            format!("node scripts/test-launcher.mjs focused --detach --notify coordinator {args}");
+        let notice = engram_unsupported_focused_line(&command).unwrap();
+        assert!(notice.contains(expected), "{notice}");
+    }
+}
+
+#[test]
 fn focused_launcher_notices_preserve_quoted_inner_arguments() {
     let launcher = "node scripts/test-launcher.mjs focused -- node \"scripts/check doc links.mjs\"";
     let notice = engram_unsupported_focused_line(launcher).unwrap();

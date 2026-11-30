@@ -130,6 +130,38 @@ impl SharedCodexTerminalEffect {
                     );
                 }
             }
+            // The native terminal closes the producer turn. Its final command
+            // frame may still arrive during startup/registration, even after
+            // transcript cleanup or successor dispatch. Schedule the outstanding
+            // execution IDs only, using the existing cleanup worker.
+            let mut outputs: Vec<_> = session
+                .turn_state
+                .launcher_output
+                .values()
+                .filter_map(|capture| capture.launch_execution())
+                .filter(|(_, _, generation)| *generation == owner.generation)
+                .map(|(execution, _, _)| execution.to_owned())
+                .collect();
+            // A tagged start can still be waiting for the original RPC. Its
+            // exact execution, once proven, has this same late-output deadline.
+            outputs.extend(
+                session
+                    .launch_calls
+                    .pending
+                    .lock()
+                    .expect("Codex launch queue poisoned")
+                    .queued_execution_ids(),
+            );
+            outputs.sort_unstable();
+            outputs.dedup();
+            if !outputs.is_empty() {
+                let _ = sessions.cleanup_tx.send(SharedCodexCompletedTurnCleanup {
+                    launcher_outputs: Some((state.clone(), outputs)),
+                    owner: owner.clone(),
+                    completed_turn_id: session.completed_turn_id.clone().unwrap_or_default(),
+                    due_at: std::time::Instant::now() + TEST_RUN_REGISTRATION_DURABILITY_BUDGET,
+                });
+            }
             let capacity = match &outcome {
                 SharedCodexTerminalOutcome::Completed { .. } => None,
                 SharedCodexTerminalOutcome::Failed {

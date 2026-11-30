@@ -899,7 +899,7 @@ pub(crate) struct PendingSubagentResult {
 /// Tracks Codex turn state.
 #[derive(Default)]
 pub(crate) struct CodexTurnState {
-    pub(crate) launcher_output: HashMap<String, CodexLauncherOutput>,
+    pub(crate) launcher_output: HashMap<(String, CodexLauncherTurn, String), CodexLauncherOutput>,
     pub(crate) remote_compaction_progressed: bool,
     pub(crate) current_agent_message_id: Option<String>,
     pub(crate) streamed_agent_message_text_by_item_id: HashMap<String, String>,
@@ -1022,6 +1022,7 @@ pub(crate) const SHARED_CODEX_MAX_CONSECUTIVE_BAD_JSON_LINES: usize = 5;
 
 #[derive(Clone)]
 pub(crate) struct SharedCodexCompletedTurnCleanup {
+    pub(crate) launcher_outputs: Option<(AppState, Vec<String>)>,
     pub(crate) owner: SharedCodexTerminalIdentity,
     pub(crate) completed_turn_id: String,
     pub(crate) due_at: std::time::Instant,
@@ -1060,6 +1061,7 @@ impl SharedCodexSessions {
         completed_turn_id: &str,
     ) {
         let _ = self.cleanup_tx.send(SharedCodexCompletedTurnCleanup {
+            launcher_outputs: None,
             owner,
             completed_turn_id: completed_turn_id.to_owned(),
             due_at: std::time::Instant::now() + SHARED_CODEX_COMPLETED_TURN_GRACE_PERIOD,

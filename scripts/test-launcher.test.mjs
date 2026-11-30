@@ -940,7 +940,7 @@ async function isolatedDetachedRepository(t, callback) {
 }
 
 registerLauncherRegistrationTests({ repository, isolatedDetachedRepository, stage, workerExit, copiedLauncherFiles });
-registerLauncherLifecycleTests({ repository, stage, json });
+registerLauncherLifecycleTests({ repository, stage, json, isolatedDetachedRepository, copiedLauncherFiles });
 
 test("disk space native filesystem smoke reports capacity without imposing a threshold", () => {
   assert.equal(fs.statfsSync, nativeStatfsSync, "a fixture statfs mock leaked into the native smoke test");

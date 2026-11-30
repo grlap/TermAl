@@ -43,7 +43,10 @@ use super::*;
 /// buffered subagent results, the assistant-output-started flag, and
 /// the visible-assistant-message anchor.
 pub(crate) fn clear_codex_turn_state(turn_state: &mut CodexTurnState) {
-    turn_state.launcher_output.clear();
+    // An original launcher completion can follow turn cleanup or a successor start.
+    turn_state
+        .launcher_output
+        .retain(|_, output| output.is_launch_only());
     turn_state.remote_compaction_progressed = false;
     turn_state.current_agent_message_id = None;
     turn_state.streamed_agent_message_text_by_item_id.clear();
@@ -129,6 +132,27 @@ pub(crate) fn run_due_shared_codex_completed_turn_cleanups(
         }
 
         let cleanup = pending.swap_remove(index);
+        if let Some((state, executions)) = cleanup.launcher_outputs {
+            if let Some(shared) = sessions.get_mut(&cleanup.owner.session_id) {
+                shared.turn_state.launcher_output.retain(|_, output| {
+                    if let Some((execution, card, _)) = output.launch_execution()
+                        && executions.iter().any(|id| id == execution)
+                    {
+                        if let Err(error) =
+                            state.expire_launcher_card(&cleanup.owner.session_id, card)
+                        {
+                            eprintln!("runtime state warning> expired launcher card: {error:#}");
+                        }
+                        return false;
+                    }
+                    true
+                });
+            }
+            for execution in executions {
+                state.finish_late_launcher_output(&cleanup.owner.session_id, &execution);
+            }
+            continue;
+        }
         let Some(session_state) = sessions.get_mut(&cleanup.owner.session_id) else {
             continue;
         };

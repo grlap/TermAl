@@ -2319,7 +2319,7 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
         }
     }
 
-    {
+    let (launcher_queue, launch_attachment) = {
         let mut sessions = sessions
             .lock()
             .expect("shared Codex session mutex poisoned");
@@ -2340,7 +2340,11 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
         session_state.pending_turn_start_request_id = Some(request_id.clone());
         session_state.active_turn_generation = Some(active_turn_generation);
         session_state.turn_started = false;
-    }
+        (
+            session_state.launch_calls.pending.clone(),
+            session_state.attachment.clone(),
+        )
+    };
 
     let project_environment_notice = state.project_environment_notice(session_id);
     let prompt = project_environment_notice
@@ -2510,6 +2514,7 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
     let wait_state = state.clone();
     let wait_runtime_id = runtime_id.to_owned();
     let wait_session_id = session_id.to_owned();
+    let launch_thread = thread_id.to_owned();
     std::thread::spawn(move || {
         // Same liveness-scaled wait as thread setup: a busy server can ack
         // `turn/start` late without being dead, and the ack mattering less
@@ -2555,6 +2560,39 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                         return;
                     };
                     if session_state.pending_turn_start_request_id.as_deref() != Some(&request_id) {
+                        // An ID-less completion can close the turn while this
+                        // exact request still owns proof for its launcher items.
+                        let closed = launcher_queue
+                            .lock()
+                            .expect("Codex launch queue poisoned")
+                            .closed_request
+                            .as_deref()
+                            == Some(&request_id);
+                        let token = RuntimeToken::Codex(wait_runtime_id.clone());
+                        if closed
+                            && Arc::ptr_eq(&launch_attachment, &session_state.attachment)
+                            && session_state.thread_id.as_deref() == Some(launch_thread.as_str())
+                            && wait_state.session_matches_runtime_token(&wait_session_id, &token)
+                        {
+                            let native = turn_result.pointer("/turn/id").and_then(Value::as_str);
+                            session_state.turn_state.confirm_launcher_turn(
+                                Some(&launch_thread),
+                                Some(active_turn_generation),
+                                native,
+                            );
+                            replay_codex_launch_frames(
+                                &wait_state,
+                                &wait_session_id,
+                                &token,
+                                session_state,
+                                &request_id,
+                                &wait_thread_sessions,
+                                &launcher_queue,
+                                native,
+                                Some(active_turn_generation),
+                                true,
+                            );
+                        }
                         return;
                     }
                     // Keep the request marker until `turn/started` arrives.
@@ -2594,6 +2632,11 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                     let reconciled_early_start = session_state.turn_started_before_response;
                     session_state.turn_started_before_response = false;
                     if reconciled_early_start {
+                        session_state.turn_state.confirm_launcher_turn(
+                            session_state.thread_id.as_deref(),
+                            Some(active_turn_generation),
+                            response_id.as_deref(),
+                        );
                         // The id-less notification arrived first. The response
                         // may supply its missing identity, but the notification
                         // itself is sufficient proof that the sole armed turn
@@ -2612,6 +2655,7 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                         &RuntimeToken::Codex(wait_runtime_id.clone()),
                         session_state,
                         &request_id,
+                        &wait_thread_sessions,
                     );
                     if !reconciled_early_start && turn_started_watchdog_config.is_some() {
                         let (cancel_tx, cancel_rx) = mpsc::channel();

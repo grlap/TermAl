@@ -196,6 +196,11 @@ pub(crate) fn apply_owned_shared_codex_notification(
     shared: &mut SharedCodexSessionState,
 ) -> Result<Option<SharedCodexTerminalEffect>> {
     let terminal = codex_terminal_notification(method, message);
+    let early_close_request = (terminal
+        && shared.turn_started_before_response
+        && shared_codex_event_turn_id(message).is_none())
+    .then(|| shared.pending_turn_start_request_id.clone())
+    .flatten();
     let identity = terminal
         .then(|| SharedCodexTerminalIdentity::capture(state, session_id, runtime, shared))
         .flatten();
@@ -237,6 +242,7 @@ pub(crate) fn apply_owned_shared_codex_notification(
         session_id,
         runtime,
         *active_turn_generation,
+        shared.turn_id_provisional,
         thread_id,
         turn_id,
         completed_turn_id,
@@ -252,7 +258,9 @@ pub(crate) fn apply_owned_shared_codex_notification(
     if launch_frame {
         if shared.turn_id_provisional {
             if let Some(request) = shared.pending_turn_start_request_id.as_deref() {
-                shared.launch_calls.defer(request, method, message);
+                shared
+                    .launch_calls
+                    .defer(request, method, message, false, false, None);
             }
         } else {
             shared.launch_calls.observe(
@@ -264,6 +272,17 @@ pub(crate) fn apply_owned_shared_codex_notification(
                 message,
             );
         }
+    }
+    if effect.is_some()
+        && let Some(request) = early_close_request
+    {
+        let mut queue = shared
+            .launch_calls
+            .pending
+            .lock()
+            .expect("Codex launch queue poisoned");
+        queue.closed_request = Some(request);
+        queue.closed_at = Some(std::time::Instant::now());
     }
     match (identity, effect) {
         (Some(owner), Some(outcome)) => Ok(Some(SharedCodexTerminalEffect { owner, outcome })),

@@ -2812,6 +2812,9 @@ async function main(args) {
   // No inherited terminal handles: process lifetime is independent of the turn.
   // STARTED is printed only after the child owns admission and validates state.
   const detached = await startDetachedRun(runDir, process.env, cancellationKey);
+  if (mode === "focused" && readJson(join(runDir, "request.json")).input === "commit") {
+    console.log("Detached focused launch. See the run summary for the worker's verification status at completion.");
+  }
   console.log(`STARTED ${runDir}\npid=${detached.pid} completion=mailbox:${options.notifyTo.trim()} basis=source_id input=${join(runDir, "input.json")}\nEnd your turn; do not poll. Missing terminal results mean running/interrupted, not PASS.`);
 }
 

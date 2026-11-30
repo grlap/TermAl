@@ -1611,8 +1611,13 @@ passed with exit 0; and the counts show at least one test passed and none
 failed. Counts printed in the summary but missing from the record earn
 nothing, and a `results:` line printed later in a stage's diagnostics cannot
 lend another run's counts. A failing focused run is recorded as failed, as
-before. A focused run started with `--detach` is no test check at all: only a
-full gate is carried. A passing focused run
+before. With `focused --detach`, the launcher exit reports startup. A registered
+committed-input run sends the worker’s verification at completion. The host
+uses the original command and the reported run directory to associate that
+verification. If Codex reuses both the item ID and the launcher command in a later
+turn, a delayed completion can name the later turn. In that case the host waits
+for the same run directory in the later command’s streamed output and completion.
+Check the run summary for its settlement status. A passing focused run
 is reported like the plain test command it wraps, never as a full gate. The
 host side takes effect once a host built with it is running, that is after
 the next TermAl restart. Native Node recognition and unsupported-form feedback

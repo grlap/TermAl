@@ -1,10 +1,11 @@
 // Real process witnesses for launcher ownership; no product tests are run here.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, symlinkSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,6 +13,7 @@ import { createRun, executeRun, notifyStall, recoverRun, requiredStages, startDe
 import { runOwnedCommand } from "./test-process-owner.mjs";
 import { startPosixOwner } from "./test-process-owner-posix.mjs";
 import { watchCommandProgress } from "./test-command-progress.mjs";
+import { registrationHost } from "./test-launcher-registration-fixtures.mjs";
 import { cancelKeyEnvironment, requestRunCancellation } from "./test-run-cancellation.mjs";
 
 const gone = (pid) => {
@@ -113,7 +115,48 @@ function processTree(t, root, env) {
   };
 }
 
-export function registerLauncherLifecycleTests({ repository, stage, json }) {
+export function registerLauncherLifecycleTests({ repository, stage, json, isolatedDetachedRepository, copiedLauncherFiles }) {
+  test("detached focused CLI reports verification only after committed worker startup", { timeout: 120_000 }, async (t) => {
+    await isolatedDetachedRepository(t, async (root, env) => {
+      const scripts = join(root, "scripts");
+      mkdirSync(scripts);
+      for (const name of copiedLauncherFiles) copyFileSync(new URL(name, import.meta.url), join(scripts, name));
+      const git = (args) => execFileSync("git", args, { cwd: root, env, windowsHide: true });
+      git(["add", "--", "scripts", "mailbox"]);
+      git(["commit", "--quiet", "--no-gpg-sign", "-m", "detached CLI fixture"]);
+      const launch = (options, launchEnv = env) => promisify(execFile)(process.execPath, [
+        join(scripts, "test-launcher.mjs"), "focused", "--detach", "--notify", "fixture-coordinator",
+        ...options, "--", process.execPath, "-e", "0",
+      ], { cwd: root, env: launchEnv, signal: t.signal, windowsHide: true });
+      const banner = /^Detached focused launch\..*run summary.*$/mu;
+      async function checkReady(options, committed) {
+        const { stdout } = await launch(options);
+        const started = /^STARTED (.+)$/mu.exec(stdout);
+        assert.ok(started, "worker reached readiness");
+        const directory = started[1].trimEnd();
+        await waitForFile(join(directory, "notification.json"), t.signal);
+        assert.equal(json(join(directory, "request.json")).input === "commit", committed);
+        const notice = banner.exec(stdout);
+        assert.equal(Boolean(notice), committed);
+        if (notice) assert.ok(notice.index < started.index);
+      }
+      await checkReady([], true);
+      await checkReady(["--input", "commit"], true);
+      await checkReady(["--input", "plain"], false);
+      writeFileSync(join(root, "tracked.txt"), "modified for automatic plain fallback");
+      await checkReady([], false);
+      await registrationHost(async (host) => {
+        await assert.rejects(launch([], { ...env, TERMAL_BASE_URL: host.url }), (error) => {
+          assert.equal(error.code, 1);
+          assert.match(error.stderr, /HTTP 409/u);
+          assert.doesNotMatch(error.stdout, banner);
+          assert.doesNotMatch(error.stdout, /^STARTED /mu);
+          return true;
+        });
+      }, { status: 409, autoAcknowledge: true, acceptRegistration: false, errorReason: "fixture registration refused" });
+    });
+  });
+
   // Keep agent-created fixture files inside this checkout under Greg's rule,
   // even when an outer runner selected a user/system temporary managed root.
   // The repository helper removes passing fixtures and preserves failed ones

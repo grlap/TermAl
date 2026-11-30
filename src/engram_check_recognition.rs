@@ -72,9 +72,8 @@ pub(crate) fn engram_check_command_in(
     engram_check_command_with(command, |line| engram_plain_check_command_in(line, runtime))
 }
 
-/// A supported Dart SDK launch supplies run custody. Its registered report
-/// still owns the check verdict.
-pub(crate) fn engram_observed_dart_launcher(
+/// Observe the original launcher invocation while its registered worker owns the verdict.
+pub(crate) fn engram_observed_focused_launch(
     command: &str,
     provenance: &EngramObservationProvenance,
 ) -> Option<EngramCheckCommand> {
@@ -82,7 +81,7 @@ pub(crate) fn engram_observed_dart_launcher(
         EngramObservationProvenance::Claude(_) => EngramShellDialect::Bash,
         _ => EngramShellDialect::Unknown,
     };
-    engram_check_command_with(command, |line| engram_parse_dart_launch(line, runtime))
+    engram_check_command_with(command, |line| engram_parse_focused_launch(line, runtime))
 }
 
 fn engram_check_command_with(
@@ -209,7 +208,7 @@ pub(crate) fn engram_plain_check_command_in(
     })
 }
 
-fn engram_parse_dart_launch(
+fn engram_parse_focused_launch(
     command: &str,
     runtime: EngramShellDialect,
 ) -> Option<EngramCheckCommand> {
@@ -240,7 +239,7 @@ fn engram_parse_dart_launch(
     }
     let argv: Vec<_> = scan.words.into_iter().map(|(_, word)| word).collect();
     let program = engram_program_name(&argv[0]);
-    engram_is_observed_dart_launcher(&program, &argv[1..]).then(|| EngramCheckCommand {
+    engram_is_launch_only_focused_command(&program, &argv[1..]).then(|| EngramCheckCommand {
         kind: EngramVerificationKind::Test,
         normalized: line.trim().to_owned(),
         simple: true,
@@ -252,16 +251,10 @@ fn engram_parse_dart_launch(
     })
 }
 
-pub(crate) fn engram_is_observed_dart_launcher(program: &str, args: &[String]) -> bool {
-    let Some(Ok(inner)) = engram_focused_launcher_words(program, args) else {
-        return false;
-    };
-    // The envelope parser validates the option pairs and the separator.
-    let options = &args[2..args.len() - inner.len() - 1];
-    options
-        .chunks_exact(2)
-        .any(|pair| pair[0] == "--input" && pair[1] == "commit")
-        && engram_supports_focused_dart_test(inner)
+pub(crate) fn engram_is_launch_only_focused_command(program: &str, args: &[String]) -> bool {
+    engram_focused_launcher(program, args)
+        .and_then(Result::ok)
+        .is_some_and(|launch| launch.observes_launch_only())
 }
 
 // Bash quotes protect only the first argv boundary. Batch programs and
@@ -659,6 +652,23 @@ pub(crate) fn engram_wrapper_sets_directory(line: &str) -> bool {
         )
 }
 
+pub(crate) struct FocusedLauncher<'a> {
+    pub(crate) inner: &'a [String],
+    pub(crate) detached: bool,
+    pub(crate) has_notify: bool,
+    pub(crate) input: Option<&'a str>,
+}
+
+impl FocusedLauncher<'_> {
+    fn observes_launch_only(&self) -> bool {
+        if self.detached {
+            self.input != Some("plain")
+        } else {
+            self.input == Some("commit") && engram_supports_focused_dart_test(self.inner)
+        }
+    }
+}
+
 /// The foreground focused envelope shared by Test, Build and refusal feedback.
 /// Options come from the TermAl and Engram launchers; metadata never selects an
 /// evidence owner. Return the inner argv unchanged, or name the refused option.
@@ -667,6 +677,19 @@ pub(crate) fn engram_focused_launcher_words<'a>(
     program: &str,
     args: &'a [String],
 ) -> Option<Result<&'a [String], String>> {
+    Some(engram_focused_launcher(program, args)?.and_then(|launch| {
+        if launch.detached {
+            Err("--detach is not a foreground focused check".to_owned())
+        } else {
+            Ok(launch.inner)
+        }
+    }))
+}
+
+pub(crate) fn engram_focused_launcher<'a>(
+    program: &str,
+    args: &'a [String],
+) -> Option<Result<FocusedLauncher<'a>, String>> {
     let [script, mode, outer @ ..] = args else {
         return None;
     };
@@ -683,12 +706,19 @@ pub(crate) fn engram_focused_launcher_words<'a>(
         let mut index = 0;
         let mut metadata = Vec::new();
         let mut binary_envs = Vec::new();
+        let mut detached = false;
+        let mut input = None;
         while let Some(flag) = outer.get(index) {
             if flag == "--" {
                 break;
             }
             if flag == "--detach" {
-                return Err("--detach is not a foreground focused check".to_owned());
+                if detached {
+                    return Err("--detach may be supplied only once".to_owned());
+                }
+                detached = true;
+                index += 1;
+                continue;
             }
             if !matches!(
                 flag.as_str(),
@@ -742,6 +772,9 @@ pub(crate) fn engram_focused_launcher_words<'a>(
                 if !valid {
                     return Err(format!("{flag} has an invalid launcher metadata value"));
                 }
+                if flag == "--input" {
+                    input = Some(value.as_str());
+                }
                 metadata.push(flag.as_str());
             }
             index += 2;
@@ -756,7 +789,12 @@ pub(crate) fn engram_focused_launcher_words<'a>(
         if inner.first().is_none_or(String::is_empty) {
             return Err("focused launcher requires a command after --".to_owned());
         }
-        Ok(inner)
+        Ok(FocusedLauncher {
+            inner,
+            detached,
+            has_notify: metadata.contains(&"--notify"),
+            input,
+        })
     })())
 }
 

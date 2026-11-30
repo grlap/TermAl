@@ -294,12 +294,16 @@ impl EngramHost<'_> {
         exit: Option<EngramCommandExit>,
     ) -> bool {
         exit == Some(EngramCommandExit::NotFinished)
-            && engram_check_command(command).is_some_and(|check| {
-                check.simple
-                    && !check.literal_pipe
-                    && !engram_check_is_launcher_full(&check)
-                    && engram_launcher_words(&check).is_some()
-            })
+            && engram_check_command(command)
+                .or_else(|| {
+                    engram_observed_focused_launch(command, &EngramObservationProvenance::Ambient)
+                })
+                .is_some_and(|check| {
+                    check.simple
+                        && !check.literal_pipe
+                        && !engram_check_is_launcher_full(&check)
+                        && engram_launcher_words(&check).is_some()
+                })
     }
 
     /// Whether a recognized command is a full launcher run.

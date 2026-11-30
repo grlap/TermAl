@@ -257,9 +257,32 @@ pub(crate) fn engram_unsupported_focused_line(command: &str) -> Option<String> {
         return None;
     }
     let words = engram_shell_words(&line)?;
-    let envelope = engram_focused_launcher_words(&engram_program_name(&words[0]), &words[1..])?;
-    let inner = match envelope {
-        Ok(inner) => inner,
+    let inner = match engram_focused_launcher(&engram_program_name(&words[0]), &words[1..])? {
+        Ok(launch) if launch.detached => {
+            if !launch.has_notify {
+                return Some(format!(
+                    "[TermAl] Focused launcher {line:?} uses --detach without a coordinator. The TermAl launcher requires --notify SESSION naming a different session before it starts a detached run."
+                ));
+            }
+            let status = if launch.input == Some("plain") {
+                "Plain input produces no registered verification record."
+            } else if engram_is_focused_dart_sdk_test(launch.inner)
+                || engram_verification_record_check_kind(
+                    EngramVerificationRecordMode::Focused,
+                    "focused",
+                    launch.inner,
+                    &[],
+                ) != Some(EngramVerificationRecordCheckKind::Test)
+            {
+                "No Test record will follow for this detached command."
+            } else {
+                "For registered committed input, the run summary reports the worker's verification status at completion."
+            };
+            return Some(format!(
+                "[TermAl] Focused launcher {line:?} uses --detach. The worker runs separately. {status}"
+            ));
+        }
+        Ok(launch) => launch.inner,
         Err(reason) => {
             return Some(format!(
                 "[TermAl] Unsupported focused launcher form {line:?}: {reason}; \

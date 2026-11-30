@@ -1530,10 +1530,10 @@ impl AppState {
             .as_ref()
             .or_else(|| declared.as_ref().map(|(command, _, _)| command))
             .or_else(|| visibility_declared.as_ref().map(|(command, _, _)| command));
-        let dart_observation = (observation_command.is_none() && !has_original_start)
-            .then(|| ran.and_then(|line| engram_observed_dart_launcher(line, provenance)))
+        let launch_observation = (observation_command.is_none() && !has_original_start)
+            .then(|| ran.and_then(|line| engram_observed_focused_launch(line, provenance)))
             .flatten();
-        if let Some(command) = observation_command.or(dart_observation.as_ref())
+        if let Some(command) = observation_command.or(launch_observation.as_ref())
             && !has_original_start
         {
             // The same start's validated target is also the observation's
@@ -1543,7 +1543,7 @@ impl AppState {
                 Some((_, validated_command, target)) => {
                     (validated_command == command).then(|| test_run_display_path(&target.root))
                 }
-                None if dart_observation.is_some() => engram_dart_observation_worktree(
+                None if launch_observation.is_some() => engram_launcher_observation_worktree(
                     command,
                     FsPath::new(&workdir),
                     places.as_deref(),

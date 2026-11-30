@@ -724,6 +724,78 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn codex_command_card_running(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        command: &str,
+    ) -> bool {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return false;
+        };
+        let record = &mut inner.sessions[index];
+        message_index_on_record(record, message_id).and_then(|i| record.session.messages.get(i))
+            .is_some_and(|message| matches!(message, Message::Command { command: original, status: CommandStatus::Running, .. } if original == command))
+    }
+
+    /// A carried provider item can finish while another turn owns live activity.
+    /// Update the original retained body without manufacturing a new card or
+    /// publishing a command delta that clients treat as live activity.
+    pub(crate) fn finish_historical_command_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        output: &str,
+        status: CommandStatus,
+    ) -> Result<()> {
+        self.update_historical_command_message(session_id, message_id, output, status, false)
+    }
+
+    pub(crate) fn expire_launcher_card(&self, session_id: &str, message_id: &str) -> Result<()> {
+        self.update_historical_command_message(
+            session_id,
+            message_id,
+            "Launcher completion could not be confirmed before monitoring expired.",
+            CommandStatus::Error,
+            true,
+        )
+    }
+
+    fn update_historical_command_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        output: &str,
+        status: CommandStatus,
+        only_running: bool,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return Ok(());
+        };
+        let record = inner.session_mut_by_index(index).expect("session index");
+        let Some(at) = message_index_on_record(record, message_id) else {
+            return Ok(());
+        };
+        let Some(Message::Command {
+            output: body,
+            status: old,
+            ..
+        }) = record.session.messages.get_mut(at)
+        else {
+            return Ok(());
+        };
+        if (only_running && *old != CommandStatus::Running) || (*old == status && body == output) {
+            return Ok(());
+        }
+        *body = output.to_owned();
+        *old = status;
+        record.next_body_delta_seq(message_id);
+        self.commit_session_locked(&mut inner, session_id)?;
+        Ok(())
+    }
+
     /// Creates or mutates a `Message::ParallelAgents` keyed by
     /// `message_id`. First call for an id pushes a new parallel-agents
     /// message and publishes `DeltaEvent::MessageCreated`; later calls

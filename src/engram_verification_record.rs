@@ -785,7 +785,6 @@ fn engram_verification_record_is_build(argv: &[String]) -> bool {
                 .is_some_and(|script| script.replace('\\', "/").ends_with("typescript/bin/tsc")))
 }
 
-#[cfg(test)]
 pub(crate) fn engram_verification_record_check_kind(
     mode: EngramVerificationRecordMode,
     stage: &str,
@@ -2990,7 +2989,7 @@ pub(crate) fn engram_verification_record_unassociable_locked(
                 pending.origin.session_id == session_id
                     && pending.origin.runtime_identity == runtime
             })
-            || record.pending_launcher_outputs.iter().any(|id| {
+            || record.pending_launcher_outputs.keys().any(|id| {
                 observations.get(id).is_some_and(|row| {
                     row.runtime_identity == runtime
                         && row.artifact.is_none()
@@ -3001,7 +3000,7 @@ pub(crate) fn engram_verification_record_unassociable_locked(
             return None;
         }
     }
-    if record.pending_launcher_outputs.iter().any(|id| {
+    if record.pending_launcher_outputs.keys().any(|id| {
         observations.get(id).is_some_and(|row| {
             row.runtime_identity != runtime && test_run_path_key(&row.summary.worktree) == worktree
         })

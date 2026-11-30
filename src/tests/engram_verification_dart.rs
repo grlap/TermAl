@@ -353,12 +353,12 @@ fn focused_dart_rejects_distinct_worktrees_with_the_same_display_key() {
         engram_exact_path_key(&named_path),
         engram_exact_path_key(&other)
     );
-    let command = engram_observed_dart_launcher(
+    let command = engram_observed_focused_launch(
         "node scripts/test-launcher.mjs focused --input commit -- dart test",
         &EngramObservationProvenance::Ambient,
     )
     .unwrap();
-    let target = engram_dart_observation_worktree(
+    let target = engram_launcher_observation_worktree(
         &command,
         &main,
         Some(&[Some(other.to_str().unwrap().to_owned())]),

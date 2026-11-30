@@ -338,14 +338,28 @@ pub(crate) fn handle_codex_app_server_item_started(
     item: &Value,
     recorder: &mut impl TurnRecorder,
 ) -> Result<()> {
+    observe_codex_native_item_start(item, recorder)?;
+    record_codex_item_start(item, recorder)
+}
+
+pub(crate) fn observe_codex_native_item_start(
+    item: &Value,
+    recorder: &mut impl TurnRecorder,
+) -> Result<()> {
     match item.get("type").and_then(Value::as_str) {
-        Some("agentMessage" | "userMessage" | "reasoning" | "plan") => {}
+        Some("agentMessage" | "userMessage" | "reasoning" | "plan") => Ok(()),
         kind => recorder.native_tool_start(
             item.get("id").and_then(Value::as_str),
             kind == Some("commandExecution"),
             item,
-        )?,
+        ),
     }
+}
+
+pub(crate) fn record_codex_item_start(
+    item: &Value,
+    recorder: &mut impl TurnRecorder,
+) -> Result<()> {
     match item.get("type").and_then(Value::as_str) {
         Some("agentMessage") => {
             recorder.finish_streaming_text()?;
@@ -517,6 +531,47 @@ pub(crate) fn describe_codex_mcp_elicitation_request(
     }
 }
 
+pub(crate) fn codex_command_status(item: &Value) -> CommandStatus {
+    match item.get("status").and_then(Value::as_str) {
+        Some("completed") if item.get("exitCode").and_then(Value::as_i64) == Some(0) => {
+            CommandStatus::Success
+        }
+        Some("completed") => CommandStatus::Error,
+        Some("failed") | Some("declined") => CommandStatus::Error,
+        _ => CommandStatus::Running,
+    }
+}
+
+pub(crate) fn record_codex_command_completed(
+    item: &Value,
+    recorder: &mut impl TurnRecorder,
+    output_cut: bool,
+) -> Result<()> {
+    if let Some(command) = item.get("command").and_then(Value::as_str) {
+        let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
+        let output = item
+            .get("aggregatedOutput")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let status = codex_command_status(item);
+        if item.get("status").and_then(Value::as_str) == Some("declined") {
+            // A declined command never ran: a test check it started
+            // is dropped rather than reported as unknown.
+            recorder.command_abandoned(key)?;
+        }
+        recorder.command_completed_with_capture(
+            key,
+            command,
+            output,
+            status,
+            EngramHost::codex_command_exit(item),
+            output_cut,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
 /// Surfaces `item/completed` events by type: agent messages are
 /// reconciled against any verbatim streamed text; command executions
 /// and web searches finalize their recorder entries with the exit
@@ -540,35 +595,7 @@ pub(crate) fn handle_codex_app_server_item_completed(
             }
         }
         Some("commandExecution") => {
-            if let Some(command) = item.get("command").and_then(Value::as_str) {
-                let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
-                let output = item
-                    .get("aggregatedOutput")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let status = match item.get("status").and_then(Value::as_str) {
-                    Some("completed")
-                        if item.get("exitCode").and_then(Value::as_i64) == Some(0) =>
-                    {
-                        CommandStatus::Success
-                    }
-                    Some("completed") => CommandStatus::Error,
-                    Some("failed") | Some("declined") => CommandStatus::Error,
-                    _ => CommandStatus::Running,
-                };
-                if item.get("status").and_then(Value::as_str) == Some("declined") {
-                    // A declined command never ran: a test check it started
-                    // is dropped rather than reported as unknown.
-                    recorder.command_abandoned(key)?;
-                }
-                recorder.command_completed_with_exit(
-                    key,
-                    command,
-                    output,
-                    status,
-                    EngramHost::codex_command_exit(item),
-                )?;
-            }
+            record_codex_command_completed(item, recorder, false)?;
         }
         Some("fileChange") => {
             if item.get("status").and_then(Value::as_str) != Some("completed") {
