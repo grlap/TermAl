@@ -10,7 +10,11 @@ const GATE: &str = "node scripts/test-launcher.mjs full";
 const DETACHED_GATE: &str = "node scripts/test-launcher.mjs full --detach";
 
 fn ordinary_carried_turn(label: &str) -> (EOCheckedTurn, PathBuf) {
-    let turn = EOCheckedTurn::start_named(label);
+    ordinary_carried_turn_for(label, Agent::Codex)
+}
+
+fn ordinary_carried_turn_for(label: &str, agent: Agent) -> (EOCheckedTurn, PathBuf) {
+    let turn = EOCheckedTurn::start_named_for(label, agent);
     let worktree = turn.root.join(".worktrees").join("wt");
     (turn, worktree)
 }
@@ -1231,9 +1235,8 @@ fn a_read_only_line_of_another_runtime_still_refuses_the_gate() {
 
 #[test]
 fn a_read_only_command_in_the_worktree_preserves_artifact_custody_without_verification() {
-    let (turn, worktree) = ordinary_carried_turn("carried-read-only");
     // A Claude session's lines are its Bash tool's.
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_for("carried-read-only", Agent::Claude);
     ordinary_launch_gate(&turn, &worktree, false);
     let cwd = fs::canonicalize(&worktree)
         .unwrap()
@@ -1263,8 +1266,8 @@ fn unguarded_object_queries_fence_writable_claude_carried_checks() {
         "true && 'git' --no-pager ls-tree HEAD",
         "for rev in HEAD; do git rev-list \"$rev\"; done",
     ] {
-        let (turn, worktree) = ordinary_carried_turn("carried-unguarded-object-query");
-        turn.record_mut(|record| record.session.agent = Agent::Claude);
+        let (turn, worktree) =
+            ordinary_carried_turn_for("carried-unguarded-object-query", Agent::Claude);
         ordinary_launch_gate(&turn, &worktree, false);
         assert!(
             claude_bash_command_is_read_only(line, worktree.to_str().unwrap()),
@@ -2055,8 +2058,7 @@ fn a_file_change_the_watcher_saw_in_the_worktree_refuses_the_gate() {
 fn a_gate_launched_in_the_one_call_form_keeps_artifact_custody_without_verification() {
     // The form the instructions give a Claude session, whose runtime reports
     // no directory: the line itself names where the gate runs.
-    let (turn, worktree) = ordinary_carried_turn("carried-one-call");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_for("carried-one-call", Agent::Claude);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
@@ -2212,8 +2214,7 @@ fn a_background_launch_leaves_a_claude_sessions_shell_where_it_was() {
     // Claude's Bash tool runs a background call in a shell of its own: the
     // `pushd` of the launch moves nothing, so the holder's later command runs
     // where its shell already was, not in the gate's worktree.
-    let (turn, worktree) = ordinary_carried_turn("carried-background-shell");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_for("carried-background-shell", Agent::Claude);
     let workdir = turn.record(|record| engram_path_key(FsPath::new(&record.session.workdir)));
     let root = launch_gate_in_the_background_one_call(&turn, &worktree);
     assert_eq!(shell_place(&turn), (Some(workdir.clone()), false));
@@ -2246,8 +2247,7 @@ fn a_background_launch_leaves_a_claude_sessions_shell_where_it_was() {
 #[test]
 fn only_a_claude_background_call_keeps_the_shell_a_pushd_would_move() {
     // A foreground `pushd "DIR" && COMMAND` that succeeds moves the shell.
-    let (turn, worktree) = ordinary_carried_turn("carried-foreground-shell");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_for("carried-foreground-shell", Agent::Claude);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
@@ -2276,8 +2276,7 @@ fn only_a_claude_background_call_keeps_the_shell_a_pushd_would_move() {
     // Another runtime's unfinished command says nothing of the shell it ran
     // in: TermAl loses the shell between where it was and where the `pushd`
     // leads, as before.
-    let (turn, worktree) = ordinary_carried_turn("carried-unfinished-shell");
-    turn.record_mut(|record| record.session.agent = Agent::Cursor);
+    let (turn, worktree) = ordinary_carried_turn_for("carried-unfinished-shell", Agent::Cursor);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
@@ -2779,8 +2778,7 @@ fn a_fenced_gate_claims_no_run_and_is_no_longer_polled() {
 #[test]
 fn a_failed_gate_launched_in_the_one_call_form_keeps_its_exit() {
     // Its stages' own lines say the exit is the gate's, not its `pushd`'s.
-    let (turn, worktree) = ordinary_carried_turn("carried-one-call-failed");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_for("carried-one-call-failed", Agent::Claude);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")

@@ -38,7 +38,13 @@ const PASSING: &str = "running 3 tests\ntest result: ok. 3 passed";
 
 /// An ordinary Codex turn associated with claimed work and a named worktree.
 fn two_turns(label: &str) -> (EOCheckedTurn, PathBuf) {
-    let turn = EOCheckedTurn::start_named(label);
+    two_turns_for(label, Agent::Codex)
+}
+
+/// An ordinary turn for `agent`, associated with claimed work and a named
+/// worktree, opening and closing under that provider identity.
+fn two_turns_for(label: &str, agent: Agent) -> (EOCheckedTurn, PathBuf) {
+    let turn = EOCheckedTurn::start_named_for(label, agent);
     let worktree = turn.root.join(".worktrees").join("wt");
     (turn, worktree)
 }
@@ -1482,16 +1488,13 @@ fn only_a_codex_test_keyed_by_its_item_is_carried() {
         ("reported-end-acp", Agent::Cursor, ITEM),
     ];
     for (label, agent, key) in cases {
-        let (turn, worktree) = two_turns(label);
+        let (turn, worktree) = two_turns_for(label, agent);
         start_test(&turn, &worktree, key);
         assert_eq!(
             turn.record(|record| record.engram.active_turn_checks.len()),
             1,
             "{label}: the check started"
         );
-        // The check started as any runtime's would; whose session it is
-        // decides only what its turn's close does with it.
-        turn.record_mut(|record| record.session.agent = agent);
         let checkpoint = turn.finish();
         assert!(checkpoint.get("verification_evidence").is_none(), "{label}");
         assert!(

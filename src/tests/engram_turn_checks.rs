@@ -788,6 +788,8 @@ pub(crate) struct EOCheckedTurn {
     pub(super) transport: Arc<ScriptedEngramControlTransport>,
     observations: Mutex<mpsc::Receiver<Value>>,
     pub(super) _runtime_rx: Arc<Mutex<mpsc::Receiver<CodexRuntimeCommand>>>,
+    claude_rx: Option<Arc<Mutex<mpsc::Receiver<ClaudeRuntimeCommand>>>>,
+    acp_rx: Option<Arc<Mutex<mpsc::Receiver<AcpRuntimeCommand>>>>,
     /// The host's stop, shared by every fixture on this host. The last of
     /// them to drop signals the host's shutdown, so no worker it started
     /// outlives the test. `None` until a constructor that owns the host, or
@@ -850,11 +852,26 @@ impl EOCheckedTurn {
     }
 
     fn start_named(label: &str) -> Self {
-        Self::start_in(label, true, None, true)
+        Self::start_named_for(label, Agent::Codex)
+    }
+
+    pub(super) fn start_named_for(label: &str, agent: Agent) -> Self {
+        Self::start_in_for(label, true, None, true, agent)
     }
 
     fn start_in(label: &str, claimed: bool, subdirectory: Option<&str>, named: bool) -> Self {
-        let turn = Self::prepare_in(label, claimed, subdirectory, named);
+        Self::start_in_for(label, claimed, subdirectory, named, Agent::Codex)
+    }
+
+    fn start_in_for(
+        label: &str,
+        claimed: bool,
+        subdirectory: Option<&str>,
+        named: bool,
+        agent: Agent,
+    ) -> Self {
+        let turn =
+            Self::prepare_with_clock_and_agent(label, claimed, subdirectory, named, false, agent);
         if claimed && !named {
             turn.acknowledge_unnamed_root();
         }
@@ -886,6 +903,24 @@ impl EOCheckedTurn {
         subdirectory: Option<&str>,
         named: bool,
         real_clock: bool,
+    ) -> Self {
+        Self::prepare_with_clock_and_agent(
+            label,
+            claimed,
+            subdirectory,
+            named,
+            real_clock,
+            Agent::Codex,
+        )
+    }
+
+    fn prepare_with_clock_and_agent(
+        label: &str,
+        claimed: bool,
+        subdirectory: Option<&str>,
+        named: bool,
+        real_clock: bool,
+        agent: Agent,
     ) -> Self {
         let _timing = fixture_phase("host_fixture");
         use_toolchain_label(Some(FIXTURE_TOOLCHAIN));
@@ -921,7 +956,7 @@ impl EOCheckedTurn {
         let workdir = subdirectory.map_or_else(|| root.clone(), |part| root.join(part));
         fs::create_dir_all(&workdir).unwrap();
         let workdir = normalize_user_facing_path(&workdir);
-        let session = create_test_project_session(&state, Agent::Codex, &project, &workdir);
+        let session = create_test_project_session(&state, agent, &project, &workdir);
         enable_test_project_engram(&state, &project, &root);
         // All fresh source facts arrive through the configured owner protocol.
         let owner_binary = super::engram_source_owner::source_owner_fixture_binary(
@@ -1016,6 +1051,24 @@ impl EOCheckedTurn {
             Arc::new(Mutex::new(runtime_rx)),
             sources,
         );
+        match agent {
+            Agent::Codex => {}
+            Agent::Claude => {
+                let (handle, claude_rx) =
+                    test_claude_runtime_handle(&format!("eo-check-{label}-claude"));
+                turn.record_mut(|record| record.runtime = SessionRuntime::Claude(handle));
+                turn.claude_rx = Some(Arc::new(Mutex::new(claude_rx)));
+            }
+            other => {
+                let acp_agent = other
+                    .acp_runtime()
+                    .expect("non-Codex/Claude test agent uses ACP runtime");
+                let (handle, acp_rx) =
+                    test_acp_runtime_handle(acp_agent, &format!("eo-check-{label}-acp"));
+                turn.record_mut(|record| record.runtime = SessionRuntime::Acp(handle));
+                turn.acp_rx = Some(Arc::new(Mutex::new(acp_rx)));
+            }
+        }
         turn.host = Some(Arc::new(EOFixtureHost::of(&turn.state)));
         if named {
             let worktree = turn.root.join(".worktrees").join("wt");
@@ -1067,6 +1120,8 @@ impl EOCheckedTurn {
             sources,
             observations: Mutex::new(received),
             _runtime_rx: runtime_rx,
+            claude_rx: None,
+            acp_rx: None,
             host: None,
         }
     }
@@ -1089,10 +1144,39 @@ impl EOCheckedTurn {
     }
 
     pub(super) fn begin(&self, text: &str) {
-        self.begin_prompt(text);
+        match self.record(|record| record.session.agent) {
+            Agent::Codex => {
+                self.begin_prompt(text);
+            }
+            Agent::Claude => {
+                self.dispatch_ordinary_prompt(text);
+                let claude_rx = self
+                    .claude_rx
+                    .as_ref()
+                    .expect("Claude fixture attaches a Claude runtime receiver");
+                match receive(
+                    &claude_rx.lock().unwrap(),
+                    "ordinary Claude provider prompt",
+                ) {
+                    ClaudeRuntimeCommand::Prompt(_) => {}
+                    _ => panic!("ordinary Claude dispatch must deliver a provider prompt"),
+                }
+            }
+            _ => {
+                self.dispatch_ordinary_prompt(text);
+                let acp_rx = self
+                    .acp_rx
+                    .as_ref()
+                    .expect("ACP fixture attaches an ACP runtime receiver");
+                match receive(&acp_rx.lock().unwrap(), "ordinary ACP provider prompt") {
+                    AcpRuntimeCommand::Prompt(_) => {}
+                    _ => panic!("ordinary ACP dispatch must deliver a provider prompt"),
+                }
+            }
+        }
     }
 
-    pub(super) fn begin_prompt(&self, text: &str) -> CodexPromptCommand {
+    fn dispatch_ordinary_prompt(&self, text: &str) {
         let dispatch = match self
             .state
             .dispatch_turn(
@@ -1112,6 +1196,10 @@ impl EOCheckedTurn {
             DispatchTurnResult::Queued => panic!("the idle ordinary root must dispatch"),
         };
         deliver_turn_dispatch(&self.state, dispatch).expect("ordinary provider handoff");
+    }
+
+    pub(super) fn begin_prompt(&self, text: &str) -> CodexPromptCommand {
+        self.dispatch_ordinary_prompt(text);
         match receive(
             &self._runtime_rx.lock().unwrap(),
             "ordinary provider prompt",
@@ -1131,7 +1219,24 @@ impl EOCheckedTurn {
     }
 
     pub(super) fn recorder(&self) -> SessionRecorder {
-        SessionRecorder::new(self.state.clone(), self.session_id.clone())
+        let mut recorder = SessionRecorder::new(self.state.clone(), self.session_id.clone());
+        let provenance = self.record(|record| match &record.runtime {
+            SessionRuntime::Claude(handle) => {
+                EngramObservationProvenance::Claude(ClaudeObservationProvenance {
+                    token: RuntimeToken::Claude(handle.runtime_id.clone()),
+                    origin: ClaudeWorkOrigin::Attempt {
+                        turn_generation: record.active_turn_generation,
+                    },
+                })
+            }
+            SessionRuntime::Acp(handle) => EngramObservationProvenance::Runtime {
+                token: RuntimeToken::Acp(handle.runtime_id.clone()),
+                turn_generation: record.active_turn_generation,
+            },
+            SessionRuntime::Codex(_) | SessionRuntime::None => EngramObservationProvenance::Ambient,
+        });
+        recorder.set_observation_provenance(provenance);
+        recorder
     }
 
     pub(super) fn set_observability(&self, enabled: bool) {
@@ -1254,14 +1359,44 @@ impl EOCheckedTurn {
 
     pub(super) fn observation_for(&self, turn_ref: &str) -> Value {
         let notices = self.observations.lock().unwrap();
+        let deadline = std::time::Instant::now() + DEADLOCK_GUARD;
         loop {
-            let request = receive(&notices, "ordinary execution observation");
-            if request["occurrence"]["kind"] == "unadmitted_turn"
-                && request["occurrence"]["host_turn_ref"] == turn_ref
-            {
-                assert_eq!(request["operation"], "execution_observe");
-                assert!(request.get("verification_evidence").is_none());
-                return request;
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let step = remaining.min(Duration::from_millis(10));
+            match notices.recv_timeout(step) {
+                Ok(request) => {
+                    if request["occurrence"]["kind"] == "unadmitted_turn"
+                        && request["occurrence"]["host_turn_ref"] == turn_ref
+                    {
+                        assert_eq!(request["operation"], "execution_observe");
+                        assert!(request.get("verification_evidence").is_none());
+                        return request;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(failure) = self.record(|record| {
+                        record
+                            .engram
+                            .unadmitted_closing_jobs
+                            .iter()
+                            .find(|job| job.trace.host_turn_ref == turn_ref)
+                            .and_then(|job| job.terminal_failure.clone())
+                    }) {
+                        panic!(
+                            "ordinary execution observation for {turn_ref} was terminally refused before delivery: {failure}"
+                        );
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        panic!(
+                            "fixture phase `ordinary execution observation` did not complete: timed out waiting on channel"
+                        );
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!(
+                        "fixture phase `ordinary execution observation` did not complete: channel is empty and sending half is closed"
+                    );
+                }
             }
         }
     }
