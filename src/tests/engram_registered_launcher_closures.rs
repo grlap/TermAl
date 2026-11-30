@@ -564,6 +564,24 @@ fn detached_focused_codex_delta_is_bound_to_the_original_command() {
     }
 }
 
+#[test]
+fn same_tag_loss_across_start_rejects_incomplete_output() {
+    assert!(
+        !codex_delta_locator_notice("detached-idless-response-tagged-repeat-delta-loss", false).0
+    );
+}
+
+#[test]
+fn same_tag_loss_across_start_finishes_unconfirmed_terminal() {
+    assert!(
+        !codex_delta_locator_notice(
+            "detached-idless-response-tagged-repeat-terminal-loss",
+            false
+        )
+        .0
+    );
+}
+
 fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bool, String) {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let detached = case.starts_with("detached-");
@@ -607,6 +625,8 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
     let cut_mirror = case == "detached-idless-response-reused-cut-mirror";
     let distinct_command = case == "detached-idless-response-route-distinct-command";
     let prestart_loss = case == "detached-idless-response-tagged-prestart-loss";
+    let repeated_delta_loss = case == "detached-idless-response-tagged-repeat-delta-loss";
+    let repeated_terminal_loss = case == "detached-idless-response-tagged-repeat-terminal-loss";
     let reused_item = reused_loss || cut_mirror || distinct_command;
     runtime.sessions.lock().unwrap().insert(
         turn.session_id.clone(),
@@ -663,7 +683,9 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
     let turnless_end = case == "detached-idless-response-turnless-end";
     let tagged_start = case.starts_with("detached-idless-response-tagged");
     let route_pressure = case.starts_with("detached-idless-response-route-");
-    let terminal_lost = distinct_command || case == "detached-idless-response-route-unconfirmed";
+    let terminal_lost = distinct_command
+        || repeated_terminal_loss
+        || case == "detached-idless-response-route-unconfirmed";
     let buffered_end = !prestart_loss
         && (cut_mirror
             || route_pressure
@@ -807,7 +829,16 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
         );
         assert!(runtime.sessions.lock().unwrap()[&turn.session_id].turn_id_provisional);
     }
-    if prestart_loss {
+    if repeated_delta_loss {
+        dispatch(
+            &turn,
+            json!({"method":"item/commandExecution/outputDelta","params":{
+                "threadId":thread, "turnId":native_turn, "itemId":KEY,
+                "delta":"x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1)
+            }}),
+        );
+    }
+    if prestart_loss || repeated_terminal_loss {
         let mut terminal = start.clone();
         terminal["method"] = json!("item/completed");
         terminal["params"]["item"]["status"] = json!("completed");
@@ -917,7 +948,8 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
             }
             delta["params"]["delta"] = json!("");
         }
-        "detached-idless-response-tagged-prestart-loss" => {
+        "detached-idless-response-tagged-prestart-loss"
+        | "detached-idless-response-tagged-repeat-delta-loss" => {
             delta["params"]["delta"] = json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
         }
         "detached-idless-response-foreign-loss" => {
@@ -1030,6 +1062,7 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
         | "detached-untagged-delta"
         | "detached-idless-response-late"
         | "detached-idless-response-tagged-delayed-proof"
+        | "detached-idless-response-tagged-repeat-terminal-loss"
         | "detached-idless-response-tagged-conflicting-tail"
         | "detached-idless-response-reused-cut-mirror"
         | "detached-idless-response-route-distinct-command"
@@ -1081,6 +1114,7 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
                     .display()
             ),
             "detached-idless-response-tagged-large-end"
+            | "detached-idless-response-tagged-repeat-terminal-loss"
             | "detached-idless-response-route-distinct-command"
             | "detached-idless-response-route-unconfirmed" => {
                 format!(
@@ -1110,6 +1144,7 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
             | "detached-idless-response-route-terminal"
             | "detached-idless-response-foreign-loss"
             | "detached-idless-response-tagged-prestart-loss"
+            | "detached-idless-response-tagged-repeat-delta-loss"
             | "detached-idless-response-reused-cut-mirror"
             | "detached-idless-response-reused-loss"
             | "detached-idless-response-route-conflict"
@@ -1128,7 +1163,7 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
                 early["params"]["item"]["aggregatedOutput"] =
                     json!("x".repeat(CODEX_DEFERRED_TERMINAL_BYTES + 1));
             }
-            if terminal_lost || reused_loss {
+            if (terminal_lost && !repeated_terminal_loss) || reused_loss {
                 for n in 1..CODEX_DEFERRED_TERMINAL_LIMIT {
                     let mut other = early.clone();
                     other["params"]["turnId"] = json!(format!("other-end-{n}"));

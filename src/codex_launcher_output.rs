@@ -22,7 +22,7 @@ pub(crate) struct CodexLaunchQueue {
     observation_overflow: bool,
     // This queue belongs to one request and thread. A provisional turn tag
     // is replay evidence, not the identity of a new launcher.
-    streams: HashMap<String, DeferredLaunchBudget>,
+    streams: HashMap<Arc<str>, DeferredLaunchBudget>,
     // Preserve proof only for the original request after its ID-less close.
     pub(crate) closed_request: Option<String>,
     pub(crate) closed_at: Option<std::time::Instant>,
@@ -46,13 +46,12 @@ struct DeferredLossTags {
 impl DeferredLossTags {
     // Emit one ordered marker for each lost tag. Only loss beyond this
     // bounded history becomes ambiguous across turn tags.
-    fn record(&mut self, tag: Option<&str>) -> bool {
-        let tag = tag.map(str::to_owned);
-        if self.saturated || self.tags.contains(&tag) {
+    fn record(&mut self, tag_digest: &Option<String>) -> bool {
+        if self.saturated || self.tags.contains(tag_digest) {
             return false;
         }
         if self.tags.len() < CODEX_DEFERRED_TERMINAL_LIMIT {
-            self.tags.insert(tag);
+            self.tags.insert(tag_digest.clone());
         } else {
             self.saturated = true;
         }
@@ -74,10 +73,72 @@ struct PendingLaunchFrame {
     frame: Value,
     dispatch_on_proof: bool,
     output_cut: bool,
-    loss_marker: bool,
+    loss_route: Option<DeferredLossRoute>,
     loss_requires_unique: bool,
     lost_terminal_command: Option<String>,
     original_start: Option<Box<DeferredFocusedStart>>,
+}
+
+// Each synthetic marker shares its stream's item key. Retain fixed-size
+// fingerprints for provider tags until proof supplies the actual identifiers.
+struct DeferredLossRoute {
+    item: Arc<str>,
+    thread_digest: String,
+    turn_digest: Option<String>,
+}
+
+impl DeferredLossRoute {
+    fn replay_frame(&self, thread: Option<&str>, native: Option<&str>) -> Option<Value> {
+        let thread = thread?;
+        if sha256_hex(thread.as_bytes()) != self.thread_digest {
+            return None;
+        }
+        let turn = match &self.turn_digest {
+            Some(digest) if sha256_hex(native?.as_bytes()) == *digest => native,
+            Some(_) => return None,
+            None => None,
+        };
+        Some(json!({"params":{"threadId":thread,"turnId":turn,"itemId":self.item.as_ref()}}))
+    }
+}
+
+impl PendingLaunchFrame {
+    fn item_key(&self) -> Option<&str> {
+        match &self.loss_route {
+            Some(route) => Some(&route.item),
+            None => launcher_frame_key(self.method, &self.frame),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn deferred_loss_marker_uses_remaining_space_and_replays_only_on_its_route() {
+    let mut calls = CodexLaunchCalls::default();
+    calls.pending.lock().unwrap().streams.insert(
+        Arc::from("item"),
+        DeferredLaunchBudget {
+            bytes: CODEX_DEFERRED_TERMINAL_BYTES - 128,
+            ..Default::default()
+        },
+    );
+    let method = "item/commandExecution/outputDelta";
+    let mut delta = json!({"params":{"threadId":"thread","turnId":"turn","itemId":"item","delta":"a".repeat(128)}});
+    calls.defer("request", method, &delta, true, true, None);
+    delta["params"]["delta"] = json!("b");
+    calls.defer("request", method, &delta, true, true, None);
+    let queue = calls.pending.lock().unwrap();
+    assert_eq!(
+        queue.frames.len(),
+        1,
+        "the remaining bytes went to the first loss marker"
+    );
+    let marker = queue.frames[0].loss_route.as_ref().unwrap();
+    let replay = marker.replay_frame(Some("thread"), Some("turn")).unwrap();
+    assert_eq!(launcher_frame_key(method, &replay), Some("item"));
+    assert_eq!(shared_codex_event_turn_id(&replay), Some("turn"));
+    assert!(marker.replay_frame(Some("thread"), Some("other")).is_none());
+    assert!(marker.replay_frame(Some("other"), Some("turn")).is_none());
 }
 
 // Kept only on the original request. A later proof can select this start
@@ -260,7 +321,7 @@ impl CodexLaunchCalls {
         let mut pending = self.pending.lock().expect("Codex launch queue poisoned");
         let bytes = serde_json::to_vec(frame).map_or(usize::MAX, |encoded| encoded.len());
         let mut output_cut = false;
-        let mut loss_marker = false;
+        let mut loss_route = None;
         let mut loss_requires_unique = false;
         let mut lost_terminal_command = None;
         let mut saved = None;
@@ -276,7 +337,12 @@ impl CodexLaunchCalls {
                 return;
             }
             let pending = &mut *pending;
-            let budget = pending.streams.entry(key.to_owned()).or_default();
+            let item_key = pending
+                .streams
+                .get_key_value(key)
+                .map(|(stored, _)| Arc::clone(stored))
+                .unwrap_or_else(|| Arc::from(key));
+            let budget = pending.streams.entry(Arc::clone(&item_key)).or_default();
             let item_ptr = if method == "codex/event/item_completed" {
                 "/params/msg/item"
             } else {
@@ -356,11 +422,11 @@ impl CodexLaunchCalls {
                     } else {
                         &mut budget.lost_output_tags
                     };
-                    if !losses.record(tag) {
+                    let tag_digest = tag.map(|id| sha256_hex(id.as_bytes()));
+                    if !losses.record(&tag_digest) {
                         return;
                     }
                     output_cut = true;
-                    loss_marker = true;
                     loss_requires_unique = tag.is_none() && !losses.saturated;
                     if terminal && !losses.saturated {
                         let Some(command) = frame
@@ -371,15 +437,36 @@ impl CodexLaunchCalls {
                         };
                         lost_terminal_command = Some(sha256_hex(command.as_bytes()));
                     }
-                    let thread = shared_codex_session_thread_id(method, frame);
-                    let retained_tag = tag.filter(|_| !losses.saturated);
-                    saved = Some(
-                        json!({"params":{"threadId":thread,"turnId":retained_tag,"itemId":key}}),
-                    );
+                    let Some(thread) = shared_codex_session_thread_id(method, frame) else {
+                        return;
+                    };
+                    let route = DeferredLossRoute {
+                        item: item_key,
+                        thread_digest: sha256_hex(thread.as_bytes()),
+                        turn_digest: tag_digest.filter(|_| !losses.saturated),
+                    };
+                    // A marker occupies a replay slot even though its original
+                    // payload was discarded. Once full, only the reserved start
+                    // can open another interval of loss markers for this item.
+                    let marker_bytes = size_of::<PendingLaunchFrame>()
+                        + request.len()
+                        + route.thread_digest.len()
+                        + route.turn_digest.as_ref().map_or(0, String::len)
+                        + lost_terminal_command.as_ref().map_or(0, String::len);
+                    budget.bytes = (budget.bytes + marker_bytes).min(CODEX_DEFERRED_TERMINAL_BYTES);
+                    loss_route = Some(route);
+                    saved = Some(Value::Null);
                     method = "item/commandExecution/outputDelta";
                 } else {
                     budget.bytes += charge;
                 }
+            }
+            // Replay applies a loss to the capture that exists at the marker's
+            // position. A retained start can create a new capture, so losses
+            // on its far side need their own markers, even for the same tag.
+            if method == "item/started" {
+                budget.lost_output_tags = DeferredLossTags::default();
+                budget.lost_terminal_tags = DeferredLossTags::default();
             }
         } else {
             if pending.observation_overflow {
@@ -401,7 +488,7 @@ impl CodexLaunchCalls {
             frame: saved.unwrap_or_else(|| frame.clone()),
             dispatch_on_proof,
             output_cut,
-            loss_marker,
+            loss_route,
             loss_requires_unique,
             lost_terminal_command,
             original_start,
@@ -515,7 +602,7 @@ impl SharedCodexSessionState {
                 || queue.frames.iter().any(|prior| {
                     prior.dispatch_on_proof
                         && prior.request == request
-                        && launcher_frame_key(prior.method, &prior.frame) == Some(key)
+                        && prior.item_key() == Some(key)
                 })
         };
         if hold {
@@ -732,9 +819,18 @@ pub(crate) fn replay_codex_launch_frames(
     }
     let mut lost_ends = HashMap::new();
     for mut candidate in pending.frames {
-        if candidate.request != request
-            || shared_codex_session_thread_id(candidate.method, &candidate.frame)
-                != shared.thread_id.as_deref()
+        if candidate.request != request {
+            continue;
+        }
+        let loss_marker = candidate.loss_route.is_some();
+        if let Some(route) = candidate.loss_route.take() {
+            let Some(frame) = route.replay_frame(shared.thread_id.as_deref(), native) else {
+                continue;
+            };
+            candidate.frame = frame;
+        }
+        if shared_codex_session_thread_id(candidate.method, &candidate.frame)
+            != shared.thread_id.as_deref()
         {
             continue;
         }
@@ -819,7 +915,7 @@ pub(crate) fn replay_codex_launch_frames(
                 continue;
             };
             if Some(original) != generation
-                || ((candidate.loss_requires_unique || (tag.is_none() && !candidate.loss_marker))
+                || ((candidate.loss_requires_unique || (tag.is_none() && !loss_marker))
                     && !state.unique_codex_launcher_execution(execution))
             {
                 continue;
@@ -877,7 +973,7 @@ pub(crate) fn replay_codex_launch_frames(
                 lost_ends.insert(id.clone(), execution.to_owned());
             }
             if let Some(output) = capture {
-                if !candidate.loss_marker && output.is_launch_only() {
+                if !loss_marker && output.is_launch_only() {
                     let item = candidate
                         .frame
                         .pointer("/params/item")
