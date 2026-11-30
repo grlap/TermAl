@@ -1,0 +1,26 @@
+{
+  "id": "01a22b84-6bf4-7371-abee-e20a2d042a97",
+  "external_ref": null,
+  "title": "Focused detach notice wrongly requires a coordinator when Engram registers a native test wait",
+  "outcome": "TermAl describes the completion and verification status of the actual focused detached launch without projecting one repository's launcher requirements onto another.",
+  "acceptance": [
+    "An Engram focused --detach launch with no --notify and a genuine native wait receipt completes and delivers its result without a contradictory coordinator-required notice.",
+    "The launcher refusal on a route that really requires --notify remains visible, and feedback distinguishes a completion wait from an Engram Test/Build verification record.",
+    "Behavioral tests cover the two launcher outcomes using exact launch ownership or receipt evidence, without inferring success from syntax alone."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

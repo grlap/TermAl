@@ -1,0 +1,26 @@
+{
+  "id": "01a22b8b-c87a-7b41-8911-b429cd15acce",
+  "external_ref": null,
+  "title": "Refresh Codex thread attribution after changing session model and reasoning effort",
+  "outcome": "After an Engram-enabled Codex session changes model or reasoning effort, its next turn supplies the persisted actor context to both the shell and Engram MCP, including after an integration enable on an existing thread.",
+  "acceptance": [
+    "Verify a live Codex root loaded with the old model and effort receives matching shell and Engram MCP actor attribution on its next actual turn after changing both settings.",
+    "Cover an existing thread after project Engram enable. Credentials, session identity and external thread are preserved, and no host restart or manual environment override is required.",
+    "Distinguish exact runtime attribution from settings readback and retain the old/new identities and native turn evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [],
+  "assigned_to": "greg/codex",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
