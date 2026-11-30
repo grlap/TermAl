@@ -7,7 +7,7 @@
 //! observation (`engram_turn_observations.rs`) or native verification delivery.
 
 use super::super::delegation_support::install_required_review_delegation;
-use super::super::run_git_test_command;
+use super::super::{run_git_test_command, test_acp_runtime_handle, test_claude_runtime_handle};
 use super::*;
 
 #[path = "eo_repository_seed.rs"]
@@ -853,6 +853,46 @@ impl EOCheckedTurn {
         Self::start_in(label, true, None, true)
     }
 
+    // The opening observation captures the runtime's actor. Install the
+    // matching test runtime before dispatch so that actor also owns the close.
+    fn start_named_as(label: &str, agent: Agent) -> Self {
+        if agent == Agent::Codex {
+            return Self::start_named(label);
+        }
+        let turn = Self::prepare_with_clock(label, true, None, true, false, agent);
+        match agent {
+            Agent::Claude => {
+                let (runtime, rx) = test_claude_runtime_handle(label);
+                turn.record_mut(|record| record.runtime = SessionRuntime::Claude(runtime));
+                turn.dispatch_prompt("Run the checks.");
+                loop {
+                    if let ClaudeRuntimeCommand::Prompt(_) = receive(&rx, "Claude prompt") {
+                        break;
+                    }
+                }
+            }
+            Agent::Cursor => {
+                let (runtime, rx) = test_acp_runtime_handle(AcpAgent::Cursor, label);
+                turn.record_mut(|record| record.runtime = SessionRuntime::Acp(runtime));
+                turn.state
+                    .set_external_session_id(&turn.session_id, format!("{label}-acp-session"))
+                    .expect("the ACP session id should record");
+                turn.dispatch_prompt("Run the checks.");
+                loop {
+                    match receive(&rx, "Cursor prompt") {
+                        AcpRuntimeCommand::Prompt(_) => break,
+                        AcpRuntimeCommand::RefreshSessionConfig { response_tx, .. } => {
+                            let _ = response_tx.send(Ok(()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => panic!("unsupported named check fixture agent: {agent:?}"),
+        }
+        turn
+    }
+
     fn start_in(label: &str, claimed: bool, subdirectory: Option<&str>, named: bool) -> Self {
         let turn = Self::prepare_in(label, claimed, subdirectory, named);
         if claimed && !named {
@@ -873,11 +913,11 @@ impl EOCheckedTurn {
     }
 
     pub(super) fn idle_real(label: &str, claimed: bool) -> Self {
-        Self::prepare_with_clock(label, claimed, None, false, true)
+        Self::prepare_with_clock(label, claimed, None, false, true, Agent::Codex)
     }
 
     fn prepare_in(label: &str, claimed: bool, subdirectory: Option<&str>, named: bool) -> Self {
-        Self::prepare_with_clock(label, claimed, subdirectory, named, false)
+        Self::prepare_with_clock(label, claimed, subdirectory, named, false, Agent::Codex)
     }
 
     fn prepare_with_clock(
@@ -886,6 +926,7 @@ impl EOCheckedTurn {
         subdirectory: Option<&str>,
         named: bool,
         real_clock: bool,
+        agent: Agent,
     ) -> Self {
         let _timing = fixture_phase("host_fixture");
         use_toolchain_label(Some(FIXTURE_TOOLCHAIN));
@@ -921,7 +962,7 @@ impl EOCheckedTurn {
         let workdir = subdirectory.map_or_else(|| root.clone(), |part| root.join(part));
         fs::create_dir_all(&workdir).unwrap();
         let workdir = normalize_user_facing_path(&workdir);
-        let session = create_test_project_session(&state, Agent::Codex, &project, &workdir);
+        let session = create_test_project_session(&state, agent, &project, &workdir);
         enable_test_project_engram(&state, &project, &root);
         // All fresh source facts arrive through the configured owner protocol.
         let owner_binary = super::engram_source_owner::source_owner_fixture_binary(
@@ -1092,7 +1133,7 @@ impl EOCheckedTurn {
         self.begin_prompt(text);
     }
 
-    pub(super) fn begin_prompt(&self, text: &str) -> CodexPromptCommand {
+    fn dispatch_prompt(&self, text: &str) {
         let dispatch = match self
             .state
             .dispatch_turn(
@@ -1112,6 +1153,10 @@ impl EOCheckedTurn {
             DispatchTurnResult::Queued => panic!("the idle ordinary root must dispatch"),
         };
         deliver_turn_dispatch(&self.state, dispatch).expect("ordinary provider handoff");
+    }
+
+    pub(super) fn begin_prompt(&self, text: &str) -> CodexPromptCommand {
+        self.dispatch_prompt(text);
         match receive(
             &self._runtime_rx.lock().unwrap(),
             "ordinary provider prompt",

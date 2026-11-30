@@ -54,7 +54,7 @@ fn cwd(worktree: &FsPath) -> String {
 /// Starts the size test under the Codex item `key` in `worktree`, as Codex's
 /// `item/started` does, and waits for its opening snapshot.
 fn start_test(turn: &EOCheckedTurn, worktree: &FsPath, key: &str) {
-    turn.recorder()
+    carried_provider_recorder(turn)
         .command_started_in(key, SIZE_TEST, Some(SIZE_TEST), Some(&cwd(worktree)))
         .expect("the start should record");
     turn.wait_for_snapshots();
@@ -1482,16 +1482,13 @@ fn only_a_codex_test_keyed_by_its_item_is_carried() {
         ("reported-end-acp", Agent::Cursor, ITEM),
     ];
     for (label, agent, key) in cases {
-        let (turn, worktree) = two_turns(label);
+        let (turn, worktree) = ordinary_carried_turn_as(label, agent);
         start_test(&turn, &worktree, key);
         assert_eq!(
             turn.record(|record| record.engram.active_turn_checks.len()),
             1,
             "{label}: the check started"
         );
-        // The check started as any runtime's would; whose session it is
-        // decides only what its turn's close does with it.
-        turn.record_mut(|record| record.session.agent = agent);
         let checkpoint = turn.finish();
         assert!(checkpoint.get("verification_evidence").is_none(), "{label}");
         assert!(

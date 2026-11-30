@@ -10,9 +10,36 @@ const GATE: &str = "node scripts/test-launcher.mjs full";
 const DETACHED_GATE: &str = "node scripts/test-launcher.mjs full --detach";
 
 fn ordinary_carried_turn(label: &str) -> (EOCheckedTurn, PathBuf) {
-    let turn = EOCheckedTurn::start_named(label);
+    ordinary_carried_turn_as(label, Agent::Codex)
+}
+
+fn ordinary_carried_turn_as(label: &str, agent: Agent) -> (EOCheckedTurn, PathBuf) {
+    let turn = EOCheckedTurn::start_named_as(label, agent);
     let worktree = turn.root.join(".worktrees").join("wt");
     (turn, worktree)
+}
+
+// These fixtures drive the recorder directly, after a real provider
+// handoff. Give it the same turn owner as the corresponding reader.
+fn carried_provider_recorder(turn: &EOCheckedTurn) -> SessionRecorder {
+    let mut recorder = turn.recorder();
+    let provenance = turn.record(|record| match &record.runtime {
+        SessionRuntime::Claude(_) => {
+            EngramObservationProvenance::Claude(ClaudeObservationProvenance {
+                token: record.runtime.runtime_token().unwrap(),
+                origin: ClaudeWorkOrigin::Attempt {
+                    turn_generation: record.active_turn_generation,
+                },
+            })
+        }
+        SessionRuntime::Acp(_) => EngramObservationProvenance::Runtime {
+            token: record.runtime.runtime_token().unwrap(),
+            turn_generation: record.active_turn_generation,
+        },
+        _ => EngramObservationProvenance::Ambient,
+    });
+    recorder.set_observation_provenance(provenance);
+    recorder
 }
 
 fn ordinary_launch_gate(turn: &EOCheckedTurn, worktree: &FsPath, detached: bool) {
@@ -21,7 +48,7 @@ fn ordinary_launch_gate(turn: &EOCheckedTurn, worktree: &FsPath, detached: bool)
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(turn);
     recorder
         .command_started_in("gate", command, Some(command), Some(&cwd))
         .unwrap();
@@ -1169,7 +1196,7 @@ fn run_own_command(turn: &EOCheckedTurn, worktree: &FsPath, key: &str, command: 
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(turn);
     recorder
         .command_started_in(key, command, Some(command), Some(&cwd))
         .expect("the start should record");
@@ -1231,15 +1258,13 @@ fn a_read_only_line_of_another_runtime_still_refuses_the_gate() {
 
 #[test]
 fn a_read_only_command_in_the_worktree_preserves_artifact_custody_without_verification() {
-    let (turn, worktree) = ordinary_carried_turn("carried-read-only");
-    // A Claude session's lines are its Bash tool's.
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_as("carried-read-only", Agent::Claude);
     ordinary_launch_gate(&turn, &worktree, false);
     let cwd = fs::canonicalize(&worktree)
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder
         .command_started_in("look", "git status", Some("git status"), Some(&cwd))
         .expect("the start should record");
@@ -1263,8 +1288,8 @@ fn unguarded_object_queries_fence_writable_claude_carried_checks() {
         "true && 'git' --no-pager ls-tree HEAD",
         "for rev in HEAD; do git rev-list \"$rev\"; done",
     ] {
-        let (turn, worktree) = ordinary_carried_turn("carried-unguarded-object-query");
-        turn.record_mut(|record| record.session.agent = Agent::Claude);
+        let (turn, worktree) =
+            ordinary_carried_turn_as("carried-unguarded-object-query", Agent::Claude);
         ordinary_launch_gate(&turn, &worktree, false);
         assert!(
             claude_bash_command_is_read_only(line, worktree.to_str().unwrap()),
@@ -2055,8 +2080,7 @@ fn a_file_change_the_watcher_saw_in_the_worktree_refuses_the_gate() {
 fn a_gate_launched_in_the_one_call_form_keeps_artifact_custody_without_verification() {
     // The form the instructions give a Claude session, whose runtime reports
     // no directory: the line itself names where the gate runs.
-    let (turn, worktree) = ordinary_carried_turn("carried-one-call");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_as("carried-one-call", Agent::Claude);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
@@ -2067,7 +2091,7 @@ fn a_gate_launched_in_the_one_call_form_keeps_artifact_custody_without_verificat
         "a plain test directory: {root}"
     );
     let line = format!("pushd \"{root}\" && node scripts/test-launcher.mjs full");
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder
         .command_started("gate", &line)
         .expect("the launch should record");
@@ -2090,7 +2114,7 @@ fn a_gate_launched_in_the_one_call_form_keeps_artifact_custody_without_verificat
     // Reading its summary from the same form leaves it unfenced.
     let summary =
         format!("pushd \"{root}\" && node scripts/test-launcher.mjs summary test-carried");
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder.command_started("look", &summary).unwrap();
     recorder
         .command_completed_with_exit(
@@ -2166,7 +2190,7 @@ fn launch_gate_in_the_background_one_call(turn: &EOCheckedTurn, worktree: &FsPat
             .to_string_lossy(),
     );
     let line = format!("pushd \"{root}\" && node scripts/test-launcher.mjs full");
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(turn);
     recorder
         .command_started("gate", &line)
         .expect("the launch should record");
@@ -2212,13 +2236,12 @@ fn a_background_launch_leaves_a_claude_sessions_shell_where_it_was() {
     // Claude's Bash tool runs a background call in a shell of its own: the
     // `pushd` of the launch moves nothing, so the holder's later command runs
     // where its shell already was, not in the gate's worktree.
-    let (turn, worktree) = ordinary_carried_turn("carried-background-shell");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_as("carried-background-shell", Agent::Claude);
     let workdir = turn.record(|record| engram_path_key(FsPath::new(&record.session.workdir)));
     let root = launch_gate_in_the_background_one_call(&turn, &worktree);
     assert_eq!(shell_place(&turn), (Some(workdir.clone()), false));
 
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder
         .command_started("write-elsewhere", "touch notes.txt")
         .expect("the command should record");
@@ -2236,7 +2259,7 @@ fn a_background_launch_leaves_a_claude_sessions_shell_where_it_was() {
 
     // The same command sent into the gate's worktree still refuses it.
     let into_the_gate = format!("pushd \"{root}\" && touch notes.txt");
-    turn.recorder()
+    carried_provider_recorder(&turn)
         .command_started("write-there", &into_the_gate)
         .expect("the command should record");
     finish_run(&worktree, "passed", &"f".repeat(64));
@@ -2246,15 +2269,14 @@ fn a_background_launch_leaves_a_claude_sessions_shell_where_it_was() {
 #[test]
 fn only_a_claude_background_call_keeps_the_shell_a_pushd_would_move() {
     // A foreground `pushd "DIR" && COMMAND` that succeeds moves the shell.
-    let (turn, worktree) = ordinary_carried_turn("carried-foreground-shell");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_as("carried-foreground-shell", Agent::Claude);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
             .to_string_lossy(),
     );
     let line = format!("pushd \"{root}\" && git status");
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder
         .command_started("look", &line)
         .expect("the command should record");
@@ -2276,15 +2298,14 @@ fn only_a_claude_background_call_keeps_the_shell_a_pushd_would_move() {
     // Another runtime's unfinished command says nothing of the shell it ran
     // in: TermAl loses the shell between where it was and where the `pushd`
     // leads, as before.
-    let (turn, worktree) = ordinary_carried_turn("carried-unfinished-shell");
-    turn.record_mut(|record| record.session.agent = Agent::Cursor);
+    let (turn, worktree) = ordinary_carried_turn_as("carried-unfinished-shell", Agent::Cursor);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
             .to_string_lossy(),
     );
     let line = format!("pushd \"{root}\" && npm run watch");
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder
         .command_started("watch", &line)
         .expect("the command should record");
@@ -2779,8 +2800,7 @@ fn a_fenced_gate_claims_no_run_and_is_no_longer_polled() {
 #[test]
 fn a_failed_gate_launched_in_the_one_call_form_keeps_its_exit() {
     // Its stages' own lines say the exit is the gate's, not its `pushd`'s.
-    let (turn, worktree) = ordinary_carried_turn("carried-one-call-failed");
-    turn.record_mut(|record| record.session.agent = Agent::Claude);
+    let (turn, worktree) = ordinary_carried_turn_as("carried-one-call-failed", Agent::Claude);
     let root = engram_source_root_display(
         &fs::canonicalize(&worktree)
             .expect("the worktree canonicalizes")
@@ -2791,7 +2811,7 @@ fn a_failed_gate_launched_in_the_one_call_form_keeps_its_exit() {
         "a plain test directory: {root}"
     );
     let line = format!("pushd \"{root}\" && node scripts/test-launcher.mjs full");
-    let mut recorder = turn.recorder();
+    let mut recorder = carried_provider_recorder(&turn);
     recorder
         .command_started("gate", &line)
         .expect("the launch should record");
