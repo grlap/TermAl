@@ -211,6 +211,7 @@ impl StateInner {
                 body_seq_epoch: None,
                 id: session_id,
                 name: session_name,
+                role: None,
                 emoji: agent.avatar().to_owned(),
                 agent,
                 workdir,

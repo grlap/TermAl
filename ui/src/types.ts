@@ -375,6 +375,7 @@ export type Session = {
   id: string;
   mailboxParticipantId?: string;
   name: string;
+  role?: string | null;
   emoji: string;
   agent: AgentType;
   workdir: string;

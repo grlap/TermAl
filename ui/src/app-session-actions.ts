@@ -1378,12 +1378,19 @@ export function useAppSessionActions(
     }
   }
 
-  async function handleRenameSession(sessionId: string, nextName: string) {
+  async function handleRenameSession(
+    sessionId: string,
+    nextName?: string,
+    nextRole?: string | null,
+  ) {
     setUpdatingSessionIds((current) =>
       setSessionFlag(current, sessionId, true),
     );
     try {
-      const state = await renameSession(sessionId, nextName);
+      const state =
+        nextRole === undefined
+          ? await renameSession(sessionId, nextName)
+          : await renameSession(sessionId, nextName, nextRole);
       if (!isMountedRef.current) {
         return false;
       }

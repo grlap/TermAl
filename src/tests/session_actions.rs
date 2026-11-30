@@ -477,6 +477,438 @@ async fn update_session_settings_route_updates_session_name() {
     assert_eq!(session.name, "Route Updated Session");
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
+
+#[tokio::test]
+async fn update_session_settings_route_sets_edits_and_clears_session_role() {
+    let state = test_app_state();
+    let session_id = test_session_id(&state, Agent::Codex);
+    let initial_permissions = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("Codex session should exist");
+        let record = &inner.sessions[index];
+        (
+            record.session.approval_policy,
+            record.session.sandbox_mode,
+            record.codex_approval_policy,
+            record.codex_sandbox_mode,
+        )
+    };
+    let app = app_router(state.clone());
+
+    // Initial summary omits role when unset.
+    let initial_summary = state.summary_snapshot();
+    let initial_entry = initial_summary
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("session should be in summary");
+    assert_eq!(initial_entry.role, None);
+    let initial_json = serde_json::to_value(initial_entry).expect("summary should serialize");
+    assert!(initial_json.get("role").is_none());
+
+    // Set role (trimmed) without changing name or permissions.
+    let set_body = serde_json::to_vec(&json!({
+        "role": "  Team Coordinator  "
+    }))
+    .expect("role payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(set_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let updated = response
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("updated session should be present");
+    assert_eq!(updated.role.as_deref(), Some("Team Coordinator"));
+
+    // Updating only name preserves existing role.
+    let rename_only_body = serde_json::to_vec(&json!({
+        "name": "Coordinator Session"
+    }))
+    .expect("name payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(rename_only_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let renamed = response
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("renamed session should be present");
+    assert_eq!(renamed.name, "Coordinator Session");
+    assert_eq!(renamed.role.as_deref(), Some("Team Coordinator"));
+
+    // Edit role.
+    let edit_body = serde_json::to_vec(&json!({
+        "role": "Release Reviewer"
+    }))
+    .expect("edit role payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(edit_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let edited = response
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("edited session should be present");
+    assert_eq!(edited.role.as_deref(), Some("Release Reviewer"));
+
+    // Accept exact 120 UTF-16 code units (60 supplementary-plane emoji) and
+    // reject control characters or >120 UTF-16 code units without mutating role.
+    let emoji_limit_role = "😀".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS / 2);
+    let emoji_limit_body = serde_json::to_vec(&json!({ "role": emoji_limit_role }))
+        .expect("emoji boundary role payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(emoji_limit_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        response
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.role.as_deref()),
+        Some(emoji_limit_role.as_str())
+    );
+
+    // Restore plain role before testing rejections.
+    let restore_body = serde_json::to_vec(&json!({ "role": "Release Reviewer" }))
+        .expect("restore role payload should serialize");
+    let (status, _): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(restore_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    for invalid_role in [
+        "Line1\nLine2".to_owned(),
+        "r".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS + 1),
+        "😀".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS / 2 + 1),
+    ] {
+        let invalid_body = serde_json::to_vec(&json!({ "role": invalid_role }))
+            .expect("invalid role payload should serialize");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/sessions/{session_id}/settings"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(invalid_body))
+                    .unwrap(),
+            )
+            .await
+            .expect("invalid role request should complete");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let after_invalid = state.summary_snapshot();
+    assert_eq!(
+        after_invalid
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.role.as_deref()),
+        Some("Release Reviewer")
+    );
+
+    // A rejected mixed settings request must not mutate role in memory or on a later commit.
+    let rejected_mixed_body = serde_json::to_vec(&json!({
+        "name": "Should Not Apply",
+        "role": "Should Not Apply",
+        "model": ""
+    }))
+    .expect("mixed invalid payload should serialize");
+    let mixed_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/sessions/{session_id}/settings"))
+                .header("content-type", "application/json")
+                .body(Body::from(rejected_mixed_body))
+                .unwrap(),
+        )
+        .await
+        .expect("mixed invalid request should complete");
+    assert_eq!(mixed_response.status(), StatusCode::BAD_REQUEST);
+    let after_mixed = state.summary_snapshot();
+    let after_mixed_session = after_mixed
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("session should still exist after rejected mixed request");
+    assert_eq!(after_mixed_session.name, "Coordinator Session");
+    assert_eq!(
+        after_mixed_session.role.as_deref(),
+        Some("Release Reviewer")
+    );
+
+    // Clear role with whitespace-only string.
+    let clear_blank_body =
+        serde_json::to_vec(&json!({ "role": "   " })).expect("blank role payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(clear_blank_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cleared = response
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("cleared session should be present");
+    assert_eq!(cleared.role, None);
+
+    // Set again and clear with explicit JSON null.
+    let reset_body =
+        serde_json::to_vec(&json!({ "role": "Architect" })).expect("role payload should serialize");
+    let (status, _): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(reset_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let clear_null_body =
+        serde_json::to_vec(&json!({ "role": null })).expect("null role payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(clear_null_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cleared_null = response
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("cleared session should be present");
+    assert_eq!(cleared_null.role, None);
+
+    // Role is descriptive only: permissions and runtime reset state stay unchanged.
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("Codex session should exist");
+        let record = &inner.sessions[index];
+        assert_eq!(
+            (
+                record.session.approval_policy,
+                record.session.sandbox_mode,
+                record.codex_approval_policy,
+                record.codex_sandbox_mode,
+            ),
+            initial_permissions
+        );
+        assert!(!record.runtime_reset_required);
+    }
+
+    // Role-only update on a Codex session with a catalog-mismatched stored
+    // reasoning effort (e.g. inherited across a fork) must not overwrite effort.
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("Codex session should exist");
+        let record = &mut inner.sessions[index];
+        record.codex_reasoning_effort = CodexReasoningEffort::High;
+        record.session.reasoning_effort = Some(CodexReasoningEffort::High);
+        record.session.model_options = vec![SessionModelOption {
+            label: "Catalog Model".to_owned(),
+            value: record.session.model.clone(),
+            description: None,
+            badges: Vec::new(),
+            supported_claude_effort_levels: Vec::new(),
+            default_reasoning_effort: Some(CodexReasoningEffort::Low),
+            supported_reasoning_efforts: vec![CodexReasoningEffort::Low],
+            service_tiers: Vec::new(),
+        }];
+    }
+    let role_only_body = serde_json::to_vec(&json!({ "role": "Fork Owner" }))
+        .expect("role payload should serialize");
+    let (status, response): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(role_only_body))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let after_fork_role = response
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .expect("Codex session should be present");
+    assert_eq!(after_fork_role.role.as_deref(), Some("Fork Owner"));
+    assert_eq!(
+        after_fork_role.reasoning_effort,
+        Some(CodexReasoningEffort::High)
+    );
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("Codex session should exist");
+        let record = &inner.sessions[index];
+        assert_eq!(record.codex_reasoning_effort, CodexReasoningEffort::High);
+        assert!(!record.runtime_reset_required);
+    }
+
+    // Reject combining Codex role with approvalPolicy=auto-approve before mutation.
+    let mixed_codex_auto_body = serde_json::to_vec(&json!({
+        "role": "Should Not Persist",
+        "approvalPolicy": "auto-approve"
+    }))
+    .expect("mixed Codex payload should serialize");
+    let mixed_codex_auto_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/sessions/{session_id}/settings"))
+                .header("content-type", "application/json")
+                .body(Body::from(mixed_codex_auto_body))
+                .unwrap(),
+        )
+        .await
+        .expect("mixed Codex request should complete");
+    assert_eq!(mixed_codex_auto_response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        state
+            .summary_snapshot()
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.role.as_deref()),
+        Some("Fork Owner")
+    );
+
+    // Reject combining session role with OpenCode provider settings before mutation.
+    let opencode_session_id = state
+        .create_session(CreateSessionRequest {
+            gemini_inherited_effort: None,
+            gemini_requested_effort: None,
+            kimi_approval_mode: None,
+            kimi_mode: None,
+            opencode_approval_mode: None,
+            agent: Some(Agent::OpenCode),
+            name: Some("OpenCode Session".to_owned()),
+            workdir: None,
+            project_id: None,
+            model: None,
+            approval_policy: None,
+            reasoning_effort: None,
+            sandbox_mode: None,
+            cursor_mode: None,
+            claude_approval_mode: None,
+            claude_effort: None,
+            gemini_approval_mode: None,
+        })
+        .expect("OpenCode session should be created")
+        .session_id;
+    let seed_opencode_role =
+        serde_json::to_vec(&json!({ "role": "OpenCode Lead" })).expect("role should serialize");
+    let (status, _): (StatusCode, StateResponse) = request_json(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/sessions/{opencode_session_id}/settings"))
+            .header("content-type", "application/json")
+            .body(Body::from(seed_opencode_role))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    for mixed_opencode_payload in [
+        json!({ "role": "Should Not Persist", "model": "openai/gpt-5" }),
+        json!({ "role": "Should Not Persist", "opencodeEffort": "high" }),
+        json!({ "role": "Should Not Persist", "opencodeMode": "build" }),
+    ] {
+        let mixed_opencode_body = serde_json::to_vec(&mixed_opencode_payload)
+            .expect("mixed OpenCode payload should serialize");
+        let mixed_opencode_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/sessions/{opencode_session_id}/settings"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(mixed_opencode_body))
+                    .unwrap(),
+            )
+            .await
+            .expect("mixed OpenCode request should complete");
+        assert_eq!(mixed_opencode_response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            state
+                .summary_snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == opencode_session_id)
+                .and_then(|session| session.role.as_deref()),
+            Some("OpenCode Lead")
+        );
+    }
+
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
 // Tests that send message route accepts and queues prompt for busy session.
 #[tokio::test]
 async fn send_message_route_accepts_and_queues_prompt_for_busy_session() {

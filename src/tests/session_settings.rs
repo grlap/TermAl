@@ -49,6 +49,7 @@ fn remote_session_settings_payload_includes_agent_dependents_and_timeout_slack()
         kimi_approval_mode: None,
         kimi_mode: None,
         name: None,
+        role: None,
         model: Some("provider/model".to_owned()),
         approval_policy: None,
         reasoning_effort: None,
@@ -72,6 +73,28 @@ fn remote_session_settings_payload_includes_agent_dependents_and_timeout_slack()
             serde_json::from_value(json!({"kimiEffort":effort})).unwrap();
         assert_eq!(serde_json::to_value(request).unwrap()["kimiEffort"], effort);
     }
+
+    // Pin omitted / explicit null / string round-trip for remote session role proxying.
+    assert!(payload.get("role").is_none());
+    let omitted: UpdateSessionSettingsRequest = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(omitted.role, None);
+    let clear_payload = serde_json::to_value(UpdateSessionSettingsRequest {
+        role: Some(None),
+        ..UpdateSessionSettingsRequest::default()
+    })
+    .unwrap();
+    assert_eq!(clear_payload.get("role"), Some(&Value::Null));
+    let clear_roundtrip: UpdateSessionSettingsRequest =
+        serde_json::from_value(clear_payload).unwrap();
+    assert_eq!(clear_roundtrip.role, Some(None));
+    let set_payload = serde_json::to_value(UpdateSessionSettingsRequest {
+        role: Some(Some("Reviewer".to_owned())),
+        ..UpdateSessionSettingsRequest::default()
+    })
+    .unwrap();
+    assert_eq!(set_payload["role"], "Reviewer");
+    let set_roundtrip: UpdateSessionSettingsRequest = serde_json::from_value(set_payload).unwrap();
+    assert_eq!(set_roundtrip.role, Some(Some("Reviewer".to_owned())));
 }
 
 // Pins the cross-language app-preference key. `OpenCode` contains an internal
@@ -138,6 +161,7 @@ fn non_opencode_sessions_reject_opencode_effort() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,
@@ -433,6 +457,7 @@ fn offline_opencode_effort_and_mode_changes_do_not_claim_agent_effective_state()
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,
@@ -502,6 +527,7 @@ fn offline_opencode_model_and_effort_change_defers_effort_membership_validation(
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("openai/new-model".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -1478,6 +1504,7 @@ fn updates_cursor_session_model_settings() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5.3-codex".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -1541,6 +1568,7 @@ fn updates_codex_session_model_settings_without_restarting_runtime() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5-mini".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -1612,6 +1640,7 @@ fn updates_codex_reasoning_effort_without_restarting_runtime() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,
@@ -1724,6 +1753,7 @@ fn normalizes_codex_reasoning_effort_when_switching_models() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5-codex-mini".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -1818,6 +1848,7 @@ fn rejects_unsupported_codex_reasoning_effort_for_selected_model() {
             kimi_approval_mode: None,
             kimi_mode: None,
             name: None,
+            role: None,
             model: None,
             sandbox_mode: None,
             approval_policy: None,
@@ -1908,6 +1939,7 @@ fn accepts_codex_max_and_ultra_reasoning_efforts_for_supporting_model() {
                     kimi_approval_mode: None,
                     kimi_mode: None,
                     name: None,
+                    role: None,
                     model: None,
                     sandbox_mode: None,
                     approval_policy: None,
@@ -2064,6 +2096,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
             kimi_approval_mode: None,
             kimi_mode: None,
             name: None,
+            role: None,
             model: None,
             approval_policy: None,
             reasoning_effort: None,
@@ -2123,6 +2156,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 approval_policy: None,
                 reasoning_effort: None,
@@ -2158,6 +2192,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 approval_policy: None,
                 reasoning_effort: None,
@@ -2197,6 +2232,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5.4-mini".to_owned()),
                 approval_policy: None,
                 reasoning_effort: None,
@@ -2231,6 +2267,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5.5".to_owned()),
                 approval_policy: None,
                 reasoning_effort: None,
@@ -2256,6 +2293,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5.4-mini".to_owned()),
                 approval_policy: None,
                 reasoning_effort: None,
@@ -2288,6 +2326,7 @@ fn codex_fast_mode_is_catalog_gated_and_clears_on_unsupported_model_switch() {
             kimi_approval_mode: None,
             kimi_mode: None,
             name: None,
+            role: None,
             model: None,
             approval_policy: None,
             reasoning_effort: None,
@@ -2367,6 +2406,7 @@ fn updates_claude_session_model_settings_without_restarting_runtime() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("opus".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2460,6 +2500,7 @@ fn installed_engram_agent_runtimes_rotate_on_identity_changes() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("claude-sonnet-4-1".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2544,6 +2585,7 @@ fn installed_engram_agent_runtimes_rotate_on_identity_changes() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("cursor-next".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2603,6 +2645,7 @@ fn installed_engram_agent_runtimes_rotate_on_identity_changes() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2662,6 +2705,7 @@ fn installed_engram_agent_runtimes_rotate_on_identity_changes() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gpt-5.5".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2727,6 +2771,7 @@ fn installed_engram_agent_runtimes_rotate_on_identity_changes() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("gemini-new".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2912,6 +2957,7 @@ fn runtime_model_sync_preserves_the_installed_engram_actor_identity() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,
@@ -2982,6 +3028,7 @@ fn runtime_model_sync_preserves_the_installed_engram_actor_identity() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("cursor-user-model".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -3072,6 +3119,7 @@ fn updating_running_claude_session_to_default_model_requires_restart() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: Some("default".to_owned()),
                 sandbox_mode: None,
                 approval_policy: None,
@@ -3169,6 +3217,7 @@ fn updates_claude_effort_and_marks_runtime_for_restart() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,

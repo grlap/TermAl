@@ -44,7 +44,11 @@ type UseAppDialogStateArgs = {
   setNewProjectRemoteId: Dispatch<SetStateAction<string>>;
   clearRequestError: () => void;
   executeKillSession: (sessionId: string) => Promise<void>;
-  handleRenameSession: (sessionId: string, nextName: string) => Promise<boolean>;
+  handleRenameSession: (
+    sessionId: string,
+    nextName?: string,
+    nextRole?: string | null,
+  ) => Promise<boolean>;
   handleCloneSessionFromExisting: (sessionId: string) => Promise<boolean>;
 };
 
@@ -68,6 +72,8 @@ type UseAppDialogStateResult = {
   pendingSessionRenameSession: Session | null;
   pendingSessionRenameDraft: string;
   setPendingSessionRenameDraft: Dispatch<SetStateAction<string>>;
+  pendingSessionRoleDraft: string;
+  setPendingSessionRoleDraft: Dispatch<SetStateAction<string>>;
   pendingSessionRenameValue: string;
   isPendingSessionRenameSubmitting: boolean;
   isPendingSessionRenameCreating: boolean;
@@ -123,6 +129,7 @@ export function useAppDialogState({
   const [settingsTab, setSettingsTab] = useState<PreferencesTabId>("themes");
   const [pendingSessionRenameDraft, setPendingSessionRenameDraft] =
     useState("");
+  const [pendingSessionRoleDraft, setPendingSessionRoleDraft] = useState("");
   const [pendingSessionRenameStyle, setPendingSessionRenameStyle] =
     useState<CSSProperties | null>(null);
   const [pendingKillPopoverStyle, setPendingKillPopoverStyle] =
@@ -130,6 +137,8 @@ export function useAppDialogState({
   const pendingSessionRenameTriggerRef = useRef<HTMLElement | null>(null);
   const pendingSessionRenamePopoverRef = useRef<HTMLFormElement | null>(null);
   const pendingSessionRenameInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSessionRenameInitialNameRef = useRef("");
+  const pendingSessionRenameInitialRoleRef = useRef("");
   const pendingSessionRenameCloseTimeoutRef = useRef<number | null>(null);
   const pendingKillTriggerRef = useRef<HTMLButtonElement | null>(null);
   const pendingKillPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -219,8 +228,11 @@ export function useAppDialogState({
   const closePendingSessionRename = useCallback(
     (restoreFocus = false) => {
       clearPendingSessionRenameCloseTimeout();
+      pendingSessionRenameInitialNameRef.current = "";
+      pendingSessionRenameInitialRoleRef.current = "";
       setPendingSessionRename(null);
       setPendingSessionRenameDraft("");
+      setPendingSessionRoleDraft("");
       setPendingSessionRenameStyle(null);
       if (restoreFocus) {
         focusPendingSessionRenameTrigger();
@@ -236,16 +248,23 @@ export function useAppDialogState({
     if (!pendingRename) {
       return;
     }
-    if (pendingSessionRenameInputRef.current === document.activeElement) {
+    if (
+      pendingSessionRenameInputRef.current === document.activeElement ||
+      (document.activeElement instanceof Node &&
+        pendingSessionRenamePopoverRef.current?.contains(document.activeElement))
+    ) {
       return;
     }
 
     pendingSessionRenameCloseTimeoutRef.current = window.setTimeout(() => {
       pendingSessionRenameCloseTimeoutRef.current = null;
+      pendingSessionRenameInitialNameRef.current = "";
+      pendingSessionRenameInitialRoleRef.current = "";
       setPendingSessionRename((current) =>
         current?.sessionId === pendingRename.sessionId ? null : current,
       );
       setPendingSessionRenameDraft("");
+      setPendingSessionRoleDraft("");
       setPendingSessionRenameStyle(null);
     }, PENDING_SESSION_RENAME_CLOSE_DELAY_MS);
   }, [clearPendingSessionRenameCloseTimeout, pendingSessionRename]);
@@ -343,7 +362,10 @@ export function useAppDialogState({
       closePendingKillConfirmation();
       clearPendingSessionRenameCloseTimeout();
       pendingSessionRenameTriggerRef.current = trigger ?? null;
+      pendingSessionRenameInitialNameRef.current = session.name.trim();
+      pendingSessionRenameInitialRoleRef.current = session.role?.trim() ?? "";
       setPendingSessionRenameDraft(session.name);
+      setPendingSessionRoleDraft(session.role ?? "");
       setPendingSessionRename({
         sessionId,
         clientX,
@@ -364,6 +386,7 @@ export function useAppDialogState({
 
     const session = sessionLookup.get(pendingSessionRename.sessionId);
     const nextName = pendingSessionRenameDraft.trim();
+    const nextRole = pendingSessionRoleDraft.trim();
     if (!session) {
       closePendingSessionRename();
       return;
@@ -371,12 +394,18 @@ export function useAppDialogState({
     if (!nextName) {
       return;
     }
-    if (nextName === session.name.trim()) {
+    const nameEdited = nextName !== pendingSessionRenameInitialNameRef.current;
+    const roleEdited = nextRole !== pendingSessionRenameInitialRoleRef.current;
+    if (!nameEdited && !roleEdited) {
       closePendingSessionRename(true);
       return;
     }
 
-    const renamed = await handleRenameSession(session.id, nextName);
+    const renamed = await handleRenameSession(
+      session.id,
+      nameEdited ? nextName : undefined,
+      roleEdited ? (nextRole || null) : undefined,
+    );
     if (renamed) {
       closePendingSessionRename();
     }
@@ -385,6 +414,7 @@ export function useAppDialogState({
     handleRenameSession,
     pendingSessionRename,
     pendingSessionRenameDraft,
+    pendingSessionRoleDraft,
     sessionLookup,
   ]);
 
@@ -618,6 +648,8 @@ export function useAppDialogState({
     pendingSessionRenameSession,
     pendingSessionRenameDraft,
     setPendingSessionRenameDraft,
+    pendingSessionRoleDraft,
+    setPendingSessionRoleDraft,
     pendingSessionRenameValue,
     isPendingSessionRenameSubmitting,
     isPendingSessionRenameCreating,

@@ -1133,6 +1133,8 @@ export default function App() {
     pendingSessionRenameSession,
     pendingSessionRenameDraft,
     setPendingSessionRenameDraft,
+    pendingSessionRoleDraft,
+    setPendingSessionRoleDraft,
     pendingSessionRenameValue,
     isPendingSessionRenameSubmitting,
     isPendingSessionRenameCreating,
@@ -2331,6 +2333,7 @@ export default function App() {
         pendingSessionRenameStyle={pendingSessionRenameStyle}
         pendingSessionRenameInputRef={pendingSessionRenameInputRef}
         pendingSessionRenameDraft={pendingSessionRenameDraft}
+        pendingSessionRoleDraft={pendingSessionRoleDraft}
         pendingSessionRenameValue={pendingSessionRenameValue}
         isPendingSessionRenameCreating={isPendingSessionRenameCreating}
         isPendingSessionRenameSubmitting={isPendingSessionRenameSubmitting}
@@ -2342,6 +2345,7 @@ export default function App() {
         closePendingSessionRename={closePendingSessionRename}
         confirmSessionRename={confirmSessionRename}
         setPendingSessionRenameDraft={setPendingSessionRenameDraft}
+        setPendingSessionRoleDraft={setPendingSessionRoleDraft}
         handlePendingSessionRenameNew={handlePendingSessionRenameNew}
         handlePendingSessionRenameKill={handlePendingSessionRenameKill}
         requestError={requestError}

@@ -831,6 +831,8 @@ pub(crate) struct Session {
     pub(crate) opencode_approval_mode: Option<OpenCodeApprovalMode>,
     pub(crate) id: String,
     pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<String>,
     pub(crate) emoji: String,
     pub(crate) agent: Agent,
     pub(crate) workdir: String,
@@ -966,6 +968,7 @@ impl Session {
             opencode_approval_mode: self.opencode_approval_mode.clone(),
             id: self.id.clone(),
             name: self.name.clone(),
+            role: self.role.clone(),
             emoji: self.emoji.clone(),
             agent: self.agent.clone(),
             workdir: self.workdir.clone(),
@@ -1051,6 +1054,8 @@ pub(crate) struct StateSessionSummary {
     pub(crate) opencode_approval_mode: Option<OpenCodeApprovalMode>,
     pub(crate) id: String,
     pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<String>,
     pub(crate) emoji: String,
     pub(crate) agent: Agent,
     pub(crate) workdir: String,
@@ -3002,8 +3007,19 @@ pub(crate) struct FollowupDelegationRequest {
     pub(crate) message: String,
 }
 
+/// Deserializes a JSON field that distinguishes omitted (`None`) from explicit
+/// `null` (`Some(None)`) or a string value (`Some(Some(value))`).
+fn deserialize_optional_nullable_string<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 /// Represents the update session settings request payload.
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpdateSessionSettingsRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3015,6 +3031,12 @@ pub(crate) struct UpdateSessionSettingsRequest {
     pub(crate) kimi_mode: Option<KimiMode>,
     pub(crate) opencode_approval_mode: Option<OpenCodeApprovalMode>,
     pub(crate) name: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_nullable_string"
+    )]
+    pub(crate) role: Option<Option<String>>,
     pub(crate) model: Option<String>,
     pub(crate) approval_policy: Option<CodexApprovalPolicy>,
     pub(crate) reasoning_effort: Option<CodexReasoningEffort>,

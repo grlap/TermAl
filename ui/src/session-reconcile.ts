@@ -227,6 +227,7 @@ export function reconcileSingleSession(
 function sameSessionSummary(previous: Session, next: Session) {
   return (
     previous.name === next.name &&
+    (previous.role ?? null) === (next.role ?? null) &&
     previous.emoji === next.emoji &&
     previous.agent === next.agent &&
     previous.workdir === next.workdir &&

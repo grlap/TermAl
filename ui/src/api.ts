@@ -1279,6 +1279,8 @@ export function submitCodexAppRequest(
 export function updateSessionSettings(
   sessionId: string,
   payload: {
+    name?: string;
+    role?: string | null;
     model?: string;
     sandboxMode?: SandboxMode;
     approvalPolicy?: ApprovalPolicy;
@@ -1398,12 +1400,23 @@ export function fetchInstructionSearch(sessionId: string, queryText: string) {
   );
 }
 
-export function renameSession(sessionId: string, name: string) {
+export function renameSession(
+  sessionId: string,
+  name?: string,
+  role?: string | null,
+) {
+  const payload: { name?: string; role?: string | null } = {};
+  if (name !== undefined) {
+    payload.name = name;
+  }
+  if (role !== undefined) {
+    payload.role = role;
+  }
   return request<StateResponse>(
     `/api/sessions/${encodeURIComponent(sessionId)}/settings`,
     {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(payload),
     },
   );
 }

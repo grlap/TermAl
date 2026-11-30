@@ -3314,6 +3314,10 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.pane-tab-status-wrap {
+  overflow-wrap: anywhere;
+}
+
 .pane-tab-status-section {
   margin-top: 0.85rem;
   padding-top: 0.8rem;
@@ -4098,6 +4102,22 @@ textarea {
 
 .session-rename-input {
   min-width: 0;
+}
+
+.session-role-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.session-role-input-row .session-rename-input {
+  flex: 1 1 auto;
+}
+
+.session-role-clear {
+  flex: 0 0 auto;
+  padding: 0.36rem 0.58rem;
 }
 
 .session-rename-actions {

@@ -317,6 +317,7 @@ pub(super) fn codex_session_update(sandbox_mode: CodexSandboxMode) -> UpdateSess
         kimi_approval_mode: None,
         kimi_mode: None,
         name: None,
+        role: None,
         model: None,
         sandbox_mode: Some(sandbox_mode),
         approval_policy: None,

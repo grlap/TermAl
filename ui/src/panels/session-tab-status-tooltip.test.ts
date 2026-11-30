@@ -181,5 +181,27 @@ describe("session tab status tooltip location", () => {
     ).toContainEqual({ key: "Speed", value: "Fast" });
   });
 
+  it("shows a Role row when role is set and omits it when empty or unset", () => {
+    const withRole = buildSessionTooltipRows(
+      createSessionSummary({ role: "  Release Coordinator  " }),
+      new Map(),
+      remoteLookup,
+    );
+    expect(
+      withRole.slice(0, 3).map(({ key, value }) => ({ key, value })),
+    ).toEqual([
+      { key: "Agent", value: "Codex" },
+      { key: "Role", value: "Release Coordinator" },
+      { key: "State", value: "Idle" },
+    ]);
 
+    for (const emptyRole of [undefined, null, "", "   "]) {
+      const rows = buildSessionTooltipRows(
+        createSessionSummary({ role: emptyRole }),
+        new Map(),
+        remoteLookup,
+      );
+      expect(rows.some((row) => row.key === "Role")).toBe(false);
+    }
+  });
 });

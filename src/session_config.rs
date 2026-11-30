@@ -54,6 +54,28 @@
 
 use super::*;
 
+/// Maximum session role length, counted in UTF-16 code units to match the
+/// browser `<input maxLength={120}>` contract.
+pub(crate) const MAX_SESSION_ROLE_UTF16_UNITS: usize = 120;
+
+fn normalize_session_role(role: &str) -> std::result::Result<Option<String>, ApiError> {
+    let trimmed = role.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "session role must not contain control characters",
+        ));
+    }
+    if trimmed.encode_utf16().count() > MAX_SESSION_ROLE_UTF16_UNITS {
+        return Err(ApiError::bad_request(format!(
+            "session role must be at most {MAX_SESSION_ROLE_UTF16_UNITS} UTF-16 code units"
+        )));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 impl AppState {
     /// Applies a user-initiated settings change to a live session.
     ///
@@ -260,6 +282,28 @@ impl AppState {
                 "Change opencodeApprovalMode separately from model, opencodeEffort, and opencodeMode",
             ));
         }
+        // Keep session role out of OpenCode's asynchronous acknowledged config
+        // path so a provider rejection or timeout cannot leave role persisted.
+        if record.session.agent.supports_opencode_settings()
+            && request.role.is_some()
+            && (request.model.is_some()
+                || request.opencode_effort.is_some()
+                || request.opencode_mode.is_some())
+        {
+            return Err(ApiError::bad_request(
+                "Change session role separately from OpenCode model, opencodeEffort, and opencodeMode",
+            ));
+        }
+        // Keep session role out of Codex's post-commit MCP approval recovery
+        // path so a delivery failure cannot return 500 after persisting role.
+        if record.session.agent.supports_codex_prompt_settings()
+            && request.role.is_some()
+            && recover_mcp_approvals
+        {
+            return Err(ApiError::bad_request(
+                "Change session role separately from Codex approvalPolicy auto-approve",
+            ));
+        }
         if request
             .opencode_approval_mode
             .is_some_and(|mode| mode != record.session.opencode_approval_mode.unwrap_or_default())
@@ -272,6 +316,21 @@ impl AppState {
                 "Stop the OpenCode turn before changing its approval mode",
             ));
         }
+        let requested_name = match request.name.as_deref() {
+            Some(name) => {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    return Err(ApiError::bad_request("session name cannot be empty"));
+                }
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
+        let requested_role = match request.role.as_ref() {
+            Some(Some(role)) => Some(normalize_session_role(role)?),
+            Some(None) => Some(None),
+            None => None,
+        };
         // Mutable access advances the session's mutation stamp, so even that
         // access must follow the approval-policy payload validation above.
         let codex_root = !Self::engram_session_has_child_binding_shape_locked(&inner, session_id);
@@ -419,14 +478,6 @@ impl AppState {
             {
                 return Err(ApiError::conflict(refusal));
             }
-        }
-
-        if let Some(name) = request.name.as_deref() {
-            let trimmed = name.trim();
-            if trimmed.is_empty() {
-                return Err(ApiError::bad_request("session name cannot be empty"));
-            }
-            record.session.name = trimmed.to_owned();
         }
 
         if let Some(model) = request.model.as_deref() {
@@ -599,107 +650,117 @@ impl AppState {
                 }
             }
             agent if agent.supports_codex_prompt_settings() => {
-                let next_model = requested_model
-                    .clone()
-                    .unwrap_or_else(|| record.session.model.clone());
-                let model_changed = next_model != record.session.model;
-                let next_model_supports_fast =
-                    codex_model_supports_fast(&next_model, &record.session.model_options);
-                let actively_enabling_fast =
-                    request.codex_fast_mode == Some(true) && !record.session.codex_fast_mode;
-                if actively_enabling_fast && !next_model_supports_fast {
-                    if record.session.model_options.is_empty() {
-                        return Err(ApiError::bad_request(
-                            "refresh models before enabling Fast mode",
-                        ));
-                    } else {
-                        return Err(ApiError::bad_request(format!(
-                            "model `{next_model}` does not advertise Codex Fast mode"
-                        )));
+                // Metadata-only updates (name/role) must not normalize or
+                // rewrite stored Codex model/effort settings or rotate an
+                // installed Engram runtime identity.
+                let codex_provider_setting_requested = requested_model.is_some()
+                    || request.reasoning_effort.is_some()
+                    || request.codex_fast_mode.is_some()
+                    || request.sandbox_mode.is_some()
+                    || request.approval_policy.is_some();
+                if codex_provider_setting_requested {
+                    let next_model = requested_model
+                        .clone()
+                        .unwrap_or_else(|| record.session.model.clone());
+                    let model_changed = next_model != record.session.model;
+                    let next_model_supports_fast =
+                        codex_model_supports_fast(&next_model, &record.session.model_options);
+                    let actively_enabling_fast =
+                        request.codex_fast_mode == Some(true) && !record.session.codex_fast_mode;
+                    if actively_enabling_fast && !next_model_supports_fast {
+                        if record.session.model_options.is_empty() {
+                            return Err(ApiError::bad_request(
+                                "refresh models before enabling Fast mode",
+                            ));
+                        } else {
+                            return Err(ApiError::bad_request(format!(
+                                "model `{next_model}` does not advertise Codex Fast mode"
+                            )));
+                        }
                     }
-                }
-                let next_fast_mode = match request.codex_fast_mode {
-                    Some(true) if model_changed && !record.session.model_options.is_empty() => {
-                        // A client may carry a previously enabled Fast value
-                        // with a stale catalog snapshot. The current server
-                        // catalog owns model capability: switch the model and
-                        // safely clear Fast instead of rejecting the whole
-                        // settings request for an authority the user did not
-                        // explicitly change.
-                        next_model_supports_fast
-                    }
-                    Some(enabled) => enabled,
-                    None if model_changed && !record.session.model_options.is_empty() => {
-                        record.session.codex_fast_mode && next_model_supports_fast
-                    }
-                    None => record.session.codex_fast_mode,
-                };
-                let next_reasoning_effort = request
-                    .reasoning_effort
-                    .unwrap_or(record.codex_reasoning_effort);
-                let normalized_reasoning_effort = normalized_codex_reasoning_effort(
-                    &next_model,
-                    next_reasoning_effort,
-                    &record.session.model_options,
-                );
-                if request.reasoning_effort.is_some() {
-                    if let Some(normalized_reasoning_effort) = normalized_reasoning_effort {
-                        if normalized_reasoning_effort != next_reasoning_effort {
-                            if let Some(option) =
-                                codex_model_option(&next_model, &record.session.model_options)
-                            {
-                                return Err(ApiError::bad_request(format!(
-                                    "model `{}` does not support `{}` reasoning effort; choose {}",
-                                    option.label,
-                                    next_reasoning_effort.as_api_value(),
-                                    format_codex_reasoning_efforts(
-                                        &option.supported_reasoning_efforts
-                                    )
-                                )));
+                    let next_fast_mode = match request.codex_fast_mode {
+                        Some(true) if model_changed && !record.session.model_options.is_empty() => {
+                            // A client may carry a previously enabled Fast value
+                            // with a stale catalog snapshot. The current server
+                            // catalog owns model capability: switch the model and
+                            // safely clear Fast instead of rejecting the whole
+                            // settings request for an authority the user did not
+                            // explicitly change.
+                            next_model_supports_fast
+                        }
+                        Some(enabled) => enabled,
+                        None if model_changed && !record.session.model_options.is_empty() => {
+                            record.session.codex_fast_mode && next_model_supports_fast
+                        }
+                        None => record.session.codex_fast_mode,
+                    };
+                    let next_reasoning_effort = request
+                        .reasoning_effort
+                        .unwrap_or(record.codex_reasoning_effort);
+                    let normalized_reasoning_effort = normalized_codex_reasoning_effort(
+                        &next_model,
+                        next_reasoning_effort,
+                        &record.session.model_options,
+                    );
+                    if request.reasoning_effort.is_some() {
+                        if let Some(normalized_reasoning_effort) = normalized_reasoning_effort {
+                            if normalized_reasoning_effort != next_reasoning_effort {
+                                if let Some(option) =
+                                    codex_model_option(&next_model, &record.session.model_options)
+                                {
+                                    return Err(ApiError::bad_request(format!(
+                                        "model `{}` does not support `{}` reasoning effort; choose {}",
+                                        option.label,
+                                        next_reasoning_effort.as_api_value(),
+                                        format_codex_reasoning_efforts(
+                                            &option.supported_reasoning_efforts
+                                        )
+                                    )));
+                                }
                             }
                         }
                     }
-                }
-                if let Some(model) = requested_model.as_deref() {
-                    if record.session.model != model {
-                        record.session.model = model.to_owned();
+                    if let Some(model) = requested_model.as_deref() {
+                        if record.session.model != model {
+                            record.session.model = model.to_owned();
+                        }
                     }
-                }
-                record.session.codex_fast_mode = next_fast_mode;
-                if let Some(sandbox_mode) = request.sandbox_mode {
-                    let profile_before = record.shared_codex_profile();
-                    record.codex_sandbox_mode = sandbox_mode;
-                    record.session.sandbox_mode = Some(sandbox_mode);
-                    // A session without a thread creates it on the app-server
-                    // its sandbox needs; one attached to the other profile's
-                    // app-server starts on the right one at its next turn.
-                    if record.external_session_id.is_none()
-                        && record.shared_codex_profile() != profile_before
-                        && matches!(record.runtime, SessionRuntime::Codex(_))
-                    {
-                        record.runtime_reset_required = true;
+                    record.session.codex_fast_mode = next_fast_mode;
+                    if let Some(sandbox_mode) = request.sandbox_mode {
+                        let profile_before = record.shared_codex_profile();
+                        record.codex_sandbox_mode = sandbox_mode;
+                        record.session.sandbox_mode = Some(sandbox_mode);
+                        // A session without a thread creates it on the app-server
+                        // its sandbox needs; one attached to the other profile's
+                        // app-server starts on the right one at its next turn.
+                        if record.external_session_id.is_none()
+                            && record.shared_codex_profile() != profile_before
+                            && matches!(record.runtime, SessionRuntime::Codex(_))
+                        {
+                            record.runtime_reset_required = true;
+                        }
                     }
-                }
-                if let Some(approval_policy) = request.approval_policy {
-                    if codex_root
-                        && (record.codex_approval_policy == CodexApprovalPolicy::Never)
-                            != (approval_policy == CodexApprovalPolicy::Never)
-                        && matches!(record.runtime, SessionRuntime::Codex(_))
-                    {
-                        // Refresh thread-scoped approvals before the next turn,
-                        // without fencing the current turn's live interactions.
-                        record.codex_mcp_config_refresh_pending = true;
+                    if let Some(approval_policy) = request.approval_policy {
+                        if codex_root
+                            && (record.codex_approval_policy == CodexApprovalPolicy::Never)
+                                != (approval_policy == CodexApprovalPolicy::Never)
+                            && matches!(record.runtime, SessionRuntime::Codex(_))
+                        {
+                            // Refresh thread-scoped approvals before the next turn,
+                            // without fencing the current turn's live interactions.
+                            record.codex_mcp_config_refresh_pending = true;
+                        }
+                        record.codex_approval_policy = approval_policy;
+                        record.session.approval_policy = Some(approval_policy);
                     }
-                    record.codex_approval_policy = approval_policy;
-                    record.session.approval_policy = Some(approval_policy);
-                }
-                if let Some(reasoning_effort) = request.reasoning_effort {
-                    record.codex_reasoning_effort = reasoning_effort;
-                    record.session.reasoning_effort = Some(reasoning_effort);
-                } else if let Some(normalized_reasoning_effort) = normalized_reasoning_effort {
-                    if record.codex_reasoning_effort != normalized_reasoning_effort {
-                        record.codex_reasoning_effort = normalized_reasoning_effort;
-                        record.session.reasoning_effort = Some(normalized_reasoning_effort);
+                    if let Some(reasoning_effort) = request.reasoning_effort {
+                        record.codex_reasoning_effort = reasoning_effort;
+                        record.session.reasoning_effort = Some(reasoning_effort);
+                    } else if let Some(normalized_reasoning_effort) = normalized_reasoning_effort {
+                        if record.codex_reasoning_effort != normalized_reasoning_effort {
+                            record.codex_reasoning_effort = normalized_reasoning_effort;
+                            record.session.reasoning_effort = Some(normalized_reasoning_effort);
+                        }
                     }
                 }
             }
@@ -834,6 +895,16 @@ impl AppState {
                 }
             }
             _ => {}
+        }
+
+        // Apply validated name/role only after every fallible synchronous
+        // validation above has succeeded, so rejected mixed requests never
+        // leave uncommitted in-memory name or role mutations.
+        if let Some(name) = requested_name {
+            record.session.name = name;
+        }
+        if let Some(role) = requested_role {
+            record.session.role = role;
         }
 
         let engram_process_identity_changed =

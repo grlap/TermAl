@@ -926,6 +926,7 @@ fn opencode_config_update_queues_explicit_selection_reconciliation() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 approval_policy: None,
                 reasoning_effort: None,

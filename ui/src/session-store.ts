@@ -116,6 +116,7 @@ export type SessionSummarySnapshot = Readonly<{
   model: string;
   modelOptions?: readonly SessionModelOption[];
   name: string;
+  role?: string | null;
   projectId?: string | null;
   // Mirrors Session.remoteId: non-empty when present; absent for local sessions.
   remoteId?: string;
@@ -699,6 +700,7 @@ function buildSessionSummarySnapshot(
     previous &&
     previous.id === session.id &&
     previous.name === session.name &&
+    (previous.role ?? null) === (session.role ?? null) &&
     previous.agent === session.agent &&
     previous.workdir === session.workdir &&
     previous.projectId === session.projectId &&
@@ -768,6 +770,7 @@ function buildSessionSummarySnapshot(
     model: session.model,
     modelOptions: nextModelOptions,
     name: session.name,
+    role: session.role,
     projectId: session.projectId,
     remoteId: session.remoteId,
     reasoningEffort: session.reasoningEffort,

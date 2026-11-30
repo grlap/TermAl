@@ -669,6 +669,56 @@ describe("useAppSessionActions", () => {
     expect(params.requestActionRecoveryResync).not.toHaveBeenCalled();
   });
 
+  it("forwards optional session role updates and clears through renameSession", async () => {
+    const withRoleState = {
+      ...makeStateResponse(6),
+      sessions: [
+        makeSession("session-1", {
+          name: "Coordinator",
+          role: "Team Coordinator",
+          sessionMutationStamp: 2,
+        }),
+      ],
+    };
+    const clearedRoleState = {
+      ...makeStateResponse(7),
+      sessions: [
+        makeSession("session-1", {
+          name: "Coordinator",
+          role: null,
+          sessionMutationStamp: 3,
+        }),
+      ],
+    };
+    const renameSpy = vi
+      .spyOn(api, "renameSession")
+      .mockResolvedValueOnce(withRoleState)
+      .mockResolvedValueOnce(clearedRoleState);
+    const params = makeSessionActionsParams({
+      adoptState: vi.fn(() => true),
+    });
+    params.refs.sessionsRef.current = [
+      makeSession("session-1", { sessionMutationStamp: 2 }),
+    ];
+    const actions = useAppSessionActions(params);
+
+    await expect(
+      actions.handleRenameSession("session-1", undefined, "Team Coordinator"),
+    ).resolves.toBe(true);
+    expect(renameSpy).toHaveBeenNthCalledWith(
+      1,
+      "session-1",
+      undefined,
+      "Team Coordinator",
+    );
+
+    params.refs.sessionsRef.current = withRoleState.sessions;
+    await expect(
+      actions.handleRenameSession("session-1", undefined, null),
+    ).resolves.toBe(true);
+    expect(renameSpy).toHaveBeenNthCalledWith(2, "session-1", undefined, null);
+  });
+
   it("recovers instead of reporting stale same-instance success without target evidence", async () => {
     const state = {
       ...makeStateResponse(4),

@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRef, type ComponentProps } from "react";
+import { createRef, useMemo, useState, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppDialogs } from "./AppDialogs";
+import { useAppDialogState } from "./app-dialog-state";
+import { SessionTabStatusTooltip } from "./panels/session-tab-status-tooltip";
 import {
   APPROVAL_POLICY_OPTIONS,
   CLAUDE_APPROVAL_OPTIONS,
@@ -19,7 +21,7 @@ import {
   STYLES,
   THEMES,
 } from "./themes";
-import type { ClaudeEffortLevel, CodexReasoningEffort } from "./types";
+import type { ClaudeEffortLevel, CodexReasoningEffort, Session } from "./types";
 
 vi.mock("./acceptance-settings-api", () => ({
   getAcceptancePolicy: vi.fn().mockResolvedValue({ available: false, readerKey: "test", error: "Policy unavailable" }),
@@ -97,6 +99,7 @@ function createBaseProps(
     pendingSessionRenameStyle: null,
     pendingSessionRenameInputRef: createRef(),
     pendingSessionRenameDraft: "",
+    pendingSessionRoleDraft: "",
     pendingSessionRenameValue: "",
     isPendingSessionRenameCreating: false,
     isPendingSessionRenameSubmitting: false,
@@ -106,6 +109,7 @@ function createBaseProps(
     closePendingSessionRename: vi.fn(),
     confirmSessionRename: vi.fn(async () => {}),
     setPendingSessionRenameDraft: vi.fn(),
+    setPendingSessionRoleDraft: vi.fn(),
     handlePendingSessionRenameNew: vi.fn(async () => {}),
     handlePendingSessionRenameKill: vi.fn(async () => {}),
     requestError: null,
@@ -711,5 +715,274 @@ describe("AppDialogs settings agent defaults", () => {
         /TermAl/,
       ),
     ).toBeChecked();
+  });
+
+  it("renders the optional Session role input and Clear button in the session popover", () => {
+    const setPendingSessionRoleDraft = vi.fn();
+    const confirmSessionRename = vi.fn(async () => {});
+    const session: Session = {
+      id: "session-role-1",
+      name: "Coordinator",
+      role: "Release Lead",
+      emoji: "C",
+      agent: "Codex",
+      workdir: "C:\\repo",
+      model: "gpt-5.4",
+      status: "idle",
+      preview: "",
+      messages: [],
+    };
+    const { rerender } = render(
+      <AppDialogs
+        {...createBaseProps({
+          pendingSessionRenameSession: session,
+          pendingSessionRenameStyle: { left: 100, top: 100 },
+          pendingSessionRenameDraft: session.name,
+          pendingSessionRoleDraft: session.role ?? "",
+          pendingSessionRenameValue: session.name,
+          setPendingSessionRoleDraft,
+          confirmSessionRename,
+        })}
+      />,
+    );
+
+    const roleInput = screen.getByLabelText("Session role");
+    expect(roleInput).toHaveValue("Release Lead");
+    fireEvent.change(roleInput, { target: { value: "Reviewer" } });
+    expect(setPendingSessionRoleDraft).toHaveBeenCalledWith("Reviewer");
+
+    const clearButton = screen.getByRole("button", { name: "Clear session role" });
+    fireEvent.click(clearButton);
+    expect(setPendingSessionRoleDraft).toHaveBeenCalledWith("");
+
+    fireEvent.submit(roleInput.closest("form")!);
+    expect(confirmSessionRename).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AppDialogs
+        {...createBaseProps({
+          pendingSessionRenameSession: { ...session, role: null },
+          pendingSessionRenameStyle: { left: 100, top: 100 },
+          pendingSessionRenameDraft: session.name,
+          pendingSessionRoleDraft: "",
+          pendingSessionRenameValue: session.name,
+          setPendingSessionRoleDraft,
+          confirmSessionRename,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Clear session role" })).toBeNull();
+  });
+
+  it("renders a Role row in SessionTabStatusTooltip only when role is non-empty", () => {
+    const baseSession = {
+      agent: "Codex" as const,
+      id: "session-tooltip-1",
+      model: "gpt-5.4",
+      name: "Coordinator",
+      status: "idle" as const,
+      workdir: "C:\\repo",
+    };
+    const { rerender } = render(
+      <SessionTabStatusTooltip
+        codexState={{
+          rateLimits: null,
+          notices: [],
+        }}
+        id="tooltip-1"
+        projectLookup={new Map()}
+        remoteLookup={new Map()}
+        session={{ ...baseSession, role: "Team Coordinator" }}
+        style={{}}
+      />,
+    );
+
+    expect(screen.getByText("Role:")).toBeInTheDocument();
+    expect(screen.getByText("Team Coordinator")).toBeInTheDocument();
+
+    rerender(
+      <SessionTabStatusTooltip
+        codexState={{
+          rateLimits: null,
+          notices: [],
+        }}
+        id="tooltip-1"
+        projectLookup={new Map()}
+        remoteLookup={new Map()}
+        session={{ ...baseSession, role: null }}
+        style={{}}
+      />,
+    );
+
+    expect(screen.queryByText("Role:")).toBeNull();
+  });
+
+  it("sets, edits, and clears Session role via the popover state even when the name is unchanged", async () => {
+    const handleRenameSession = vi.fn(
+      async (
+        _sessionId: string,
+        _nextName?: string,
+        _nextRole?: string | null,
+      ) => true,
+    );
+
+    function Harness({
+      initialName = "Coordinator",
+      initialRole,
+    }: {
+      initialName?: string;
+      initialRole?: string | null;
+    }) {
+      const [pendingSessionRename, setPendingSessionRename] = useState<{
+        sessionId: string;
+        clientX: number;
+        clientY: number;
+      } | null>(null);
+      const session = useMemo<Session>(
+        () => ({
+          id: "session-role-e2e",
+          name: initialName,
+          role: initialRole ?? null,
+          emoji: "C",
+          agent: "Codex",
+          workdir: "C:\\repo",
+          model: "gpt-5.4",
+          status: "idle",
+          preview: "",
+          messages: [],
+        }),
+        [initialName, initialRole],
+      );
+      const sessionLookup = useMemo(() => new Map([[session.id, session]]), [session]);
+      const dialogState = useAppDialogState({
+        selectedProjectId: "__all__",
+        activeSession: session,
+        workspaceActivePaneId: null,
+        projectLookup: new Map(),
+        sessionLookup,
+        updatingSessionIds: {},
+        killingSessionIds: {},
+        isCreating: false,
+        killRevealSessionId: null,
+        setKillRevealSessionId: vi.fn(),
+        pendingKillSessionId: null,
+        setPendingKillSessionId: vi.fn(),
+        pendingSessionRename,
+        setPendingSessionRename,
+        setIsCreateSessionOpen: vi.fn(),
+        setCreateSessionPaneId: vi.fn(),
+        setCreateSessionProjectId: vi.fn(),
+        setIsCreateProjectOpen: vi.fn(),
+        setNewProjectRemoteId: vi.fn(),
+        clearRequestError: vi.fn(),
+        executeKillSession: vi.fn(async () => {}),
+        handleRenameSession,
+        handleCloneSessionFromExisting: vi.fn(async () => false),
+      });
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => dialogState.handleSessionRenameRequest(session.id, 100, 100)}
+          >
+            Open popover
+          </button>
+          <AppDialogs
+            {...createBaseProps({
+              pendingSessionRenameSession: dialogState.pendingSessionRenameSession,
+              pendingSessionRenamePopoverRef: dialogState.pendingSessionRenamePopoverRef,
+              pendingSessionRenameStyle: dialogState.pendingSessionRenameStyle,
+              pendingSessionRenameInputRef: dialogState.pendingSessionRenameInputRef,
+              pendingSessionRenameDraft: dialogState.pendingSessionRenameDraft,
+              pendingSessionRoleDraft: dialogState.pendingSessionRoleDraft,
+              pendingSessionRenameValue: dialogState.pendingSessionRenameValue,
+              isPendingSessionRenameCreating: dialogState.isPendingSessionRenameCreating,
+              isPendingSessionRenameSubmitting: dialogState.isPendingSessionRenameSubmitting,
+              isPendingSessionRenameKilling: dialogState.isPendingSessionRenameKilling,
+              schedulePendingSessionRenameClose: dialogState.schedulePendingSessionRenameClose,
+              clearPendingSessionRenameCloseTimeout:
+                dialogState.clearPendingSessionRenameCloseTimeout,
+              closePendingSessionRename: dialogState.closePendingSessionRename,
+              confirmSessionRename: dialogState.confirmSessionRename,
+              setPendingSessionRenameDraft: dialogState.setPendingSessionRenameDraft,
+              setPendingSessionRoleDraft: dialogState.setPendingSessionRoleDraft,
+              handlePendingSessionRenameNew: dialogState.handlePendingSessionRenameNew,
+              handlePendingSessionRenameKill: dialogState.handlePendingSessionRenameKill,
+            })}
+          />
+        </>
+      );
+    }
+
+    const { rerender } = render(<Harness initialRole={null} />);
+
+    // 1. Set a role without changing the session name (sends only role).
+    fireEvent.click(screen.getByRole("button", { name: "Open popover" }));
+    const saveButton1 = await screen.findByRole("button", { name: "Save" });
+    fireEvent.change(screen.getByLabelText("Session role"), {
+      target: { value: "  Team Coordinator  " },
+    });
+    fireEvent.click(saveButton1);
+    await waitFor(() =>
+      expect(handleRenameSession).toHaveBeenLastCalledWith(
+        "session-role-e2e",
+        undefined,
+        "Team Coordinator",
+      ),
+    );
+
+    // 2. Edit the role without changing the session name (sends only role even
+    // if a live update renamed the session while the popover was open).
+    rerender(<Harness initialName="Coordinator" initialRole="Team Coordinator" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open popover" }));
+    const saveButton2 = await screen.findByRole("button", { name: "Save" });
+    expect(screen.getByLabelText("Session role")).toHaveValue("Team Coordinator");
+    rerender(<Harness initialName="Updated Elsewhere" initialRole="Team Coordinator" />);
+    fireEvent.change(screen.getByLabelText("Session role"), {
+      target: { value: "Release Reviewer" },
+    });
+    fireEvent.click(saveButton2);
+    await waitFor(() =>
+      expect(handleRenameSession).toHaveBeenLastCalledWith(
+        "session-role-e2e",
+        undefined,
+        "Release Reviewer",
+      ),
+    );
+
+    // 3. Clear the role via the Clear button and Save (sends only role: null).
+    rerender(<Harness initialName="Updated Elsewhere" initialRole="Release Reviewer" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open popover" }));
+    const clearButton = await screen.findByRole("button", {
+      name: "Clear session role",
+    });
+    fireEvent.click(clearButton);
+    expect(screen.getByLabelText("Session role")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(handleRenameSession).toHaveBeenLastCalledWith(
+        "session-role-e2e",
+        undefined,
+        null,
+      ),
+    );
+
+    // 4. Rename while a live update sets Role elsewhere must not clear Role.
+    rerender(<Harness initialName="Updated Elsewhere" initialRole={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open popover" }));
+    const saveButton4 = await screen.findByRole("button", { name: "Save" });
+    rerender(<Harness initialName="Updated Elsewhere" initialRole="Reviewer From Tab B" />);
+    fireEvent.change(screen.getByLabelText("Session name"), {
+      target: { value: "Renamed In Tab A" },
+    });
+    fireEvent.click(saveButton4);
+    await waitFor(() =>
+      expect(handleRenameSession).toHaveBeenLastCalledWith(
+        "session-role-e2e",
+        "Renamed In Tab A",
+        undefined,
+      ),
+    );
   });
 });

@@ -6369,6 +6369,7 @@ fn terminal_read_only_delegations_do_not_keep_child_session_write_blocked() {
                     kimi_approval_mode: None,
                     kimi_mode: None,
                     name: Some(name.to_owned()),
+                    role: None,
                     model: None,
                     approval_policy: None,
                     reasoning_effort: None,

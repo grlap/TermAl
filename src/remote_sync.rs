@@ -1000,6 +1000,7 @@ pub(crate) fn localize_remote_session_summary(
         body_seq_epoch,
         id: local_session_id.to_owned(),
         name: remote_session.name.clone(),
+        role: remote_session.role.clone(),
         emoji: remote_session.emoji.clone(),
         agent: remote_session.agent,
         workdir: remote_session.workdir.clone(),

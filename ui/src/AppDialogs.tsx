@@ -91,6 +91,7 @@ type AppDialogsProps = {
   pendingSessionRenameStyle: CSSProperties | null;
   pendingSessionRenameInputRef: RefObject<HTMLInputElement | null>;
   pendingSessionRenameDraft: string;
+  pendingSessionRoleDraft: string;
   pendingSessionRenameValue: string;
   isPendingSessionRenameCreating: boolean;
   isPendingSessionRenameSubmitting: boolean;
@@ -100,6 +101,7 @@ type AppDialogsProps = {
   closePendingSessionRename: (restoreFocus?: boolean) => void;
   confirmSessionRename: () => Promise<void>;
   setPendingSessionRenameDraft: (nextValue: string) => void;
+  setPendingSessionRoleDraft: (nextValue: string) => void;
   handlePendingSessionRenameNew: () => Promise<void>;
   handlePendingSessionRenameKill: () => Promise<void>;
   requestError: string | null;
@@ -385,6 +387,7 @@ export function AppDialogs({
   pendingSessionRenameStyle,
   pendingSessionRenameInputRef,
   pendingSessionRenameDraft,
+  pendingSessionRoleDraft,
   pendingSessionRenameValue,
   isPendingSessionRenameCreating,
   isPendingSessionRenameSubmitting,
@@ -394,6 +397,7 @@ export function AppDialogs({
   closePendingSessionRename,
   confirmSessionRename,
   setPendingSessionRenameDraft,
+  setPendingSessionRoleDraft,
   handlePendingSessionRenameNew,
   handlePendingSessionRenameKill,
   requestError,
@@ -630,6 +634,47 @@ export function AppDialogs({
                     setPendingSessionRenameDraft(event.currentTarget.value);
                   }}
                 />
+                <div className="session-role-input-row">
+                  <input
+                    className="themed-input session-rename-input"
+                    type="text"
+                    value={pendingSessionRoleDraft}
+                    maxLength={120}
+                    spellCheck={false}
+                    aria-label="Session role"
+                    placeholder="Role (optional)"
+                    onFocus={() => {
+                      clearPendingSessionRenameCloseTimeout();
+                    }}
+                    onChange={(event) => {
+                      clearPendingSessionRenameCloseTimeout();
+                      setPendingSessionRoleDraft(event.currentTarget.value);
+                    }}
+                  />
+                  {pendingSessionRoleDraft.trim() ? (
+                    <button
+                      className="ghost-button session-role-clear"
+                      type="button"
+                      aria-label="Clear session role"
+                      title="Clear role"
+                      onClick={(event) => {
+                        clearPendingSessionRenameCloseTimeout();
+                        setPendingSessionRoleDraft("");
+                        event.currentTarget
+                          .closest(".session-role-input-row")
+                          ?.querySelector("input")
+                          ?.focus();
+                      }}
+                      disabled={
+                        isPendingSessionRenameCreating ||
+                        isPendingSessionRenameSubmitting ||
+                        isPendingSessionRenameKilling
+                      }
+                    >
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
                 <div className="session-rename-actions">
                   <button
                     className="ghost-button session-rename-new"

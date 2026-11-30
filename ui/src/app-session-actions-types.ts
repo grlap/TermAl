@@ -219,7 +219,8 @@ export type UseAppSessionActionsReturn = {
   executeKillSession: (sessionId: string) => Promise<void>;
   handleRenameSession: (
     sessionId: string,
-    nextName: string,
+    nextName?: string,
+    nextRole?: string | null,
   ) => Promise<boolean>;
   handleSessionSettingsChange: (
     sessionId: string,

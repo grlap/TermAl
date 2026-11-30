@@ -272,6 +272,7 @@ impl AppState {
             opencode_approval_mode,
             id,
             name,
+            role,
             emoji,
             agent,
             workdir,
@@ -324,6 +325,7 @@ impl AppState {
             && opencode_approval_mode == &session.opencode_approval_mode
             && id == &session.id
             && name == &session.name
+            && role == &session.role
             && emoji == &session.emoji
             && agent == &session.agent
             && workdir == &session.workdir

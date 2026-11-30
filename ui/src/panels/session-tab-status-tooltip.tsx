@@ -5,8 +5,8 @@
 //
 // What this file owns:
 //   - `SessionTabStatusTooltip` — the React component that renders
-//     the pane-tab status hover card (Agent / State / Last response /
-//     Project / Location / Model / optional Session / Policy / Sandbox /
+//     the pane-tab status hover card (Agent / optional Role / State /
+//     Last response / Project / Location / Model / optional Session / Policy / Sandbox /
 //     Reasoning / Thread / Approval / Effort / Mode rows, 5h + 7d
 //     Codex rate-limit meters, Codex notices list).
 //   - `CodexRateLimitMeter` — the tiny inline component that draws
@@ -86,7 +86,9 @@ export function SessionTabStatusTooltip({
           {statusRows.map((row) => (
             <Fragment key={row.key}>
               <div className="pane-tab-status-key">{row.key}:</div>
-              <div className={`pane-tab-status-value${row.mono ? " pane-tab-status-mono" : ""}`}>
+              <div
+                className={`pane-tab-status-value${row.mono ? " pane-tab-status-mono" : ""}${row.wrap ? " pane-tab-status-wrap" : ""}`}
+              >
                 {row.value}
               </div>
             </Fragment>
@@ -190,6 +192,7 @@ export type SessionTooltipRow = {
   key: string;
   value: string;
   mono?: boolean;
+  wrap?: boolean;
 };
 
 export function formatSessionTooltipModelRow(
@@ -231,8 +234,10 @@ export function buildSessionTooltipRows(
   projectLookup: ReadonlyMap<string, Project>,
   remoteLookup: ReadonlyMap<string, RemoteConfig>,
 ): SessionTooltipRow[] {
+  const role = session.role?.trim() ?? "";
   const rows: SessionTooltipRow[] = [
     { key: "Agent", value: session.agent },
+    ...(role ? [{ key: "Role", value: role, wrap: true }] : []),
     { key: "State", value: formatTooltipEnumLabel(session.status) },
     ...(session.lastResponseTimestamp
       ? [{ key: "Last response", value: session.lastResponseTimestamp }]

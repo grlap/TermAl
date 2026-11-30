@@ -4886,3 +4886,148 @@ fn sqlite_startup_skips_invalid_session_rows_and_loads_valid_sessions() {
         );
     }
 }
+
+#[test]
+fn session_role_persists_across_sqlite_restart_and_legacy_sessions_without_role_open_normally() {
+    let state_root = PersistTestRoot::new("session-role-restart");
+    let persistence_path = state_root.path().join("termal.sqlite");
+    let templates_path = state_root.path().join("orchestrators.json");
+    let session_id;
+
+    // 1. Set role, shut down persist worker, and verify restart restores it.
+    {
+        let state = AppState::new_with_paths(
+            state_root.path().to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("initial AppState should boot");
+        session_id = state
+            .create_session(CreateSessionRequest {
+                gemini_inherited_effort: None,
+                gemini_requested_effort: None,
+                kimi_approval_mode: None,
+                kimi_mode: None,
+                opencode_approval_mode: None,
+                agent: Some(Agent::Codex),
+                name: Some("Coord".to_owned()),
+                workdir: Some(state_root.path().to_string_lossy().into_owned()),
+                project_id: None,
+                model: None,
+                approval_policy: None,
+                reasoning_effort: None,
+                sandbox_mode: None,
+                cursor_mode: None,
+                claude_approval_mode: None,
+                claude_effort: None,
+                gemini_approval_mode: None,
+            })
+            .expect("session should be created")
+            .session_id;
+        state
+            .update_session_settings(
+                &session_id,
+                UpdateSessionSettingsRequest {
+                    role: Some(Some("Team Coordinator".to_owned())),
+                    ..UpdateSessionSettingsRequest::default()
+                },
+            )
+            .expect("setting session role should succeed");
+        state.shutdown_persist_blocking();
+    }
+
+    // 2. Restart from SQLite, verify restored value, then edit role.
+    {
+        let reloaded = AppState::new_with_paths(
+            state_root.path().to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("restarted AppState should load persisted role");
+        let summary = reloaded.summary_snapshot();
+        let session = summary
+            .sessions
+            .iter()
+            .find(|entry| entry.id == session_id)
+            .expect("reloaded session should exist");
+        assert_eq!(session.role.as_deref(), Some("Team Coordinator"));
+
+        reloaded
+            .update_session_settings(
+                &session_id,
+                UpdateSessionSettingsRequest {
+                    role: Some(Some("Release Owner".to_owned())),
+                    ..UpdateSessionSettingsRequest::default()
+                },
+            )
+            .expect("editing session role should succeed");
+        reloaded.shutdown_persist_blocking();
+    }
+
+    // 3. Restart from SQLite, verify edited value, then clear role.
+    {
+        let reloaded = AppState::new_with_paths(
+            state_root.path().to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("restarted AppState should load edited role");
+        let summary = reloaded.summary_snapshot();
+        let session = summary
+            .sessions
+            .iter()
+            .find(|entry| entry.id == session_id)
+            .expect("reloaded session should exist");
+        assert_eq!(session.role.as_deref(), Some("Release Owner"));
+
+        reloaded
+            .update_session_settings(
+                &session_id,
+                UpdateSessionSettingsRequest {
+                    role: Some(None),
+                    ..UpdateSessionSettingsRequest::default()
+                },
+            )
+            .expect("clearing session role should succeed");
+        reloaded.shutdown_persist_blocking();
+    }
+
+    // 4. Restart from SQLite and verify cleared role stays None and omitted.
+    {
+        let reloaded = AppState::new_with_paths(
+            state_root.path().to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("restarted AppState should load cleared role");
+        let summary = reloaded.summary_snapshot();
+        let session = summary
+            .sessions
+            .iter()
+            .find(|entry| entry.id == session_id)
+            .expect("reloaded session should exist");
+        assert_eq!(session.role, None);
+        let serialized = serde_json::to_value(session).expect("summary should serialize");
+        assert!(serialized.get("role").is_none());
+
+        // 5. Legacy persisted sessions with no `role` key open normally.
+        let inner = reloaded.inner.lock().expect("state mutex poisoned");
+        let mut legacy_encoded = persisted_state_value(&inner);
+        drop(inner);
+        let sessions = legacy_encoded
+            .get_mut("sessions")
+            .and_then(Value::as_array_mut)
+            .expect("persisted state should contain sessions array");
+        for entry in sessions.iter_mut() {
+            if let Some(session_obj) = entry.get_mut("session").and_then(Value::as_object_mut) {
+                session_obj.remove("role");
+            }
+        }
+        let legacy_loaded = state_inner_from_persisted_value(legacy_encoded)
+            .expect("existing sessions without a role field must open normally");
+        let legacy_index = legacy_loaded
+            .find_session_index(&session_id)
+            .expect("legacy session should be present");
+        assert_eq!(legacy_loaded.sessions[legacy_index].session.role, None);
+    }
+}

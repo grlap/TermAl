@@ -159,6 +159,7 @@ mod visible_session_hydration_error_tests {
             body_seq_epoch: None,
             id: "remote-session-1".to_owned(),
             name: "Remote Proxy".to_owned(),
+            role: None,
             emoji: Agent::Codex.avatar().to_owned(),
             agent: Agent::Codex,
             workdir: root.path().to_string_lossy().into_owned(),
@@ -695,6 +696,7 @@ impl AppState {
                 .map(FederationMailboxBinding::participant_key),
             id: session.id.clone(),
             name: session.name.clone(),
+            role: session.role.clone(),
             emoji: session.emoji.clone(),
             agent: session.agent,
             workdir: session.workdir.clone(),
@@ -788,6 +790,7 @@ impl AppState {
         let full = Self::wire_session_from_record(local_instance_id, record);
         debug_assert_eq!(summary.id, full.id);
         debug_assert_eq!(summary.name, full.name);
+        debug_assert_eq!(summary.role, full.role);
         debug_assert_eq!(summary.emoji, full.emoji);
         debug_assert_eq!(summary.agent, full.agent);
         debug_assert_eq!(summary.workdir, full.workdir);

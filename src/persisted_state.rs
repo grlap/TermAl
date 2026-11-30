@@ -1206,6 +1206,12 @@ impl PersistedSessionRecord {
             )
         })?;
         let mut session = self.session;
+        session.role = session
+            .role
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
         session.provider_handoffs.clear();
         session.provider_handoff_history = None;
         normalize_persisted_session_prompt_history(&mut session);

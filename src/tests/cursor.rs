@@ -1600,6 +1600,7 @@ fn updates_live_cursor_mode_on_active_acp_sessions() {
                 kimi_approval_mode: None,
                 kimi_mode: None,
                 name: None,
+                role: None,
                 model: None,
                 sandbox_mode: None,
                 approval_policy: None,
