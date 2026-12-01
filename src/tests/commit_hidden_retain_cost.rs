@@ -1,8 +1,10 @@
 // Work done under StateInner by the per-commit hidden-session retention
 // pass (`retain_hidden_source_observation_sessions`) on a large retained
-// population of hidden delegation children. The scaling test prints its
-// measurements for diagnosis; correctness tests assert outcomes only and use
-// no elapsed-time thresholds.
+// population of hidden delegation children. Correctness tests verify exact
+// equivalence with the per-session reference on a small duty population, and
+// the scaling test guards deterministic per-element visit bounds for both the
+// indexed discovery phase and per-covered-hidden subtree deferral without
+// elapsed-time thresholds.
 
 use super::*;
 
@@ -70,8 +72,12 @@ fn hidden_population(parents: usize, children_per_parent: usize) -> (AppState, V
                     .session
                     .id
                     .clone();
-                let index = inner.find_session_index(&child).unwrap();
-                inner.sessions[index].hidden = true;
+                let last = inner
+                    .sessions
+                    .last_mut()
+                    .expect("newly created child session must exist");
+                assert_eq!(last.session.id, child);
+                last.hidden = true;
                 let id = inner.next_delegation_id();
                 inner
                     .delegations
@@ -239,30 +245,79 @@ fn hidden_retention_keeps_a_hidden_ancestor_of_a_deep_duty_and_leaves_clean_tree
 }
 
 #[test]
-fn hidden_retention_pass_scaling_is_printed_for_diagnosis() {
-    // The last size matches the live shape: about 8300 retained sessions,
-    // nearly all hidden delegation children, and no removal duty (idle).
-    for (parents, children) in [(50, 20), (100, 20), (200, 20), (400, 21)] {
+fn hidden_retention_pass_work_stays_bounded_on_large_hidden_populations() {
+    // Test two sizes including the live-shaped ~8,800-session population
+    // (8,400 hidden delegation children). Each population first runs idle
+    // (proving the single-scan early return with zero delegation/deferral work),
+    // then adds a duty frontier that grows with `parents` (1 duty per 50
+    // parents: 2 duties at 100 parents, 8 duties at 400 parents) to verify:
+    // 1. Indexed discovery visits stay strictly linear: O(sessions + delegations)
+    //    counted per element inside each loop.
+    // 2. Subtree deferral runs only for covered hidden sessions (`k` leaves,
+    //    visiting `k * delegations` rows and `2 * k` session lookups) rather
+    //    than every hidden session (`hidden * delegations`).
+    for (parents, children) in [(100, 20), (400, 21)] {
         let (state, _) = hidden_population(parents, children);
         let mut inner = state.inner.lock().unwrap();
         let sessions = inner.sessions.len();
-        let hidden = inner.sessions.iter().filter(|record| record.hidden).count();
-        let started = std::time::Instant::now();
-        inner.retain_hidden_source_observation_sessions();
-        let indexed = started.elapsed();
-        let started = std::time::Instant::now();
-        reference_hidden_retention(&mut inner);
-        let reference = started.elapsed();
-        eprintln!(
-            "hidden_retention_profile sessions={sessions} hidden={hidden} delegations={} indexed_us={} reference_us={}",
-            inner.delegations.len(),
-            indexed.as_micros(),
-            reference.as_micros()
-        );
-        // No session had a removal duty, so nothing may have been retained.
+        let delegations = inner.delegations.len();
+        let hidden_before = inner.sessions.iter().filter(|record| record.hidden).count();
+
+        let idle_work = measure_hidden_retention_pass(&mut inner);
+        assert_eq!(idle_work.indexed_session_visits, sessions);
+        assert_eq!(idle_work.indexed_delegation_visits, 0);
+        assert_eq!(idle_work.ancestor_edge_visits, 0);
+        assert_eq!(idle_work.deferred_removals, 0);
+        assert_eq!(idle_work.deferral_delegation_visits, 0);
+        assert_eq!(idle_work.deferral_session_lookups, 0);
         assert_eq!(
             inner.sessions.iter().filter(|record| record.hidden).count(),
-            hidden
+            hidden_before
+        );
+
+        let expected_duties = parents / 50;
+        let stride = hidden_before / expected_duties;
+        let duty_indices: Vec<usize> = inner
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.hidden)
+            .map(|(index, _)| index)
+            .step_by(stride)
+            .take(expected_duties)
+            .collect();
+        assert_eq!(duty_indices.len(), expected_duties);
+        for &index in &duty_indices {
+            inner.sessions[index].engram.source_root_bind_owner = Some(Uuid::new_v4());
+        }
+
+        let work = measure_hidden_retention_pass(&mut inner);
+        // Indexed discovery phase: two session passes + one delegation pass +
+        // one ancestor edge per leaf duty.
+        assert_eq!(work.indexed_session_visits, 2 * sessions);
+        assert_eq!(work.indexed_delegation_visits, delegations);
+        assert_eq!(work.ancestor_edge_visits, expected_duties);
+        assert!(
+            work.indexed_units() <= 2 * sessions + 2 * delegations,
+            "indexed discovery exceeded O(sessions + delegations): {work:?}"
+        );
+
+        // Subtree deferral phase: bounded strictly by covered hidden sessions
+        // (`expected_duties` leaf deferrals), not `hidden_before`.
+        assert_eq!(work.deferred_removals, expected_duties);
+        assert_eq!(
+            work.deferral_delegation_visits,
+            expected_duties * delegations
+        );
+        assert_eq!(work.deferral_session_lookups, 2 * expected_duties);
+
+        for &index in &duty_indices {
+            assert!(!inner.sessions[index].hidden);
+            assert!(inner.sessions[index].engram.observation_delete_requested);
+        }
+        assert_eq!(
+            inner.sessions.iter().filter(|record| record.hidden).count(),
+            hidden_before - expected_duties
         );
     }
 }

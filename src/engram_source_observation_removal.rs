@@ -98,11 +98,73 @@ pub(crate) fn source_observation_terminal_removal_notice(
     })
 }
 
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HiddenRetentionPassWork {
+    pub(crate) indexed_session_visits: usize,
+    pub(crate) indexed_delegation_visits: usize,
+    pub(crate) ancestor_edge_visits: usize,
+    pub(crate) deferred_removals: usize,
+    pub(crate) deferral_delegation_visits: usize,
+    pub(crate) deferral_session_lookups: usize,
+}
+
+#[cfg(test)]
+impl HiddenRetentionPassWork {
+    pub(crate) fn indexed_units(self) -> usize {
+        self.indexed_session_visits + self.indexed_delegation_visits + self.ancestor_edge_visits
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static ACTIVE_HIDDEN_RETENTION_WORK: std::cell::RefCell<Option<HiddenRetentionPassWork>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn measure_hidden_retention_pass(inner: &mut StateInner) -> HiddenRetentionPassWork {
+    struct ResetGuard(Option<HiddenRetentionPassWork>);
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            ACTIVE_HIDDEN_RETENTION_WORK.with(|slot| {
+                *slot.borrow_mut() = previous;
+            });
+        }
+    }
+
+    let previous = ACTIVE_HIDDEN_RETENTION_WORK.with(|slot| {
+        slot.borrow_mut()
+            .replace(HiddenRetentionPassWork::default())
+    });
+    let _guard = ResetGuard(previous);
+    inner.retain_hidden_source_observation_sessions();
+    ACTIVE_HIDDEN_RETENTION_WORK.with(|slot| slot.borrow().unwrap_or_default())
+}
+
+#[cfg(test)]
+macro_rules! record_hidden_retention_work {
+    ($field:ident, $delta:expr) => {
+        ACTIVE_HIDDEN_RETENTION_WORK.with(|slot| {
+            if let Some(work) = slot.borrow_mut().as_mut() {
+                work.$field += $delta;
+            }
+        });
+    };
+}
+
+#[cfg(not(test))]
+macro_rules! record_hidden_retention_work {
+    ($field:ident, $delta:expr) => {};
+}
+
 pub(crate) fn source_observation_removal_set(inner: &StateInner, session_id: &str) -> Vec<String> {
     let mut sessions = vec![session_id.to_owned()];
     let mut cursor = 0;
     while cursor < sessions.len() {
         for delegation in &inner.delegations {
+            record_hidden_retention_work!(deferral_delegation_visits, 1);
             if delegation.parent_session_id == sessions[cursor]
                 && !sessions.contains(&delegation.child_session_id)
             {
@@ -121,6 +183,7 @@ pub(crate) fn source_observation_removal_blocker(
     sessions
         .iter()
         .find(|session_id| {
+            record_hidden_retention_work!(deferral_session_lookups, 1);
             inner.find_session_index(session_id).is_some_and(|index| {
                 let record = &inner.sessions[index];
                 runtime_observation_has_removal_duty(record)
@@ -135,6 +198,7 @@ pub(crate) fn retain_source_observation_removal_locked(
     sessions: &[String],
 ) {
     for session_id in sessions {
+        record_hidden_retention_work!(deferral_session_lookups, 1);
         let Some(index) = inner.find_session_index(session_id) else {
             continue;
         };
@@ -180,6 +244,7 @@ impl StateInner {
             .sessions
             .iter()
             .filter(|record| {
+                record_hidden_retention_work!(indexed_session_visits, 1);
                 runtime_observation_has_removal_duty(record)
                     || record.engram.source_root_bind_owner.is_some()
             })
@@ -190,6 +255,7 @@ impl StateInner {
         }
         let mut parents: HashMap<&str, Vec<&str>> = HashMap::new();
         for delegation in &self.delegations {
+            record_hidden_retention_work!(indexed_delegation_visits, 1);
             parents
                 .entry(delegation.child_session_id.as_str())
                 .or_default()
@@ -199,6 +265,7 @@ impl StateInner {
         let mut frontier = duty;
         while let Some(session_id) = frontier.pop() {
             for parent in parents.get(session_id).into_iter().flatten() {
+                record_hidden_retention_work!(ancestor_edge_visits, 1);
                 if covering.insert(parent) {
                     frontier.push(parent);
                 }
@@ -207,10 +274,14 @@ impl StateInner {
         let hidden: Vec<String> = self
             .sessions
             .iter()
-            .filter(|record| record.hidden && covering.contains(record.session.id.as_str()))
+            .filter(|record| {
+                record_hidden_retention_work!(indexed_session_visits, 1);
+                record.hidden && covering.contains(record.session.id.as_str())
+            })
             .map(|record| record.session.id.clone())
             .collect();
         for session_id in hidden {
+            record_hidden_retention_work!(deferred_removals, 1);
             self.defer_source_observation_removal(&session_id);
         }
     }
