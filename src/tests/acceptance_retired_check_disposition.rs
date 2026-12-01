@@ -22,8 +22,8 @@ fn retired_check_fixture(outcome: &str) -> RetiredCheckFixture {
 fn retired_check_fixture_with_runs(
     outcomes: &[&str],
 ) -> (RetiredCheckFixture, Vec<TestRunRegistration>) {
-    let (state, parent, store, original_root) = named_root_parent();
-    let head = commit_named_root(&original_root);
+    let (state, parent, store, original_root, head, replacement) =
+        named_root_parent_with_replacement();
     let mut runs = Vec::new();
     for (index, outcome) in outcomes.iter().enumerate() {
         let run_id = if index == 0 {
@@ -39,7 +39,7 @@ fn retired_check_fixture_with_runs(
         runs.push(state.inner.lock().unwrap().test_run_registrations[&run_id].clone());
     }
     (
-        retired_check_on_replacement(state, parent, store, original_root, &head),
+        retired_check_on_replacement(state, parent, store, original_root, replacement),
         runs,
     )
 }
@@ -49,27 +49,12 @@ fn retired_check_on_replacement(
     parent: String,
     store: EngramAuthorityStoreKey,
     original_root: String,
-    head: &str,
+    replacement: PathBuf,
 ) -> RetiredCheckFixture {
     let registration = current_registration(&state);
 
     // A different worktree, not merely a recovered generation of the same
     // directory. The original request and verification remain untouched.
-    let replacement = worktree(&original_root)
-        .parent()
-        .unwrap()
-        .join("replacement");
-    run_git_test_command(
-        &worktree(&original_root),
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            replacement.to_str().unwrap(),
-            head,
-        ],
-    );
     // Match the evaluator's stored cwd so the witness reaches reuse on each platform.
     let current_root = resolve_session_workdir(replacement.to_str().unwrap())
         .expect("the replacement worktree resolves as an evaluator cwd");
@@ -323,8 +308,7 @@ fn a_dangling_verification_body_entry_keeps_the_retired_check_blocking() {
 
 #[test]
 fn a_listed_oversized_acknowledged_body_can_be_disposed_and_reused() {
-    let (state, parent, store, root) = named_root_parent();
-    let head = commit_named_root(&root);
+    let (state, parent, store, root, head, replacement) = named_root_parent_with_replacement();
     let tree = run_git_test_command_output(&worktree(&root), &["rev-parse", "HEAD^{tree}"]);
     let source = serde_json::from_value(json!({
         "commit": head,
@@ -356,7 +340,7 @@ fn a_listed_oversized_acknowledged_body_can_be_disposed_and_reused() {
         &registration,
         serde_json::from_value(progress).unwrap(),
     );
-    let fixture = retired_check_on_replacement(state, parent, store, root, &head);
+    let fixture = retired_check_on_replacement(state, parent, store, root, replacement);
 
     let error = refusal(
         &fixture.state,
@@ -1328,8 +1312,7 @@ fn a_disposition_receipt_must_match_the_general_revision_when_the_basis_is_older
 
 #[test]
 fn a_current_root_check_cannot_be_excluded() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let registration = register_committed_run(
         &state,
         &parent,
@@ -2022,8 +2005,7 @@ fn older_rejection_needs_the_exact_host_retained_terminal() {
 
 #[test]
 fn rejected_check_admits_original_commit_format_as_context() {
-    let (state, parent, _, root) = named_root_parent();
-    let head = commit_named_root(&root);
+    let (state, parent, _, root, head) = named_root_parent_committed();
     let registration = register_committed_run(
         &state,
         &parent,

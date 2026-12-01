@@ -79,8 +79,7 @@ fn recover_with_sighting(
 
 #[test]
 fn same_path_recovery_lists_and_disposes_more_than_the_admission_scan_limit() {
-    let (state, parent, _, root) = named_root_parent();
-    let head = commit_named_root(&root);
+    let (state, parent, _, root, head) = named_root_parent_committed();
     let runs: Vec<_> = (0..=ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX)
         .map(|index| {
             let run_id = format!("test-older-same-path-{index:04}");
@@ -131,9 +130,8 @@ fn same_path_recovery_lists_and_disposes_more_than_the_admission_scan_limit() {
 
 #[test]
 fn same_path_rebound_preserves_a_newer_source_run_on_another_commit() {
-    let (state, holder, _, root) = named_root_parent();
+    let (state, holder, _, root, older_head) = named_root_parent_committed();
     let worktree = worktree(&root);
-    let older_head = commit_named_root(&root);
     // The full-source run sorts before this one even if registration times tie.
     let older_run_id = "test-older-commit-only";
     let mut results = committed_results("passed", input_record(&older_head, "clean"));
@@ -232,8 +230,7 @@ fn same_path_rebound_preserves_a_newer_source_run_on_another_commit() {
 
 #[test]
 fn same_path_rebound_stops_reading_when_an_outcome_exhausts_the_deadline() {
-    let (state, parent, _, root) = named_root_parent();
-    let head = commit_named_root(&root);
+    let (state, parent, _, root, head) = named_root_parent_committed();
     let runs: Vec<_> = ["test-predecessor-older", "test-predecessor-newer"]
         .into_iter()
         .map(|run_id| {
@@ -516,8 +513,7 @@ fn same_path_recovery_keeps_source_receipt_and_identity_refusals() {
     ] {
         let (state, parent, root, head, registration) =
             if case == "Commit-only evidence with empty criterion bindings" {
-                let (state, parent, _store, root) = named_root_parent();
-                let head = commit_named_root(&root);
+                let (state, parent, _store, root, head) = named_root_parent_committed();
                 let registration = register_committed_run(
                     &state,
                     &parent,

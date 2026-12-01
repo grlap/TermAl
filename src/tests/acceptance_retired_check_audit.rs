@@ -2,8 +2,7 @@ use super::*;
 
 // Companion controls leave the original six RED regression bodies unchanged.
 fn old_root_fixture(outcome: &str) -> (AppState, String, TestRunRegistration, String) {
-    let (state, parent, store, old) = named_root_parent();
-    let head = commit_named_root(&old);
+    let (state, parent, store, old, head) = named_root_parent_committed();
     let registration = register_committed_run(
         &state,
         &parent,

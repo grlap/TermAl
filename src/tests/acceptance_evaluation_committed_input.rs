@@ -547,8 +547,7 @@ fn request(
 #[test]
 fn an_acknowledged_committed_run_at_head_is_admitted_without_a_sighting_read() {
     for progress in ["received", "settled"] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         // Engram has no sighting: a read would refuse the request.
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
@@ -842,8 +841,7 @@ fn assert_judges_the_admitted_commit(
 
 #[test]
 fn an_admitted_shared_same_session_request_requires_a_persisted_attempt() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
         &state,
@@ -870,8 +868,7 @@ fn an_admitted_shared_same_session_request_requires_a_persisted_attempt() {
 fn a_sighted_request_without_a_registered_run_uses_the_complete_owner_identity() {
     // A clean root at a commit, but no committed-input run: the sighting
     // decides presence, and the owner supplies the independent full identity.
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
     let transport = install_sighting_transport(&state, &named_root, 1, present_sighting());
 
@@ -907,8 +904,7 @@ fn a_sighted_request_without_a_registered_run_uses_the_complete_owner_identity()
 #[test]
 fn acknowledged_doc_link_lint_admits_only_a_pass_on_the_clean_named_commit() {
     for outcome in ["passed", "failed"] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
@@ -988,8 +984,7 @@ fn acknowledged_doc_link_lint_admits_only_a_pass_on_the_clean_named_commit() {
 
 #[test]
 fn an_unclassified_renamed_link_check_cannot_acknowledge_and_does_not_offer_a_wait() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
     let transport = install_sighting_transport(&state, &named_root, 1, present_sighting());
     let root = worktree(&named_root);
@@ -1152,8 +1147,7 @@ fn a_record_engram_has_not_acknowledged_at_head_is_refused_without_a_sighting() 
         "rejected",
         "acknowledged for another commit",
     ] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let earlier = run_git_test_command_output(&worktree(&named_root), &["rev-parse", "HEAD~1"]);
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
@@ -1208,8 +1202,7 @@ fn a_record_engram_has_not_acknowledged_at_head_is_refused_without_a_sighting() 
 
 #[test]
 fn a_committed_run_on_another_commit_is_refused_without_a_sighting() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let earlier = run_git_test_command_output(&worktree(&named_root), &["rev-parse", "HEAD~1"]);
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
@@ -1251,8 +1244,7 @@ fn a_dirty_root_is_refused_without_a_sighting() {
         ("untracked file", "debris.txt"),
         ("modified tracked file", "judged.txt"),
     ] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
         let registration = register_committed_run(
@@ -1283,8 +1275,7 @@ fn a_debris_input_changed_failed_or_ineligible_run_is_refused_without_a_sighting
         "failed run",
         "ineligible run",
     ] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
         let results = match case {
@@ -1319,8 +1310,7 @@ fn a_debris_input_changed_failed_or_ineligible_run_is_refused_without_a_sighting
 #[test]
 fn a_task_without_a_committed_run_is_in_the_legacy_flow() {
     for case in ["no run registered", "a run of another work"] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
         if case == "a run of another work" {
@@ -1361,8 +1351,7 @@ fn a_task_without_a_committed_run_is_in_the_legacy_flow() {
 
 #[test]
 fn an_acknowledged_record_rewritten_with_its_results_to_another_commit_is_not_admitted() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let tested = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, tested) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
         &state,
@@ -1476,8 +1465,7 @@ fn a_committed_input_run_that_never_started_leaves_the_task_in_the_legacy_flow()
         "HEAD moved while the input was captured",
         "input capture failed",
     ] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
         register_committed_run(
@@ -1504,8 +1492,7 @@ fn a_committed_input_run_whose_results_show_neither_a_start_nor_none_is_refused(
     // record no longer reads coherently, is not shown never to have started:
     // the request is refused, and the sighting Engram would accept is not read.
     for case in ["results deleted", "incoherent input record"] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport = install_sighting_transport(&state, &named_root, 1, present_sighting());
         let registration = register_committed_run(
             &state,
@@ -1551,8 +1538,7 @@ fn a_committed_input_run_whose_results_show_neither_a_start_nor_none_is_refused(
 
 #[test]
 fn a_committed_input_run_that_started_on_a_clean_checkout_selects_the_committed_flow() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     // It started cleanly and failed: no admission, but the committed flow
     // decides, and no sighting is read.
@@ -1587,8 +1573,7 @@ fn an_acknowledgment_only_in_the_run_directory_is_not_admitted_and_does_not_stop
         json!({"state": "rejected", "detail": "written beside the run"}),
     ] {
         let case = progress["state"].as_str().unwrap().to_owned();
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
         let registration = register_committed_run(
@@ -1634,8 +1619,7 @@ fn an_acknowledgment_only_in_the_run_directory_is_not_admitted_and_does_not_stop
 #[test]
 fn a_root_that_moves_while_the_run_is_read_is_refused_as_changed() {
     for case in ["a new commit", "a dirty worktree"] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
         let registration = register_committed_run(
@@ -1695,8 +1679,7 @@ fn take_results_reads() -> usize {
 
 #[test]
 fn more_matching_runs_than_the_bound_none_started_is_refused_as_an_incomplete_scan() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
         &state,
@@ -1745,8 +1728,7 @@ fn more_matching_runs_than_the_bound_none_started_is_refused_as_an_incomplete_sc
 
 #[test]
 fn a_request_deadline_already_past_is_refused_without_reading_a_run_or_the_sighting() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
         &state,
@@ -1773,8 +1755,7 @@ fn a_request_deadline_already_past_is_refused_without_reading_a_run_or_the_sight
 
 #[test]
 fn a_received_record_settled_for_the_same_body_during_the_check_is_still_admitted() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
         &state,
@@ -1847,8 +1828,7 @@ fn reader_at_fence(
 
 #[test]
 fn a_committed_run_survives_recovery_only_with_the_same_work_run_binding() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let deadline = || std::time::Instant::now() + std::time::Duration::from_secs(60);
     let naming_fence = state.inner.lock().unwrap().engram_work_source_roots[0].claim_fence;
@@ -2035,8 +2015,7 @@ fn a_committed_run_survives_recovery_only_with_the_same_work_run_binding() {
 #[test]
 fn an_automatic_clean_start_keeps_the_committed_flow_after_dirty_work_and_a_plain_run() {
     for code in [0, 7] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        commit_named_root(&named_root);
+        let (state, parent, _store, named_root, _head) = named_root_parent_committed();
         let root = worktree(&named_root);
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));

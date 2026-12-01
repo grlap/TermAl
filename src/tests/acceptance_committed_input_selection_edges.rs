@@ -2,8 +2,7 @@
 use super::*;
 
 fn passed_baseline() -> (AppState, String, String, String, TestRunRegistration) {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     register_committed_run(
         &state,
         &parent,

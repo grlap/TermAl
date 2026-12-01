@@ -10,8 +10,7 @@ pub(super) fn owner_run_with_outcome(
     outcome: &str,
     progress: Option<&str>,
 ) -> (AppState, String, String, String, TestRunRegistration) {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let root = worktree(&named_root);
     let source: EngramSourceId = serde_json::from_value(json!({
         "commit":head,
@@ -126,8 +125,7 @@ fn full_launcher_source_cannot_borrow_a_matching_commit() {
 
 #[test]
 fn historical_commit_record_keeps_its_acceptance_acknowledgement() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let registration = register_committed_run(
         &state,
         &parent,

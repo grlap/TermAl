@@ -11,8 +11,7 @@ fn owner_deadline() -> std::time::Instant {
 #[test]
 fn committed_preflight_keeps_long_host_deadlines_and_issues_owner_compatible_arguments() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let registration = register_committed_run(
@@ -73,8 +72,7 @@ fn committed_preflight_keeps_long_host_deadlines_and_issues_owner_compatible_arg
 
 #[test]
 fn acceptance_uses_the_owner_verdict_without_a_local_git_predicate() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, _store, named_root, head) = named_root_parent_committed();
     acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
     // Deliberately leave the scripted owner's verdict clean. This is a
     // consumer test: independent local Git judgment would contradict it.
@@ -107,8 +105,7 @@ fn acceptance_owner_failures_never_fall_back_to_a_clean_local_checkout() {
         "missing identity",
         "binary replaced",
     ] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        commit_named_root(&named_root);
+        let (state, parent, _store, named_root, _head) = named_root_parent_committed();
         acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
         let original = state
             .inner
@@ -159,8 +156,7 @@ fn acceptance_owner_failures_never_fall_back_to_a_clean_local_checkout() {
 
 #[test]
 fn acceptance_owner_configuration_and_deadline_are_revalidated() {
-    let (state, parent, _store, named_root) = named_root_parent();
-    commit_named_root(&named_root);
+    let (state, parent, _store, named_root, _head) = named_root_parent_committed();
     acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
     let original = state
         .inner

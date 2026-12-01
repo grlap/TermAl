@@ -77,8 +77,7 @@ fn rename_same_workspace_with_binding(
 }
 
 fn assert_rebound_check_refuses_request(mode: &'static str) {
-    let (state, parent, store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, store, named_root, head) = named_root_parent_committed();
     let registration = register_committed_run(
         &state,
         &parent,
@@ -164,8 +163,7 @@ fn a_renamed_root_refuses_before_returning_a_same_session_brief() {
 
 #[test]
 fn a_new_acknowledged_check_in_the_current_name_repairs_the_conflict() {
-    let (state, parent, store, named_root) = named_root_parent();
-    let head = commit_named_root(&named_root);
+    let (state, parent, store, named_root, head) = named_root_parent_committed();
     let old = register_committed_run(
         &state,
         &parent,
@@ -193,8 +191,7 @@ fn a_new_acknowledged_check_in_the_current_name_repairs_the_conflict() {
 #[test]
 fn unacknowledged_or_unrelated_checks_do_not_create_a_rebound_conflict() {
     for case in ["unacknowledged", "another store", "another claim"] {
-        let (state, parent, store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+        let (state, parent, store, named_root, head) = named_root_parent_committed();
         let registration = register_committed_run(
             &state,
             &parent,
@@ -225,8 +222,7 @@ fn unacknowledged_or_unrelated_checks_do_not_create_a_rebound_conflict() {
 
 #[test]
 fn a_new_name_without_an_earlier_check_still_uses_the_sighting_path() {
-    let (state, parent, store, named_root) = named_root_parent();
-    commit_named_root(&named_root);
+    let (state, parent, store, named_root, _head) = named_root_parent_committed();
     rename_same_workspace(&state, &parent, &store);
     let transport = install_sighting_transport(&state, &named_root, 2, json!({"state":"absent"}));
     assert_eq!(
