@@ -69,34 +69,142 @@ fn native_results() -> Value {
     results
 }
 
+struct NativeDeclaredRepoSeed {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+fn collect_native_declared_seed_tree(
+    root: &FsPath,
+    relative: &FsPath,
+    dirs: &mut Vec<PathBuf>,
+    files: &mut Vec<(PathBuf, Vec<u8>)>,
+) {
+    let full = root.join(relative);
+    let meta = fs::symlink_metadata(&full).expect("inspect native declared seed entry");
+    assert!(
+        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        "native declared seed must not contain links: {}",
+        full.display()
+    );
+    if meta.is_dir() {
+        if !relative.as_os_str().is_empty() {
+            dirs.push(relative.to_path_buf());
+        }
+        let mut entries: Vec<_> = fs::read_dir(&full)
+            .expect("read native declared seed directory")
+            .map(|entry| entry.expect("native declared seed directory entry"))
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let child_rel = if relative.as_os_str().is_empty() {
+                PathBuf::from(&name)
+            } else {
+                relative.join(&name)
+            };
+            collect_native_declared_seed_tree(root, &child_rel, dirs, files);
+        }
+    } else {
+        assert!(
+            meta.is_file(),
+            "native declared seed must contain only regular files: {}",
+            full.display()
+        );
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+        assert!(
+            !rel_str.ends_with(".lock"),
+            "native declared seed must not contain lock files: {rel_str}"
+        );
+        assert!(
+            !rel_str.ends_with("/alternates"),
+            "native declared seed must not contain object alternates: {rel_str}"
+        );
+        let bytes = fs::read(&full).expect("read native declared seed file");
+        if rel_str == ".git/config" {
+            let text = String::from_utf8_lossy(&bytes);
+            let lower = text.to_ascii_lowercase();
+            assert!(
+                !lower.contains("worktree") && !lower.contains("[include"),
+                "native declared seed .git/config must be self-contained: {text}"
+            );
+        }
+        files.push((relative.to_path_buf(), bytes));
+    }
+}
+
+fn native_declared_repo_seed() -> &'static NativeDeclaredRepoSeed {
+    static SEED: std::sync::OnceLock<NativeDeclaredRepoSeed> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        let seed = TestTempRoot::create("native-declared-repo-seed");
+        run_git_test_command(seed.path(), &["init", "--quiet"]);
+        fs::write(seed.join(".gitignore"), "/.tmp/\n").unwrap();
+        fs::write(
+            seed.join("termal-tests.toml"),
+            "[[test]]\ncommand = \"dotnet test\"\ncwd = \".\"\nartifact = \".tmp/results.trx\"\n",
+        )
+        .unwrap();
+        run_git_test_command(
+            seed.path(),
+            &["add", "--", ".gitignore", "termal-tests.toml"],
+        );
+        run_git_test_command(
+            seed.path(),
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--quiet",
+                "--no-gpg-sign",
+                "-m",
+                "native declaration fixture",
+            ],
+        );
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        collect_native_declared_seed_tree(seed.path(), FsPath::new(""), &mut dirs, &mut files);
+        NativeDeclaredRepoSeed { dirs, files }
+    })
+}
+
 fn native_fixture(label: &str) -> RunFixture {
     let _placement = TestTempRootDirectoryScope::repository_local();
-    let fixture = RunFixture::new(label);
-    fs::write(fixture.root.join(".gitignore"), "/.tmp/\n").unwrap();
-    fs::write(
-        fixture.root.join("termal-tests.toml"),
-        "[[test]]\ncommand = \"dotnet test\"\ncwd = \".\"\nartifact = \".tmp/results.trx\"\n",
-    )
-    .unwrap();
-    run_git_test_command(
-        &fixture.root,
-        &["add", "--", ".gitignore", "termal-tests.toml"],
-    );
-    run_git_test_command(
-        &fixture.root,
-        &[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "--quiet",
-            "--no-gpg-sign",
-            "-m",
-            "native declaration fixture",
-        ],
-    );
-    fixture
+    let seed = native_declared_repo_seed();
+    let state = test_app_state();
+    let root = state
+        .test_temp_root
+        .as_ref()
+        .expect("test root should exist")
+        .path()
+        .join(format!("test-runs-{label}"));
+    fs::create_dir_all(&root).expect("project root should exist");
+    let git_path = root.join(".git");
+    match fs::symlink_metadata(&git_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("inspect {}: {error}", git_path.display()),
+        Ok(_) => panic!(
+            "native fixture root must not already have .git: {}",
+            root.display()
+        ),
+    }
+    for rel in &seed.dirs {
+        fs::create_dir_all(root.join(rel)).expect("create native declared seed directory");
+    }
+    for (rel, bytes) in &seed.files {
+        let destination = root.join(rel);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).expect("create native declared seed parent directory");
+        }
+        fs::write(&destination, bytes).expect("materialize native declared seed file");
+    }
+    let project_id = create_test_project(&state, &root, "Test runs");
+    RunFixture {
+        state,
+        root,
+        project_id,
+    }
 }
 
 #[test]
@@ -680,5 +788,29 @@ fn codex_native_command_and_claude_one_call_select_the_same_opening_entry() {
     assert_eq!(
         snapshot.match_command(&one_call, &fixture.root).unwrap().1,
         codex_binding
+    );
+}
+
+#[test]
+fn native_fixture_seed_materializes_clean_isolated_git_repository() {
+    let first = native_fixture("native-seed-isolation-a");
+    let second = native_fixture("native-seed-isolation-b");
+    for fixture in [&first, &second] {
+        assert_eq!(
+            run_git_test_command_output(&fixture.root, &["status", "--porcelain"]).trim(),
+            ""
+        );
+        let head = run_git_test_command_output(&fixture.root, &["rev-parse", "--verify", "HEAD"]);
+        assert!(!head.trim().is_empty());
+        assert!(fixture.root.join(".gitignore").is_file());
+        assert!(fixture.root.join("termal-tests.toml").is_file());
+        let meta = fs::symlink_metadata(fixture.root.join("termal-tests.toml")).unwrap();
+        assert!(!crate::bounded_file_read::file_metadata_is_link(&meta));
+    }
+    fs::write(first.root.join("termal-tests.toml"), "# mutated\n").unwrap();
+    assert_eq!(
+        run_git_test_command_output(&second.root, &["status", "--porcelain"]).trim(),
+        "",
+        "mutating one seeded native_fixture must not affect another"
     );
 }

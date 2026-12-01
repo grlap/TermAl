@@ -7,8 +7,7 @@ use super::*;
 #[tokio::test]
 async fn declared_dotnet_is_globally_visible_before_trx_or_completion_even_with_idle_owner() {
     for claimed in [false, true] {
-        let turn = EOCheckedTurn::start(&format!("registry-dotnet-{claimed}"), claimed);
-        declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+        let turn = start_declared_turn(&format!("registry-dotnet-{claimed}"), claimed);
         assert!(!turn.root.join(DECLARED_ARTIFACT).exists());
         let mut recorder = turn.recorder();
         recorder
@@ -76,8 +75,7 @@ async fn declared_dotnet_is_globally_visible_before_trx_or_completion_even_with_
 
 #[test]
 fn a_dotnet_line_without_an_exact_enabled_declaration_creates_no_observed_test() {
-    let turn = EOCheckedTurn::start("registry-dotnet-unlisted", false);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("registry-dotnet-unlisted", false);
     turn.recorder()
         .command_started("unlisted-dotnet-tool", "dotnet test")
         .unwrap();
@@ -86,8 +84,7 @@ fn a_dotnet_line_without_an_exact_enabled_declaration_creates_no_observed_test()
 
 #[test]
 fn a_declared_completion_persists_its_observation_without_minting_verification() {
-    let turn = EOCheckedTurn::start("registration-dotnet-observed", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("registration-dotnet-observed", true);
     turn.run(
         "receipt-dotnet-tool",
         DECLARED_TEST,
@@ -124,8 +121,7 @@ fn a_declared_completion_persists_its_observation_without_minting_verification()
 
 #[test]
 fn a_real_declared_failure_overrides_native_exit_zero_without_losing_the_native_code() {
-    let turn = EOCheckedTurn::start("registration-dotnet-failed-observation", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("registration-dotnet-failed-observation", true);
     turn.run(
         "failed-dotnet-tool",
         DECLARED_TEST,
@@ -155,8 +151,7 @@ fn a_real_declared_failure_overrides_native_exit_zero_without_losing_the_native_
 /// applied to that older ended run.
 #[test]
 fn a_declared_verdict_never_reaches_an_older_ended_run_of_a_reused_key() {
-    let turn = EOCheckedTurn::start("registration-reused-key", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("registration-reused-key", true);
     turn.run(
         "reused-dotnet-tool",
         DECLARED_TEST,
@@ -191,8 +186,7 @@ fn a_declared_verdict_never_reaches_an_older_ended_run_of_a_reused_key() {
 /// verdict applies to it even when a failing artifact is already present.
 #[test]
 fn a_declared_verdict_never_ends_a_background_launch() {
-    let turn = EOCheckedTurn::start("registration-background-launch", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("registration-background-launch", true);
     turn.run(
         "background-dotnet-tool",
         DECLARED_TEST,
@@ -219,8 +213,7 @@ fn a_declared_verdict_never_ends_a_background_launch() {
 /// cannot change the verdict its own end applied.
 #[test]
 fn a_duplicate_declared_end_changes_nothing() {
-    let turn = EOCheckedTurn::start("registration-duplicate-end", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("registration-duplicate-end", true);
     let mut recorder = turn.recorder();
     recorder
         .command_started("duplicate-dotnet-tool", DECLARED_TEST)

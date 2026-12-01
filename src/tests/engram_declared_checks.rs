@@ -47,6 +47,251 @@ const MIXED_TRX: &[u8] = include_bytes!(concat!(
     "/src/tests/fixtures/declared-trx/mixed.trx"
 ));
 
+struct DeclaredRepoSeed {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+fn collect_declared_seed_tree(
+    root: &FsPath,
+    relative: &FsPath,
+    dirs: &mut Vec<PathBuf>,
+    files: &mut Vec<(PathBuf, Vec<u8>)>,
+) {
+    let full = root.join(relative);
+    let meta = fs::symlink_metadata(&full).expect("inspect declared seed entry");
+    assert!(
+        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        "declared seed must not contain links: {}",
+        full.display()
+    );
+    if meta.is_dir() {
+        if !relative.as_os_str().is_empty() {
+            dirs.push(relative.to_path_buf());
+        }
+        let mut entries: Vec<_> = fs::read_dir(&full)
+            .expect("read declared seed directory")
+            .map(|entry| entry.expect("declared seed directory entry"))
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let child_rel = if relative.as_os_str().is_empty() {
+                PathBuf::from(&name)
+            } else {
+                relative.join(&name)
+            };
+            collect_declared_seed_tree(root, &child_rel, dirs, files);
+        }
+    } else {
+        assert!(
+            meta.is_file(),
+            "declared seed must contain only regular files: {}",
+            full.display()
+        );
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+        assert!(
+            !rel_str.ends_with(".lock"),
+            "declared seed must not contain lock files: {rel_str}"
+        );
+        assert!(
+            !rel_str.ends_with("/alternates"),
+            "declared seed must not contain object alternates: {rel_str}"
+        );
+        let bytes = fs::read(&full).expect("read declared seed file");
+        if rel_str == ".git/config" {
+            let text = String::from_utf8_lossy(&bytes);
+            let lower = text.to_ascii_lowercase();
+            assert!(
+                !lower.contains("worktree") && !lower.contains("[include"),
+                "declared seed .git/config must be self-contained: {text}"
+            );
+        }
+        files.push((relative.to_path_buf(), bytes));
+    }
+}
+
+fn standard_declared_eo_seed() -> &'static DeclaredRepoSeed {
+    static SEED: std::sync::OnceLock<DeclaredRepoSeed> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        let seed = TestTempRoot::create("eo-declared-seed");
+        run_git_test_command(seed.path(), &["init", "--quiet"]);
+        run_git_test_command(
+            seed.path(),
+            &["config", "user.email", "termal-tests@example.com"],
+        );
+        run_git_test_command(seed.path(), &["config", "user.name", "TermAl tests"]);
+        fs::write(seed.join("README.md"), "checked\n").expect("write baseline README.md");
+        run_git_test_command(seed.path(), &["add", "README.md"]);
+        run_git_test_command(seed.path(), &["commit", "--quiet", "-m", "checked"]);
+        let declaration = format!(
+            "[[test]]\ncommand = {}\ncwd = \".\"\nartifact = {}\n",
+            toml_string(DECLARED_TEST),
+            toml_string(DECLARED_ARTIFACT)
+        );
+        fs::write(seed.join("termal-tests.toml"), declaration).expect("declaration writes");
+        fs::write(seed.join(".gitignore"), ".termal-results/\n").expect("ignore file writes");
+        run_git_test_command(seed.path(), &["add", "termal-tests.toml", ".gitignore"]);
+        run_git_test_command(seed.path(), &["commit", "--quiet", "-m", "declare tests"]);
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        collect_declared_seed_tree(seed.path(), FsPath::new(""), &mut dirs, &mut files);
+        DeclaredRepoSeed { dirs, files }
+    })
+}
+
+fn materialize_declared_repo(root: &FsPath) {
+    let git_path = root.join(".git");
+    match fs::symlink_metadata(&git_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("inspect {}: {error}", git_path.display()),
+        Ok(_) => panic!(
+            "declared turn root must not already have .git: {}",
+            root.display()
+        ),
+    }
+    let seed = standard_declared_eo_seed();
+    for rel in &seed.dirs {
+        fs::create_dir_all(root.join(rel)).expect("create declared seed directory");
+    }
+    for (rel, bytes) in &seed.files {
+        let destination = root.join(rel);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).expect("create declared seed parent directory");
+        }
+        fs::write(&destination, bytes).expect("materialize declared seed file");
+    }
+}
+
+/// Starts an `EOCheckedTurn` whose repository already has the standard
+/// `DECLARED_TEST` / `DECLARED_ARTIFACT` declaration committed, materialized
+/// directly into a fresh directory from an immutable seed.
+pub(super) fn start_declared_turn(label: &str, claimed: bool) -> EOCheckedTurn {
+    let _timing = fixture_phase("host_fixture");
+    use_toolchain_label(Some(FIXTURE_TOOLCHAIN));
+    let (state, runtime_rx) =
+        test_app_state_with_delegation_codex_runtime(&format!("eo-check-{label}"));
+    assert_eq!(
+        state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_budget_clock_snapshots
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the fixture chooses its clock before a target can capture it"
+    );
+    state.select_test_scripted_engram_budget_clock();
+    let sources = EOOwnerSources::default();
+    let root = state
+        .test_temp_root
+        .as_ref()
+        .unwrap()
+        .path()
+        .join(format!("eo-check-{label}-project"));
+    fs::create_dir_all(&root).unwrap();
+    let git_timing = fixture_phase("git_fixture");
+    materialize_declared_repo(&root);
+    drop(git_timing);
+    let project = create_test_project(&state, &root, "Execution Observability checks");
+    let workdir = normalize_user_facing_path(&root);
+    let session = create_test_project_session(&state, Agent::Codex, &project, &workdir);
+    enable_test_project_engram(&state, &project, &root);
+    let owner_binary = crate::tests::engram_source_owner::source_owner_fixture_binary(
+        state.test_temp_root.as_ref().unwrap().path(),
+    );
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project)
+            .unwrap()
+            .engram
+            .as_mut()
+            .unwrap()
+            .binary_path = Some(owner_binary.to_string_lossy().into_owned());
+        let replies = sources.clone();
+        inner.test_observation_source_owner = Some(Arc::new(move |_, _, args, _, _| {
+            if args[0] == "--version" {
+                return Ok(crate::tests::engram_source_owner::source_owner_reply(args));
+            }
+            Ok(crate::tests::engram_source_owner::source_owner_output(
+                0,
+                serde_json::to_vec(&replies.envelope(FsPath::new(&args[2]))).unwrap(),
+            ))
+        }));
+    }
+    fs::write(
+        root.join(".engram-project"),
+        "github.com/example/source-root\n",
+    )
+    .unwrap();
+    let binding = test_control_work_binding(&format!("eo-check-{label}"), 1);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let settings = inner
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project)
+            .unwrap()
+            .engram
+            .as_mut()
+            .unwrap();
+        settings.execution_observability = true;
+        settings.authority_store_key = Some(EngramAuthorityStoreKey {
+            database_path: root.join("engram.db"),
+            project_id: "github.com/example/source-root".to_owned(),
+        });
+        let record = inner.session_mut(&session).unwrap();
+        record.engram.context_nudge_pending = false;
+        record.engram.work_binding = claimed.then(|| binding.clone());
+    }
+    let transport = ScriptedEngramControlTransport::new([]);
+    transport.set_current_work_binding(claimed.then(|| binding.clone()));
+    transport.enable_named_roots(&session, &binding);
+    transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .work_session_read_reply = Some(Ok(json!({
+        "project_id": "github.com/example/source-root", "session_id": session,
+        "work_session": true, "capabilities": ["host_work_v1"],
+    })));
+    transport.replace_held_claims([Ok(EngramHeldClaims {
+        items: if claimed {
+            vec![EngramHeldClaim {
+                work_id: binding.work_id.clone(),
+                short_ref: binding.work_id.clone(),
+                claim_id: binding.claim_id.clone(),
+                claim_fence: binding.claim_fence,
+                focused: true,
+                control_binding: Some(binding.clone()),
+            }]
+        } else {
+            Vec::new()
+        },
+        omitted: 0,
+    })]);
+    state.install_control_test_transport(transport.clone());
+    let mut turn = EOCheckedTurn::from_session(
+        state,
+        session,
+        root,
+        transport,
+        Arc::new(Mutex::new(runtime_rx)),
+        sources,
+    );
+    turn.host = Some(Arc::new(EOFixtureHost::of(&turn.state)));
+    if claimed {
+        turn.acknowledge_unnamed_root();
+    }
+    turn.begin("Run the checks.");
+    turn
+}
+
 /// Commits a termal-tests.toml declaring `command` with `artifact`, and a
 /// .gitignore for the result directory, so neither is a change the test
 /// makes to its own source.
@@ -129,8 +374,7 @@ fn diagnostic_refs(turn: &EOCheckedTurn) -> Vec<String> {
 
 #[test]
 fn a_declared_command_with_a_passing_trx_is_reported_as_test_evidence() {
-    let turn = EOCheckedTurn::start("declared-pass", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-pass", true);
     turn.run("check-1", DECLARED_TEST, EngramCommandExit::Code(0), || {
         write_artifact(&turn, PASSING_TRX);
     });
@@ -146,7 +390,7 @@ fn a_declared_command_with_a_passing_trx_is_reported_as_test_evidence() {
 #[test]
 fn project_environment_record_selection_reaches_real_checks_without_affecting_a_mixed_entry() {
     for configured in [false, true] {
-        let turn = EOCheckedTurn::start(
+        let turn = start_declared_turn(
             if configured {
                 "env-configured"
             } else {
@@ -154,7 +398,6 @@ fn project_environment_record_selection_reaches_real_checks_without_affecting_a_
             },
             true,
         );
-        declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
         let path = turn.root.join(ENGRAM_DECLARATION_FILE);
         let required = format!(
             "{}env = [\"SUPABASE_TEST_URL\"]\n",
@@ -229,8 +472,7 @@ fn a_declared_check_is_marked_by_an_own_command_that_runs_in_another_worktree() 
     // snapshot sees. A command of the session placed in another worktree may
     // still write that artifact by path, so it marks the declared check,
     // where an ordinary check in this worktree is left as it was.
-    let turn = EOCheckedTurn::start("declared-elsewhere-writer", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-elsewhere-writer", true);
     let elsewhere = elsewhere_repository(&turn, "declared-elsewhere-writer");
     let copy = "cp -f passing.trx results.trx";
     turn.run("check-1", DECLARED_TEST, EngramCommandExit::Code(0), || {
@@ -252,8 +494,7 @@ fn a_declared_check_is_marked_by_an_own_command_that_runs_in_another_worktree() 
 fn a_declared_check_started_beside_an_own_writer_in_another_worktree_is_marked() {
     // The same holds for a command of the session still running elsewhere
     // when the declared check starts.
-    let turn = EOCheckedTurn::start("declared-elsewhere-running", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-elsewhere-running", true);
     let elsewhere = elsewhere_repository(&turn, "declared-elsewhere-running");
     let watch = "npm run watch";
     turn.recorder()
@@ -273,8 +514,7 @@ fn a_declared_check_started_beside_an_own_writer_in_another_worktree_is_marked()
 
 #[test]
 fn a_declared_run_whose_trx_records_a_failure_is_reported_failed_even_at_exit_0() {
-    let turn = EOCheckedTurn::start("declared-fail", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-fail", true);
     turn.run("check-1", DECLARED_TEST, EngramCommandExit::Code(0), || {
         write_artifact(&turn, FAILING_TRX);
     });
@@ -285,8 +525,7 @@ fn a_declared_run_whose_trx_records_a_failure_is_reported_failed_even_at_exit_0(
 
 #[test]
 fn a_declared_run_that_writes_no_artifact_is_withheld_as_unknown_with_its_reason() {
-    let turn = EOCheckedTurn::start("declared-missing", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-missing", true);
     turn.run("check-1", DECLARED_TEST, EngramCommandExit::Code(0), || {});
     let (check, result) = declared_diagnostic(&turn);
     assert!(unknown_reason(&result).contains("missing"));
@@ -317,8 +556,7 @@ fn a_built_in_test_command_keeps_its_own_recognition_when_it_is_also_declared() 
 
 #[test]
 fn a_command_that_differs_from_its_declaration_is_not_a_check() {
-    let turn = EOCheckedTurn::start("declared-differs", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-differs", true);
     turn.run("check-1", "dotnet test", EngramCommandExit::Code(0), || {
         write_artifact(&turn, PASSING_TRX);
     });
@@ -366,8 +604,7 @@ fn a_disabled_declaration_is_told_in_a_host_line_and_recognises_nothing() {
 
 #[test]
 fn a_declared_run_that_exits_non_zero_with_no_artifact_is_reported_failed() {
-    let turn = EOCheckedTurn::start("declared-exit-1", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-exit-1", true);
     turn.run("check-1", DECLARED_TEST, EngramCommandExit::Code(1), || {});
     let refs = diagnostic_refs(&turn);
     assert!(refs.contains(&"exit:1".to_owned()) && refs.contains(&"kind:declared".to_owned()));
@@ -377,8 +614,7 @@ fn a_declared_run_that_exits_non_zero_with_no_artifact_is_reported_failed() {
 
 #[test]
 fn a_passing_declared_record_carries_the_declaration_artifact_and_counters() {
-    let turn = EOCheckedTurn::start("declared-record", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-record", true);
     turn.run("check-1", DECLARED_TEST, EngramCommandExit::Code(0), || {
         write_artifact(&turn, PASSING_TRX);
     });
@@ -1103,8 +1339,7 @@ fn malformed_xml_anywhere_in_the_trx_is_unknown_never_pass() {
 fn a_declared_check_survives_a_description_that_repeats_its_command() {
     // ACP runtimes describe a running command again (its raw input) before
     // they report its end.
-    let turn = EOCheckedTurn::start("declared-described", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-described", true);
     let mut recorder = turn.recorder();
     recorder
         .command_started("check-1", DECLARED_TEST)
@@ -1131,8 +1366,7 @@ fn a_declared_check_survives_a_description_that_repeats_its_command() {
 
 #[test]
 fn a_declared_result_for_an_earlier_same_key_occurrence_cannot_finish_its_successor() {
-    let turn = EOCheckedTurn::start("declared-reused-key-owner", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-reused-key-owner", true);
     turn.run(
         "same-key",
         DECLARED_TEST,
@@ -1351,8 +1585,7 @@ fn the_cmd_dialect_and_ambiguous_characters_are_refused_on_the_declared_route() 
 
 #[test]
 fn a_declared_command_wrapped_in_cmd_is_no_check_end_to_end() {
-    let turn = EOCheckedTurn::start("declared-cmd", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-cmd", true);
     let wrapped = format!("cmd /c {DECLARED_TEST}");
     turn.run("check-1", &wrapped, EngramCommandExit::Code(0), || {
         write_artifact(&turn, PASSING_TRX);
@@ -1743,8 +1976,7 @@ fn declared_runner_options_do_not_override_artifact_validation() {
 
 #[test]
 fn the_one_call_form_runs_a_declared_command_end_to_end() {
-    let turn = EOCheckedTurn::start("declared-one-call", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-one-call", true);
     let line = format!("pushd \"{}\" && {DECLARED_TEST}", turn.root.display());
     let (command, words) = engram_declared_candidate(&line).expect("a one-call candidate");
     assert_eq!(
@@ -2065,8 +2297,7 @@ fn one_program_word_rule_reads_the_bare_and_the_wrapped_route_alike() {
 
 #[test]
 fn a_declared_unknown_reason_survives_output_cut_without_verification() {
-    let turn = EOCheckedTurn::start("declared-cut-missing", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-cut-missing", true);
     turn.recorder()
         .command_started("cut", DECLARED_TEST)
         .unwrap();
@@ -2097,8 +2328,7 @@ fn a_declared_unknown_reason_survives_output_cut_without_verification() {
 
 #[test]
 fn a_wrapped_declared_line_runs_end_to_end() {
-    let turn = EOCheckedTurn::start("declared-wrapped", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-wrapped", true);
     let wrapped = format!("bash -c '{DECLARED_TEST}'");
     turn.run("check-1", &wrapped, EngramCommandExit::Code(0), || {
         write_artifact(&turn, PASSING_TRX);
@@ -2139,8 +2369,7 @@ fn codex_windows_pwsh_exact_wrapper_shapes_are_recognized() {
 
 #[test]
 fn codex_windows_pwsh_records_a_declared_pass_end_to_end() {
-    let turn = EOCheckedTurn::start("declared-codex-windows-pwsh", true);
-    declare(&turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    let turn = start_declared_turn("declared-codex-windows-pwsh", true);
     let wrapped = format!("\"{CODEX_WINDOWS_PWSH}\" -Command '{DECLARED_TEST}'");
     turn.run("check-1", &wrapped, EngramCommandExit::Code(0), || {
         write_artifact(&turn, PASSING_TRX);
@@ -2342,4 +2571,66 @@ fn unsupported_raw_bytes_are_refused_at_every_position_on_every_declared_route()
             }
         }
     }
+}
+
+#[test]
+fn declared_turn_seed_matches_uncached_declared_repo_and_stays_isolated() {
+    let seeded_a = start_declared_turn("declared-seed-eq-a", true);
+    let seeded_b = start_declared_turn("declared-seed-eq-b", true);
+    let uncached = EOCheckedTurn::start("declared-seed-eq-uncached", true);
+    declare(&uncached, DECLARED_TEST, DECLARED_ARTIFACT);
+
+    let uncached_tree = run_git_test_command_output(&uncached.root, &["rev-parse", "HEAD^{tree}"]);
+    let uncached_count =
+        run_git_test_command_output(&uncached.root, &["rev-list", "--count", "HEAD"]);
+    assert_eq!(uncached_count.trim(), "2");
+
+    for seeded in [&seeded_a, &seeded_b] {
+        assert_eq!(
+            run_git_test_command_output(&seeded.root, &["rev-parse", "HEAD^{tree}"]).trim(),
+            uncached_tree.trim()
+        );
+        assert_eq!(
+            run_git_test_command_output(&seeded.root, &["rev-list", "--count", "HEAD"]).trim(),
+            "2"
+        );
+        assert_eq!(
+            run_git_test_command_output(&seeded.root, &["status", "--porcelain"]).trim(),
+            "?? .engram-project"
+        );
+        assert_eq!(
+            run_git_test_command_output(
+                &seeded.root,
+                &["status", "--porcelain", "--untracked-files=no"],
+            )
+            .trim(),
+            ""
+        );
+        for file in [
+            "README.md",
+            "termal-tests.toml",
+            ".gitignore",
+            ".engram-project",
+        ] {
+            let path = seeded.root.join(file);
+            let meta = fs::symlink_metadata(&path).expect("inspect materialized file");
+            assert!(!crate::bounded_file_read::file_metadata_is_link(&meta));
+            assert_eq!(
+                fs::read(&path).expect("read seeded file"),
+                fs::read(uncached.root.join(file)).expect("read uncached file"),
+                "file mismatch: {file}"
+            );
+        }
+    }
+
+    fs::write(seeded_a.root.join("termal-tests.toml"), "# mutated\n").unwrap();
+    assert_eq!(
+        run_git_test_command_output(
+            &seeded_b.root,
+            &["status", "--porcelain", "--untracked-files=no"],
+        )
+        .trim(),
+        "",
+        "mutating one seeded declared turn must not affect another"
+    );
 }
