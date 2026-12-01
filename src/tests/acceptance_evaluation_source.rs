@@ -509,15 +509,47 @@ pub(super) fn make_workdir_a_worktree(root: &FsPath) {
 }
 
 pub(super) fn make_workdir_a_worktree_ignoring(root: &FsPath, extra_patterns: &str) {
-    init_git_document_test_repo(root);
-    fs::write(
-        root.join(".gitignore"),
-        format!(".engram-project\nprojects/\nwork-read-args.txt\n{extra_patterns}"),
-    )
-    .unwrap();
-    fs::write(root.join("judged.txt"), "the judged content\n").unwrap();
-    run_git_test_command(root, &["add", ".gitignore", "judged.txt"]);
-    run_git_test_command(root, &["commit", "--quiet", "-m", "judged"]);
+    let init = |dir: &FsPath, patterns: &str| {
+        init_git_document_test_repo(dir);
+        fs::write(
+            dir.join(".gitignore"),
+            format!(".engram-project\nprojects/\nwork-read-args.txt\n{patterns}"),
+        )
+        .unwrap();
+        fs::write(dir.join("judged.txt"), "the judged content\n").unwrap();
+        run_git_test_command(dir, &["add", ".gitignore", "judged.txt"]);
+        run_git_test_command(dir, &["commit", "--quiet", "-m", "judged"]);
+    };
+    const SEED_ROOTS: &[&str] = &[
+        ".gitignore",
+        "judged.txt",
+        ".git/HEAD",
+        ".git/config",
+        ".git/index",
+        ".git/objects",
+        ".git/refs",
+    ];
+    match extra_patterns {
+        "" => {
+            static SEED: std::sync::OnceLock<GitRepoSeed> = std::sync::OnceLock::new();
+            SEED.get_or_init(|| {
+                GitRepoSeed::capture("acceptance-worktree-seed", |dir| init(dir, ""), SEED_ROOTS)
+            })
+            .materialize(root);
+        }
+        ".worktrees/\n" => {
+            static SEED: std::sync::OnceLock<GitRepoSeed> = std::sync::OnceLock::new();
+            SEED.get_or_init(|| {
+                GitRepoSeed::capture(
+                    "acceptance-worktree-nested-seed",
+                    |dir| init(dir, ".worktrees/\n"),
+                    SEED_ROOTS,
+                )
+            })
+            .materialize(root);
+        }
+        other => init(root, other),
+    }
 }
 
 fn owner_identity_at(root: &FsPath) -> EngramSourceId {

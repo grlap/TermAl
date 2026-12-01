@@ -748,7 +748,6 @@ fn engram_node_notice_normalization_never_admits_arbitrary_shell_forms() {
 #[test]
 fn engram_node_invalid_artifacts_cannot_be_rescued_by_summary_or_counts() {
     let timings = FixtureTimings::start("node_invalid_artifacts");
-    let _repository_seed = EORepositorySeedScope::new();
     type Change = fn(&mut FocusedNodeFixture);
     let cases: &[(&str, Change)] = &[
         ("owner", |f| f.request["owner"] = json!("foreign")),

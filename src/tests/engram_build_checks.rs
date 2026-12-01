@@ -489,7 +489,6 @@ fn engram_build_focused_summary_alone_does_not_supply_native_evidence() {
 #[test]
 fn engram_build_focused_rejects_stale_foreign_and_mismatched_artifacts() {
     let timings = FixtureTimings::start("build_invalid_artifacts");
-    let _repository_seed = EORepositorySeedScope::new();
     type Change = fn(&mut FocusedBuildFixture);
     let cases: &[(&str, Change)] = &[
         ("owner", |f| f.request["owner"] = json!("another-session")),

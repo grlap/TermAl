@@ -4,7 +4,29 @@ use super::*;
 
 #[test]
 fn the_newest_terminal_result_at_the_checked_commit_decides() {
-    for case in [
+    let (state, parent, _store, named_root) = named_root_parent();
+    let head = commit_named_root(&named_root);
+    let older = register_committed_run(
+        &state,
+        &parent,
+        &named_root,
+        committed_results("passed", input_record(&head, "clean")),
+    );
+    // Establish fixture order before the receipt freezes this metadata.
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .get_mut(&older.run_id)
+        .unwrap()
+        .registered_at = "2026-10-30T09:59:58.000Z".to_owned();
+    let older = current_registration(&state);
+    host_observed(&state, &older, &head, acknowledged("settled"));
+    let older_results_path = PathBuf::from(&older.run_directory).join("results.json");
+    let older_results_bytes = fs::read(&older_results_path).unwrap();
+
+    for (index, case) in [
         "newer failure",
         "newer pass",
         "newer unacknowledged pass",
@@ -22,28 +44,12 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
         "newer run id changes during selection",
         "older missing results",
         "newer run before any stage",
-    ] {
-        let (state, parent, _store, named_root) = named_root_parent();
-        let head = commit_named_root(&named_root);
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let transport =
             install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
-        let older = register_committed_run(
-            &state,
-            &parent,
-            &named_root,
-            committed_results("passed", input_record(&head, "clean")),
-        );
-        // Establish fixture order before the receipt freezes this metadata.
-        state
-            .inner
-            .lock()
-            .unwrap()
-            .test_run_registrations
-            .get_mut(&older.run_id)
-            .unwrap()
-            .registered_at = "2026-10-30T09:59:58.000Z".to_owned();
-        let older = current_registration(&state);
-        host_observed(&state, &older, &head, acknowledged("settled"));
         assert_eq!(
             decide(&state, &parent),
             Ok(AcceptanceCommittedInputDecision::Admitted(
@@ -56,7 +62,7 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
             "{case}: the older receipt must admit before a newer result exists"
         );
 
-        let newer_id = "test-newer-terminal-result";
+        let newer_id = format!("test-newer-terminal-result-{index}");
         let newer_commit = if case == "newer failure on another commit" {
             "f".repeat(40)
         } else {
@@ -93,10 +99,10 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
                 results["input"]["eligible"] = Value::Null;
             }
         }
-        register_committed_run_as(&state, &parent, &named_root, newer_id, results);
+        register_committed_run_as(&state, &parent, &named_root, &newer_id, results);
         {
             let mut inner = state.inner.lock().unwrap();
-            let mut newer = inner.test_run_registrations.get_mut(newer_id).unwrap();
+            let mut newer = inner.test_run_registrations.get_mut(&newer_id).unwrap();
             newer.registered_at = "2026-10-30T09:59:59.000Z".to_owned();
             if case == "newer failure of another work run" {
                 newer.work_binding.as_mut().unwrap().run_id = "another-work-run".to_owned();
@@ -106,13 +112,13 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
             }
         }
         if matches!(case, "newer pass" | "older missing results") {
-            let newer = state.inner.lock().unwrap().test_run_registrations[newer_id].clone();
+            let newer = state.inner.lock().unwrap().test_run_registrations[&newer_id].clone();
             host_observed(&state, &newer, &head, acknowledged("received"));
         }
-        let newer_results = PathBuf::from(
-            &state.inner.lock().unwrap().test_run_registrations[newer_id].run_directory,
-        )
-        .join("results.json");
+        let newer_dir = PathBuf::from(
+            &state.inner.lock().unwrap().test_run_registrations[&newer_id].run_directory,
+        );
+        let newer_results = newer_dir.join("results.json");
         match case {
             "newer missing results" => fs::remove_file(&newer_results).unwrap(),
             "newer malformed results" => fs::write(&newer_results, "{").unwrap(),
@@ -120,7 +126,7 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
                 fs::write(&newer_results, vec![b' '; TEST_RUN_JSON_MAX_BYTES + 1]).unwrap();
             }
             "older missing results" => {
-                fs::remove_file(PathBuf::from(&older.run_directory).join("results.json")).unwrap();
+                fs::remove_file(&older_results_path).unwrap();
             }
             "newer results disappear during selection"
             | "newer run id changes during selection" => {
@@ -193,17 +199,34 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
                     AcceptanceCommittedInputAdmission {
                         recorded_source: None,
                         run_id: if matches!(case, "newer pass" | "older missing results") {
-                            newer_id
+                            newer_id.as_str()
                         } else {
                             COMMITTED_RUN_ID
                         }
                         .to_owned(),
-                        commit: head,
+                        commit: head.clone(),
                     }
                 )),
                 "{case}"
             );
             assert_eq!(sighting_reads(&transport), 0, "{case}");
+        }
+        TEST_ACCEPTANCE_COMMITTED_INPUT_BEFORE_SELECTION.with(|slot| *slot.borrow_mut() = None);
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.test_run_registrations.remove(&newer_id);
+            inner.test_runs.registered.remove(&newer_id);
+            inner.test_runs.registration_failures.remove(&newer_id);
+            inner.test_run_observations.remove(&newer_id);
+            inner.test_runs.observations_durable.remove(&newer_id);
+            inner.test_runs.observations_failed.remove(&newer_id);
+            state.commit_locked(&mut inner).unwrap();
+        }
+        if newer_dir.exists() {
+            fs::remove_dir_all(&newer_dir).unwrap();
+        }
+        if case == "older missing results" {
+            fs::write(&older_results_path, &older_results_bytes).unwrap();
         }
     }
 }

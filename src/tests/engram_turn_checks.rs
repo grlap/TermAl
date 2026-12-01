@@ -12,7 +12,7 @@ use super::*;
 
 #[path = "eo_repository_seed.rs"]
 mod repository_seed;
-use repository_seed::{EORepositorySeedScope, prepare_eo_repository};
+use repository_seed::prepare_eo_repository;
 
 #[path = "eo_source_owner_fixture.rs"]
 pub(crate) mod owner_sources;

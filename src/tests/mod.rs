@@ -1001,13 +1001,23 @@ pub(crate) fn test_app_state() -> AppState {
     // This constructor bypasses AppState::new_with_paths. Mirror its private
     // host launch policy before fixtures enable Engram or replay an intent.
     let mut inner = StateInner::new();
-    let connection = open_sqlite_state_connection_unconfigured(&persistence_path).unwrap();
-    ensure_sqlite_state_schema_for_path(&connection, &persistence_path).unwrap();
-    inner.metadata_predecessor.store(
-        metadata_unit_generation(&connection).unwrap(),
-        std::sync::atomic::Ordering::Release,
-    );
-    drop(connection);
+    let seed = test_sqlite_state_seed();
+    let mut state_bytes = seed.bytes.clone();
+    let host_id = Uuid::new_v4().to_string();
+    assert_eq!(host_id.len(), 36);
+    state_bytes[seed.host_id_offset..seed.host_id_offset + host_id.len()]
+        .copy_from_slice(host_id.as_bytes());
+    assert_ordinary_dir(test_temp_root.path());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(test_temp_root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    write_new_regular_file(&persistence_path, &state_bytes);
+    finish_sqlite_state_file_setup(&persistence_path, Ok(())).unwrap();
+    inner
+        .metadata_predecessor
+        .store(seed.generation, std::sync::atomic::Ordering::Release);
     inner.engram_host_adapter = Arc::new(EngramHostAdapter::new(
         engram_host_workdir(&persistence_path).expect("fixture persistence directory"),
     ));
@@ -1683,11 +1693,273 @@ fn run_git_test_command_output(repo_root: &FsPath, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
+fn assert_ordinary_dir(path: &FsPath) {
+    let metadata = fs::symlink_metadata(path).unwrap();
+    assert!(
+        !metadata.file_type().is_symlink() && metadata.is_dir(),
+        "fixture path must be an ordinary directory: {}",
+        path.display()
+    );
+}
+
+fn ensure_ordinary_dir_all(root: &FsPath, relative: &FsPath) {
+    assert_ordinary_dir(root);
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(part) = component else {
+            panic!("seed path must be relative: {}", relative.display());
+        };
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                assert!(
+                    !metadata.file_type().is_symlink() && metadata.is_dir(),
+                    "seed directory path must stay ordinary: {}",
+                    current.display()
+                );
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).unwrap();
+                assert_ordinary_dir(&current);
+            }
+            Err(err) => panic!("failed to inspect {}: {err}", current.display()),
+        }
+    }
+}
+
+fn write_new_regular_file(path: &FsPath, bytes: &[u8]) {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .unwrap();
+    file.write_all(bytes).unwrap();
+}
+
+pub(in crate::tests) struct GitRepoSeed {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl GitRepoSeed {
+    pub(in crate::tests) fn capture(
+        label: &str,
+        init: impl FnOnce(&FsPath),
+        roots: &[&str],
+    ) -> Self {
+        let seed = TestTempRoot::create(label);
+        init(seed.path());
+        assert_ordinary_dir(seed.path());
+        assert_ordinary_dir(&seed.join(".git"));
+        assert!(
+            matches!(
+                fs::symlink_metadata(seed.join(".git/objects/info/alternates")),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound
+            ),
+            "seed must not carry Git alternates"
+        );
+        let config = git_command()
+            .arg("-C")
+            .arg(seed.path())
+            .args([
+                "config",
+                "--local",
+                "--get-regexp",
+                "core[.]worktree|include",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            config.status.code(),
+            Some(1),
+            "seed config must have no worktree override or include: {:?}",
+            config
+        );
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        for relative in roots {
+            let relative = FsPath::new(relative);
+            if let Some(parent) = relative.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let mut ancestor = seed.path().to_path_buf();
+                    for component in parent.components() {
+                        let std::path::Component::Normal(part) = component else {
+                            panic!("seed path must be relative: {}", relative.display());
+                        };
+                        ancestor.push(part);
+                        assert_ordinary_dir(&ancestor);
+                    }
+                }
+            }
+            Self::snapshot(seed.path(), relative, &mut dirs, &mut files);
+        }
+        Self { dirs, files }
+    }
+
+    fn snapshot(
+        root: &FsPath,
+        relative: &FsPath,
+        dirs: &mut Vec<PathBuf>,
+        files: &mut Vec<(PathBuf, Vec<u8>)>,
+    ) {
+        let path = root.join(relative);
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert!(
+            !metadata.file_type().is_symlink(),
+            "seed contains a link: {}",
+            path.display()
+        );
+        if metadata.is_dir() {
+            dirs.push(relative.to_owned());
+            for entry in fs::read_dir(&path).unwrap() {
+                Self::snapshot(
+                    root,
+                    &relative.join(entry.unwrap().file_name()),
+                    dirs,
+                    files,
+                );
+            }
+        } else {
+            assert!(
+                metadata.is_file(),
+                "seed contains a special file: {}",
+                path.display()
+            );
+            assert_ne!(
+                path.extension().and_then(|value| value.to_str()),
+                Some("lock")
+            );
+            files.push((relative.to_owned(), fs::read(path).unwrap()));
+        }
+    }
+
+    pub(in crate::tests) fn materialize(&self, root: &FsPath) {
+        assert_ordinary_dir(root);
+        let git_entry = root.join(".git");
+        match fs::symlink_metadata(&git_entry) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(metadata) => {
+                assert!(
+                    !metadata.file_type().is_symlink() && metadata.is_dir(),
+                    "destination .git must be an ordinary empty directory when pre-created: {}",
+                    git_entry.display()
+                );
+                assert!(
+                    fs::read_dir(&git_entry).unwrap().next().is_none(),
+                    "destination already contains Git metadata: {}",
+                    root.display()
+                );
+            }
+            Err(err) => panic!("failed to inspect {}: {err}", git_entry.display()),
+        }
+        for dir in &self.dirs {
+            ensure_ordinary_dir_all(root, dir);
+        }
+        for (relative, bytes) in &self.files {
+            if let Some(parent) = relative.parent() {
+                if !parent.as_os_str().is_empty() {
+                    ensure_ordinary_dir_all(root, parent);
+                }
+            }
+            // Fresh exclusive regular files, never hardlinks, symlinks, or overwrites.
+            write_new_regular_file(&root.join(relative), bytes);
+        }
+    }
+}
+
+struct TestSqliteStateSeed {
+    bytes: Vec<u8>,
+    generation: u64,
+    host_id_offset: usize,
+}
+
+fn test_sqlite_state_seed() -> &'static TestSqliteStateSeed {
+    static SEED: std::sync::OnceLock<TestSqliteStateSeed> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        let seed_root = TestTempRoot::create("termal-test-sqlite-seed");
+        let seed_path = seed_root.path().join("termal.sqlite");
+        let connection = open_sqlite_state_connection_unconfigured(&seed_path).unwrap();
+        ensure_sqlite_state_schema_for_path(&connection, &seed_path).unwrap();
+        let generation = metadata_unit_generation(&connection).unwrap();
+        let seed_host_id = read_federation_host_identity(&connection).unwrap().host_id;
+        assert_eq!(
+            seed_host_id.len(),
+            36,
+            "seeded federation_host_id must be a canonical 36-byte UUID"
+        );
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(connection);
+        assert!(
+            !sqlite_sidecar_path(&seed_path, "-wal").exists(),
+            "SQLite state seed must not leave an uncheckpointed -wal sidecar"
+        );
+        assert!(
+            !sqlite_sidecar_path(&seed_path, "-shm").exists(),
+            "SQLite state seed must not leave a -shm sidecar"
+        );
+        let bytes = fs::read(&seed_path).unwrap();
+        let needle = seed_host_id.as_bytes();
+        let mut offsets = bytes
+            .windows(needle.len())
+            .enumerate()
+            .filter_map(|(index, window)| (window == needle).then_some(index));
+        let host_id_offset = offsets
+            .next()
+            .expect("SQLite state seed must contain its federation_host_id bytes");
+        assert!(
+            offsets.next().is_none(),
+            "SQLite state seed must contain federation_host_id at a single unindexed offset"
+        );
+        TestSqliteStateSeed {
+            bytes,
+            generation,
+            host_id_offset,
+        }
+    })
+}
+
+#[test]
+fn test_app_state_seeds_distinct_valid_federation_host_identities() {
+    let first = test_app_state();
+    let second = test_app_state();
+    let inspect = |state: &AppState| -> FederationHostIdentity {
+        let connection = open_sqlite_state_connection_unconfigured(&state.persistence_path)
+            .expect("seeded test state database should open");
+        let integrity: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .expect("PRAGMA integrity_check should succeed");
+        assert_eq!(integrity, "ok");
+        read_federation_host_identity(&connection)
+            .expect("seeded test state database should carry a valid federation identity")
+    };
+    let first_id = inspect(&first);
+    let second_id = inspect(&second);
+    assert_ne!(
+        first_id.host_id, second_id.host_id,
+        "independent test_app_state fixtures must not share a federation_host_id"
+    );
+    assert_eq!(first_id.host_generation, 1);
+    assert_eq!(second_id.host_generation, 1);
+}
+
 fn init_git_document_test_repo(repo_root: &FsPath) {
-    run_git_test_command(repo_root, &["init"]);
-    run_git_test_command(repo_root, &["config", "core.autocrlf", "false"]);
-    run_git_test_command(repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(repo_root, &["config", "user.name", "TermAl"]);
+    static SEED: std::sync::OnceLock<GitRepoSeed> = std::sync::OnceLock::new();
+    let seed = SEED.get_or_init(|| {
+        GitRepoSeed::capture(
+            "git-document-test-repo-seed",
+            |root| {
+                run_git_test_command(root, &["init", "--quiet"]);
+                run_git_test_command(root, &["config", "core.autocrlf", "false"]);
+                run_git_test_command(root, &["config", "user.email", "termal@example.com"]);
+                run_git_test_command(root, &["config", "user.name", "TermAl"]);
+            },
+            &[".git/HEAD", ".git/config", ".git/objects", ".git/refs"],
+        )
+    });
+    seed.materialize(repo_root);
 }
 
 fn test_exit_success_child() -> Child {
