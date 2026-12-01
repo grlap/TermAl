@@ -33,6 +33,24 @@ fn successful_child_fixture_reaps_before_returning_its_handle() {
 
 #[test]
 fn runtime_handle_fixtures_retain_success_without_unreaped_children() {
+    // Verify kernel reaping immediately against a freshly constructed
+    // SharedChild (the exact constructor backing the process-wide OnceLock
+    // cache) so concurrent tests cannot trigger Unix PID-reuse flakes on a
+    // long-lived cached PID.
+    #[cfg(unix)]
+    {
+        let fresh = test_fresh_exited_shared_child();
+        let (observed, error) = observe_child_slot(fresh.id());
+        if observed == 0 {
+            let _ = fresh.wait();
+        }
+        assert_eq!(
+            observed, -1,
+            "fresh exited child fixture retained an unreaped child"
+        );
+        assert_eq!(error, Some(libc::ECHILD));
+    }
+
     let (codex, _codex_commands) = test_codex_runtime_handle("reaped-codex");
     let (claude, _claude_commands) = test_claude_runtime_handle("reaped-claude");
     let (acp, _acp_commands) = test_acp_runtime_handle(AcpAgent::Cursor, "reaped-acp");
@@ -43,15 +61,6 @@ fn runtime_handle_fixtures_retain_success_without_unreaped_children() {
         &acp.process,
         &shared_process,
     ] {
-        #[cfg(unix)]
-        {
-            let (observed, error) = observe_child_slot(process.id());
-            if observed == 0 {
-                let _ = process.wait();
-            }
-            assert_eq!(observed, -1, "runtime fixture retained an unreaped child");
-            assert_eq!(error, Some(libc::ECHILD));
-        }
         assert!(
             process
                 .try_wait()

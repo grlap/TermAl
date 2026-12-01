@@ -1981,6 +1981,24 @@ fn test_exit_success_child() -> Child {
     child
 }
 
+fn test_exited_shared_child() -> &'static Arc<SharedChild> {
+    static EXITED: std::sync::OnceLock<Arc<SharedChild>> = std::sync::OnceLock::new();
+    EXITED.get_or_init(|| {
+        let process = Arc::new(SharedChild::new(test_exit_success_child()).unwrap());
+        assert!(
+            process
+                .wait()
+                .expect("shared exited fixture child should cache successful exit")
+                .success()
+        );
+        process
+    })
+}
+
+fn test_fresh_exited_shared_child() -> Arc<SharedChild> {
+    Arc::new(SharedChild::new(test_exit_success_child()).unwrap())
+}
+
 static TEST_KILL_CHILD_PROCESS_FAILURE_MUTEX: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
 
@@ -1998,6 +2016,10 @@ fn force_test_kill_child_process_failure(
     process: &Arc<SharedChild>,
     label: &str,
 ) -> TestKillChildProcessFailureGuard {
+    assert!(
+        !Arc::ptr_eq(process, test_exited_shared_child()),
+        "forced kill failure must target a dedicated process handle, never the shared exited handle"
+    );
     let scope = TEST_KILL_CHILD_PROCESS_FAILURE_MUTEX
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2009,6 +2031,10 @@ fn force_test_kill_child_process_failure_once(
     process: &Arc<SharedChild>,
     label: &str,
 ) -> TestKillChildProcessFailureGuard {
+    assert!(
+        !Arc::ptr_eq(process, test_exited_shared_child()),
+        "forced kill failure must target a dedicated process handle, never the shared exited handle"
+    );
     let scope = TEST_KILL_CHILD_PROCESS_FAILURE_MUTEX
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2019,14 +2045,20 @@ fn force_test_kill_child_process_failure_once(
 fn test_codex_runtime_handle(
     runtime_id: &str,
 ) -> (CodexRuntimeHandle, mpsc::Receiver<CodexRuntimeCommand>) {
-    let child = test_exit_success_child();
+    test_codex_runtime_handle_with_process(runtime_id, test_exited_shared_child().clone())
+}
+
+fn test_codex_runtime_handle_with_process(
+    runtime_id: &str,
+    process: Arc<SharedChild>,
+) -> (CodexRuntimeHandle, mpsc::Receiver<CodexRuntimeCommand>) {
     let (input_tx, input_rx) = mpsc::channel();
 
     (
         CodexRuntimeHandle {
             runtime_id: runtime_id.to_owned(),
             input_tx,
-            process: Arc::new(SharedChild::new(child).unwrap()),
+            process,
             shared_session: None,
         },
         input_rx,
@@ -2036,7 +2068,6 @@ fn test_codex_runtime_handle(
 fn test_claude_runtime_handle(
     runtime_id: &str,
 ) -> (ClaudeRuntimeHandle, mpsc::Receiver<ClaudeRuntimeCommand>) {
-    let child = test_exit_success_child();
     let (input_tx, input_rx) = mpsc::channel();
 
     (
@@ -2045,7 +2076,7 @@ fn test_claude_runtime_handle(
             input_tx,
             #[cfg(windows)]
             process_tree: None,
-            process: Arc::new(SharedChild::new(child).unwrap()),
+            process: test_exited_shared_child().clone(),
         },
         input_rx,
     )
@@ -2055,7 +2086,14 @@ fn test_acp_runtime_handle(
     agent: AcpAgent,
     runtime_id: &str,
 ) -> (AcpRuntimeHandle, mpsc::Receiver<AcpRuntimeCommand>) {
-    let child = test_exit_success_child();
+    test_acp_runtime_handle_with_process(agent, runtime_id, test_exited_shared_child().clone())
+}
+
+fn test_acp_runtime_handle_with_process(
+    agent: AcpAgent,
+    runtime_id: &str,
+    process: Arc<SharedChild>,
+) -> (AcpRuntimeHandle, mpsc::Receiver<AcpRuntimeCommand>) {
     let (input_tx, input_rx) = mpsc::channel();
 
     (
@@ -2065,7 +2103,7 @@ fn test_acp_runtime_handle(
             input_tx,
             #[cfg(windows)]
             process_tree: None,
-            process: Arc::new(SharedChild::new(child).unwrap()),
+            process,
             turn_lifecycle: Arc::new((Mutex::new(false), Condvar::new())),
         },
         input_rx,
@@ -2253,9 +2291,7 @@ fn test_shared_codex_runtime(
     mpsc::Receiver<CodexRuntimeCommand>,
     Arc<SharedChild>,
 ) {
-    let child = test_exit_success_child();
-    let process = Arc::new(SharedChild::new(child).unwrap());
-    test_shared_codex_runtime_with_process(runtime_id, process)
+    test_shared_codex_runtime_with_process(runtime_id, test_exited_shared_child().clone())
 }
 
 fn test_shared_codex_runtime_with_process(

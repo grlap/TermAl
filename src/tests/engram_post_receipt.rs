@@ -103,7 +103,11 @@ fn ordinary_handoff_waits_for_real_stop_failure_or_success() {
         let dispatch = prepare_ordinary_owned_head(&turn);
         let active_turn_generation = dispatch.active_turn_generation();
         // The real ordinary promotion is complete; provider handoff has not run.
-        let (runtime, receiver) = test_acp_runtime_handle(AcpAgent::OpenCode, "post-receipt-stop");
+        let (runtime, receiver) = test_acp_runtime_handle_with_process(
+            AcpAgent::OpenCode,
+            "post-receipt-stop",
+            test_fresh_exited_shared_child(),
+        );
         let token = RuntimeToken::Acp(runtime.runtime_id.clone());
         let process = runtime.process.clone();
         let sender = runtime.input_tx.clone();
@@ -228,7 +232,10 @@ fn ordinary_handoff_waits_for_real_stop_failure_or_success() {
 async fn unresolved_fast_ordinary_handoff_obeys_public_stop_outcome() {
     for failed_stop in [true, false] {
         let mut turn = OrdinaryRoot::new("ordinary-stop-handoff");
-        let (runtime, receiver) = test_codex_runtime_handle("fast-stop-runtime");
+        let (runtime, receiver) = test_codex_runtime_handle_with_process(
+            "fast-stop-runtime",
+            test_fresh_exited_shared_child(),
+        );
         let process = runtime.process.clone();
         let runtime_token = RuntimeToken::Codex(runtime.runtime_id.clone());
         {
@@ -390,8 +397,11 @@ async fn assert_public_failed_stop_restores_ordinary_handoff(
     let active_turn_generation = dispatch.active_turn_generation();
     let receipt_before_stop =
         turn.record(|record| serde_json::to_value(&record.prompt_deliveries[&prompt_id]).unwrap());
-    let (runtime, receiver) =
-        test_acp_runtime_handle(AcpAgent::OpenCode, "public-post-receipt-stop");
+    let (runtime, receiver) = test_acp_runtime_handle_with_process(
+        AcpAgent::OpenCode,
+        "public-post-receipt-stop",
+        test_fresh_exited_shared_child(),
+    );
     let token = RuntimeToken::Acp(runtime.runtime_id.clone());
     let process = runtime.process.clone();
     let sender = runtime.input_tx.clone();

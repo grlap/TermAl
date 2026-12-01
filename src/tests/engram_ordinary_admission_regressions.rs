@@ -108,8 +108,11 @@ async fn ordinary_stop_receipt_case(
 
     // Use the same real kill-failure and Stop fence as post-receipt tests.
     // Only the provider channel is adapted to an ACP fixture at this seam.
-    let (runtime, receiver) =
-        test_acp_runtime_handle(AcpAgent::OpenCode, "ordinary-stop-arbitration");
+    let (runtime, receiver) = test_acp_runtime_handle_with_process(
+        AcpAgent::OpenCode,
+        "ordinary-stop-arbitration",
+        test_fresh_exited_shared_child(),
+    );
     let token = RuntimeToken::Acp(runtime.runtime_id.clone());
     let process = runtime.process.clone();
     let sender = runtime.input_tx.clone();

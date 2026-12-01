@@ -306,14 +306,24 @@ pub(crate) fn configure_sqlite_state_connection(connection: &rusqlite::Connectio
     // WAL lets readers coexist with the background persistence writer. NORMAL
     // sync is the common local-app tradeoff: durable enough for TermAl state,
     // with much lower fsync cost than FULL on every small create-session write.
+    // Under #[cfg(test)], disable OS fsyncs on disposable test databases so
+    // thousands of short-lived commits do not stall on NTFS/POSIX sync calls
+    // while keeping WAL, foreign keys, locking, and disk persistence unchanged.
+    const SQLITE_STATE_PRAGMAS: &str = if cfg!(test) {
+        "
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = OFF;
+        PRAGMA foreign_keys = ON;
+        "
+    } else {
+        "
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA foreign_keys = ON;
+        "
+    };
     connection
-        .execute_batch(
-            "
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-            PRAGMA foreign_keys = ON;
-            ",
-        )
+        .execute_batch(SQLITE_STATE_PRAGMAS)
         .context("failed to configure SQLite state pragmas")
 }
 

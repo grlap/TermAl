@@ -952,27 +952,59 @@ impl EOCheckedTurn {
         let git_timing = fixture_phase("git_fixture");
         prepare_eo_repository(&root);
         drop(git_timing);
-        let project = create_test_project(&state, &root, "Execution Observability checks");
         let workdir = subdirectory.map_or_else(|| root.clone(), |part| root.join(part));
         fs::create_dir_all(&workdir).unwrap();
         let workdir = normalize_user_facing_path(&workdir);
-        let session = create_test_project_session(&state, agent, &project, &workdir);
-        enable_test_project_engram(&state, &project, &root);
         // All fresh source facts arrive through the configured owner protocol.
         let owner_binary = super::engram_source_owner::source_owner_fixture_binary(
             state.test_temp_root.as_ref().unwrap().path(),
         );
-        {
+        fs::write(
+            root.join(".engram-project"),
+            "github.com/example/source-root\n",
+        )
+        .unwrap();
+        let binding = test_control_work_binding(&format!("eo-check-{label}"), 1);
+        let root_path = resolve_project_root_path(&root.to_string_lossy()).unwrap();
+        let session = {
             let mut inner = state.inner.lock().unwrap();
+            let project = inner
+                .create_project(
+                    Some("Execution Observability checks".to_owned()),
+                    root_path,
+                    default_local_remote_id(),
+                )
+                .id;
+            let session = inner
+                .create_session(
+                    agent,
+                    Some("Test".to_owned()),
+                    workdir.to_string_lossy().into_owned(),
+                    Some(project.clone()),
+                    None,
+                )
+                .session
+                .id
+                .clone();
+            {
+                let project_entry = inner.projects.iter_mut().find(|p| p.id == project).unwrap();
+                project_entry.engram = Some(EngramProjectSettings {
+                    acceptance_evaluation: None,
+                    enabled: true,
+                    execution_observability: true,
+                    binary_path: Some(owner_binary.to_string_lossy().into_owned()),
+                    home: Some(root.to_string_lossy().into_owned()),
+                    authority_store_key: Some(EngramAuthorityStoreKey {
+                        database_path: root.join("engram.db"),
+                        project_id: "github.com/example/source-root".to_owned(),
+                    }),
+                    deadline_ms: Some(250),
+                });
+            }
+            inner.engram_declared_project_ids.insert(project.clone());
             inner
-                .projects
-                .iter_mut()
-                .find(|p| p.id == project)
-                .unwrap()
-                .engram
-                .as_mut()
-                .unwrap()
-                .binary_path = Some(owner_binary.to_string_lossy().into_owned());
+                .engram_declaration_checked_project_ids
+                .insert(project.clone());
             let replies = sources.clone();
             inner.test_observation_source_owner = Some(Arc::new(move |_, _, args, _, _| {
                 if args[0] == "--version" {
@@ -983,35 +1015,15 @@ impl EOCheckedTurn {
                     serde_json::to_vec(&replies.envelope(FsPath::new(&args[2]))).unwrap(),
                 ))
             }));
-        }
-        fs::write(
-            root.join(".engram-project"),
-            "github.com/example/source-root\n",
-        )
-        .unwrap();
-        let binding = test_control_work_binding(&format!("eo-check-{label}"), 1);
-        {
-            let mut inner = state.inner.lock().unwrap();
-            let settings = inner
-                .projects
-                .iter_mut()
-                .find(|p| p.id == project)
-                .unwrap()
-                .engram
-                .as_mut()
-                .unwrap();
-            settings.execution_observability = true;
-            settings.authority_store_key = Some(EngramAuthorityStoreKey {
-                database_path: root.join("engram.db"),
-                project_id: "github.com/example/source-root".to_owned(),
-            });
             let record = inner.session_mut(&session).unwrap();
             record.engram.context_nudge_pending = false;
             // Fixture state already has this ordinary work association. Its
             // transport independently checks the current claim and root;
             // native verification still requires its own registration.
             record.engram.work_binding = claimed.then(|| binding.clone());
-        }
+            state.commit_locked(&mut inner).unwrap();
+            session
+        };
         let transport = ScriptedEngramControlTransport::new([]);
         transport.set_current_work_binding(claimed.then(|| binding.clone()));
         transport.enable_named_roots(&session, &binding);
