@@ -68,8 +68,25 @@ pub(crate) fn resolve_worker_base_revision(
     Ok(oid.to_owned())
 }
 
+#[cfg(test)]
 pub(crate) fn prepare_committed_worker_worktree(
     source_repo_root: &FsPath,
+    worktree_root: &FsPath,
+    relative_cwd: &FsPath,
+    base: &str,
+) -> Result<PreparedIsolatedWorktree, ApiError> {
+    prepare_committed_worker_worktree_with_common_dir(
+        source_repo_root,
+        None,
+        worktree_root,
+        relative_cwd,
+        base,
+    )
+}
+
+pub(crate) fn prepare_committed_worker_worktree_with_common_dir(
+    source_repo_root: &FsPath,
+    common_dir: Option<&str>,
     worktree_root: &FsPath,
     relative_cwd: &FsPath,
     base: &str,
@@ -77,7 +94,12 @@ pub(crate) fn prepare_committed_worker_worktree(
     let base_revision = resolve_worker_base_revision(source_repo_root, base)?;
     // Never collect or copy the parent's index, working tree or untracked files.
     // Both creation and recorded metadata use this exact OID, never HEAD again.
-    create_detached_git_worktree(source_repo_root, worktree_root, &base_revision)?;
+    create_detached_git_worktree_with_common_dir(
+        source_repo_root,
+        common_dir,
+        worktree_root,
+        &base_revision,
+    )?;
     // Only this successful create owns cleanup. A failed add may have lost a
     // race to another request using the same explicit target path.
     let mut cleanup = IsolatedWorktreeCleanupGuard::new(source_repo_root, worktree_root);

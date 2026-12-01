@@ -47,9 +47,17 @@ impl GitlinkDirt {
 pub(crate) fn load_git_status_for_path(path: &FsPath) -> Result<GitStatusResponse, ApiError> {
     let workdir = normalize_git_workdir_path(path)?;
     let repo_root = resolve_git_repo_root(&workdir)?;
+    load_git_status_for_repo_root(&workdir, repo_root.as_deref(), true)
+}
+
+pub(crate) fn load_git_status_for_repo_root(
+    workdir: &FsPath,
+    repo_root: Option<&FsPath>,
+    enrich_submodules: bool,
+) -> Result<GitStatusResponse, ApiError> {
     let mut branch = ParsedGitBranchStatus::default();
     let mut files = Vec::new();
-    if let Some(repo_root) = repo_root.as_deref() {
+    if let Some(repo_root) = repo_root {
         let output = git_command()
             .arg("--no-optional-locks")
             .arg("-C")
@@ -85,7 +93,7 @@ pub(crate) fn load_git_status_for_path(path: &FsPath) -> Result<GitStatusRespons
                      gitlink,
                      path_is_utf8,
                  }| {
-                    if let Some(gitlink) = gitlink {
+                    if enrich_submodules && let Some(gitlink) = gitlink {
                         let path = path_is_utf8.then_some(file.path.as_str());
                         file.submodule = Some(read_git_submodule_status(repo_root, path, gitlink));
                     }
@@ -293,8 +301,12 @@ fn read_git_submodule_status(
         status.checkout = GitSubmoduleCheckout::Unavailable;
         return status;
     };
-    let child = match resolve_git_submodule_checkout(parent, FsPath::new(path)) {
-        Ok(child) => child,
+    let (child, head) = match resolve_git_submodule_checkout_with_head(
+        parent,
+        FsPath::new(path),
+        gitlink.worktree_pointer,
+    ) {
+        Ok(resolved) => resolved,
         Err(issue) => {
             status.checkout = issue;
             return status;
@@ -308,7 +320,7 @@ fn read_git_submodule_status(
         ));
     }
     if gitlink.worktree_pointer {
-        if let Some(head) = git_submodule_checkout_head(&child) {
+        if let Some(head) = head {
             status.unstaged_commits = Some(read_git_submodule_commit_files(
                 &child,
                 gitlink.index.as_deref(),
@@ -428,6 +440,18 @@ fn resolve_git_submodule_checkout(
     parent: &FsPath,
     path: &FsPath,
 ) -> Result<PathBuf, GitSubmoduleCheckout> {
+    resolve_git_submodule_checkout_with_head(parent, path, false).map(|(child, _)| child)
+}
+
+fn is_git_oid_hex(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn resolve_git_submodule_checkout_with_head(
+    parent: &FsPath,
+    path: &FsPath,
+    read_head: bool,
+) -> Result<(PathBuf, Option<String>), GitSubmoduleCheckout> {
     if path.as_os_str().is_empty()
         || !path
             .components()
@@ -449,13 +473,66 @@ fn resolve_git_submodule_checkout(
     if !child.join(".git").exists() {
         return Err(GitSubmoduleCheckout::NotCheckedOut);
     }
-    let root = resolve_git_repo_root(&child)
-        .map_err(|_| GitSubmoduleCheckout::Unavailable)?
-        .and_then(|root| fs::canonicalize(root).ok());
+    if !read_head {
+        let root = resolve_git_repo_root(&child)
+            .map_err(|_| GitSubmoduleCheckout::Unavailable)?
+            .and_then(|root| fs::canonicalize(root).ok());
+        if root.as_deref() != Some(child.as_path()) {
+            return Err(GitSubmoduleCheckout::NotCheckedOut);
+        }
+        return Ok((child, None));
+    }
+    let output = git_submodule_read_command(&child)
+        .args([
+            "rev-parse",
+            "--show-toplevel",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            "HEAD",
+        ])
+        .output()
+        .map_err(|_| GitSubmoduleCheckout::Unavailable)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some((raw_root, head)) =
+        parse_submodule_checkout_and_head_output(&stdout, output.status.success())
+    else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.trim().contains("not a git repository") {
+            return Err(GitSubmoduleCheckout::NotCheckedOut);
+        }
+        return Err(GitSubmoduleCheckout::Unavailable);
+    };
+    let root = fs::canonicalize(raw_root).ok();
     if root.as_deref() != Some(child.as_path()) {
         return Err(GitSubmoduleCheckout::NotCheckedOut);
     }
-    Ok(child)
+    Ok((child, head))
+}
+
+fn strip_single_trailing_newline(value: &str) -> &str {
+    let stripped = value.strip_suffix('\n').unwrap_or(value);
+    #[cfg(windows)]
+    let stripped = stripped.strip_suffix('\r').unwrap_or(stripped);
+    stripped
+}
+
+fn parse_submodule_checkout_and_head_output(
+    stdout: &str,
+    status_success: bool,
+) -> Option<(&str, Option<String>)> {
+    let trimmed = strip_single_trailing_newline(stdout);
+    if status_success {
+        let (raw_root, raw_oid) = trimmed.rsplit_once('\n')?;
+        #[cfg(windows)]
+        let raw_root = raw_root.strip_suffix('\r').unwrap_or(raw_root);
+        if raw_root.is_empty() || !is_git_oid_hex(raw_oid) {
+            return None;
+        }
+        Some((raw_root, Some(raw_oid.to_owned())))
+    } else {
+        (!trimmed.is_empty()).then_some((trimmed, None))
+    }
 }
 
 pub(crate) fn git_submodule_read_command(child: &FsPath) -> Command {
@@ -467,16 +544,14 @@ pub(crate) fn git_submodule_read_command(child: &FsPath) -> Command {
     command
 }
 
+#[cfg(test)]
 pub(crate) fn git_submodule_checkout_head(child: &FsPath) -> Option<String> {
     let output = git_submodule_read_command(child)
         .args(["rev-parse", "--verify", "HEAD"])
         .output()
         .ok()?;
     let oid = std::str::from_utf8(&output.stdout).ok()?.trim();
-    (output.status.success()
-        && matches!(oid.len(), 40 | 64)
-        && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    .then(|| oid.to_owned())
+    (output.status.success() && is_git_oid_hex(oid)).then(|| oid.to_owned())
 }
 
 pub(crate) fn read_git_submodule_commit_files(
@@ -574,4 +649,132 @@ fn git_submodule_file_list(paths: impl Iterator<Item = String>) -> GitSubmoduleF
     let mut files = GitSubmoduleFileList::default();
     paths.for_each(|path| files.push(path));
     files.into_group()
+}
+
+#[cfg(test)]
+mod git_status_consolidation_tests {
+    use super::*;
+
+    fn run_git(dir: &FsPath, args: &[&str]) -> String {
+        let output = git_command()
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git command should run");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn parse_submodule_checkout_and_head_preserves_multiline_paths_and_splits_from_right() {
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        let multiline_with_head = format!("/tmp/line1\nline2/sub\n{oid}\n");
+        assert_eq!(
+            parse_submodule_checkout_and_head_output(&multiline_with_head, true),
+            Some(("/tmp/line1\nline2/sub", Some(oid.to_owned())))
+        );
+        assert_eq!(
+            parse_submodule_checkout_and_head_output("/tmp/line1\nline2/sub\n", false),
+            Some(("/tmp/line1\nline2/sub", None))
+        );
+        #[cfg(not(windows))]
+        {
+            let cr_component = format!("/tmp/sub\r\n{oid}\n");
+            assert_eq!(
+                parse_submodule_checkout_and_head_output(&cr_component, true),
+                Some(("/tmp/sub\r", Some(oid.to_owned())))
+            );
+            assert_eq!(
+                parse_submodule_checkout_and_head_output("/tmp/sub\r\n", false),
+                Some(("/tmp/sub\r", None))
+            );
+        }
+    }
+
+    #[test]
+    fn submodule_checkout_with_head_handles_committed_unborn_and_uninitialized_children() {
+        let parent = TestTempRoot::create("termal-submodule-rev-parse-head");
+        run_git(&parent, &["init", "--quiet"]);
+        run_git(&parent, &["config", "user.name", "Test"]);
+        run_git(&parent, &["config", "user.email", "test@example.com"]);
+        fs::write(parent.join("parent.txt"), "parent\n").unwrap();
+        run_git(&parent, &["add", "parent.txt"]);
+        run_git(&parent, &["commit", "--quiet", "-m", "parent init"]);
+
+        let uninitialized = parent.join("uninit");
+        fs::create_dir(&uninitialized).unwrap();
+        assert!(matches!(
+            resolve_git_submodule_checkout_with_head(&parent, FsPath::new("uninit"), true),
+            Err(GitSubmoduleCheckout::NotCheckedOut)
+        ));
+
+        // Broken `.git` gitfile pointing at a missing modules directory reaches rev-parse
+        // stderr ("not a git repository") and must classify as NotCheckedOut.
+        let broken_gitfile = parent.join("broken-gitfile");
+        fs::create_dir(&broken_gitfile).unwrap();
+        fs::write(
+            broken_gitfile.join(".git"),
+            "gitdir: ../missing-modules/broken\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            resolve_git_submodule_checkout_with_head(&parent, FsPath::new("broken-gitfile"), true),
+            Err(GitSubmoduleCheckout::NotCheckedOut)
+        ));
+
+        // An empty `child/.git` directory passes the `.git` existence check; Git walks up
+        // to the committed parent repo, and the mismatch must return NotCheckedOut without
+        // leaking the parent's HEAD.
+        let empty_dot_git = parent.join("empty-dot-git");
+        fs::create_dir_all(empty_dot_git.join(".git")).unwrap();
+        assert!(matches!(
+            resolve_git_submodule_checkout_with_head(&parent, FsPath::new("empty-dot-git"), true),
+            Err(GitSubmoduleCheckout::NotCheckedOut)
+        ));
+
+        // A malformed `.git` gitfile triggers a non-"not a git repository" rev-parse error
+        // and must classify as Unavailable.
+        let malformed_gitfile = parent.join("malformed-gitfile");
+        fs::create_dir(&malformed_gitfile).unwrap();
+        fs::write(malformed_gitfile.join(".git"), "not-a-gitdir-header\n").unwrap();
+        assert!(matches!(
+            resolve_git_submodule_checkout_with_head(
+                &parent,
+                FsPath::new("malformed-gitfile"),
+                true
+            ),
+            Err(GitSubmoduleCheckout::Unavailable)
+        ));
+
+        let unborn = parent.join("unborn");
+        fs::create_dir(&unborn).unwrap();
+        run_git(&unborn, &["init", "--quiet"]);
+        let (resolved_unborn, unborn_head) =
+            resolve_git_submodule_checkout_with_head(&parent, FsPath::new("unborn"), true)
+                .ok()
+                .expect("unborn submodule checkout should still resolve");
+        assert_eq!(resolved_unborn, fs::canonicalize(&unborn).unwrap());
+        assert_eq!(unborn_head, None);
+
+        let committed = parent.join("committed");
+        fs::create_dir(&committed).unwrap();
+        run_git(&committed, &["init", "--quiet"]);
+        run_git(&committed, &["config", "user.name", "Test"]);
+        run_git(&committed, &["config", "user.email", "test@example.com"]);
+        fs::write(committed.join("file.txt"), "hello\n").unwrap();
+        run_git(&committed, &["add", "file.txt"]);
+        run_git(&committed, &["commit", "--quiet", "-m", "init"]);
+        let expected_head = run_git(&committed, &["rev-parse", "HEAD"]);
+        let (resolved_committed, head) =
+            resolve_git_submodule_checkout_with_head(&parent, FsPath::new("committed"), true)
+                .ok()
+                .expect("committed submodule checkout should resolve with HEAD");
+        assert_eq!(resolved_committed, fs::canonicalize(&committed).unwrap());
+        assert_eq!(head.as_deref(), Some(expected_head.as_str()));
+    }
 }

@@ -289,7 +289,7 @@ pub(crate) async fn commit_git_changes(
             return Err(ApiError::bad_request("commit message cannot be empty"));
         }
 
-        let status_before = load_git_status_for_path(&workdir)?;
+        let status_before = load_git_status_for_repo_root(&workdir, Some(&repo_root), false)?;
         if !has_staged_git_changes(&status_before) {
             return Err(ApiError::bad_request("no staged changes to commit"));
         }
@@ -358,16 +358,17 @@ pub(crate) async fn push_git_changes(
         )?;
 
         let workdir = resolve_existing_requested_path(&request.workdir, "path")?;
-        if let Some(repo_root) = resolve_git_repo_root(&workdir)? {
-            ensure_git_repo_root_write_allowed(
-                &state,
-                request.session_id.as_deref(),
-                request.project_id.as_deref(),
-                &repo_root,
-                "git pushes",
-            )?;
-        }
-        push_git_repo(&workdir)
+        let Some(repo_root) = resolve_git_repo_root(&workdir)? else {
+            return Err(ApiError::bad_request("no git repository found"));
+        };
+        ensure_git_repo_root_write_allowed(
+            &state,
+            request.session_id.as_deref(),
+            request.project_id.as_deref(),
+            &repo_root,
+            "git pushes",
+        )?;
+        push_git_repo_for_root(&workdir, &repo_root)
     })
     .await?;
     Ok(Json(response))
@@ -404,20 +405,21 @@ pub(crate) async fn sync_git_changes(
         )?;
 
         let workdir = resolve_existing_requested_path(&request.workdir, "path")?;
-        if let Some(repo_root) = resolve_git_repo_root(&workdir)? {
-            ensure_git_repo_root_write_allowed(
-                &state,
-                request.session_id.as_deref(),
-                request.project_id.as_deref(),
-                &repo_root,
-                "git sync",
-            )?;
-        }
+        let Some(repo_root) = resolve_git_repo_root(&workdir)? else {
+            return Err(ApiError::bad_request("no git repository found"));
+        };
+        ensure_git_repo_root_write_allowed(
+            &state,
+            request.session_id.as_deref(),
+            request.project_id.as_deref(),
+            &repo_root,
+            "git sync",
+        )?;
         // A pull may rewrite files under a mediated turn's open check, while
         // it runs.
-        state.engram_host().host_write(&workdir);
-        let synced = sync_git_repo(&workdir);
-        state.engram_host().host_write(&workdir);
+        state.engram_host().host_write(&repo_root);
+        let synced = sync_git_repo_for_root(&workdir, &repo_root);
+        state.engram_host().host_write(&repo_root);
         synced
     })
     .await?;

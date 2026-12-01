@@ -4825,9 +4825,10 @@ pub(crate) fn prepare_isolated_delegation_worktree(
                 "delegation cwd `{source_cwd}` could not be resolved: {err}"
             ))
         })?;
-    let source_repo_root = resolve_git_repo_root(&source_cwd_path)?.ok_or_else(|| {
-        ApiError::bad_request("isolatedWorktree delegation requires a git repository")
-    })?;
+    let (source_repo_root, source_common_dir) =
+        resolve_git_repo_root_and_common_dir(&source_cwd_path)?.ok_or_else(|| {
+            ApiError::bad_request("isolatedWorktree delegation requires a git repository")
+        })?;
     let source_repo_root = fs::canonicalize(&source_repo_root)
         .map(|path| normalize_user_facing_path(&path))
         .map_err(|err| {
@@ -4852,8 +4853,9 @@ pub(crate) fn prepare_isolated_delegation_worktree(
 
     ensure_isolated_worktree_target_available(&worktree_root)?;
     if let Some(base) = worker_base {
-        let prepared = prepare_committed_worker_worktree(
+        let prepared = prepare_committed_worker_worktree_with_common_dir(
             &source_repo_root,
+            source_common_dir.as_deref(),
             &worktree_root,
             &relative_cwd,
             base,
@@ -4882,7 +4884,12 @@ pub(crate) fn prepare_isolated_delegation_worktree(
     validate_isolated_worktree_no_untracked_files(&untracked_files)?;
     validate_isolated_worktree_patch_size(&staged_patch, &unstaged_patch)?;
 
-    create_detached_git_worktree(&source_repo_root, &worktree_root, "HEAD")?;
+    create_detached_git_worktree_with_common_dir(
+        &source_repo_root,
+        source_common_dir.as_deref(),
+        &worktree_root,
+        "HEAD",
+    )?;
     let mut cleanup_guard = IsolatedWorktreeCleanupGuard::new(&source_repo_root, &worktree_root);
     record_delegation_worktree_owner(&worktree_root, delegation_id)?;
     if git_patch_has_content(&staged_patch) {
@@ -4964,12 +4971,26 @@ fn ensure_isolated_worktree_target_available(worktree_root: &FsPath) -> Result<(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn create_detached_git_worktree(
     source_repo_root: &FsPath,
     worktree_root: &FsPath,
     revision: &str,
 ) -> Result<(), ApiError> {
-    refuse_worktree_beyond_git_path_limit(source_repo_root, worktree_root)?;
+    create_detached_git_worktree_with_common_dir(source_repo_root, None, worktree_root, revision)
+}
+
+pub(crate) fn create_detached_git_worktree_with_common_dir(
+    source_repo_root: &FsPath,
+    common_dir: Option<&str>,
+    worktree_root: &FsPath,
+    revision: &str,
+) -> Result<(), ApiError> {
+    refuse_worktree_beyond_git_path_limit_with_common_dir(
+        source_repo_root,
+        worktree_root,
+        common_dir,
+    )?;
     let parent = worktree_root.parent().ok_or_else(|| {
         ApiError::bad_request(format!(
             "isolated worktree path `{}` is invalid",

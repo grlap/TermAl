@@ -1525,7 +1525,9 @@ impl AppState {
     /// Loads project Git status best effort.
     fn load_project_git_status_best_effort(&self, project: &Project) -> Option<GitStatusResponse> {
         if project.remote_id == LOCAL_REMOTE_ID {
-            return load_git_status_for_path(FsPath::new(&project.root_path)).ok();
+            let workdir = normalize_git_workdir_path(FsPath::new(&project.root_path)).ok()?;
+            let repo_root = resolve_git_repo_root(&workdir).ok()?;
+            return load_git_status_for_repo_root(&workdir, repo_root.as_deref(), false).ok();
         }
         let scope = self
             .remote_scope_for_request(None, Some(project.id.as_str()))

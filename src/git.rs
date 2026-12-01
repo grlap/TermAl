@@ -318,7 +318,7 @@ fn inspect_empty_git_diff(
     original_path: Option<&str>,
     section_id: GitDiffSection,
 ) -> Result<String, ApiError> {
-    let status = load_git_status_for_path(repo_root)?;
+    let status = load_git_status_for_repo_root(repo_root, Some(repo_root), false)?;
     let selected_change_still_exists = status.files.iter().any(|file| {
         let matches_path = file.path == current_path
             || file.original_path.as_deref() == Some(current_path)
@@ -343,20 +343,8 @@ fn inspect_empty_git_diff(
         ));
     }
 
-    let summary = load_git_file_diff_metadata(
-        repo_root,
-        current_path,
-        original_path,
-        section_id,
-        "--summary",
-    )?;
-    let numstat = load_git_file_diff_metadata(
-        repo_root,
-        current_path,
-        original_path,
-        section_id,
-        "--numstat",
-    )?;
+    let (summary, numstat) =
+        load_git_file_diff_summary_and_numstat(repo_root, current_path, original_path, section_id)?;
 
     Ok(empty_git_diff_reason(
         current_path,
@@ -416,13 +404,41 @@ pub(crate) fn empty_git_diff_reason(
     )
 }
 
-fn load_git_file_diff_metadata(
+fn is_git_diff_numstat_line(line: &str) -> bool {
+    let mut fields = line.split('\t');
+    let (Some(added), Some(deleted), Some(_path)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    let is_count = |value: &str| {
+        value == "-" || (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    is_count(added) && is_count(deleted)
+}
+
+pub(crate) fn split_git_diff_summary_and_numstat(output: &str) -> (String, String) {
+    let mut summary = String::new();
+    let mut numstat = String::new();
+    for line in output.lines() {
+        let target = if is_git_diff_numstat_line(line) {
+            &mut numstat
+        } else {
+            &mut summary
+        };
+        if !target.is_empty() {
+            target.push('\n');
+        }
+        target.push_str(line);
+    }
+    (summary, numstat)
+}
+
+fn load_git_file_diff_summary_and_numstat(
     repo_root: &FsPath,
     current_path: &str,
     original_path: Option<&str>,
     section_id: GitDiffSection,
-    output_flag: &str,
-) -> Result<String, ApiError> {
+) -> Result<(String, String), ApiError> {
     let pathspecs = collect_git_pathspecs(current_path, original_path);
     let mut command = git_literal_pathspec_command();
     command
@@ -435,13 +451,13 @@ fn load_git_file_diff_metadata(
     }
 
     let output = command
-        .arg(output_flag)
-        .arg("--")
+        .args(["--summary", "--numstat", "--"])
         .args(&pathspecs)
         .output()
         .map_err(|err| ApiError::internal(format!("failed to inspect git diff: {err}")))?;
     if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        let text = String::from_utf8_lossy(&output.stdout);
+        return Ok(split_git_diff_summary_and_numstat(&text));
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -1254,15 +1270,23 @@ pub(crate) fn build_git_commit_summary(message: &str) -> String {
 }
 
 /// Pushes Git repo.
+#[cfg(test)]
 pub(crate) fn push_git_repo(workdir: &FsPath) -> Result<GitRepoActionResponse, ApiError> {
     let workdir = normalize_git_workdir_path(workdir)?;
     let Some(repo_root) = resolve_git_repo_root(&workdir)? else {
         return Err(ApiError::bad_request("no git repository found"));
     };
+    push_git_repo_for_root(&workdir, &repo_root)
+}
 
-    let status_before = load_git_status_for_path(&workdir)?;
-    run_git_repo_command(&repo_root, &["push"], "failed to push git changes")?;
-    let status = load_git_status_for_path(&workdir)?;
+/// Pushes Git repo using a pre-resolved repository root.
+pub(crate) fn push_git_repo_for_root(
+    workdir: &FsPath,
+    repo_root: &FsPath,
+) -> Result<GitRepoActionResponse, ApiError> {
+    let status_before = load_git_status_for_repo_root(workdir, Some(repo_root), false)?;
+    run_git_repo_command(repo_root, &["push"], "failed to push git changes")?;
+    let status = load_git_status_for_path(workdir)?;
     Ok(GitRepoActionResponse {
         summary: build_git_push_summary(&status_before, &status),
         status,
@@ -1270,13 +1294,21 @@ pub(crate) fn push_git_repo(workdir: &FsPath) -> Result<GitRepoActionResponse, A
 }
 
 /// Syncs Git repo.
+#[cfg(test)]
 pub(crate) fn sync_git_repo(workdir: &FsPath) -> Result<GitRepoActionResponse, ApiError> {
     let workdir = normalize_git_workdir_path(workdir)?;
     let Some(repo_root) = resolve_git_repo_root(&workdir)? else {
         return Err(ApiError::bad_request("no git repository found"));
     };
+    sync_git_repo_for_root(&workdir, &repo_root)
+}
 
-    let status_before = load_git_status_for_path(&workdir)?;
+/// Syncs Git repo using a pre-resolved repository root.
+pub(crate) fn sync_git_repo_for_root(
+    workdir: &FsPath,
+    repo_root: &FsPath,
+) -> Result<GitRepoActionResponse, ApiError> {
+    let status_before = load_git_status_for_repo_root(workdir, Some(repo_root), false)?;
     if status_before.upstream.is_none() {
         return Err(ApiError::bad_request(
             "git sync requires a tracking upstream branch",
@@ -1284,12 +1316,12 @@ pub(crate) fn sync_git_repo(workdir: &FsPath) -> Result<GitRepoActionResponse, A
     }
 
     run_git_repo_command(
-        &repo_root,
+        repo_root,
         &["pull", "--ff-only"],
         "failed to pull git changes",
     )?;
-    run_git_repo_command(&repo_root, &["push"], "failed to push git changes")?;
-    let status = load_git_status_for_path(&workdir)?;
+    run_git_repo_command(repo_root, &["push"], "failed to push git changes")?;
+    let status = load_git_status_for_path(workdir)?;
     Ok(GitRepoActionResponse {
         summary: build_git_sync_summary(&status_before, &status),
         status,
@@ -1366,6 +1398,64 @@ fn build_git_repo_action_summary(
     }
 }
 
+/// Classifies a non-zero `git rev-parse` exit into `Ok(None)` when outside a
+/// Git repository or `Err(ApiError::internal)` otherwise.
+fn handle_git_rev_parse_failure<T>(stderr: &[u8]) -> Result<Option<T>, ApiError> {
+    let stderr = String::from_utf8_lossy(stderr);
+    let trimmed = stderr.trim();
+    if trimmed.contains("not a git repository") {
+        return Ok(None);
+    }
+
+    Err(ApiError::internal(format!(
+        "git rev-parse failed: {trimmed}"
+    )))
+}
+
+/// Validates a two-line `--path-format=absolute --show-toplevel --git-common-dir`
+/// stdout payload on Windows. Returns `None` when older Git echoes an unsupported
+/// option or emits relative/unexpected output so the caller can fall back safely.
+#[cfg(any(windows, test))]
+fn parse_windows_repo_root_and_common_dir(stdout: &str) -> Option<(PathBuf, String)> {
+    let trimmed = stdout.strip_suffix('\n').unwrap_or(stdout);
+    let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
+    let mut lines = trimmed
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    let repo_root = lines.next()?;
+    let common_dir = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    if repo_root.is_empty()
+        || common_dir.is_empty()
+        || repo_root.starts_with('-')
+        || common_dir.starts_with('-')
+    {
+        return None;
+    }
+    if !is_windows_or_native_absolute_path(repo_root)
+        || !is_windows_or_native_absolute_path(common_dir)
+    {
+        return None;
+    }
+    Some((PathBuf::from(repo_root), common_dir.to_owned()))
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_or_native_absolute_path(path: &str) -> bool {
+    if FsPath::new(path).is_absolute() {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    let is_drive_root = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\');
+    let is_unc = path.starts_with("\\\\") || path.starts_with("//");
+    is_drive_root || is_unc
+}
+
 /// Resolves Git repo root.
 pub(crate) fn resolve_git_repo_root(workdir: &FsPath) -> Result<Option<PathBuf>, ApiError> {
     let output = git_command()
@@ -1383,15 +1473,43 @@ pub(crate) fn resolve_git_repo_root(workdir: &FsPath) -> Result<Option<PathBuf>,
         return Ok((!repo_root.is_empty()).then(|| PathBuf::from(repo_root)));
     }
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let trimmed = stderr.trim();
-    if trimmed.contains("not a git repository") {
-        return Ok(None);
-    }
+    handle_git_rev_parse_failure(&output.stderr)
+}
 
-    Err(ApiError::internal(format!(
-        "git rev-parse failed: {trimmed}"
-    )))
+/// Resolves Git repo root and, on Windows, also returns the absolute common Git
+/// directory from the same `rev-parse` invocation so callers can check Windows
+/// worktree path limits without spawning a second `git rev-parse`.
+pub(crate) fn resolve_git_repo_root_and_common_dir(
+    workdir: &FsPath,
+) -> Result<Option<(PathBuf, Option<String>)>, ApiError> {
+    #[cfg(windows)]
+    {
+        let output = git_command()
+            .arg("-C")
+            .arg(workdir)
+            .args([
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--git-common-dir",
+            ])
+            .output()
+            .map_err(|err| ApiError::internal(format!("failed to run git rev-parse: {err}")))?;
+
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Some((repo_root, common_dir)) = parse_windows_repo_root_and_common_dir(&stdout) {
+                return Ok(Some((repo_root, Some(common_dir))));
+            }
+            return Ok(resolve_git_repo_root(workdir)?.map(|root| (root, None)));
+        }
+
+        handle_git_rev_parse_failure(&output.stderr)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(resolve_git_repo_root(workdir)?.map(|root| (root, None)))
+    }
 }
 
 /// Normalizes Git status code.
@@ -1399,5 +1517,127 @@ fn normalize_git_status_code(code: char) -> Option<String> {
     match code {
         ' ' | '.' => None,
         other => Some(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod git_consolidation_tests {
+    use super::*;
+
+    #[test]
+    fn split_git_diff_summary_and_numstat_separates_mode_and_binary_lines() {
+        let combined = "-\t-\tmode change.bin\n mode change 100644 => 100755 script.sh\n";
+        let (summary, numstat) = split_git_diff_summary_and_numstat(combined);
+        assert_eq!(summary, " mode change 100644 => 100755 script.sh");
+        assert_eq!(numstat, "-\t-\tmode change.bin");
+
+        let binary_only = "-\t-\tmode change.bin\n";
+        let (summary, numstat) = split_git_diff_summary_and_numstat(binary_only);
+        assert_eq!(summary, "");
+        assert_eq!(numstat, "-\t-\tmode change.bin");
+        assert!(
+            empty_git_diff_reason(
+                "mode change.bin",
+                GitDiffSection::Unstaged,
+                false,
+                true,
+                &summary,
+                &numstat,
+            )
+            .contains("binary change")
+        );
+    }
+
+    #[test]
+    fn parse_windows_repo_root_and_common_dir_validates_two_absolute_paths() {
+        assert_eq!(
+            parse_windows_repo_root_and_common_dir("C:/repo/wt\nC:/repo/.git\n"),
+            Some((PathBuf::from("C:/repo/wt"), "C:/repo/.git".to_owned()))
+        );
+        assert_eq!(
+            parse_windows_repo_root_and_common_dir("C:\\repo\\wt\r\nC:\\repo\\.git\r\n"),
+            Some((PathBuf::from("C:\\repo\\wt"), "C:\\repo\\.git".to_owned()))
+        );
+        // Older Git predating `--path-format=absolute` echoes the option as line 1.
+        assert_eq!(
+            parse_windows_repo_root_and_common_dir("--path-format=absolute\nC:/repo/wt\n.git\n"),
+            None
+        );
+        // Relative common-dir or missing second line must fall back.
+        assert_eq!(
+            parse_windows_repo_root_and_common_dir("C:/repo/wt\n.git\n"),
+            None
+        );
+        assert_eq!(
+            parse_windows_repo_root_and_common_dir("--path-format=absolute\nC:/repo/.git\n"),
+            None
+        );
+        assert_eq!(parse_windows_repo_root_and_common_dir("C:/repo/wt\n"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_git_repo_root_and_common_dir_matches_separate_queries_for_linked_worktree() {
+        let root = TestTempRoot::create("termal-git-root-common-dir");
+        let main_repo = root.join("main");
+        let linked_wt = root.join("linked-wt");
+        fs::create_dir(&main_repo).unwrap();
+
+        let run_git = |cwd: &FsPath, args: &[&str]| {
+            let output = git_command()
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .output()
+                .expect("git command should execute");
+            assert!(
+                output.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        run_git(&main_repo, &["init", "--quiet"]);
+        run_git(&main_repo, &["config", "user.name", "Test"]);
+        run_git(&main_repo, &["config", "user.email", "test@example.com"]);
+        fs::write(main_repo.join("README.md"), "hello\n").unwrap();
+        run_git(&main_repo, &["add", "README.md"]);
+        run_git(&main_repo, &["commit", "--quiet", "-m", "init"]);
+        run_git(
+            &main_repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                linked_wt.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+
+        let subdir = linked_wt.join("nested");
+        fs::create_dir(&subdir).unwrap();
+
+        let (combined_root, combined_common_dir) = resolve_git_repo_root_and_common_dir(&subdir)
+            .expect("combined rev-parse should succeed")
+            .expect("linked worktree subdir should resolve inside repo");
+        let separate_root = resolve_git_repo_root(&subdir)
+            .expect("separate rev-parse should succeed")
+            .expect("linked worktree subdir should resolve root");
+        assert_eq!(
+            fs::canonicalize(&combined_root).unwrap(),
+            fs::canonicalize(&separate_root).unwrap()
+        );
+        let common_dir =
+            combined_common_dir.expect("Windows combined query should return common dir");
+        assert_eq!(
+            fs::canonicalize(&common_dir).unwrap(),
+            fs::canonicalize(main_repo.join(".git")).unwrap()
+        );
+
+        // Passing a file directly to resolve_git_repo_root must fail, preserving push/sync rejection.
+        let file_path = linked_wt.join("README.md");
+        assert!(resolve_git_repo_root(&file_path).is_err());
     }
 }

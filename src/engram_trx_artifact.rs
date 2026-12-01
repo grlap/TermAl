@@ -796,19 +796,27 @@ fn engram_artifact_ignored(root: &FsPath, canonical: &FsPath) -> Result<(), &'st
         .map_err(|_| "the artifact is outside the worktree")?;
     let relative = relative.to_str().ok_or(UNREAD)?.replace('\\', "/");
     let pathspec = format!(":(literal){relative}");
-    let listed = |args: &[&str]| -> Result<bool, &'static str> {
-        let mut command = vec!["ls-files", "-z"];
-        command.extend_from_slice(args);
-        command.extend_from_slice(&["--", &pathspec]);
-        let output = git.run(&command, false).map_err(|_| UNREAD)?;
-        Ok(output
-            .split(|byte| *byte == 0)
-            .any(|path| path == relative.as_bytes()))
-    };
-    if listed(&["--cached", "--others", "--exclude-standard"])? {
-        return Err("the artifact is not ignored, or it is tracked");
-    }
-    if !listed(&["--others", "--ignored", "--exclude-standard"])? {
+    // `--others --ignored --exclude-standard` lists only existing untracked
+    // paths matched by standard ignore rules; tracked paths (including
+    // force-added ignored paths) and unignored untracked paths are omitted.
+    let output = git
+        .run(
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--",
+                &pathspec,
+            ],
+            false,
+        )
+        .map_err(|_| UNREAD)?;
+    if !output
+        .split(|byte| *byte == 0)
+        .any(|path| path == relative.as_bytes())
+    {
         return Err("the artifact is not ignored, or it is tracked");
     }
     Ok(())
@@ -974,4 +982,73 @@ pub(crate) fn engram_declared_refs(
     }
     refs.retain(|reference| reference.len() <= ENGRAM_CHECK_REF_MAX_BYTES);
     refs
+}
+
+#[cfg(test)]
+mod engram_artifact_ignored_tests {
+    use super::*;
+
+    fn run_git(dir: &FsPath, args: &[&str]) {
+        let output = git_command()
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git command should run");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn engram_artifact_ignored_accepts_only_existing_untracked_ignored_paths_and_keeps_filter_refusal()
+     {
+        let root = TestTempRoot::create("termal-artifact-ignored");
+        run_git(&root, &["init", "--quiet"]);
+        run_git(&root, &["config", "user.name", "Test"]);
+        run_git(&root, &["config", "user.email", "test@example.com"]);
+        fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
+        fs::create_dir(root.join("ignored")).unwrap();
+        let ignored_untracked = root.join("ignored/ok.trx");
+        let ignored_tracked = root.join("ignored/tracked.trx");
+        let tracked_normal = root.join("tracked.trx");
+        let untracked_visible = root.join("visible.trx");
+        fs::write(&ignored_untracked, "<TestRun/>").unwrap();
+        fs::write(&ignored_tracked, "<TestRun/>").unwrap();
+        fs::write(&tracked_normal, "<TestRun/>").unwrap();
+        fs::write(&untracked_visible, "<TestRun/>").unwrap();
+        run_git(&root, &["add", ".gitignore", "tracked.trx"]);
+        run_git(&root, &["add", "-f", "ignored/tracked.trx"]);
+        run_git(&root, &["commit", "--quiet", "-m", "init"]);
+
+        let canonical_root = fs::canonicalize(root.path()).unwrap();
+        assert_eq!(
+            engram_artifact_ignored(&root, &fs::canonicalize(&ignored_untracked).unwrap()),
+            Ok(())
+        );
+        assert!(
+            engram_artifact_ignored(&root, &fs::canonicalize(&ignored_tracked).unwrap()).is_err()
+        );
+        assert!(
+            engram_artifact_ignored(&root, &fs::canonicalize(&tracked_normal).unwrap()).is_err()
+        );
+        assert!(
+            engram_artifact_ignored(&root, &fs::canonicalize(&untracked_visible).unwrap()).is_err()
+        );
+        assert!(
+            engram_artifact_ignored(&root, &canonical_root.join("ignored/missing.trx")).is_err()
+        );
+
+        run_git(
+            &root,
+            &["config", "filter.review.process", "touch executed"],
+        );
+        assert_eq!(
+            engram_artifact_ignored(&root, &fs::canonicalize(&ignored_untracked).unwrap()),
+            Err("the artifact's ignore state cannot be read")
+        );
+        assert!(!root.join("executed").exists());
+    }
 }

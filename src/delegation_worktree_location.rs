@@ -59,19 +59,25 @@ fn git_worktree_admin_dir(common: &str, name: &str) -> String {
 /// directory it creates, so the longer of the two must fit. Other platforms
 /// allow paths far longer than any worktree TermAl creates.
 #[cfg(windows)]
-pub(crate) fn refuse_worktree_beyond_git_path_limit(
+pub(crate) fn refuse_worktree_beyond_git_path_limit_with_common_dir(
     source_repo_root: &FsPath,
     worktree_root: &FsPath,
+    common_dir: Option<&str>,
 ) -> Result<(), ApiError> {
     let Some(folder) = worktree_root.file_name() else {
         return Ok(());
     };
-    let common = git_repo_output(
-        source_repo_root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        "failed to read the source repository's Git directory",
-    )?;
-    let common = String::from_utf8_lossy(&common).trim().to_owned();
+    let common = match common_dir {
+        Some(common) if !common.is_empty() => common.to_owned(),
+        _ => {
+            let common = git_repo_output(
+                source_repo_root,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                "failed to read the source repository's Git directory",
+            )?;
+            String::from_utf8_lossy(&common).trim().to_owned()
+        }
+    };
     let admin = git_worktree_admin_dir(&common, &folder.to_string_lossy());
     let git_file = format!("{}/.git", worktree_root.to_string_lossy());
     let (longest, length) = [admin, git_file]
@@ -95,9 +101,10 @@ pub(crate) fn refuse_worktree_beyond_git_path_limit(
 }
 
 #[cfg(not(windows))]
-pub(crate) fn refuse_worktree_beyond_git_path_limit(
+pub(crate) fn refuse_worktree_beyond_git_path_limit_with_common_dir(
     _source_repo_root: &FsPath,
     _worktree_root: &FsPath,
+    _common_dir: Option<&str>,
 ) -> Result<(), ApiError> {
     Ok(())
 }
