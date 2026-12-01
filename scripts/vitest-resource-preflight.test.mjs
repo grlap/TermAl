@@ -49,7 +49,7 @@ test("resource preflight rejects a starved process with actionable metrics", () 
       assert.match(error.message, /median ratio 5\.50 > 3\.00/);
       assert.match(error.message, /sample ratios: 5\.00, 5\.50, 6\.00/);
       assert.match(error.message, /System load is 12\.0 across 8 logical CPUs/);
-      assert.match(error.message, /not expanded and tests were not retried/);
+      assert.match(error.message, /Per-test and per-hook timeouts are disabled and tests were not retried/);
       return true;
     },
   );

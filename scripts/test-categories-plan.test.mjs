@@ -1,13 +1,14 @@
 // Exercises the UI category planner's per-project accounting without running
 // Vitest.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   accountingSummaryLines,
   accountVitestRun,
+  loadCategoryManifest,
   resolveCategory,
 } from "./test-categories-plan.mjs";
 import { testTempDirectory } from "./test-temp-root.mjs";
@@ -18,8 +19,13 @@ const uiRoot = join(projectRoot, "ui");
 // A small manifest in the shape of ui/test-categories.ts.
 function manifestOf(projects) {
   return {
-    projects: projects.map(([name, files, groupOrder]) => ({
-      name, include: files, exclude: [], groupOrder, environment: "jsdom",
+    projects: projects.map(([name, files, groupOrder, serialized]) => ({
+      name,
+      include: files,
+      exclude: [],
+      groupOrder,
+      environment: "jsdom",
+      ...(serialized === undefined ? {} : { serialized }),
     })),
     projectSelects: (project, file) => project.include.includes(file),
   };
@@ -360,5 +366,135 @@ test("the summary names each project, its lane and an unknown outcome as unknown
     "missing projects: unknown (the runner wrote no Vitest report)",
     "  ui-unit: unknown: 2 files selected, outcome unknown",
     "  ui-heavy [serialized lane]: unknown: 1 files selected, outcome unknown",
+  ]);
+});
+
+test("parallel projects may overlap files within their own group while serialized projects and group order stay enforced", () => {
+  const mixed = manifestOf([
+    ["unit", ["src/a.test.ts", "src/b.test.ts"], 1, false],
+    ["heavy", ["src/c.test.tsx", "src/d.test.tsx"], 2, true],
+  ]);
+  const baseline = ["src/a.test.ts", "src/b.test.ts", "src/c.test.tsx", "src/d.test.tsx"];
+  const report = (windows) => JSON.stringify({
+    testResults: windows.map(([file, startTime, endTime]) => ({
+      name: join(uiRoot, file).split("\\").join("/"),
+      status: "passed",
+      startTime,
+      endTime,
+      assertionResults: [{ fullName: `${file} works`, status: "passed" }],
+    })),
+  });
+
+  // Overlapping files inside serialized:false unit pass, and heavy runs serialized after unit ends.
+  const ok = accountVitestRun({
+    manifest: mixed,
+    uiRoot,
+    baseline,
+    accounted: ["unit", "heavy"],
+    reportText: report([
+      ["src/a.test.ts", 1000, 1020],
+      ["src/b.test.ts", 1005, 1025],
+      ["src/c.test.tsx", 1030, 1040],
+      ["src/d.test.tsx", 1040, 1050],
+    ]),
+  });
+  assert.equal(ok.status, "complete");
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.projects[0].status, "passed");
+  assert.equal(ok.projects[0].serialized, false);
+  assert.equal(ok.projects[0].overlappingFiles, 1);
+  assert.equal(ok.projects[1].status, "passed");
+  assert.equal(ok.projects[1].serialized, true);
+  assert.deepEqual(accountingSummaryLines([{ name: "vitest", accounting: ok }]), [
+    "vitest projects: complete",
+    "  ui-unit: passed: 2/2 files, 2 passed, 0 failed, 0 skipped",
+    "  ui-heavy [serialized lane]: passed: 2/2 files, 2 passed, 0 failed, 0 skipped",
+  ]);
+
+  // Overlapping files inside serialized:true heavy still fail as unserialized.
+  const heavyOverlap = accountVitestRun({
+    manifest: mixed,
+    uiRoot,
+    baseline,
+    accounted: ["unit", "heavy"],
+    reportText: report([
+      ["src/a.test.ts", 1000, 1020],
+      ["src/b.test.ts", 1005, 1025],
+      ["src/c.test.tsx", 1030, 1050],
+      ["src/d.test.tsx", 1040, 1060],
+    ]),
+  });
+  assert.equal(heavyOverlap.status, "incomplete");
+  assert.equal(heavyOverlap.projects[1].status, "unserialized");
+  assert.match(accountingSummaryLines([{ name: "vitest", accounting: heavyOverlap }]).join("\n"),
+    /ui-heavy \[serialized lane\]: unserialized: .*1 overlapping/u);
+
+  // Cross-group overlap between parallel unit and serialized heavy still fails group order.
+  const crossGroup = accountVitestRun({
+    manifest: mixed,
+    uiRoot,
+    baseline,
+    accounted: ["unit", "heavy"],
+    reportText: report([
+      ["src/a.test.ts", 1000, 1020],
+      ["src/b.test.ts", 1005, 1035],
+      ["src/c.test.tsx", 1030, 1040],
+      ["src/d.test.tsx", 1040, 1050],
+    ]),
+  });
+  assert.equal(crossGroup.status, "incomplete");
+  assert.match(crossGroup.problems.join("\n"), /ui-heavy started before ui-unit ended/u);
+});
+
+test("loadCategoryManifest validates optional serialized flags and protects the serialized lane", async (t) => {
+  const dir = mkdtempSync(join(testTempDirectory(), "categories-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const writeManifest = (name, projectsLiteral) => {
+    const root = join(dir, name);
+    mkdirSync(join(root, "ui"), { recursive: true });
+    writeFileSync(join(root, "ui", "test-categories.ts"), [
+      `export const CATEGORY_PROJECTS = ${projectsLiteral};`,
+      "export function projectSelects(project, file) { return project.include.includes(file); }",
+      "",
+    ].join("\n"));
+    return root;
+  };
+
+  await assert.rejects(
+    loadCategoryManifest(writeManifest("bad-type", JSON.stringify([
+      { name: "unit", include: [], exclude: [], groupOrder: 1, serialized: "no" },
+      { name: "heavy", include: [], exclude: [], groupOrder: 2, serialized: true },
+    ]))),
+    /does not declare usable CATEGORY_PROJECTS/u,
+  );
+  await assert.rejects(
+    loadCategoryManifest(writeManifest("unserialized-heavy", JSON.stringify([
+      { name: "unit", include: [], exclude: [], groupOrder: 1, serialized: false },
+      { name: "heavy", include: [], exclude: [], groupOrder: 2, serialized: false },
+    ]))),
+    /cannot mark heavy unserialized/u,
+  );
+  await assert.rejects(
+    loadCategoryManifest(writeManifest("unserialized-app", JSON.stringify([
+      { name: "unit", include: [], exclude: [], groupOrder: 1, serialized: false },
+      { name: "heavy", include: [], exclude: [], groupOrder: 2, serialized: true },
+      { name: "app", include: [], exclude: [], groupOrder: 3, serialized: false },
+    ]))),
+    /cannot mark app unserialized/u,
+  );
+  await assert.rejects(
+    loadCategoryManifest(writeManifest("duplicate-heavy", JSON.stringify([
+      { name: "heavy", include: [], exclude: [], groupOrder: 1, serialized: true },
+      { name: "heavy", include: [], exclude: [], groupOrder: 2, serialized: false },
+    ]))),
+    /declares duplicate project heavy/u,
+  );
+  const loaded = await loadCategoryManifest(writeManifest("valid", JSON.stringify([
+    { name: "unit", include: ["src/a.test.ts"], exclude: [], groupOrder: 1, serialized: false },
+    { name: "heavy", include: ["src/c.test.tsx"], exclude: [], groupOrder: 2, serialized: true },
+  ])));
+  assert.deepEqual(loaded.projects.map((project) => [project.name, project.serialized]), [
+    ["unit", false],
+    ["heavy", true],
   ]);
 });

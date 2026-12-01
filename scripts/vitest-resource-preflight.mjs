@@ -130,7 +130,7 @@ export function formatVitestResourceFailure(assessment) {
       `sample ratios: ${sampleRatios}).`,
     loadDiagnostic,
     "Pause or reduce VM, agent, build, and test workloads, then rerun the gate.",
-    "The unchanged 10-second test timeout is not expanded and tests were not retried.",
+    "Per-test and per-hook timeouts are disabled and tests were not retried.",
   ].join("\n");
 }
 

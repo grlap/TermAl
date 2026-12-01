@@ -520,18 +520,26 @@ category run as a test check.
 The full gate's Vitest stage, and a category run, record one child row per UI
 project under the stage's `accounting`, taken from that same run's JSON report
 (`scripts/test-categories-plan.mjs`): the files the project selects and the
-ones that ran, its test counts, and whether its files' test windows overlapped
-and the projects ran in their declared order. The rows are children of the one
-stage, not further stages. A project that failed, ran nothing, left a selected
-file unrun or a test unfinished, or ran files whose test windows overlap, a
-file that ran outside the plan, a file result that is not whole (no file
-status, test list, test statuses or valid times), and a report that is missing
-or unreadable each fail the stage, even when Vitest exited 0; rows that cannot
-be established are `unknown`, never passed. A file whose tests were all skipped
-has no test window and is left out of the order and overlap checks. `ui-heavy`
-is the serialized lane: the Vitest configuration runs its files one at a time
-in a group of their own. The accounting is a backstop to that: it sees only
-the reported test windows, not collection or environment setup.
+ones that ran, its test counts, whether serialized projects ran their files
+without overlap, and whether the projects ran in their declared order. The rows
+are children of the one stage, not further stages. A project that failed, ran
+nothing, left a selected file unrun or a test unfinished, or (when serialized)
+ran files whose test windows overlap, a file that ran outside the plan, a file
+result that is not whole (no file status, test list, test statuses or valid
+times), and a report that is missing or unreadable each fail the stage, even
+when Vitest exited 0; rows that cannot be established are `unknown`, never
+passed. A file whose tests were all skipped has no test window and is left out
+of the order and overlap checks. `ui-unit` and `ui-component` run with bounded thread-pool parallelism
+(`maxWorkers` capped at `min(4, available CPUs)` and lowered by CLI
+`--maxWorkers` or `--no-file-parallelism`), each in its own `groupOrder` before
+`ui-heavy` and `ui-app`. `ui-heavy` is the serialized lane (and `ui-app` is
+also serialized): the Vitest configuration pins both to `maxWorkers: 1` in
+distinct groups of their own, refuses `VITEST_MAX_WORKERS` in the environment
+because Vitest applies it across every project after config resolution, and
+disables per-test and per-hook wall-clock timeouts (`testTimeout: 0`,
+`hookTimeout: 0`) so results come from actual outcomes rather than artificial
+deadlines. The accounting is a backstop to that: it sees only the reported
+test windows, not collection or environment setup.
 
 Name a shell explicitly when one is required. On Windows, direct `.cmd` and
 `.bat` executables are rejected; use Node with the package's JavaScript CLI or
@@ -1741,26 +1749,32 @@ captures the bug.
 ### UI test categories
 
 `ui/test-categories.ts` places every UI test file in exactly one of four Vitest
-projects, which run in this order, one file at a time:
+projects, which run strictly in this order (`groupOrder` 1 through 4):
 
-- `unit`: a `*.test.ts` file that needs no DOM (explicit list);
+- `unit`: a `*.test.ts` file that needs no DOM (explicit list), running in a
+  node environment with a lightweight node-only setup file (`src/test-setup-node.ts`)
+  and bounded parallel workers (`serialized: false`);
 - `component`: every other `*.test.tsx`, plus the `*.test.ts` files listed as
-  needing the DOM;
+  needing the DOM, running in jsdom with bounded parallel workers
+  (`serialized: false`);
 - `heavy`: a component file with a test at or above 2 s in measured runs, with
   real-time sensitivity, or that exercises the virtualizer and measurement
   lifecycle (explicit list, each with a reason and its resource tags:
-  `cpu-heavy` for measured duration, `wall-clock` for real-time waits);
-- `app`: a file that renders the whole App (explicit list).
+  `cpu-heavy` for measured duration, `wall-clock` for real-time waits), pinned
+  to one file at a time (`serialized: true`, `maxWorkers: 1`);
+- `app`: a file that renders the whole App (explicit list), pinned to one file
+  at a time (`serialized: true`, `maxWorkers: 1`).
 
 The `unit` project runs in a node environment, with no DOM. A unit file whose
 run reaches a DOM global node lacks, such as `document` or `window`, itself or
 through a module it imports, fails and belongs in the list of files that need
 the DOM. Two cases are not caught that way. Browser storage is one, because
-`ui/src/test-setup.ts` supplies in-memory `localStorage` and `sessionStorage`
-in every project. Code behind a `typeof window` or similar check is the other,
-because it takes its non-DOM branch. The other three projects run in jsdom. Each project has its own `sequence.groupOrder`, starting at 1.
-Vitest 4 runs a one-worker, isolated project with groupOrder 0 after every
-ordered group, so 0 would put it last.
+`ui/src/test-setup-node.ts` (also imported by `ui/src/test-setup.ts`) supplies
+in-memory `localStorage` and `sessionStorage` in every project. Code behind a
+`typeof window` or similar check is the other, because it takes its non-DOM
+branch. The other three projects run in jsdom. Each project has its own
+`sequence.groupOrder`, starting at 1. Vitest 4 runs a one-worker, isolated
+project with groupOrder 0 after every ordered group, so 0 would put it last.
 
 Add a new `*.test.ts` file to the unit list, the list of files that need the
 DOM, or the `app` list. Use `app` for tests that render the whole App.

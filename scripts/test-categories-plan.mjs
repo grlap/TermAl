@@ -5,8 +5,8 @@
 // is no second list; resolving a category name to its project; listing the
 // active UI test files; and accounting one Vitest run per project from that
 // same run's JSON report: which selected files ran, which did not, test
-// counts, and whether each project's files ran one at a time and the projects
-// in their declared order.
+// counts, whether serialized projects ran their files one at a time, and
+// whether the projects ran in their declared order.
 // Does not own: which project a file belongs to (ui/test-categories.ts and its
 // `projectSelects`), running stages, results files or the summary
 // (test-launcher.mjs), or per-test durations (test-durations.mjs).
@@ -21,6 +21,7 @@ export const partialCheckLabel = "partial check, not the full gate";
 // decision names the existing heavy project, which the effective Vitest
 // configuration runs one file at a time, in a group of its own.
 export const serializedLaneProject = "heavy";
+const requiredSerializedProjects = new Set([serializedLaneProject, "app"]);
 // Recorded file lists are bounded; their counts stay exact.
 const recordedFileLimit = 50;
 
@@ -30,11 +31,24 @@ export async function loadCategoryManifest(root) {
   if (!Array.isArray(projects) || projects.length === 0 ||
       typeof manifest.projectSelects !== "function" ||
       projects.some((project) => typeof project?.name !== "string" ||
-        !/^[a-z][a-z0-9-]*$/u.test(project.name) || !Number.isInteger(project.groupOrder))) {
+        !/^[a-z][a-z0-9-]*$/u.test(project.name) || !Number.isInteger(project.groupOrder) ||
+        (project.serialized !== undefined && typeof project.serialized !== "boolean"))) {
     throw new Error("ui/test-categories.ts does not declare usable CATEGORY_PROJECTS and projectSelects");
   }
-  if (!projects.some((project) => project.name === serializedLaneProject)) {
+  const seenNames = new Set();
+  for (const project of projects) {
+    if (seenNames.has(project.name)) {
+      throw new Error(`ui/test-categories.ts declares duplicate project ${project.name}`);
+    }
+    seenNames.add(project.name);
+  }
+  if (!seenNames.has(serializedLaneProject)) {
     throw new Error(`ui/test-categories.ts declares no ${serializedLaneProject} project for the serialized lane`);
+  }
+  for (const project of projects) {
+    if (requiredSerializedProjects.has(project.name) && project.serialized === false) {
+      throw new Error(`ui/test-categories.ts cannot mark ${project.name} unserialized`);
+    }
   }
   return { projects, projectSelects: manifest.projectSelects };
 }
@@ -160,12 +174,14 @@ export function accountVitestRun({ manifest, uiRoot, baseline, accounted, report
       owners.set(file, selecting[0].name);
     }
   }
+  const projectSerialized = (project) => project.serialized !== false;
   const rowBase = (project) => ({
     kind: "test",
     category: categoryName(project),
     project: project.name,
     groupOrder: project.groupOrder,
     lane: project.name === serializedLaneProject ? "serialized" : "ordered",
+    serialized: projectSerialized(project),
     selectedFiles: baseline.filter((file) => owners.get(file) === project.name).length,
   });
   let report;
@@ -226,6 +242,7 @@ export function accountVitestRun({ manifest, uiRoot, baseline, accounted, report
     const starts = times.map((time) => time.startTime);
     const ends = times.map((time) => time.endTime);
     const overlaps = overlappingFiles(times);
+    const serialized = projectSerialized(project);
     const status = ran.length === 0
       ? "empty"
       : failedFiles > 0 || tests.failed > 0
@@ -234,7 +251,7 @@ export function accountVitestRun({ manifest, uiRoot, baseline, accounted, report
           ? "unknown"
           : unrun.length > 0 || tests.pending > 0
             ? "incomplete"
-            : overlaps > 0 ? "unserialized" : "passed";
+            : serialized && overlaps > 0 ? "unserialized" : "passed";
     return {
       ...row,
       status,
@@ -313,7 +330,7 @@ export function accountingSummaryLines(stages) {
       const lane = row.lane === "serialized" ? " [serialized lane]" : "";
       const detail = !row.tests
         ? `${row.selectedFiles} files selected, outcome unknown`
-        : `${row.executedFiles}/${row.selectedFiles} files, ${row.tests.passed} passed, ${row.tests.failed} failed, ${row.tests.skipped} skipped${row.tests.pending ? `, ${row.tests.pending} not finished` : ""}${row.malformedFiles ? `, ${row.malformedFiles} unreadable file results` : ""}${row.unrunFiles ? `, ${row.unrunFiles} unrun` : ""}${row.overlappingFiles ? `, ${row.overlappingFiles} overlapping` : ""}`;
+        : `${row.executedFiles}/${row.selectedFiles} files, ${row.tests.passed} passed, ${row.tests.failed} failed, ${row.tests.skipped} skipped${row.tests.pending ? `, ${row.tests.pending} not finished` : ""}${row.malformedFiles ? `, ${row.malformedFiles} unreadable file results` : ""}${row.unrunFiles ? `, ${row.unrunFiles} unrun` : ""}${row.serialized !== false && row.overlappingFiles ? `, ${row.overlappingFiles} overlapping` : ""}`;
       lines.push(`  ${row.category}${lane}: ${row.status}: ${detail}`);
     }
   }

@@ -3,8 +3,9 @@ The UI test categories: the manifest for the projects in vite.config.ts.
 
 Owns: which category each UI test file belongs to, the resource tags of the
 heavy files, and the four Vitest projects built from them (unit, component,
-heavy, app, run in that order, one file at a time), with the test
-environment of each: node for unit, jsdom for the others.
+heavy, app, run in that order), with each project's test environment (node for
+unit, jsdom for the others) and serialization flag (bounded parallel workers
+for unit and component; strictly one file at a time for heavy and app).
   - app: renders the whole App (explicit list).
   - heavy: a component file with a test at or above 2 s in measured runs,
     with real-time sensitivity, or that exercises the virtualizer and
@@ -213,10 +214,12 @@ export const UNIT_TEST_FILES: readonly string[] = [
   "src/test-categories.test.ts",
   "src/test-runs-api.test.ts",
   "src/test-runs.test.ts",
+  "src/test-setup-node.test.ts",
   "src/transcript-body-placement.test.ts",
   "src/transcript-body-sequence.test.ts",
   "src/transcript-generated-model.test.ts",
   "src/transcript-repair-authority.test.ts",
+  "src/vitest-workers.test.ts",
   "src/wait-delta-watermark.test.ts",
   "src/workspace-file-events.test.ts",
   "src/workspace-mailbox.test.ts",
@@ -294,13 +297,17 @@ export type CategoryProject = {
   readonly include: readonly string[];
   readonly exclude: readonly string[];
   // Distinct per project: Vitest runs projects that share a groupOrder at
-  // the same time, so distinct values keep one file at a time for the stage.
+  // the same time, so distinct values keep projects strictly ordered and
+  // prevent heavy/app from sharing workers with any other project.
   // Never 0: Vitest 4 moves a project with groupOrder 0, one worker and
   // isolation into a group of its own that runs after every ordered group,
   // so a 0 here would run that project last.
   readonly groupOrder: number;
   // node has no DOM, which is the unit contract; jsdom supplies one.
   readonly environment: "node" | "jsdom";
+  // When true, the project runs strictly one file at a time (maxWorkers: 1)
+  // and category accounting fails if its test file windows overlap.
+  readonly serialized: boolean;
 };
 
 const heavyFiles = HEAVY_TEST_FILES.map(({ file }) => file);
@@ -312,6 +319,7 @@ export const CATEGORY_PROJECTS: readonly CategoryProject[] = [
     exclude: [],
     groupOrder: 1,
     environment: "node",
+    serialized: false,
   },
   {
     name: "component",
@@ -319,9 +327,24 @@ export const CATEGORY_PROJECTS: readonly CategoryProject[] = [
     exclude: [...APP_TEST_FILES, ...heavyFiles],
     groupOrder: 2,
     environment: "jsdom",
+    serialized: false,
   },
-  { name: "heavy", include: heavyFiles, exclude: [], groupOrder: 3, environment: "jsdom" },
-  { name: "app", include: APP_TEST_FILES, exclude: [], groupOrder: 4, environment: "jsdom" },
+  {
+    name: "heavy",
+    include: heavyFiles,
+    exclude: [],
+    groupOrder: 3,
+    environment: "jsdom",
+    serialized: true,
+  },
+  {
+    name: "app",
+    include: APP_TEST_FILES,
+    exclude: [],
+    groupOrder: 4,
+    environment: "jsdom",
+    serialized: true,
+  },
 ];
 
 function matchesSelection(pattern: string, file: string): boolean {
