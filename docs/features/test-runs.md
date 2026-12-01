@@ -912,9 +912,24 @@ or log content.
   inside the canonical run directory; otherwise the route returns 400.
 - An unknown `runId` or stage returns 404. A stage without a log returns 404.
 - Detail and log routes read `results.json` on each request. When it exists
-  but cannot be read whole or parsed, they return 409 rather than an empty
-  detail; retry. When it is larger than 1 MiB they return 422, which a retry
-  cannot fix. A run with no `results.json` yet has an empty detail.
+  but may still be changing, they return 409 so the caller can retry. If the
+  worker's exit is confirmed and repeated reads of the same file still
+  fail to parse it or encounter the same access or I/O error, the detail
+  route returns
+  `detail.resultsUnreadableAfterExit: true` and an unknown verdict without
+  stages or an exit code. Keep the original file and logs for recovery.
+  Before running any stage, the launcher writes `pid` and `requestDigest`
+  to the exclusive `execution.lock` marker. The digest is `sha256:` followed
+  by the lowercase hex hash of the original `request.json` bytes. The
+  marker can identify the worker after a TermAl restart. Older detached
+  runs without a matching marker, or runs whose recorded PID is still
+  present or inaccessible, can remain at 409. Keep their original
+  artifacts and verify the worker has ended before starting a new run.
+  If a readable replacement is incomplete, the detail also withholds any
+  prior terminal verdict while retaining the completed stages it can read.
+  The raw results route still serves the original bytes. The stage-log route
+  still requires a readable result. Results larger than 1 MiB return 422.
+  A run with no `results.json` yet has an empty detail.
 - Every route is read-only in slices 1 and 2. Live follow (SSE) comes in
   slice 3.
 

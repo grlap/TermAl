@@ -2538,6 +2538,8 @@ test("execution lock prevents rerunning a terminal run", async (t) => {
     )] }, registrationFixtureEnv);
     await executeRun(runDir, registrationFixtureEnv);
     const resultBytes = readFileSync(join(runDir, "results.json"), "utf8");
+    const requestDigest = createHash("sha256").update(readFileSync(join(runDir, "request.json"))).digest("hex");
+    assert.deepEqual(json(join(runDir, "execution.lock")), { pid: process.pid, requestDigest: `sha256:${requestDigest}` });
     await assert.rejects(executeRun(runDir, registrationFixtureEnv), /EEXIST|exist/u);
     assert.equal(readFileSync(counter, "utf8"), "run\n");
     assert.equal(readFileSync(join(runDir, "results.json"), "utf8"), resultBytes);

@@ -39,8 +39,15 @@ export function TestRunDetails(props: { run: TestRunSummary } | { runId: string;
   }, [requestedId, detailSource, viewRevision, reload]);
   const current = result?.requestedId === requestedId && result.source === detailSource && result.revision === viewRevision && result.reload === reload ? result : null;
   const loaded = result?.requestedId === requestedId ? result.data : undefined;
-  const run = viewRevision ? current?.data?.run ?? liveRun ?? loaded?.run : liveRun ?? loaded?.run;
   const detail = loaded?.detail;
+  const unreadableAfterExit = detail?.resultsUnreadableAfterExit === true;
+  const latest = current?.error ? undefined : current?.data?.run;
+  // While detail reloads, neither a live terminal summary nor an older
+  // terminal snapshot can override evidence of an incomplete run.
+  const snapshot = loaded?.run;
+  const liveTerminal = liveRun?.state === "passed" || liveRun?.state === "failed";
+  const snapshotNonterminal = snapshot?.state === "running" || snapshot?.state === "unknown";
+  const run = latest ?? (liveTerminal && snapshotNonterminal ? snapshot : liveRun ?? snapshot);
   const firstFailure = detail?.stages.find(stage => stage.state === "failed");
   if (!run) return <>{"runId" in props ? props.fallback : null}<section className="test-run-details" aria-label={`Run details ${requestedId}`}>
     <h3>{requestedId}</h3>
@@ -55,7 +62,7 @@ export function TestRunDetails(props: { run: TestRunSummary } | { runId: string;
     {run.monitoringInterruptedAt ? <p>Monitoring interrupted at {run.monitoringInterruptedAt}.</p> : null}
     {run.plannedStageNames?.length ? <p>Planned stages: {run.plannedStageNames.join(", ")}. Actual progress comes from the result artifact.</p> : null}
     {run.artifactLocations?.map(path => <p key={path}>Declared result file: <code>{path}</code></p>)}
-    {run.state === "unknown" ? <p>Terminal evidence is missing. Unknown does not mean passed or safely finished.</p> : null}
+    {run.state === "unknown" && !unreadableAfterExit ? <p>Terminal evidence is missing. Unknown does not mean passed or safely finished.</p> : null}
     {run.error ? <p role="alert">{run.error}</p> : null}
     <p className="test-run-path">{run.runDir}</p>
     {run.runDir ? <button type="button" onClick={() => {
@@ -65,7 +72,7 @@ export function TestRunDetails(props: { run: TestRunSummary } | { runId: string;
     <button type="button" onClick={() => setReload(value => value + 1)}>Refresh details</button>
     {!current ? <p role="status">{detail ? "Refreshing details… Showing the previous detail snapshot." : "Loading details…"}</p>
       : current.error ? <p role="alert">{current.error}{detail ? " Showing the previous detail snapshot; it may be stale." : ""}</p> : null}
-    {detail ? <>
+    {unreadableAfterExit ? <p role="alert">{!latest ? "Previous detail: " : ""}{detail?.limitations}</p> : detail ? <>
       {firstFailure ? <section aria-label="First failing stage"><h4>First failure: {firstFailure.name}</h4>
         <p>{firstFailure.error}</p><pre>{firstFailure.diagnostics?.text || "No extracted diagnostics. Inspect the stage log."}</pre>
         {firstFailure.diagnostics?.truncated ? <p>Diagnostics truncated; full output remains in the run directory.</p> : null}
@@ -95,7 +102,7 @@ export function TestRunDetails(props: { run: TestRunSummary } | { runId: string;
       </dl></details> : <p>Source input not recorded.</p>}
       {detail.limitations ? <p>{detail.limitations}</p> : null}
     </> : null}
-    {stageName ? <TestRunLog key={`${run.runId}:${stageName}`} runId={run.runId} stage={stageName} /> : null}
+    {stageName && !unreadableAfterExit ? <TestRunLog key={`${run.runId}:${stageName}`} runId={run.runId} stage={stageName} /> : null}
   </section>;
 }
 

@@ -353,7 +353,7 @@ pub(crate) fn get_test_run_observed_without_native_diagnostics(
     if let Some(exact) = test_run_exact_query(&state, run_id, diagnostics)? {
         let registration_bound = exact.registration_bound;
         diagnostics.request_digest = exact.request_identity;
-        return if let Some(directory) = exact.directory {
+        return if let Some(disk) = exact.disk {
             if !include_detail {
                 return Ok(Json(TestRunDetailResponse {
                     source: "index",
@@ -364,7 +364,8 @@ pub(crate) fn get_test_run_observed_without_native_diagnostics(
             }
             diagnostics.enter("get_detail_dispatch");
             let started = std::time::Instant::now();
-            let detail = test_run_detail(&directory);
+            let detail =
+                test_run_detail_with_writer_check(&disk.run_dir, || disk.writer_exit_confirmed());
             if diagnostics.enabled {
                 eprintln!(
                     "[termal] test run query detail: runId={}; operationId={}; attemptId={}; serverInstance={}; phase=get_detail_read; phaseElapsedMs={}; category={}",
@@ -380,10 +381,27 @@ pub(crate) fn get_test_run_observed_without_native_diagnostics(
                     }
                 );
             }
+            let (detail, terminal_state) = detail?;
+            let mut run = exact.run;
+            let lost_terminal_evidence =
+                matches!(run.state, TestRunState::Passed | TestRunState::Failed)
+                    && terminal_state != Some(run.state);
+            if detail.results_unreadable_after_exit || lost_terminal_evidence {
+                run.state = TestRunState::Unknown;
+                run.unknown_reason = detail
+                    .results_unreadable_after_exit
+                    .then_some(TestRunUnknownReason::ResultsUnreadable);
+                run.current_stage = None;
+                run.stages.clear();
+                run.ended_at = None;
+                run.exit_code = None;
+                run.error = None;
+                run.detail_version = None;
+            }
             Ok(Json(TestRunDetailResponse {
                 source: "index",
-                run: exact.run,
-                detail: detail?,
+                run,
+                detail,
                 registration_bound,
             }))
         } else {

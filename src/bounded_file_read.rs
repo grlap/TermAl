@@ -161,7 +161,7 @@ fn test_bounded_file_before_open(path: &FsPath) {
     }
 }
 
-fn same_file_entry(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+pub(crate) fn same_file_entry(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

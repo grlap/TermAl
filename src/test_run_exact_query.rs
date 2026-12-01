@@ -5,7 +5,7 @@
 use super::*;
 pub(crate) struct TestRunExactQuery {
     pub(crate) run: TestRunSummary,
-    pub(crate) directory: Option<PathBuf>,
+    pub(crate) disk: Option<Arc<TestRunDisk>>,
     pub(crate) request_identity: Option<String>,
     /// Whether the durable registration this answer was served from bound
     /// the run to work: read inside the same fence as the answer, so a
@@ -91,7 +91,7 @@ pub(crate) fn test_run_exact_query(
         test_run_enrich_artifact_summary(&inner, &mut run, Some(&entry.disk));
         return Ok(Some(TestRunExactQuery {
             run,
-            directory: Some(entry.disk.run_dir.clone()),
+            disk: Some(entry.disk.clone()),
             request_identity: entry.disk.request_identity.clone(),
             registration_bound,
         }));
@@ -102,7 +102,7 @@ pub(crate) fn test_run_exact_query(
         test_run_enrich_artifact_summary(&inner, &mut run, None);
         return Ok(Some(TestRunExactQuery {
             run,
-            directory: None,
+            disk: None,
             request_identity: Some(row.request_identity.clone()),
             registration_bound,
         }));

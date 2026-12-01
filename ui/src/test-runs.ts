@@ -78,6 +78,7 @@ export interface TestRunPreflight {
   diagnostics: TestRunDiagnostics | null;
 }
 export interface TestRunDetail {
+  resultsUnreadableAfterExit?: boolean;
   stages: TestRunStageDetail[];
   preflight: TestRunPreflight[];
   sourceId?: unknown;

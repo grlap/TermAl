@@ -150,6 +150,8 @@ pub(crate) struct TestRunPreflight {
 pub(crate) struct TestRunDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) native_completion_refusal: Option<TestRunNativeCompletionRefusal>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) results_unreadable_after_exit: bool,
     pub(crate) stages: Vec<TestRunStageDetail>,
     pub(crate) preflight: Vec<TestRunPreflight>,
     pub(crate) source_id: Option<EngramSourceId>,

@@ -8,6 +8,7 @@ import fs, {
   closeSync,
   createReadStream,
   existsSync,
+  fsyncSync,
   linkSync,
   mkdirSync,
   openSync,
@@ -1437,16 +1438,26 @@ export async function executeRun(runDir, env = process.env, {
     throw new Error("launcher cancellation requires its own controller and launch key");
   }
   // Exclusive admission: an interrupted run is not a retryable test command.
-  closeSync(openSync(join(runDir, "execution.lock"), "wx"));
+  const executionLock = openSync(join(runDir, "execution.lock"), "wx");
   const resultPath = join(runDir, "results.json");
   let request;
   let result;
   let requestTrusted = false;
   let requestValid = false;
   try {
-    request = readJson(join(runDir, "request.json"));
-    validateInitialRequest(runDir, request, env);
-    requestValid = true;
+    try {
+      const requestBytes = readFileSync(join(runDir, "request.json"));
+      request = JSON.parse(requestBytes.toString("utf8"));
+      validateInitialRequest(runDir, request, env);
+      requestValid = true;
+      const requestDigest = createHash("sha256").update(requestBytes).digest("hex");
+      // Keep the worker identity even when results.json is lost. The same
+      // exclusive file still prevents a second execution of this request.
+      writeFileSync(executionLock, JSON.stringify({ pid: process.pid, requestDigest: `sha256:${requestDigest}` }));
+      fsyncSync(executionLock);
+    } finally {
+      closeSync(executionLock);
+    }
     await validateRunRegistration(request, env, runDir);
     requestTrusted = true;
     result = readJson(resultPath);

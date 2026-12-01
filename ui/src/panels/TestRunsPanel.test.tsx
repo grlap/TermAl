@@ -1,6 +1,6 @@
 // List/detail/read races for the read-only Test Runs surface. Uses wire fixtures,
 // not a launcher process; HTTP encoding is tested separately at the API seam.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../test-runs-api";
 import { TestRunsContext } from "../test-runs-context";
@@ -28,6 +28,58 @@ function selectRun(id = "test-one") {
 }
 
 describe("Test Runs panel", () => {
+  it("shows the confirmed unreadable result instead of a stale passing summary", async () => {
+    const previous = makeTestRun({ state: "passed", exitCode: 0 });
+    const run = makeTestRun({ state: "unknown", exitCode: null, stages: [] });
+    const limitations = "The worker has ended. Preserve the unreadable results.json.";
+    vi.mocked(api.readTestRun).mockResolvedValueOnce({
+      run, detail: makeTestRunDetail({ resultsUnreadableAfterExit: true, limitations, stages: [] }),
+    });
+    render(view([previous]));
+    await act(async () => { selectRun(); });
+    const details = within(screen.getByLabelText("Run details test-one"));
+    expect(details.getByRole("alert")).toHaveTextContent(limitations);
+    expect(details.getByText("State: unknown · Exit: not recorded")).toBeInTheDocument();
+    expect(details.queryByText(/State: passed/)).not.toBeInTheDocument();
+    expect(details.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("shows the fresh unknown verdict for an incomplete replacement", async () => {
+    const previous = makeTestRun({ state: "passed", exitCode: 0 });
+    const run = makeTestRun({ state: "unknown", exitCode: null });
+    vi.mocked(api.readTestRun).mockResolvedValueOnce({ run, detail: makeTestRunDetail() });
+    render(view([previous]));
+    await act(async () => { selectRun(); });
+    const details = within(screen.getByLabelText("Run details test-one"));
+    expect(details.getByText("State: unknown · Exit: not recorded")).toBeInTheDocument();
+    expect(details.getByRole("table")).toBeInTheDocument();
+  });
+
+  it.each([
+    { trigger: "manual", state: "unknown" },
+    { trigger: "live update", state: "unknown" },
+    { trigger: "manual", state: "running" },
+  ] as const)("keeps a $state verdict during a $trigger refresh", async ({ trigger, state }) => {
+    const previous = makeTestRun({ state: "passed", exitCode: 0 });
+    const run = makeTestRun({ state, exitCode: null });
+    vi.mocked(api.readTestRun).mockResolvedValueOnce({ run, detail: makeTestRunDetail() });
+    const rendered = render(view([previous]));
+    await act(async () => { selectRun(); });
+
+    let resolve!: (value: Awaited<ReturnType<typeof api.readTestRun>>) => void;
+    vi.mocked(api.readTestRun).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const details = within(screen.getByLabelText("Run details test-one"));
+    if (trigger === "manual") fireEvent.click(details.getByRole("button", { name: "Refresh details" }));
+    else rendered.rerender(view([{ ...previous }]));
+    expect(details.getByRole("status")).toHaveTextContent("Refreshing details");
+    expect(details.getByText(`State: ${state} · Exit: not recorded`)).toBeInTheDocument();
+    expect(details.queryByText(/State: passed/)).not.toBeInTheDocument();
+    expect(details.getByRole("table")).toBeInTheDocument();
+
+    await act(async () => resolve({ run: previous, detail: makeTestRunDetail() }));
+    expect(details.getByText("State: passed · Exit: 0")).toBeInTheDocument();
+  });
+
   it("shows actual source observations separately from legacy fingerprint history and credit", async () => {
     const run = makeTestRun({ state: "failed", exitCode: 1 });
     const source = { commit: "a".repeat(40), tree: "b".repeat(40), submodules: [], changes: [] };
@@ -121,15 +173,15 @@ describe("Test Runs panel", () => {
   it("refetches equal-summary detail changes but refreshes a log only on request", async () => {
     const run = makeTestRun();
     const rendered = render(view([run]));
-    selectRun();
-    fireEvent.click(await screen.findByRole("button", { name: "View rust-tests log" }));
-    await screen.findByText("tail output");
-    rendered.rerender(view([{ ...run }]));
-    await waitFor(() => expect(api.readTestRun).toHaveBeenCalledTimes(2));
-    await screen.findByRole("button", { name: "View rust-tests log" });
+    await act(async () => { selectRun(); });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "View rust-tests log" })));
+    expect(screen.getByText("tail output")).toBeInTheDocument();
+    await act(async () => rendered.rerender(view([{ ...run }])));
+    expect(api.readTestRun).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "View rust-tests log" })).toBeInTheDocument();
     expect(api.readTestRunLog).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh log tail" }));
-    await waitFor(() => expect(api.readTestRunLog).toHaveBeenCalledTimes(2));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh log tail" })));
+    expect(api.readTestRunLog).toHaveBeenCalledTimes(2);
   });
   it.each(["success", "failure"] as const)("keeps same-run reading state mounted through refresh %s", async outcome => {
     const run = makeTestRun();

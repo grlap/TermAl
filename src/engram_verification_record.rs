@@ -2195,7 +2195,7 @@ pub(crate) fn engram_verification_record_inputs(
         TestRunJson::Parsed(request, _, _) => request,
         // A read that failed just now (a version race or a filesystem
         // error) is read again on a later tick; it is never a refusal.
-        TestRunJson::Failed => return Inputs::Unreadable,
+        TestRunJson::Failed(_) => return Inputs::Unreadable,
         _ => return Inputs::NotEligible,
     };
     if !test_run_request_is_committed_input(&request) && registration.declared_native.is_none() {
@@ -2217,7 +2217,7 @@ pub(crate) fn engram_verification_record_inputs(
         }
         // Read whole, whether it parses or not, but not the terminal the host
         // wrote and recorded: rewritten since.
-        TestRunJson::Parsed(..) | TestRunJson::Malformed(_)
+        TestRunJson::Parsed(..) | TestRunJson::Malformed(..)
             if registration.declared_native.is_some()
                 && registration.declared_terminal.is_some() =>
         {
@@ -2225,7 +2225,7 @@ pub(crate) fn engram_verification_record_inputs(
         }
         TestRunJson::TooLarge => return Inputs::ResultsTooLarge,
         TestRunJson::Missing => return Inputs::ResultsMissing,
-        TestRunJson::Failed | TestRunJson::Malformed(_) => return Inputs::Unreadable,
+        TestRunJson::Failed(_) | TestRunJson::Malformed(..) => return Inputs::Unreadable,
         _ => return Inputs::Waiting,
     };
     // A run whose results hold no committed-input record never emits; only

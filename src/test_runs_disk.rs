@@ -251,22 +251,34 @@ pub(crate) enum TestRunJson {
     /// The file does not exist.
     Missing,
     /// The file could not be read whole: the launcher replaced it during the
-    /// read, or the filesystem refused it. Reading it again may succeed.
-    Failed,
+    /// read, or the filesystem refused it. Carries a version and OS error
+    /// only for an access or I/O failure on an unchanged regular file.
+    Failed(Option<(fs::Metadata, i32)>),
     /// The file was read whole, at the version this stamp names, and its
     /// content does not parse. The same bytes fail the same way until the
     /// file changes.
-    Malformed(TestRunFileStamp),
+    Malformed(TestRunFileStamp, String),
     /// The file is larger than TermAl reads. Unlike a failed read this is
     /// not a race, so retrying cannot help until the file changes.
     TooLarge,
 }
 
 pub(crate) fn test_run_read_json(path: &FsPath) -> TestRunJson {
-    if fs::metadata(path).is_ok_and(|metadata| metadata.len() > TEST_RUN_JSON_MAX_BYTES as u64) {
+    test_run_read_json_with(path, read_bounded_file_versioned)
+}
+
+pub(crate) fn test_run_read_json_with(
+    path: &FsPath,
+    read: impl FnOnce(&FsPath, usize) -> Result<(Vec<u8>, fs::Metadata)>,
+) -> TestRunJson {
+    let before = fs::symlink_metadata(path).ok();
+    if before
+        .as_ref()
+        .is_some_and(|metadata| metadata.len() > TEST_RUN_JSON_MAX_BYTES as u64)
+    {
         return TestRunJson::TooLarge;
     }
-    match read_bounded_file_versioned(path, TEST_RUN_JSON_MAX_BYTES) {
+    match read(path, TEST_RUN_JSON_MAX_BYTES) {
         Ok((bytes, version)) => {
             let stamp = version
                 .modified()
@@ -274,7 +286,7 @@ pub(crate) fn test_run_read_json(path: &FsPath) -> TestRunJson {
                 .map(|modified| (version.len(), modified));
             match serde_json::from_slice(&bytes) {
                 Ok(value) => TestRunJson::Parsed(value, file_content_hash(&bytes), stamp),
-                Err(_) => TestRunJson::Malformed(stamp),
+                Err(_) => TestRunJson::Malformed(stamp, file_content_hash(&bytes)),
             }
         }
         Err(err)
@@ -284,7 +296,25 @@ pub(crate) fn test_run_read_json(path: &FsPath) -> TestRunJson {
         {
             TestRunJson::Missing
         }
-        Err(_) => TestRunJson::Failed,
+        Err(err) => TestRunJson::Failed(err.downcast_ref::<io::Error>().and_then(|err| {
+            let code = err.raw_os_error()?;
+            // Sharing violations, changed entries and other ambiguous errors
+            // stay retryable. Only a stable access or I/O failure is evidence.
+            #[cfg(windows)]
+            let stable_error = matches!(
+                code as u32,
+                windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED
+                    | windows_sys::Win32::Foundation::ERROR_IO_DEVICE
+            );
+            #[cfg(not(windows))]
+            let stable_error = matches!(code, libc::EACCES | libc::EPERM | libc::EIO);
+            let before = before?;
+            (stable_error
+                && before.is_file()
+                && !file_metadata_is_link(&before)
+                && fs::symlink_metadata(path).is_ok_and(|after| same_file_entry(&before, &after)))
+            .then_some((before, code))
+        })),
     }
 }
 
@@ -672,7 +702,7 @@ impl TestRunDisk {
             // any other.
             // A malformed request is retried like any failed read: only
             // malformed results settle into a kept entry.
-            TestRunJson::Missing | TestRunJson::Failed | TestRunJson::Malformed(_) => {
+            TestRunJson::Missing | TestRunJson::Failed(_) | TestRunJson::Malformed(..) => {
                 return match grace {
                     Some(previous) => TestRunRead::Run(Self {
                         read_failures: 1,
@@ -737,6 +767,10 @@ impl TestRunDisk {
         } else {
             (None, false)
         };
+        let request_identity = test_run_registration_identity(&request).ok();
+        let same_request = previous
+            .filter(|last| request_identity.is_some() && last.request_identity == request_identity);
+        let grace = grace.filter(|_| same_request.is_some());
         let mut read_failures = 0;
         let mut results_malformed = false;
         // A confirmation belongs to the results it was made on, so it is kept
@@ -767,7 +801,9 @@ impl TestRunDisk {
             // Deterministic, not a race: unknown at once, with no grace, and
             // not read again until the file changes.
             TestRunJson::TooLarge => (None, results_stamp),
-            failed @ (TestRunJson::Missing | TestRunJson::Failed | TestRunJson::Malformed(_)) => {
+            failed @ (TestRunJson::Missing
+            | TestRunJson::Failed(_)
+            | TestRunJson::Malformed(..)) => {
                 match (grace, failed) {
                     // The grace: the last good results stand for one rescan,
                     // with what was confirmed about them, so a known reason
@@ -780,7 +816,7 @@ impl TestRunDisk {
                     // Whole and unparseable at this version: unknown, and kept
                     // until a stamp changes, since the same bytes cannot read
                     // differently.
-                    (None, TestRunJson::Malformed(stamp)) => {
+                    (None, TestRunJson::Malformed(stamp, _)) => {
                         read_failures = failures;
                         results_malformed = true;
                         (None, stamp)
@@ -822,7 +858,7 @@ impl TestRunDisk {
             .or_else(|| results.as_ref().and_then(|results| results.started.clone()));
         TestRunRead::Run(Self {
             run_id,
-            request_identity: test_run_registration_identity(&request).ok(),
+            request_identity,
             locator_identity: test_run_locator_identity(run_dir),
             run_dir: run_dir.to_path_buf(),
             request_stamp,
@@ -876,6 +912,58 @@ impl TestRunDisk {
                 .creator_pid
                 .map(|pid| (pid, written(self.request_stamp))),
         }
+    }
+
+    pub(crate) fn writer_exit_confirmed(&self) -> bool {
+        self.writer_exit_confirmed_with(test_run_process_may_be_alive)
+    }
+
+    pub(crate) fn writer_exit_confirmed_with(
+        &self,
+        process_may_be_alive: impl FnOnce(u32) -> bool,
+    ) -> bool {
+        let TestRunJson::Parsed(request, digest, _) =
+            test_run_read_json(&self.run_dir.join("request.json"))
+        else {
+            return false;
+        };
+        if self.request_identity.is_none()
+            || test_run_registration_identity(&request).ok() != self.request_identity
+        {
+            return false;
+        }
+        let foreground = self.creator_pid.filter(|_| self.detached == Some(false));
+        let worker = match read_bounded_file_versioned(&self.run_dir.join("execution.lock"), 512) {
+            Ok((bytes, metadata)) if !file_metadata_is_link(&metadata) => {
+                if bytes.is_empty() {
+                    foreground
+                } else {
+                    serde_json::from_slice::<Value>(&bytes)
+                        .ok()
+                        .filter(|marker| {
+                            marker.get("requestDigest").and_then(Value::as_str) == Some(&digest)
+                        })
+                        .and_then(|marker| test_run_pid(&marker, "pid"))
+                }
+            }
+            Err(err)
+                if err
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|err| err.kind() == io::ErrorKind::NotFound) =>
+            {
+                foreground
+            }
+            // A contradictory or unreadable marker cannot identify the
+            // current worker. A legacy result PID does not name its request.
+            _ => None,
+        };
+        // A reused or inaccessible PID only delays confirmation. Wall-clock
+        // ordering is not proof of exit.
+        worker.is_some_and(|pid| {
+            !process_may_be_alive(pid)
+                && matches!(test_run_read_json(&self.run_dir.join("request.json")),
+                    TestRunJson::Parsed(_, current, _) if current == digest)
+        })
     }
 
     /// The run's state. Passed and failed come only from a terminal
@@ -997,12 +1085,66 @@ pub(crate) fn test_run_results_too_large() -> ApiError {
 
 /// The run detail: every stage with command, working directory, log and
 /// diagnostics, the preflight probes, and the fingerprints. Empty when the
-/// run has no results yet; 409 when they exist but could not be read.
+/// run has no results yet.
+#[cfg(test)]
 pub(crate) fn test_run_detail(run_dir: &FsPath) -> Result<TestRunDetail, ApiError> {
-    let results = match test_run_read_json(&run_dir.join("results.json")) {
+    test_run_detail_with_writer_check(run_dir, || false).map(|(detail, _)| detail)
+}
+
+pub(crate) fn test_run_detail_with_writer_check(
+    run_dir: &FsPath,
+    writer_exited: impl FnOnce() -> bool,
+) -> Result<(TestRunDetail, Option<TestRunState>), ApiError> {
+    test_run_detail_reading_results(run_dir, writer_exited, test_run_read_json)
+}
+
+pub(crate) fn test_run_detail_reading_results(
+    run_dir: &FsPath,
+    writer_exited: impl FnOnce() -> bool,
+    read_result: impl Fn(&FsPath) -> TestRunJson,
+) -> Result<(TestRunDetail, Option<TestRunState>), ApiError> {
+    let path = run_dir.join("results.json");
+    let read = || {
+        let identity = test_run_access_file_id(&path);
+        let result = read_result(&path);
+        let access_identity = identity.filter(|id| {
+            matches!(&result, TestRunJson::Failed(Some(_)))
+                && test_run_access_file_id(&path).as_ref() == Some(id)
+        });
+        (result, access_identity)
+    };
+    let (first, first_access_id) = read();
+    let results = match first {
         TestRunJson::Parsed(results, _, _) => results,
-        TestRunJson::Missing => return Ok(TestRunDetail::default()),
-        TestRunJson::Failed | TestRunJson::Malformed(_) => {
+        TestRunJson::Missing => return Ok((TestRunDetail::default(), None)),
+        first @ (TestRunJson::Malformed(..) | TestRunJson::Failed(Some(_))) => {
+            // The worker may have replaced the artifact just before exiting.
+            // Recheck the same failure on the same version after the probe.
+            let exited = writer_exited();
+            let (second, second_access_id) = read();
+            match (first, second) {
+                (_, TestRunJson::Parsed(results, _, _)) => results,
+                (first, second)
+                    if same_unreadable_results(&first, &second)
+                        && (!matches!(&first, TestRunJson::Failed(_))
+                            || (first_access_id.is_some()
+                                && first_access_id == second_access_id)) =>
+                {
+                    if !exited {
+                        return Err(ApiError::conflict(
+                            "results.json remains unreadable and the worker's exit could not be confirmed. Preserve the original file and logs. Retry if the worker is still active.",
+                        ));
+                    }
+                    return Ok((TestRunDetail {
+                        results_unreadable_after_exit: true,
+                        limitations: Some("The test worker has ended. results.json is unreadable and the verdict is unknown. Preserve the original file and logs. Recover from valid evidence or start a new run.".to_owned()),
+                        ..TestRunDetail::default()
+                    }, None));
+                }
+                _ => return Err(test_run_results_unreadable()),
+            }
+        }
+        TestRunJson::Failed(None) => {
             return Err(test_run_results_unreadable());
         }
         TestRunJson::TooLarge => return Err(test_run_results_too_large()),
@@ -1068,23 +1210,78 @@ pub(crate) fn test_run_detail(run_dir: &FsPath) -> Result<TestRunDetail, ApiErro
                 .collect()
         })
         .unwrap_or_default();
-    Ok(TestRunDetail {
-        native_completion_refusal: None,
-        stages,
-        preflight,
-        source_id,
-        source_id_before,
-        source_id_after,
-        source_comparison,
-        expected_fingerprint: test_run_str(&results, "expectedFingerprint"),
-        before: test_run_str(&results, "before"),
-        after: test_run_str(&results, "after"),
-        limitations: test_run_str(&results, "limitations"),
-        committed_input: TestRunCommittedInput::read(&results),
-        // The host's own record, never this directory: the exact run read
-        // fills it from the registration (src/test_runs_api.rs).
-        verification_record: None,
-    })
+    Ok((
+        TestRunDetail {
+            native_completion_refusal: None,
+            results_unreadable_after_exit: false,
+            stages,
+            preflight,
+            source_id,
+            source_id_before,
+            source_id_after,
+            source_comparison,
+            expected_fingerprint: test_run_str(&results, "expectedFingerprint"),
+            before: test_run_str(&results, "before"),
+            after: test_run_str(&results, "after"),
+            limitations: test_run_str(&results, "limitations"),
+            committed_input: TestRunCommittedInput::read(&results),
+            // The host's own record, never this directory: the exact run read
+            // fills it from the registration (src/test_runs_api.rs).
+            verification_record: None,
+        },
+        test_run_terminal_state(&results),
+    ))
+}
+
+#[cfg(windows)]
+fn test_run_access_file_id(path: &FsPath) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+
+    // Query identity without reading file contents or following a reparse point.
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || file_metadata_is_link(&metadata) {
+        return None;
+    }
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the synchronous call fills the POD while the handle is live.
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    };
+    (read != 0 && info.FileId.Identifier != [0; 16])
+        .then_some((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+#[cfg(not(windows))]
+fn test_run_access_file_id(_path: &FsPath) -> Option<()> {
+    // same_file_entry already compares device and inode on Unix.
+    Some(())
+}
+
+fn same_unreadable_results(first: &TestRunJson, second: &TestRunJson) -> bool {
+    match (first, second) {
+        (
+            TestRunJson::Malformed(first_stamp, first_digest),
+            TestRunJson::Malformed(stamp, digest),
+        ) => first_stamp == stamp && first_digest == digest,
+        (
+            TestRunJson::Failed(Some((first_meta, first_code))),
+            TestRunJson::Failed(Some((meta, code))),
+        ) => first_code == code && same_file_entry(first_meta, meta),
+        _ => false,
+    }
 }
 
 /// The last `tail` bytes of stage `name`'s log, read only when the log path
@@ -1106,7 +1303,7 @@ pub(crate) fn test_run_stage_log_tail(
     let results = match test_run_read_json(&run_dir.join("results.json")) {
         TestRunJson::Parsed(results, _, _) => results,
         TestRunJson::Missing => return Err(ApiError::not_found("run results are unavailable")),
-        TestRunJson::Failed | TestRunJson::Malformed(_) => {
+        TestRunJson::Failed(_) | TestRunJson::Malformed(..) => {
             return Err(test_run_results_unreadable());
         }
         TestRunJson::TooLarge => return Err(test_run_results_too_large()),

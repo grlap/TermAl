@@ -2659,6 +2659,276 @@ fn a_known_reason_survives_one_failed_read_of_changed_results() {
 }
 
 #[test]
+fn corrupt_results_after_worker_exit_keep_the_original_and_mask_a_stale_pass() {
+    let fixture = RunFixture::new("corrupt-after-exit");
+    let mut worker = std::process::Command::new("git")
+        .args(["cat-file", "--batch"])
+        .current_dir(&fixture.root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut prior = passed_results();
+    prior["pid"] = json!(worker.id());
+    let run_id = "test-corrupt-after-exit";
+    let dir = write_run(
+        &fixture.runs_dir(),
+        run_id,
+        full_request(&fixture.root, "2026-09-25T10:00:00.000Z"),
+        Some(prior),
+    );
+    write_test_run_worker_marker(&dir, worker.id());
+    fixture.refresh(&[worker.id()]);
+    assert_eq!(fixture.summary(run_id).state, TestRunState::Passed);
+    let path = dir.join("results.json");
+    let corrupt = vec![0; 9733];
+    fs::write(&path, &corrupt).unwrap();
+
+    let read = || {
+        let mut diagnostics =
+            TestRunRegistrationDiagnostics::new(&fixture.state.server_instance_id);
+        get_test_run_observed(fixture.state.clone(), run_id, &mut diagnostics, true)
+    };
+    assert_eq!(read().err().unwrap().status, StatusCode::CONFLICT);
+    drop(worker.stdin.take());
+    assert!(worker.wait().unwrap().success());
+    let Json(response) = read().expect("a dead worker leaves an actionable detail");
+    assert!(response.detail.results_unreadable_after_exit);
+    assert_eq!(response.run.state, TestRunState::Unknown);
+    assert_eq!(response.run.exit_code, None);
+    assert_eq!(response.run.ended_at, None);
+    assert!(response.run.stages.is_empty());
+    assert!(response.detail.stages.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), corrupt);
+    assert_eq!(fixture.summary(run_id).state, TestRunState::Passed);
+
+    // A readable but incomplete replacement still cannot corroborate the
+    // index's prior pass. A completed individual stage stays visible.
+    fs::write(&path, running_results(None).to_string()).unwrap();
+    let Json(incomplete) = read().unwrap();
+    assert_eq!(incomplete.run.state, TestRunState::Unknown);
+    assert_eq!(incomplete.run.exit_code, None);
+    assert_eq!(
+        incomplete.detail.stages[0].summary.state,
+        TestRunStageState::Passed
+    );
+    assert!(!incomplete.detail.results_unreadable_after_exit);
+
+    // The background index can discard stale results without losing the
+    // worker identity needed to read this detail.
+    fs::write(&path, &corrupt).unwrap();
+    fixture.refresh(&[]);
+    fixture.refresh(&[]);
+    assert!(read().unwrap().0.detail.results_unreadable_after_exit);
+}
+
+fn write_test_run_worker_marker(dir: &FsPath, pid: u32) {
+    let request_digest = file_content_hash(&fs::read(dir.join("request.json")).unwrap());
+    fs::write(
+        dir.join("execution.lock"),
+        json!({"pid": pid, "requestDigest": request_digest}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn missing_results_cannot_corroborate_an_indexed_failure() {
+    let fixture = RunFixture::new("missing-after-failure");
+    let mut failure = passed_results();
+    failure["state"] = json!("failed");
+    failure["exitCode"] = json!(3);
+    let run_id = "test-missing-after-failure";
+    let dir = write_run(
+        &fixture.runs_dir(),
+        run_id,
+        full_request(&fixture.root, "2026-09-25T10:00:00.000Z"),
+        Some(failure),
+    );
+    fixture.refresh(&[]);
+    assert_eq!(fixture.summary(run_id).state, TestRunState::Failed);
+
+    fs::remove_file(dir.join("results.json")).unwrap();
+    let mut diagnostics = TestRunRegistrationDiagnostics::new(&fixture.state.server_instance_id);
+    let Json(exact) = get_test_run_observed(fixture.state.clone(), run_id, &mut diagnostics, true)
+        .expect("detail remains available for a run with missing results");
+    assert_eq!(exact.run.state, TestRunState::Unknown);
+    assert_eq!(exact.run.exit_code, None);
+    assert!(exact.detail.stages.is_empty());
+}
+
+#[test]
+fn detached_unreadable_result_uses_the_durable_worker_after_restart() {
+    let fixture = RunFixture::new("corrupt-after-restart");
+    let mut request = full_request(&fixture.root, "2026-09-25T10:00:00.000Z");
+    request["detached"] = json!(true);
+    request["creatorPid"] = json!(42);
+    let dir = write_run(
+        &fixture.runs_dir(),
+        "test-corrupt-after-restart",
+        request,
+        None,
+    );
+    fs::write(dir.join("results.json"), [0; 10]).unwrap();
+    let disk = TestRunDisk::read(&dir, None).unwrap();
+    let marker = dir.join("execution.lock");
+    let not_a_worker = |_| panic!("a detached creator is not its worker");
+
+    assert!(!disk.writer_exit_confirmed_with(not_a_worker));
+    fs::write(&marker, []).unwrap();
+    assert!(!disk.writer_exit_confirmed_with(not_a_worker));
+    let request = dir.join("request.json");
+    write_test_run_worker_marker(&dir, 81);
+    assert!(!disk.writer_exit_confirmed_with(|pid| {
+        assert_eq!(pid, 81);
+        true
+    }));
+    assert!(disk.writer_exit_confirmed_with(|pid| {
+        assert_eq!(pid, 81);
+        false
+    }));
+
+    let mut replacement: Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    replacement["creatorPid"] = json!(43);
+    fs::write(&request, replacement.to_string()).unwrap();
+    assert!(!disk.writer_exit_confirmed_with(not_a_worker));
+    let rescanned = TestRunDisk::read(&dir, Some(&disk)).unwrap();
+    assert!(!rescanned.writer_exit_confirmed_with(not_a_worker));
+}
+
+#[test]
+fn rescan_never_borrows_worker_proof_from_the_previous_request() {
+    let fixture = RunFixture::new("corrupt-after-request-change");
+    let mut request = full_request(&fixture.root, "2026-09-25T10:00:00.000Z");
+    request["detached"] = json!(true);
+    let dir = write_run(
+        &fixture.runs_dir(),
+        "test-replaced-request",
+        request.clone(),
+        Some(running_results(Some(4242))),
+    );
+    let previous = TestRunDisk::read(&dir, None).unwrap();
+    let wrong_worker = |_| panic!("the old PID was reused");
+    assert!(!previous.writer_exit_confirmed_with(wrong_worker));
+    write_test_run_worker_marker(&dir, 4242);
+    assert!(previous.writer_exit_confirmed_with(|pid| {
+        assert_eq!(pid, 4242);
+        false
+    }));
+    request["runId"] = json!("test-replaced-request");
+    request["creatorPid"] = json!(4500);
+    fs::write(dir.join("request.json"), request.to_string()).unwrap();
+    let mixed_versions = TestRunDisk::read(&dir, Some(&previous)).unwrap();
+    assert!(!mixed_versions.writer_exit_confirmed_with(wrong_worker));
+    fs::write(dir.join("results.json"), [0; 10]).unwrap();
+    let rescanned = TestRunDisk::read(&dir, Some(&mixed_versions)).unwrap();
+    assert!(!rescanned.writer_exit_confirmed_with(wrong_worker));
+
+    request["detached"] = json!(false);
+    fs::write(dir.join("request.json"), request.to_string()).unwrap();
+    let foreground = TestRunDisk::read(&dir, Some(&rescanned)).unwrap();
+    assert!(!foreground.writer_exit_confirmed_with(wrong_worker));
+    fs::remove_file(dir.join("execution.lock")).unwrap();
+    assert!(foreground.writer_exit_confirmed_with(|pid| {
+        assert_eq!(pid, 4500);
+        false
+    }));
+}
+
+#[cfg(windows)]
+#[test]
+fn access_denied_replacement_with_matching_metadata_stays_retryable() {
+    let fixture = RunFixture::new("denied-identity-change");
+    let dir = write_run(
+        &fixture.runs_dir(),
+        "test-denied-identity-change",
+        full_request(&fixture.root, "2026-09-25T10:00:00.000Z"),
+        Some(passed_results()),
+    );
+    let path = dir.join("results.json");
+    let metadata = fs::metadata(&path).unwrap();
+    // Simulate identical timestamps and equal size. The real attribute
+    // handles still identify two different directory entries.
+    let denied_read = |_: &FsPath| TestRunJson::Failed(Some((metadata.clone(), 5)));
+    let error = test_run_detail_reading_results(
+        &dir,
+        || {
+            fs::rename(&path, dir.join("original.json")).unwrap();
+            fs::copy(dir.join("original.json"), &path).unwrap();
+            true
+        },
+        denied_read,
+    )
+    .unwrap_err();
+    assert_eq!(error.status, StatusCode::CONFLICT);
+}
+
+#[test]
+fn stable_file_access_failure_requires_exit_and_survives_a_second_read() {
+    let fixture = RunFixture::new("corrupt-access-denied");
+    let dir = write_run(
+        &fixture.runs_dir(),
+        "test-access-denied",
+        full_request(&fixture.root, "2026-09-25T10:00:00.000Z"),
+        Some(passed_results()),
+    );
+    #[cfg(windows)]
+    let denied = 5;
+    #[cfg(not(windows))]
+    let denied = libc::EACCES;
+    let denied_read = |path: &FsPath| {
+        test_run_read_json_with(
+            path,
+            |_, _| Err(io::Error::from_raw_os_error(denied).into()),
+        )
+    };
+    let error = test_run_detail_reading_results(&dir, || false, denied_read).unwrap_err();
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let (detail, terminal) = test_run_detail_reading_results(&dir, || true, denied_read).unwrap();
+    assert!(detail.results_unreadable_after_exit);
+    assert_eq!(terminal, None);
+
+    let changed = test_run_detail_reading_results(
+        &dir,
+        || {
+            fs::write(dir.join("results.json"), "{}").unwrap();
+            true
+        },
+        denied_read,
+    )
+    .unwrap_err();
+    assert_eq!(changed.status, StatusCode::CONFLICT);
+}
+
+#[test]
+fn corruption_confirmation_rechecks_the_result_after_the_worker_probe() {
+    let fixture = RunFixture::new("corrupt-replacement");
+    let dir = write_run(
+        &fixture.runs_dir(),
+        "test-corrupt-replacement",
+        full_request(&fixture.root, "2026-09-25T10:00:00.000Z"),
+        None,
+    );
+    let path = dir.join("results.json");
+    fs::write(&path, [0; 10]).unwrap();
+    let error = test_run_detail_with_writer_check(&dir, || {
+        fs::write(&path, [1; 10]).unwrap();
+        true
+    })
+    .unwrap_err();
+    assert_eq!(error.status, StatusCode::CONFLICT);
+
+    let (detail, terminal_state) = test_run_detail_with_writer_check(&dir, || {
+        fs::write(&path, running_results(None).to_string()).unwrap();
+        true
+    })
+    .unwrap();
+    assert!(!detail.results_unreadable_after_exit);
+    assert_eq!(terminal_state, None);
+    assert_eq!(detail.stages[0].summary.state, TestRunStageState::Passed);
+    assert_eq!(detail.stages[1].summary.state, TestRunStageState::Running);
+}
+
+#[test]
 fn a_rescan_tracks_the_directories_where_a_new_run_appears() {
     let fixture = RunFixture::new("tracked-dirs");
     let runs = fixture.runs_dir();
