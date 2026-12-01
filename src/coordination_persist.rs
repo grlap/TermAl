@@ -239,35 +239,126 @@ pub(crate) fn coordination_schema_objects(
         .context("failed to decode coordination database schema objects")
 }
 
-fn expected_coordination_schema_objects() -> Result<Vec<CoordinationSchemaObject>> {
-    expected_coordination_schema_objects_for_version(COORDINATION_SQLITE_SCHEMA_VERSION)
+const HISTORICAL_COORDINATION_SCHEMA_VERSIONS: &[&str] = &[
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "5-mailbox-relay-1",
+    "6-executor-outcomes-1",
+    COORDINATION_DIRECT_PROMPT_PREDECESSOR,
+    COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR,
+    COORDINATION_REMOTE_VERIFICATION_PREDECESSOR,
+    COORDINATION_CAUSAL_PENDING_PREDECESSOR,
+    COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR,
+];
+
+fn coordination_schema_cache_slot(
+    version: &str,
+) -> Option<(
+    &'static str,
+    &'static std::sync::OnceLock<Vec<CoordinationSchemaObject>>,
+)> {
+    static V1: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+    static V2: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+    static V3: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+    static V4: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+    static V5: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+    static V5_RELAY: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static V6_OUTCOMES: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static DIRECT_PROMPT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static TEST_REQUEST_CUSTODY: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static REMOTE_VERIFICATION: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static CAUSAL_PENDING: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static RELAY_WAKE_FORMAT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
+    static CURRENT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+    match version {
+        "1" => Some(("1", &V1)),
+        "2" => Some(("2", &V2)),
+        "3" => Some(("3", &V3)),
+        "4" => Some(("4", &V4)),
+        "5" => Some(("5", &V5)),
+        "5-mailbox-relay-1" => Some(("5-mailbox-relay-1", &V5_RELAY)),
+        "6-executor-outcomes-1" => Some(("6-executor-outcomes-1", &V6_OUTCOMES)),
+        COORDINATION_DIRECT_PROMPT_PREDECESSOR => {
+            Some((COORDINATION_DIRECT_PROMPT_PREDECESSOR, &DIRECT_PROMPT))
+        }
+        COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR => Some((
+            COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR,
+            &TEST_REQUEST_CUSTODY,
+        )),
+        COORDINATION_REMOTE_VERIFICATION_PREDECESSOR => Some((
+            COORDINATION_REMOTE_VERIFICATION_PREDECESSOR,
+            &REMOTE_VERIFICATION,
+        )),
+        COORDINATION_CAUSAL_PENDING_PREDECESSOR => {
+            Some((COORDINATION_CAUSAL_PENDING_PREDECESSOR, &CAUSAL_PENDING))
+        }
+        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR => Some((
+            COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR,
+            &RELAY_WAKE_FORMAT,
+        )),
+        COORDINATION_SQLITE_SCHEMA_VERSION => Some((COORDINATION_SQLITE_SCHEMA_VERSION, &CURRENT)),
+        _ => None,
+    }
 }
 
+fn expected_coordination_schema_objects() -> Result<&'static [CoordinationSchemaObject]> {
+    cached_coordination_schema_objects_for_version(COORDINATION_SQLITE_SCHEMA_VERSION)
+}
+
+#[cfg(test)]
 pub(crate) fn expected_coordination_schema_objects_for_version(
+    version: &str,
+) -> Result<Vec<CoordinationSchemaObject>> {
+    cached_coordination_schema_objects_for_version(version).map(<[_]>::to_vec)
+}
+
+fn matching_historical_coordination_schema_version(
+    schema: &[CoordinationSchemaObject],
+) -> Result<Option<&'static str>> {
+    #[cfg(test)]
+    let _lookup = coordination_schema_work_tests::span("historical.lookup", None);
+    for &version in HISTORICAL_COORDINATION_SCHEMA_VERSIONS {
+        if cached_coordination_schema_objects_for_version(version)? == schema {
+            return Ok(Some(version));
+        }
+    }
+    Ok(None)
+}
+
+fn cached_coordination_schema_objects_for_version(
+    version: &str,
+) -> Result<&'static [CoordinationSchemaObject]> {
+    let Some((canonical_version, slot)) = coordination_schema_cache_slot(version) else {
+        return Err(reject_unsupported_coordination_schema(format!(
+            "unknown version {version}"
+        )));
+    };
+    if let Some(cached) = slot.get() {
+        return Ok(cached.as_slice());
+    }
+    let built = build_coordination_schema_objects_for_version(canonical_version)?;
+    let _ = slot.set(built);
+    Ok(slot
+        .get()
+        .expect("coordination schema cache slot should be populated")
+        .as_slice())
+}
+
+fn build_coordination_schema_objects_for_version(
     version: &str,
 ) -> Result<Vec<CoordinationSchemaObject>> {
     #[cfg(test)]
     let _canonical = coordination_schema_work_tests::span("canonical", Some(version));
-    match version {
-        "1"
-        | "2"
-        | "3"
-        | "4"
-        | "5"
-        | "5-mailbox-relay-1"
-        | "6-executor-outcomes-1"
-        | COORDINATION_DIRECT_PROMPT_PREDECESSOR
-        | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
-        | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
-        | COORDINATION_CAUSAL_PENDING_PREDECESSOR
-        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
-        | COORDINATION_SQLITE_SCHEMA_VERSION => {}
-        _ => {
-            return Err(reject_unsupported_coordination_schema(format!(
-                "unknown version {version}"
-            )));
-        }
-    }
     let connection = rusqlite::Connection::open_in_memory()
         .context("failed to open the canonical coordination schema database")?;
     connection
@@ -448,11 +539,7 @@ fn validate_coordination_schema_version_inner(
     version: &str,
     migrate_damaged_causal_rows: bool,
 ) -> Result<()> {
-    let expected_schema = if version == COORDINATION_SQLITE_SCHEMA_VERSION {
-        expected_coordination_schema_objects()?
-    } else {
-        expected_coordination_schema_objects_for_version(version)?
-    };
+    let expected_schema = cached_coordination_schema_objects_for_version(version)?;
     let actual_schema = {
         #[cfg(test)]
         let _inspection = coordination_schema_work_tests::span("inspection.validation", None);
@@ -471,7 +558,7 @@ fn validate_coordination_schema_version_inner(
             "expected schema objects {expected_inventory:?}, found {actual_inventory:?}"
         )));
     }
-    if actual_schema != expected_schema {
+    if actual_schema.as_slice() != expected_schema {
         let changed_object = expected_schema
             .iter()
             .zip(&actual_schema)
@@ -557,21 +644,23 @@ fn validate_coordination_schema_contents(
 pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connection) -> Result<()> {
     #[cfg(test)]
     let _ensure = coordination_schema_work_tests::span("ensure", None);
-    // Current stores need only the current canonical layout. Keep the complete
-    // layout and marker/record checks in one snapshot; a matching marker alone
-    // never authorizes an open. Historical admission below remains unchanged.
+    // Current and empty stores need no historical canonical schemas. Keep the
+    // complete layout and marker/record checks in one snapshot; a matching
+    // marker alone never authorizes an open. Historical admission below
+    // remains unchanged.
     {
         let inspection = rusqlite::Transaction::new_unchecked(
             connection,
             rusqlite::TransactionBehavior::Deferred,
         )?;
-        let current_schema = expected_coordination_schema_objects()?;
         let actual_schema = {
             #[cfg(test)]
             let _inspection = coordination_schema_work_tests::span("inspection.snapshot", None);
             coordination_schema_objects(&inspection)?
         };
-        if actual_schema == current_schema {
+        if !actual_schema.is_empty()
+            && actual_schema.as_slice() == expected_coordination_schema_objects()?
+        {
             validate_coordination_schema_contents(
                 &inspection,
                 COORDINATION_SQLITE_SCHEMA_VERSION,
@@ -582,28 +671,6 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
         }
         inspection.commit()?;
     }
-    let historical = [
-        "1",
-        "2",
-        "3",
-        "4",
-        "5",
-        "5-mailbox-relay-1",
-        "6-executor-outcomes-1",
-        COORDINATION_DIRECT_PROMPT_PREDECESSOR,
-        COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR,
-        COORDINATION_REMOTE_VERIFICATION_PREDECESSOR,
-        COORDINATION_CAUSAL_PENDING_PREDECESSOR,
-        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR,
-    ]
-    .into_iter()
-    .map(|version| {
-        Ok((
-            version,
-            expected_coordination_schema_objects_for_version(version)?,
-        ))
-    })
-    .collect::<Result<Vec<_>>>()?;
     // Inspect the complete layout and marker in one read snapshot. Another
     // opener must not make us combine its new marker with our old inventory.
     let (actual_schema, source_version) = {
@@ -616,10 +683,11 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
             let _inspection = coordination_schema_work_tests::span("inspection.snapshot", None);
             coordination_schema_objects(&inspection)?
         };
-        let version = historical
-            .iter()
-            .find(|(_, expected)| expected == &schema)
-            .map(|(version, _)| *version);
+        let version = if schema.is_empty() {
+            None
+        } else {
+            matching_historical_coordination_schema_version(&schema)?
+        };
         if let Some(version) = version {
             // Exact predecessor inventory/header remain mandatory. Damaged
             // causal fields are retained and diagnosed by the one-time seed,
@@ -655,9 +723,8 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                 let _inspection = coordination_schema_work_tests::span("inspection.locked", None);
                 coordination_schema_objects(&transaction)?
             };
-            if let Some((old_version, _)) = historical
-                .iter()
-                .find(|(_, schema)| schema == &locked_schema)
+            if let Some(old_version) =
+                matching_historical_coordination_schema_version(&locked_schema)?.as_ref()
             {
                 // Validate metadata only after acquiring the transaction:
                 // concurrent upgrade may have changed it since the first read.

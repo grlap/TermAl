@@ -273,3 +273,63 @@ fn coordination_schema_work_parallel_restarts_preserve_the_current_store() {
         17
     );
 }
+
+#[test]
+fn coordination_schema_work_empty_open_and_reopen_reuse_cached_canonical_schema() {
+    let root = TestTempRoot::create("coord-schema-empty-cache");
+    let first_path = root.path().join("first-coordination.sqlite");
+    let second_path = root.path().join("second-coordination.sqlite");
+
+    let (first_conn, first_samples) =
+        capture(|| bootstrap_coordination_database(&first_path).unwrap());
+    report("empty-first", &first_samples);
+    assert!(
+        first_samples
+            .iter()
+            .all(|sample| sample.phase != "historical.lookup"),
+        "fresh empty open must skip historical schema lookups regardless of cache state: {first_samples:?}"
+    );
+    assert!(
+        first_samples.iter().all(|sample| {
+            sample.phase != "canonical"
+                || sample.version.as_deref() == Some(COORDINATION_SQLITE_SCHEMA_VERSION)
+        }),
+        "fresh empty open must not build historical schemas: {first_samples:?}"
+    );
+    validate_current_coordination_schema(&first_conn).unwrap();
+
+    let (second_conn, second_samples) = capture(|| {
+        let conn = bootstrap_coordination_database(&second_path).unwrap();
+        let board = CoordinationBoardStore::open(&second_path).unwrap();
+        drop(board);
+        conn
+    });
+    report("empty-second-and-reopen", &second_samples);
+    assert!(
+        second_samples
+            .iter()
+            .all(|sample| sample.phase != "historical.lookup"),
+        "repeated empty opens and reopens must skip historical schema lookups: {second_samples:?}"
+    );
+    assert!(
+        second_samples
+            .iter()
+            .all(|sample| sample.phase != "canonical"),
+        "repeated empty opens and reopens must reuse cached canonical schema: {second_samples:?}"
+    );
+    validate_current_coordination_schema(&second_conn).unwrap();
+
+    // Positive check: a non-empty non-current database exercises historical.lookup.
+    let non_current = rusqlite::Connection::open_in_memory().unwrap();
+    non_current
+        .execute_batch("CREATE TABLE unexpected(value TEXT);")
+        .unwrap();
+    let (result, non_current_samples) = capture(|| ensure_sqlite_coordination_schema(&non_current));
+    assert!(result.is_err());
+    assert!(
+        non_current_samples
+            .iter()
+            .any(|sample| sample.phase == "historical.lookup"),
+        "non-empty non-current schema inspection must record historical.lookup: {non_current_samples:?}"
+    );
+}
