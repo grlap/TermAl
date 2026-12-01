@@ -486,8 +486,10 @@ sharing or lock error before recording a verdict. Editing or supplying a report
 after the run cannot supply verification evidence for it.
 
 A direct `focused -- cargo test` skips `scripts/test-rust.sh`, so unless something
-sets a count libtest runs one test thread per available core, where `full` defaults
-to `RUST_TEST_THREADS=4`. On a many-core host a direct run is far harsher than a
+sets a count libtest runs one test thread per available core, where `full` uses
+`scripts/test-rust.sh`'s bounded default (`clamp(cpus / 2, 4, 12)`, or `4` on
+macOS when the post-raise descriptor soft limit stays below 1024 or unknown). On
+a many-core host a direct run is far harsher than a
 gate: on a 144-core host one selection failed two tests at the default and passed
 all of them at 4. The focused stage of `results.json` records the setting as
 `testThreads`, and the summary prints it as `test threads:`. It reports only what
@@ -497,8 +499,9 @@ setting whose effect isn't certain, such as Cargo configuration naming
 `RUST_TEST_THREADS`, reports `unknown`, so read the count from the test process. A
 command that shows no sign of running libtest reports nothing. State it with any
 timing or failure you report from a run. Don't set it to
-get a failing test to pass: a test that only passes at 4 threads is a finding. The
-default stays as it is because failures like those only come to light there.
+get a failing test to pass: a test that only passes at a lower thread count is a
+finding. The default stays as it is because failures like those only come to light
+there.
 
 To run one UI test category on its own, name it after its Vitest project (see
 [UI test categories](#ui-test-categories)):
@@ -1038,9 +1041,13 @@ whole suite exactly as before. The host recognizes a live run only in the
 foreground: a detached `live` run is not credited.
 
 The Rust wrapper raises the inherited Unix file-descriptor soft limit toward
-4096 and defaults libtest to four threads. This prevents FD-heavy SQLite,
-HTTP, and runtime fixtures from intermittently exhausting macOS's common
-256-descriptor default. Set `TERMAL_TEST_FD_LIMIT` or `TERMAL_TEST_THREADS` to
+4096 and computes a bounded default for `RUST_TEST_THREADS`: `4` on macOS when
+the post-raise descriptor soft limit remains below 1024 (or unknown), and
+otherwise `clamp(cpus / 2, 4, 12)` based on detected logical CPUs (falling back
+to `4` if CPU probing fails). This prevents FD-heavy SQLite, HTTP, and runtime
+fixtures from exhausting macOS's common 256-descriptor default while utilizing
+multi-core hosts without unbounded concurrency on 100+ core machines. Set
+`TERMAL_TEST_FD_LIMIT` or `TERMAL_TEST_THREADS` to
 positive integers to override those defaults; existing `RUST_TEST_THREADS` is
 also honored when `TERMAL_TEST_THREADS` is unset. On WSL, a checkout under a
 mounted Windows drive uses `cargo.exe` by default so the gate matches the

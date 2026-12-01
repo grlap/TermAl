@@ -2,13 +2,14 @@
 // Cargo or touch the user's historical temporary files.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { mkdirSync, mkdtempSync, existsSync, readdirSync, rmSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, existsSync, readdirSync, rmSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { runInTestTemp, sweepStaleTestRuns } from "./test-temp-root.mjs";
+import { runInTestTemp, sweepStaleTestRuns, testTempDirectory } from "./test-temp-root.mjs";
 
 function sandbox(t) {
   const parent = join(tmpdir(), "termal", "tests");
@@ -505,4 +506,171 @@ test("spawn errors retain the run directory and report the failing executable", 
     report: () => {},
   }), /absent-executable/);
   assert.equal(readdirSync(join(userTemp, "termal", "tests")).length, 1);
+});
+
+const repoScriptsDir = dirname(fileURLToPath(import.meta.url));
+
+function resolvePosixShell() {
+  if (process.platform !== "win32") return "/bin/sh";
+  if (process.env.TERMAL_TEST_GIT_BASH) return process.env.TERMAL_TEST_GIT_BASH;
+  const candidates = [
+    process.env.ProgramFiles ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : null,
+    "C:\\Program Files\\Git\\bin\\bash.exe",
+    "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error("Git Bash not found; set TERMAL_TEST_GIT_BASH to bash.exe");
+}
+
+function createRustWrapperFixture(t) {
+  const root = mkdtempSync(join(testTempDirectory(), "rust-wrapper-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repoDir = join(root, "repo");
+  const scriptsDir = join(repoDir, "scripts");
+  const tempDir = join(root, "temp");
+  const shimDir = join(root, "bin");
+  mkdirSync(scriptsDir, { recursive: true });
+  mkdirSync(tempDir, { recursive: true });
+  mkdirSync(shimDir, { recursive: true });
+  for (const file of ["test-rust.sh", "test-temp-root.mjs", "git-environment.mjs"]) {
+    const dst = join(scriptsDir, file);
+    copyFileSync(join(repoScriptsDir, file), dst);
+    if (process.platform !== "win32" && file.endsWith(".sh")) chmodSync(dst, 0o755);
+  }
+  writeFileSync(
+    join(repoDir, "test"),
+    'console.log("STUB_RUST_TEST_THREADS=" + (process.env.RUST_TEST_THREADS ?? ""));\n' +
+      'console.log("STUB_ARGS=" + JSON.stringify(process.argv.slice(2)));\n',
+  );
+  return {
+    root,
+    repoDir,
+    tempDir,
+    shimDir,
+    writeShim(name, body) {
+      const shimPath = join(shimDir, name);
+      writeFileSync(shimPath, `#!/bin/sh\n${body}\n`);
+      if (process.platform !== "win32") chmodSync(shimPath, 0o755);
+    },
+    run({ preCommand = "", extraEnv = {}, args = [], sourceViaUlimitMock = false } = {}) {
+      const shell = resolvePosixShell();
+      const env = { ...process.env };
+      delete env.TERMAL_TEST_THREADS;
+      delete env.RUST_TEST_THREADS;
+      delete env.TERMAL_TEST_FD_LIMIT;
+      delete env.TERMAL_TEST_RUN_ROOT;
+      env.TERMAL_TEST_SHIM_DIR = shimDir;
+      env.TERMAL_TEST_CARGO = process.execPath;
+      env.TERMAL_TEST_USER_TEMP = tempDir;
+      for (const [key, value] of Object.entries(extraEnv)) {
+        if (value === undefined) delete env[key];
+        else env[key] = value;
+      }
+      const invoke = sourceViaUlimitMock
+        ? '. "$0" "$@"'
+        : 'exec sh scripts/test-rust.sh "$@"';
+      const script = [
+        'shim_posix=$(CDPATH= cd "$TERMAL_TEST_SHIM_DIR" && pwd)',
+        'PATH="$shim_posix:$PATH"',
+        'export PATH',
+        preCommand,
+        invoke,
+      ].filter(Boolean).join("; ");
+      const shellArgs = ["-c", script, sourceViaUlimitMock ? "scripts/test-rust.sh" : "wrapper-test", ...args];
+      return spawnSync(shell, shellArgs, { cwd: repoDir, env, encoding: "utf8" });
+    },
+  };
+}
+
+function assertWrapperThreads(result, expected) {
+  assert.equal(
+    result.status,
+    0,
+    `expected exit 0, got ${result.status}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+  );
+  const line = result.stdout.split(/\r?\n/u).find((entry) => entry.startsWith("STUB_RUST_TEST_THREADS="));
+  assert.ok(line, `missing STUB_RUST_TEST_THREADS in stdout:\n${result.stdout}`);
+  assert.equal(line.slice("STUB_RUST_TEST_THREADS=".length).trim(), expected, result.stdout);
+  assert.ok(
+    result.stdout.includes(`test threads=${expected}`),
+    `wrapper banner did not report test threads=${expected}:\n${result.stdout}`,
+  );
+}
+
+test("scripts/test-rust.sh preserves override precedence and rejects invalid values", (t) => {
+  const fixture = createRustWrapperFixture(t);
+  fixture.writeShim("uname", "echo Linux");
+  fixture.writeShim("nproc", "echo 24");
+
+  const both = fixture.run({
+    extraEnv: { TERMAL_TEST_THREADS: "6", RUST_TEST_THREADS: "2" },
+    args: ["--", "--nocapture"],
+  });
+  assertWrapperThreads(both, "6");
+  assert.ok(both.stdout.includes('STUB_ARGS=["--","--nocapture"]'), both.stdout);
+
+  const rustOnly = fixture.run({ extraEnv: { RUST_TEST_THREADS: "5" } });
+  assertWrapperThreads(rustOnly, "5");
+
+  for (const bad of ["0", "00", "abc", "-1", "1 6"]) {
+    const failed = fixture.run({ extraEnv: { TERMAL_TEST_THREADS: bad } });
+    assert.equal(failed.status, 2, `expected exit 2 for TERMAL_TEST_THREADS=${bad}, stderr:\n${failed.stderr}`);
+    assert.match(failed.stderr, /TERMAL_TEST_THREADS must be a positive integer/u);
+  }
+});
+
+test("scripts/test-rust.sh scales default threads with CPU count and clamps 4..=12", (t) => {
+  const cases = [
+    ["Linux", "echo 2", "exit 1", undefined, "4"],
+    ["Linux", "echo 8", "exit 1", undefined, "4"],
+    ["Linux", "echo 16", "exit 1", undefined, "8"],
+    ["Linux", "echo 24", "exit 1", undefined, "12"],
+    ["Linux", "echo 144", "exit 1", undefined, "12"],
+    ["Linux", "printf '  0016\\r\\n'", "exit 1", undefined, "8"],
+    ["Linux", "printf '1 6\\n'", "exit 1", undefined, "4"],
+    ["Linux", "printf '1\\n6\\n'", "exit 1", undefined, "4"],
+    ["Linux", "exit 1", "echo 20", undefined, "10"],
+    ["Linux", "exit 1", "exit 1", undefined, "4"],
+    ["MINGW64_NT-10.0", "exit 1", "exit 1", "18", "9"],
+    ["MINGW64_NT-10.0", "exit 1", "exit 1", "1 6", "4"],
+    ["MINGW64_NT-10.0", "exit 1", "exit 1", "bogus", "4"],
+  ];
+  for (const [os, nprocBody, getconfBody, numProcs, expected] of cases) {
+    const fixture = createRustWrapperFixture(t);
+    fixture.writeShim("uname", `echo ${os}`);
+    fixture.writeShim("nproc", nprocBody);
+    fixture.writeShim("getconf", getconfBody);
+    fixture.writeShim("sysctl", "exit 1");
+    const result = fixture.run({ extraEnv: { NUMBER_OF_PROCESSORS: numProcs } });
+    assertWrapperThreads(result, expected);
+  }
+});
+
+test("scripts/test-rust.sh handles Darwin low, unknown, raised, high, and unlimited FD limits deterministically", (t) => {
+  const cases = [
+    { soft: "256", hard: "256", expected: "4" },
+    { soft: "512", hard: "512", expected: "4" },
+    { soft: "fail", hard: "fail", expected: "4" },
+    { soft: "1024", hard: "1024", expected: "12" },
+    { soft: "2048", hard: "4096", expected: "12" },
+    { soft: "unlimited", hard: "unlimited", expected: "12" },
+    { soft: "256", hard: "4096", expected: "12" },
+  ];
+  for (const { soft, hard, expected } of cases) {
+    const fixture = createRustWrapperFixture(t);
+    fixture.writeShim("uname", "echo Darwin");
+    fixture.writeShim("sysctl", "echo 24");
+    fixture.writeShim("getconf", "echo 24");
+    const preCommand = soft === "fail"
+      ? "ulimit() { return 1; }"
+      : [
+          `mock_soft=${soft}`,
+          `mock_hard=${hard}`,
+          'ulimit() { if [ "$1" = "-S" ] && [ "$2" = "-n" ] && [ "$#" -eq 2 ]; then echo "$mock_soft"; elif [ "$1" = "-H" ] && [ "$2" = "-n" ] && [ "$#" -eq 2 ]; then echo "$mock_hard"; elif [ "$1" = "-S" ] && [ "$2" = "-n" ] && [ "$#" -eq 3 ]; then mock_soft=$3; return 0; else return 1; fi; }',
+        ].join("; ");
+    const result = fixture.run({ preCommand, sourceViaUlimitMock: true });
+    assertWrapperThreads(result, expected);
+  }
 });

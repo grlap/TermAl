@@ -1,10 +1,10 @@
 #!/usr/bin/env sh
 set -eu
 
-# Keep the full Rust suite deterministic on macOS, where shells commonly
-# inherit a 256-descriptor soft limit. SQLite WAL files, HTTP fixtures, Tokio
-# runtimes, and child-process pipes can otherwise exhaust that budget when
-# libtest runs several FD-heavy tests concurrently.
+# Keep the full Rust suite deterministic across platforms: cap default libtest
+# concurrency to 4 on macOS shells whose post-raise descriptor limit stays
+# below 1024 (or unknown), and scale to a bounded 4..=12 default elsewhere so
+# multi-core hosts do not stall at 4 threads or saturate on 100+ core hosts.
 # Keep this file LF-only through the repository attributes so POSIX shells can
 # execute the same gate from Windows checkouts.
 
@@ -12,7 +12,33 @@ repo_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
 target_fd_limit=${TERMAL_TEST_FD_LIMIT:-4096}
-test_threads=${TERMAL_TEST_THREADS:-${RUST_TEST_THREADS:-4}}
+explicit_test_threads=${TERMAL_TEST_THREADS:-${RUST_TEST_THREADS:-}}
+
+parse_positive_integer() {
+    raw=$1
+    ws_cr=$(printf '\r')
+    ws_tab=$(printf '\t')
+    ws_nl='
+'
+    while :; do
+        case "$raw" in
+            ' '*|"$ws_tab"*|"$ws_cr"*|"$ws_nl"*) raw=${raw#?} ;;
+            *' '|*"$ws_tab"|*"$ws_cr"|*"$ws_nl") raw=${raw%?} ;;
+            *) break ;;
+        esac
+    done
+    case "$raw" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    trimmed=${raw#"${raw%%[!0]*}"}
+    if [ -z "$trimmed" ]; then
+        return 1
+    fi
+    case "$trimmed" in
+        [0-9][0-9][0-9][0-9][0-9]*) printf '9999\n' ;;
+        *) printf '%s\n' "$trimmed" ;;
+    esac
+}
 
 require_positive_integer() {
     variable_name=$1
@@ -23,10 +49,96 @@ require_positive_integer() {
             exit 2
             ;;
     esac
+    if ! parse_positive_integer "$variable_value" >/dev/null; then
+        echo "$variable_name must be a positive integer; got '$variable_value'." >&2
+        exit 2
+    fi
+}
+
+detect_cpu_count() {
+    host_os=$1
+    case "$host_os" in
+        Darwin*)
+            if parsed=$(parse_positive_integer "$(sysctl -n hw.logicalcpu 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            if parsed=$(parse_positive_integer "$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            ;;
+        MINGW*|MSYS*|CYGWIN*)
+            if parsed=$(parse_positive_integer "$(nproc 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            if parsed=$(parse_positive_integer "$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            if parsed=$(parse_positive_integer "${NUMBER_OF_PROCESSORS:-}"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            ;;
+        *)
+            if parsed=$(parse_positive_integer "$(nproc 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            if parsed=$(parse_positive_integer "$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            if parsed=$(parse_positive_integer "$(sysctl -n hw.logicalcpu 2>/dev/null || true)"); then
+                printf '%s\n' "$parsed"
+                return 0
+            fi
+            ;;
+    esac
+    return 1
+}
+
+default_test_threads() {
+    fd_limit=$1
+    host_os=$(uname -s 2>/dev/null || echo unknown)
+    case "$host_os" in
+        Darwin*)
+            case "$fd_limit" in
+                unlimited) ;;
+                *)
+                    if fd_num=$(parse_positive_integer "$fd_limit"); then
+                        if [ "$fd_num" -lt 1024 ]; then
+                            printf '4\n'
+                            return 0
+                        fi
+                    else
+                        printf '4\n'
+                        return 0
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+    if cpus=$(detect_cpu_count "$host_os"); then
+        half=$((cpus / 2))
+        if [ "$half" -lt 4 ]; then
+            printf '4\n'
+        elif [ "$half" -gt 12 ]; then
+            printf '12\n'
+        else
+            printf '%s\n' "$half"
+        fi
+    else
+        printf '4\n'
+    fi
 }
 
 require_positive_integer TERMAL_TEST_FD_LIMIT "$target_fd_limit"
-require_positive_integer TERMAL_TEST_THREADS "$test_threads"
+if [ -n "$explicit_test_threads" ]; then
+    require_positive_integer TERMAL_TEST_THREADS "$explicit_test_threads"
+fi
 
 current_soft_limit=$(ulimit -S -n 2>/dev/null || echo unknown)
 hard_limit=$(ulimit -H -n 2>/dev/null || echo unknown)
@@ -53,6 +165,12 @@ case "$current_soft_limit" in
 esac
 
 effective_soft_limit=$(ulimit -S -n 2>/dev/null || echo unknown)
+
+if [ -n "$explicit_test_threads" ]; then
+    test_threads=$explicit_test_threads
+else
+    test_threads=$(default_test_threads "$effective_soft_limit")
+fi
 
 RUST_TEST_THREADS=$test_threads
 export RUST_TEST_THREADS
