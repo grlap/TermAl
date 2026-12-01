@@ -1282,6 +1282,7 @@ impl AppState {
         self.snapshot_from_inner_with_agent_readiness(inner, self.cached_agent_readiness())
     }
 
+    #[cfg(test)]
     pub(crate) fn pending_engram_mcp_revocation_session_ids(inner: &StateInner) -> Vec<String> {
         Self::pending_engram_mcp_revocation_session_ids_from(inner.sessions.iter())
     }

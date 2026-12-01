@@ -1310,6 +1310,7 @@ pub(crate) fn ensure_acp_session_ready(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn ensure_acp_session_ready_inner(
     writer: &mut impl Write,
     pending_requests: &AcpPendingRequestMap,
@@ -1340,6 +1341,7 @@ pub(crate) struct PreparedAcpSession {
     pub(crate) gemini_config_generation: Option<u64>,
 }
 
+#[cfg(test)]
 pub(crate) fn prepare_acp_session(
     writer: &mut impl Write,
     pending_requests: &AcpPendingRequestMap,

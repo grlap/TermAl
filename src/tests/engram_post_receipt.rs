@@ -532,7 +532,7 @@ async fn successful_public_stop_never_retires_a_replacement_for_its_orchestrator
     let state = turn.state.clone();
     let session = turn.session.clone();
     let root_rx = &turn.receiver;
-    let dispatch = prepare_ordinary_owned_head(&turn);
+    let _dispatch = prepare_ordinary_owned_head(&turn);
     {
         let mut inner = state.inner.lock().unwrap();
         let index = inner.find_session_index(&session).unwrap();

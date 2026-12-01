@@ -165,6 +165,7 @@ pub(super) fn load_saved_account(state: &AppState) -> Result<SavedAccount> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn load_account_mode(state: &AppState) -> Result<AccountMode> {
     Ok(load_saved_account(state)?.mode)
 }

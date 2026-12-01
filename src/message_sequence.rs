@@ -68,6 +68,7 @@ impl<E: Clone + 'static> SharedSequence<E> {
             .filter(move |(index, body)| predicate(*index, body))
             .map(|(index, body)| (index, Arc::make_mut(body)))
     }
+    #[cfg(test)]
     pub(super) fn iter_mut(
         &mut self,
     ) -> impl DoubleEndedIterator<Item = &mut E> + ExactSizeIterator {

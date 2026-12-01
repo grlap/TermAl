@@ -27,7 +27,7 @@ fn read_bounded_file_observed<T>(
     if !before.is_file() || before.file_type().is_symlink() || before.len() > limit as u64 {
         bail!("unsupported or oversized review input");
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     test_bounded_file_before_open(path);
     let mut file = match open_file_without_waiting(path, &before) {
         Ok(file) => file,
@@ -130,11 +130,11 @@ pub(crate) fn file_metadata_is_link(metadata: &fs::Metadata) -> bool {
 /// between its inspection and its open, as a racing writer would
 /// (`install_test_bounded_file_before_open`). The suffix keeps the hook
 /// independent of how the caller spelled the directory.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_BOUNDED_FILE_BEFORE_OPEN: Mutex<Vec<(PathBuf, Box<dyn FnOnce() + Send>)>> =
     Mutex::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn install_test_bounded_file_before_open(
     path: PathBuf,
     replace: impl FnOnce() + Send + 'static,
@@ -145,7 +145,7 @@ pub(crate) fn install_test_bounded_file_before_open(
         .push((path, Box::new(replace)));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn test_bounded_file_before_open(path: &FsPath) {
     let hook = {
         let mut hooks = TEST_BOUNDED_FILE_BEFORE_OPEN

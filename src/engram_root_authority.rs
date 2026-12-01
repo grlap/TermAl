@@ -309,9 +309,7 @@ pub(crate) enum EngramRootEvidenceUncertainty {
 }
 
 pub(crate) enum EngramRootReconcileOutcome {
-    Confirmed {
-        fence: EngramRootReadFence,
-    },
+    Confirmed,
     NoClaim,
     EvidenceWithheld {
         guard: Option<EngramAcknowledgedRootGuard>,
