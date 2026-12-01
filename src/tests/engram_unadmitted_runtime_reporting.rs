@@ -1645,116 +1645,138 @@ fn earlier_baseline_envelope_keeps_the_existing_out_of_window_protocol_rejection
     );
 }
 
-#[test]
-fn retryable_remote_responses_replay_the_same_request_instead_of_refusing_it() {
-    for code in [
-        "control_store_busy",
-        "control_request_expired",
-        "control_unavailable",
-        "control_backoff",
-    ] {
-        let mut fixture = ReportingTurn::new(
-            &format!("unadmitted-transient-{code}"),
-            true,
-            ReplyMode::TransientFirst(code),
-            false,
-        );
-        let busy_install = (code == "control_store_busy").then(|| {
-            let release = crate::tests::phase_sync::ReleaseGateOnDrop::new();
-            let gate = release.gate();
-            let (installed, events) = mpsc::channel();
-            *fixture
-                .turn
-                .state
-                .runtime_observation_lifetime
-                .install_hook
-                .lock()
-                .unwrap() = Some(Arc::new(move |phase| {
-                // The live worker has saved the refusal and has yet to read
-                // the clock for its next delivery attempt.
-                if phase == "delivery_installed" && installed.send(()).is_ok() {
-                    crate::tests::phase_sync::wait_for_gate(&gate, true);
-                }
-            }));
-            (release, events)
-        });
-        fixture.finish();
-        let first = fixture.observation();
-        if let Some((release, events)) = busy_install {
-            crate::tests::phase_sync::receive(&events, "the busy report's retry is installed");
-            let state = &fixture.turn.state;
-            let session = &fixture.turn.session_id;
-            let turn_ref = occurrence(&first)["host_turn_ref"]
-                .as_str()
-                .expect("the first observation identifies its turn");
-            let waiting = fixture.turn.record(|record| {
-                record
-                    .engram
-                    .unadmitted_reports
-                    .iter()
-                    .find(|report| report.host_turn_ref == turn_ref)
-                    .expect("the busy report remains retained")
-                    .clone()
-            });
-            let pending = waiting
-                .pending()
-                .expect("the busy report still needs delivery");
-            assert_eq!(waiting.envelopes[pending].request, first.request);
-            assert_eq!(
-                waiting.attempts, 0,
-                "a busy store preserves the retry budget"
-            );
-            assert!(waiting.store_wait_notice_posted);
-            assert!(
-                runtime_observation_report_is_durable(&state.persistence_path, session, &waiting)
-                    .unwrap()
-            );
-
-            // Make the retained retry due without waiting through the real backoff.
-            let mut due = waiting.next_version();
-            due.retry_at = "2000-01-01T00:00:00.000Z".into();
-            state
-                .install_runtime_observation_result(session, &waiting, due.clone(), pending)
-                .unwrap();
-            assert!(
-                runtime_observation_report_is_durable(&state.persistence_path, session, &due)
-                    .unwrap()
-            );
-            state.start_runtime_observation_worker(session);
-            release.release();
-        }
-        let retry = fixture.observation();
-        assert!(first.durable_before_send && retry.durable_before_send);
-        assert_eq!(
-            first.request, retry.request,
-            "retry after {code} keeps every request byte"
-        );
-        let key = retry.request["idempotency_key"]
+fn assert_retryable_remote_responses_replay_the_same_request_instead_of_refusing_it(
+    code: &'static str,
+) {
+    let mut fixture = ReportingTurn::new(
+        &format!("unadmitted-transient-{code}"),
+        true,
+        ReplyMode::TransientFirst(code),
+        false,
+    );
+    let busy_install = (code == "control_store_busy").then(|| {
+        let release = crate::tests::phase_sync::ReleaseGateOnDrop::new();
+        let gate = release.gate();
+        let (installed, events) = mpsc::channel();
+        *fixture
+            .turn
+            .state
+            .runtime_observation_lifetime
+            .install_hook
+            .lock()
+            .unwrap() = Some(Arc::new(move |phase| {
+            // The live worker has saved the refusal and has yet to read
+            // the clock for its next delivery attempt.
+            if phase == "delivery_installed" && installed.send(()).is_ok() {
+                crate::tests::phase_sync::wait_for_gate(&gate, true);
+            }
+        }));
+        (release, events)
+    });
+    fixture.finish();
+    let first = fixture.observation();
+    if let Some((release, events)) = busy_install {
+        crate::tests::phase_sync::receive(&events, "the busy report's retry is installed");
+        let state = &fixture.turn.state;
+        let session = &fixture.turn.session_id;
+        let turn_ref = occurrence(&first)["host_turn_ref"]
             .as_str()
-            .expect("the replay has an idempotency key");
-        let requests = fixture.producer.requests();
-        let replay_attempts: Vec<_> = requests
-            .iter()
-            .filter(|request| request["idempotency_key"].as_str() == Some(key))
-            .collect();
-        assert_eq!(replay_attempts, [&first.request, &retry.request]);
-        {
-            let records = fixture.producer.records.lock().unwrap();
-            let (request, receipt) = records
-                .get(key)
-                .expect("the replay is recorded under its key");
-            assert_eq!(request, &retry.request);
-            assert_eq!(receipt, &retry.receipt);
-        }
-        assert!(
-            !fixture
-                .turn
-                .record(system_notices)
+            .expect("the first observation identifies its turn");
+        let waiting = fixture.turn.record(|record| {
+            record
+                .engram
+                .unadmitted_reports
                 .iter()
-                .any(|notice| notice.contains("Engram refused"))
+                .find(|report| report.host_turn_ref == turn_ref)
+                .expect("the busy report remains retained")
+                .clone()
+        });
+        let pending = waiting
+            .pending()
+            .expect("the busy report still needs delivery");
+        assert_eq!(waiting.envelopes[pending].request, first.request);
+        assert_eq!(
+            waiting.attempts, 0,
+            "a busy store preserves the retry budget"
         );
-        fixture.assert_no_granted_activity();
+        assert!(waiting.store_wait_notice_posted);
+        assert!(
+            runtime_observation_report_is_durable(&state.persistence_path, session, &waiting)
+                .unwrap()
+        );
+
+        // Make the retained retry due without waiting through the real backoff.
+        let mut due = waiting.next_version();
+        due.retry_at = "2000-01-01T00:00:00.000Z".into();
+        state
+            .install_runtime_observation_result(session, &waiting, due.clone(), pending)
+            .unwrap();
+        assert!(
+            runtime_observation_report_is_durable(&state.persistence_path, session, &due).unwrap()
+        );
+        state.start_runtime_observation_worker(session);
+        release.release();
     }
+    let retry = fixture.observation();
+    assert!(first.durable_before_send && retry.durable_before_send);
+    assert_eq!(
+        first.request, retry.request,
+        "retry after {code} keeps every request byte"
+    );
+    let key = retry.request["idempotency_key"]
+        .as_str()
+        .expect("the replay has an idempotency key");
+    let requests = fixture.producer.requests();
+    let replay_attempts: Vec<_> = requests
+        .iter()
+        .filter(|request| request["idempotency_key"].as_str() == Some(key))
+        .collect();
+    assert_eq!(replay_attempts, [&first.request, &retry.request]);
+    {
+        let records = fixture.producer.records.lock().unwrap();
+        let (request, receipt) = records
+            .get(key)
+            .expect("the replay is recorded under its key");
+        assert_eq!(request, &retry.request);
+        assert_eq!(receipt, &retry.receipt);
+    }
+    assert!(
+        !fixture
+            .turn
+            .record(system_notices)
+            .iter()
+            .any(|notice| notice.contains("Engram refused"))
+    );
+    fixture.assert_no_granted_activity();
+}
+
+#[test]
+fn retryable_remote_responses_replay_the_same_request_instead_of_refusing_it_control_store_busy() {
+    assert_retryable_remote_responses_replay_the_same_request_instead_of_refusing_it(
+        "control_store_busy",
+    );
+}
+
+#[test]
+fn retryable_remote_responses_replay_the_same_request_instead_of_refusing_it_control_request_expired()
+ {
+    assert_retryable_remote_responses_replay_the_same_request_instead_of_refusing_it(
+        "control_request_expired",
+    );
+}
+
+#[test]
+fn retryable_remote_responses_replay_the_same_request_instead_of_refusing_it_control_unavailable() {
+    assert_retryable_remote_responses_replay_the_same_request_instead_of_refusing_it(
+        "control_unavailable",
+    );
+}
+
+#[test]
+fn retryable_remote_responses_replay_the_same_request_instead_of_refusing_it_control_backoff() {
+    assert_retryable_remote_responses_replay_the_same_request_instead_of_refusing_it(
+        "control_backoff",
+    );
 }
 
 #[test]
@@ -1810,91 +1832,101 @@ fn a_previous_turns_nested_check_never_acquires_the_next_adopted_turn_identity()
     fixture.assert_no_granted_activity();
 }
 
-#[test]
-fn owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace() {
-    for terminal in [
-        "runtime-exit",
-        "reader-failure",
-        "missing-runtime",
-        "user-stop",
-    ] {
-        let mut fixture = ReportingTurn::new(
-            &format!("unadmitted-{terminal}"),
-            true,
-            ReplyMode::Recorded,
-            false,
-        );
-        fixture.check("observed-before-terminal", false);
-        let expected = fixture.turn.record(|record| {
-            record
-                .engram
-                .unadmitted_active_turn
-                .as_ref()
-                .unwrap()
-                .host_turn_ref
-                .clone()
-        });
-        let token = fixture
+fn assert_owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace(terminal: &str) {
+    let mut fixture = ReportingTurn::new(
+        &format!("unadmitted-{terminal}"),
+        true,
+        ReplyMode::Recorded,
+        false,
+    );
+    fixture.check("observed-before-terminal", false);
+    let expected = fixture.turn.record(|record| {
+        record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .unwrap()
+            .host_turn_ref
+            .clone()
+    });
+    let token = fixture
+        .turn
+        .record(|record| record.runtime.runtime_token().unwrap());
+    match terminal {
+        "runtime-exit" => fixture
             .turn
-            .record(|record| record.runtime.runtime_token().unwrap());
-        match terminal {
-            "runtime-exit" => fixture
-                .turn
-                .state
-                .handle_runtime_exit_if_matches(
-                    &fixture.turn.session_id,
-                    &token,
-                    Some("fixture runtime exited"),
-                )
-                .unwrap(),
-            "reader-failure" => fixture
-                .turn
-                .state
-                .fail_turn_if_runtime_matches(
-                    &fixture.turn.session_id,
-                    &token,
-                    "fixture reader failed",
-                )
-                .unwrap(),
-            "missing-runtime" => {
-                let generation = fixture.turn.record(|record| record.active_turn_generation);
-                fixture.turn.record_mut(|record| record.clear_runtime());
-                fixture
-                    .turn
-                    .state
-                    .fail_active_turn_if_runtime_missing(
-                        &fixture.turn.session_id,
-                        generation,
-                        "fixture runtime missing",
-                    )
-                    .unwrap();
-            }
-            "user-stop" => {
-                fixture
-                    .turn
-                    .state
-                    .stop_session(&fixture.turn.session_id)
-                    .unwrap();
-            }
-            _ => unreachable!(),
-        }
-        let observed = fixture.observation();
-        assert_eq!(occurrence(&observed)["host_turn_ref"], expected);
-        assert_eq!(
-            occurrence(&observed)["observed_checks"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert!(observed.durable_before_send);
-        assert!(
+            .state
+            .handle_runtime_exit_if_matches(
+                &fixture.turn.session_id,
+                &token,
+                Some("fixture runtime exited"),
+            )
+            .unwrap(),
+        "reader-failure" => fixture
+            .turn
+            .state
+            .fail_turn_if_runtime_matches(&fixture.turn.session_id, &token, "fixture reader failed")
+            .unwrap(),
+        "missing-runtime" => {
+            let generation = fixture.turn.record(|record| record.active_turn_generation);
+            fixture.turn.record_mut(|record| record.clear_runtime());
             fixture
                 .turn
-                .record(|record| record.engram.unadmitted_active_turn.is_none())
-        );
-        fixture.assert_no_granted_reporting();
+                .state
+                .fail_active_turn_if_runtime_missing(
+                    &fixture.turn.session_id,
+                    generation,
+                    "fixture runtime missing",
+                )
+                .unwrap();
+        }
+        "user-stop" => {
+            fixture
+                .turn
+                .state
+                .stop_session(&fixture.turn.session_id)
+                .unwrap();
+        }
+        _ => unreachable!(),
     }
+    let observed = fixture.observation();
+    assert_eq!(occurrence(&observed)["host_turn_ref"], expected);
+    assert_eq!(
+        occurrence(&observed)["observed_checks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(observed.durable_before_send);
+    assert!(
+        fixture
+            .turn
+            .record(|record| record.engram.unadmitted_active_turn.is_none())
+    );
+    fixture.assert_no_granted_reporting();
+}
+
+#[test]
+fn owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace_runtime_exit() {
+    assert_owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace("runtime-exit");
+}
+
+#[test]
+fn owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace_reader_failure() {
+    assert_owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace("reader-failure");
+}
+
+#[test]
+fn owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace_missing_runtime() {
+    assert_owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace(
+        "missing-runtime",
+    );
+}
+
+#[test]
+fn owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace_user_stop() {
+    assert_owned_exit_reader_failure_and_stop_close_and_deliver_the_adopted_trace("user-stop");
 }
 
 /// Host retirement asks the observation worker to stop and cancels the

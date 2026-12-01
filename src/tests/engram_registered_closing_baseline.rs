@@ -523,63 +523,78 @@ fn no_registered_check_keeps_the_missing_baseline_assumption() {
     );
 }
 
-#[test]
-fn retained_failed_closings_do_not_disable_a_new_checks_baseline() {
+fn assert_retained_failed_closings_do_not_disable_a_new_checks_baseline(
+    terminal: bool,
+    other_claim: bool,
+) {
     let _placement = TestTempRootDirectoryScope::repository_local();
-    for (terminal, other_claim) in [(true, false), (true, true), (false, false)] {
-        let turn = start_named(&format!("retained-closing-{terminal}-{other_claim}"));
-        registered_check(&turn, "new-clean-check");
-        let prepared = turn
-            .state
-            .prepare_registered_check_notices(&turn.session_id);
-        let historical = {
-            let mut inner = turn.state.inner.lock().unwrap();
-            let index = inner.find_session_index(&turn.session_id).unwrap();
-            let scope = EngramRuntimeClosingScope::capture(&inner, &turn.session_id).unwrap();
-            let mut trace = inner.sessions[index]
-                .engram
-                .unadmitted_active_turn
-                .clone()
-                .unwrap();
-            trace.host_turn_ref.push_str("-predecessor");
-            trace.generation = trace.generation.saturating_sub(1);
-            trace.commands.clear();
-            let mut job = EngramRuntimeClosingJob::new(trace, None, scope.clone());
-            if other_claim {
-                job.scope
-                    .binding
-                    .as_mut()
-                    .unwrap()
-                    .claim_id
-                    .push_str("-previous");
-            }
-            job.terminal_failure = terminal.then(|| "retained scope-change failure".into());
-            inner.sessions[index]
-                .engram
-                .unadmitted_closing_jobs
-                .push(job.clone());
-            let endpoints = registered_closing_baselines_locked(&inner, index, &prepared, &scope);
-            assert_eq!(
-                endpoints.len(),
-                if terminal { 2 } else { 0 },
-                "terminal={terminal}, other_claim={other_claim}"
-            );
-            job
-        };
-        if terminal {
-            let observation = turn.finish();
-            assert!(
-                observation["occurrence"]["source_change"].is_null(),
-                "a terminal earlier report does not invent a source change"
-            );
-            assert!(
-                turn.record(|record| record.engram.unadmitted_closing_jobs.contains(&historical)),
-                "the historical failure remains available as a diagnostic"
-            );
+    let turn = start_named(&format!("retained-closing-{terminal}-{other_claim}"));
+    registered_check(&turn, "new-clean-check");
+    let prepared = turn
+        .state
+        .prepare_registered_check_notices(&turn.session_id);
+    let historical = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session_id).unwrap();
+        let scope = EngramRuntimeClosingScope::capture(&inner, &turn.session_id).unwrap();
+        let mut trace = inner.sessions[index]
+            .engram
+            .unadmitted_active_turn
+            .clone()
+            .unwrap();
+        trace.host_turn_ref.push_str("-predecessor");
+        trace.generation = trace.generation.saturating_sub(1);
+        trace.commands.clear();
+        let mut job = EngramRuntimeClosingJob::new(trace, None, scope.clone());
+        if other_claim {
+            job.scope
+                .binding
+                .as_mut()
+                .unwrap()
+                .claim_id
+                .push_str("-previous");
         }
-        // The pending case checks selection without starting that older job's
-        // worker or manufacturing a successful observation for it.
+        job.terminal_failure = terminal.then(|| "retained scope-change failure".into());
+        inner.sessions[index]
+            .engram
+            .unadmitted_closing_jobs
+            .push(job.clone());
+        let endpoints = registered_closing_baselines_locked(&inner, index, &prepared, &scope);
+        assert_eq!(
+            endpoints.len(),
+            if terminal { 2 } else { 0 },
+            "terminal={terminal}, other_claim={other_claim}"
+        );
+        job
+    };
+    if terminal {
+        let observation = turn.finish();
+        assert!(
+            observation["occurrence"]["source_change"].is_null(),
+            "a terminal earlier report does not invent a source change"
+        );
+        assert!(
+            turn.record(|record| record.engram.unadmitted_closing_jobs.contains(&historical)),
+            "the historical failure remains available as a diagnostic"
+        );
     }
+    // The pending case checks selection without starting that older job's
+    // worker or manufacturing a successful observation for it.
+}
+
+#[test]
+fn retained_failed_closings_do_not_disable_a_new_checks_baseline_terminal_same_claim() {
+    assert_retained_failed_closings_do_not_disable_a_new_checks_baseline(true, false);
+}
+
+#[test]
+fn retained_failed_closings_do_not_disable_a_new_checks_baseline_terminal_other_claim() {
+    assert_retained_failed_closings_do_not_disable_a_new_checks_baseline(true, true);
+}
+
+#[test]
+fn retained_failed_closings_do_not_disable_a_new_checks_baseline_pending_same_claim() {
+    assert_retained_failed_closings_do_not_disable_a_new_checks_baseline(false, false);
 }
 
 #[test]
@@ -635,124 +650,153 @@ fn an_unregistered_check_does_not_erase_the_unknown_prefix() {
     );
 }
 
-#[test]
-fn incomplete_or_changed_registered_check_scope_keeps_the_assumption() {
+fn assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption(mismatch: &str) {
     let _placement = TestTempRootDirectoryScope::repository_local();
-    for mismatch in [
-        "pending",
-        "generation",
-        "workspace",
-        "overlap",
-        "claim-fence",
-        "rejected-receipt",
-        "dirty-input",
-        "missing-earlier-check",
-    ] {
-        eprintln!("REGISTERED_BASELINE_CASE {mismatch}");
-        let turn = start_named(&format!("registered-{mismatch}"));
-        registered_check(&turn, "scoped-check");
-        match mismatch {
-            "claim-fence" => {
-                let mut inner = turn.state.inner.lock().unwrap();
-                let id = inner.test_run_registrations.keys().next().unwrap().clone();
-                inner
-                    .test_run_registrations
-                    .update(&id, |run| {
-                        run.work_binding.as_mut().unwrap().claim_fence += 1
-                    })
-                    .unwrap();
-            }
-            "rejected-receipt" => {
-                let mut inner = turn.state.inner.lock().unwrap();
-                let id = inner.test_run_registrations.keys().next().unwrap().clone();
-                inner
-                    .test_run_registrations
-                    .update(&id, |run| {
-                        run.verification_record = Some(TestRunVerificationAck::Rejected {
-                            detail: "fixture producer refusal".into(),
-                            producer_body_digest: None,
-                        });
-                    })
-                    .unwrap();
-            }
-            "dirty-input" => {
-                let directory = turn
-                    .state
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .test_run_registrations
-                    .values()
-                    .next()
-                    .unwrap()
-                    .run_directory
-                    .clone();
-                let path = PathBuf::from(directory).join("results.json");
-                let mut results: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-                results["input"]["outcome"] = json!("input_changed");
-                results["input"]["after"]["clean"] = json!(false);
-                results["input"]["after"]["paths"] =
-                    json!([{ "status": " M", "path": "README.md" }]);
-                results["input"]["eligible"] = json!(false);
-                fs::write(path, serde_json::to_vec(&results).unwrap()).unwrap();
-            }
-            "missing-earlier-check" => turn.record_mut(|record| {
-                let trace = record.engram.unadmitted_active_turn.as_mut().unwrap();
-                let mut earlier = trace.commands[0].clone();
-                earlier.tool_key = "discarded-earlier-check".into();
-                // It represents a different observed command whose source
-                // snapshots are no longer retained, not a duplicate wire ID.
-                earlier.check.host_check_id.push_str("-earlier");
-                trace.commands.insert(0, earlier);
-            }),
-            _ => turn.record_mut(|record| {
-                let check = record
-                    .engram
-                    .active_turn_checks
-                    .iter_mut()
-                    .find(|check| check.key == "scoped-check")
-                    .unwrap();
-                if mismatch == "overlap" {
-                    check.overlapped = true;
-                    return;
-                }
-                let end = check.end.as_mut().unwrap();
-                if mismatch == "pending" {
-                    end.end_basis = Arc::new(EngramBasisCapture::default());
-                } else {
-                    let mut source = end
-                        .end_basis
-                        .wait_until(std::time::Instant::now())
-                        .flatten()
-                        .unwrap();
-                    if mismatch == "generation" {
-                        source.source_root_generation = Some(999);
-                    } else {
-                        source.workspace_id.push_str("-other");
-                    }
-                    end.end_basis = EngramBasisCapture::settled(Some(source));
-                }
-            }),
+    eprintln!("REGISTERED_BASELINE_CASE {mismatch}");
+    let turn = start_named(&format!("registered-{mismatch}"));
+    registered_check(&turn, "scoped-check");
+    match mismatch {
+        "claim-fence" => {
+            let mut inner = turn.state.inner.lock().unwrap();
+            let id = inner.test_run_registrations.keys().next().unwrap().clone();
+            inner
+                .test_run_registrations
+                .update(&id, |run| {
+                    run.work_binding.as_mut().unwrap().claim_fence += 1
+                })
+                .unwrap();
         }
-        turn.record(|record| {
-            let trace = record.engram.unadmitted_active_turn.as_ref().unwrap();
-            let ids = trace
-                .commands
-                .iter()
-                .map(|command| command.check.host_check_id.as_str())
-                .collect::<HashSet<_>>();
-            assert_eq!(
-                ids.len(),
-                trace.commands.len(),
-                "{mismatch}: distinct observed commands"
-            );
-        });
-        let observation = turn.finish();
-        assert_eq!(
-            observation["occurrence"]["source_change"]["detection"], "assumed_missing_baseline",
-            "{mismatch}: an incomplete registered scope keeps the baseline unknown"
-        );
+        "rejected-receipt" => {
+            let mut inner = turn.state.inner.lock().unwrap();
+            let id = inner.test_run_registrations.keys().next().unwrap().clone();
+            inner
+                .test_run_registrations
+                .update(&id, |run| {
+                    run.verification_record = Some(TestRunVerificationAck::Rejected {
+                        detail: "fixture producer refusal".into(),
+                        producer_body_digest: None,
+                    });
+                })
+                .unwrap();
+        }
+        "dirty-input" => {
+            let directory = turn
+                .state
+                .inner
+                .lock()
+                .unwrap()
+                .test_run_registrations
+                .values()
+                .next()
+                .unwrap()
+                .run_directory
+                .clone();
+            let path = PathBuf::from(directory).join("results.json");
+            let mut results: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            results["input"]["outcome"] = json!("input_changed");
+            results["input"]["after"]["clean"] = json!(false);
+            results["input"]["after"]["paths"] = json!([{ "status": " M", "path": "README.md" }]);
+            results["input"]["eligible"] = json!(false);
+            fs::write(path, serde_json::to_vec(&results).unwrap()).unwrap();
+        }
+        "missing-earlier-check" => turn.record_mut(|record| {
+            let trace = record.engram.unadmitted_active_turn.as_mut().unwrap();
+            let mut earlier = trace.commands[0].clone();
+            earlier.tool_key = "discarded-earlier-check".into();
+            // It represents a different observed command whose source
+            // snapshots are no longer retained, not a duplicate wire ID.
+            earlier.check.host_check_id.push_str("-earlier");
+            trace.commands.insert(0, earlier);
+        }),
+        _ => turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .iter_mut()
+                .find(|check| check.key == "scoped-check")
+                .unwrap();
+            if mismatch == "overlap" {
+                check.overlapped = true;
+                return;
+            }
+            let end = check.end.as_mut().unwrap();
+            if mismatch == "pending" {
+                end.end_basis = Arc::new(EngramBasisCapture::default());
+            } else {
+                let mut source = end
+                    .end_basis
+                    .wait_until(std::time::Instant::now())
+                    .flatten()
+                    .unwrap();
+                if mismatch == "generation" {
+                    source.source_root_generation = Some(999);
+                } else {
+                    source.workspace_id.push_str("-other");
+                }
+                end.end_basis = EngramBasisCapture::settled(Some(source));
+            }
+        }),
     }
+    turn.record(|record| {
+        let trace = record.engram.unadmitted_active_turn.as_ref().unwrap();
+        let ids = trace
+            .commands
+            .iter()
+            .map(|command| command.check.host_check_id.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            ids.len(),
+            trace.commands.len(),
+            "{mismatch}: distinct observed commands"
+        );
+    });
+    let observation = turn.finish();
+    assert_eq!(
+        observation["occurrence"]["source_change"]["detection"], "assumed_missing_baseline",
+        "{mismatch}: an incomplete registered scope keeps the baseline unknown"
+    );
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_pending() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("pending");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_generation() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("generation");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_workspace() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("workspace");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_overlap() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("overlap");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_claim_fence() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("claim-fence");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_rejected_receipt() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("rejected-receipt");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_dirty_input() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption("dirty-input");
+}
+
+#[test]
+fn incomplete_or_changed_registered_check_scope_keeps_the_assumption_missing_earlier_check() {
+    assert_incomplete_or_changed_registered_check_scope_keeps_the_assumption(
+        "missing-earlier-check",
+    );
 }
 
 #[test]

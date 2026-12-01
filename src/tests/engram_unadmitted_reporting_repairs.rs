@@ -215,48 +215,82 @@ fn observed_bash_with_effect(
     );
 }
 
-#[test]
-fn unadmitted_review_declared_artifact_not_shell_success_decides_result() {
+fn assert_unadmitted_review_declared_artifact_not_shell_success_decides_result(
+    name: &str,
+    artifact: Option<&[u8]>,
+    expected: &str,
+) {
     use super::super::super::declared_checks::{
-        DECLARED_ARTIFACT, DECLARED_TEST, FAILING_TRX, PASSING_TRX, ZERO_TRX, declare,
-        write_artifact,
+        DECLARED_ARTIFACT, DECLARED_TEST, declare, write_artifact,
     };
-    for (name, artifact, expected) in [
-        ("missing", None, "indeterminate"),
-        ("unknown", Some(ZERO_TRX), "indeterminate"),
-        ("failed", Some(FAILING_TRX), "failed"),
-        ("passed", Some(PASSING_TRX), "passed"),
-    ] {
-        let mut fixture = ReportingTurn::new(
-            &format!("unadmitted-declared-verdict-{name}"),
-            true,
-            ReplyMode::Recorded,
-            false,
-        );
-        declare(&fixture.turn, DECLARED_TEST, DECLARED_ARTIFACT);
-        observed_bash_with_effect(
-            &mut fixture,
-            "declared-artifact",
-            DECLARED_TEST,
-            "process exited successfully",
-            false,
-            |turn| {
-                if let Some(bytes) = artifact {
-                    write_artifact(turn, bytes);
-                }
-            },
-        );
-        fixture.finish();
-        let sent = fixture.observation();
-        let checks = occurrence(&sent)["observed_checks"].as_array().unwrap();
-        assert_eq!(checks.len(), 1);
-        assert_eq!(
-            checks[0]["observed_result"], expected,
-            "{name}: shell success is not the declared test verdict"
-        );
-        assert_eq!(sent.receipt["observed_checks"][0]["credit"], "uncredited");
-        fixture.assert_no_granted_reporting();
-    }
+    let mut fixture = ReportingTurn::new(
+        &format!("unadmitted-declared-verdict-{name}"),
+        true,
+        ReplyMode::Recorded,
+        false,
+    );
+    declare(&fixture.turn, DECLARED_TEST, DECLARED_ARTIFACT);
+    observed_bash_with_effect(
+        &mut fixture,
+        "declared-artifact",
+        DECLARED_TEST,
+        "process exited successfully",
+        false,
+        |turn| {
+            if let Some(bytes) = artifact {
+                write_artifact(turn, bytes);
+            }
+        },
+    );
+    fixture.finish();
+    let sent = fixture.observation();
+    let checks = occurrence(&sent)["observed_checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(
+        checks[0]["observed_result"], expected,
+        "{name}: shell success is not the declared test verdict"
+    );
+    assert_eq!(sent.receipt["observed_checks"][0]["credit"], "uncredited");
+    fixture.assert_no_granted_reporting();
+}
+
+#[test]
+fn unadmitted_review_declared_artifact_not_shell_success_decides_result_missing() {
+    assert_unadmitted_review_declared_artifact_not_shell_success_decides_result(
+        "missing",
+        None,
+        "indeterminate",
+    );
+}
+
+#[test]
+fn unadmitted_review_declared_artifact_not_shell_success_decides_result_unknown() {
+    use super::super::super::declared_checks::ZERO_TRX;
+    assert_unadmitted_review_declared_artifact_not_shell_success_decides_result(
+        "unknown",
+        Some(ZERO_TRX),
+        "indeterminate",
+    );
+}
+
+#[test]
+fn unadmitted_review_declared_artifact_not_shell_success_decides_result_failed() {
+    use super::super::super::declared_checks::FAILING_TRX;
+    assert_unadmitted_review_declared_artifact_not_shell_success_decides_result(
+        "failed",
+        Some(FAILING_TRX),
+        "failed",
+    );
+}
+
+#[test]
+fn unadmitted_review_declared_artifact_not_shell_success_decides_result_passed() {
+    use super::super::super::declared_checks::PASSING_TRX;
+    assert_unadmitted_review_declared_artifact_not_shell_success_decides_result(
+        "passed",
+        Some(PASSING_TRX),
+        "passed",
+    );
 }
 
 #[test]
@@ -771,118 +805,122 @@ fn unadmitted_review_delete_retains_closing_and_uncertain_delivery_custody() {
     }
 }
 
-#[test]
-fn unadmitted_review_terminal_custody_delete_retry_and_restart_stay_truthful() {
-    for code in [
-        "runtime_observation_retry_exhausted",
-        "runtime_observation_invalid_retained_image",
-    ] {
-        let mut fixture = ReportingTurn::new(code, true, ReplyMode::Recorded, false);
-        let idle = InstallBarrier::new(&fixture.turn.state, "unused");
-        for check in 0..17 {
-            fixture.check(&format!("mixed-check-{check}"), false);
+fn assert_unadmitted_review_terminal_custody_delete_retry_and_restart_stay_truthful(code: &str) {
+    let mut fixture = ReportingTurn::new(code, true, ReplyMode::Recorded, false);
+    let idle = InstallBarrier::new(&fixture.turn.state, "unused");
+    for check in 0..17 {
+        fixture.check(&format!("mixed-check-{check}"), false);
+    }
+    fixture.finish();
+    fixture.observation();
+    fixture.observation();
+    idle.idle.recv_timeout(DEADLOCK_GUARD).unwrap();
+    // Begin at the persisted terminal-outbox boundary. This is not a
+    // claim that this fixture ran all eight delivery attempts.
+    // The setup turn's own settled reports come first; the adopted turn's
+    // report follows them.
+    let setup = fixture.setup_reports.len();
+    let expected = fixture
+        .turn
+        .record(|record| record.engram.unadmitted_reports[setup].clone());
+    let mut failed = expected.next_version();
+    failed.envelopes[1].delivery = EngramRuntimeObservationDelivery::LocalFailure {
+        code: code.to_owned(),
+        message: "private retained transport detail".to_owned(),
+    };
+    fixture
+        .turn
+        .state
+        .install_runtime_observation_result(&fixture.turn.session_id, &expected, failed.clone(), 1)
+        .unwrap();
+    let requests = fixture.producer.requests();
+    for restart in [false, true] {
+        if restart {
+            *fixture.turn.state.inner.lock().unwrap() =
+                load_state(&fixture.turn.state.persistence_path)
+                    .unwrap()
+                    .unwrap();
         }
-        fixture.finish();
-        fixture.observation();
-        fixture.observation();
-        idle.idle.recv_timeout(DEADLOCK_GUARD).unwrap();
-        // Begin at the persisted terminal-outbox boundary. This is not a
-        // claim that this fixture ran all eight delivery attempts.
-        // The setup turn's own settled reports come first; the adopted turn's
-        // report follows them.
-        let setup = fixture.setup_reports.len();
-        let expected = fixture
-            .turn
-            .record(|record| record.engram.unadmitted_reports[setup].clone());
-        let mut failed = expected.next_version();
-        failed.envelopes[1].delivery = EngramRuntimeObservationDelivery::LocalFailure {
-            code: code.to_owned(),
-            message: "private retained transport detail".to_owned(),
-        };
-        fixture
+        let error = fixture
             .turn
             .state
-            .install_runtime_observation_result(
-                &fixture.turn.session_id,
-                &expected,
-                failed.clone(),
-                1,
-            )
-            .unwrap();
-        let requests = fixture.producer.requests();
-        for restart in [false, true] {
-            if restart {
-                *fixture.turn.state.inner.lock().unwrap() =
-                    load_state(&fixture.turn.state.persistence_path)
-                        .unwrap()
-                        .unwrap();
-            }
-            let error = fixture
-                .turn
-                .state
-                .kill_session(&fixture.turn.session_id)
-                .err()
-                .expect("terminal custody must keep the session");
-            let retry = fixture
-                .turn
-                .state
-                .kill_session(&fixture.turn.session_id)
-                .err()
-                .expect("a retried Delete keeps terminal custody");
-            for diagnostic in [&error.message, &retry.message] {
-                assert!(diagnostic.contains(code), "{diagnostic}");
-                assert!(diagnostic.contains(&failed.host_turn_ref), "{diagnostic}");
-                assert!(
-                    diagnostic.contains("Resume cannot resolve this report"),
-                    "{diagnostic}"
-                );
-                assert!(
-                    diagnostic.contains("automatic reporting has stopped"),
-                    "{diagnostic}"
-                );
-                assert!(!diagnostic.contains("private retained transport detail"));
-                assert!(!diagnostic.contains("routing_token"));
-                if code == "runtime_observation_retry_exhausted" {
-                    assert!(
-                        diagnostic.contains("Delivery outcome is unknown"),
-                        "{diagnostic}"
-                    );
-                } else {
-                    assert!(
-                        diagnostic.contains("could not be validated"),
-                        "{diagnostic}"
-                    );
-                }
-            }
+            .kill_session(&fixture.turn.session_id)
+            .err()
+            .expect("terminal custody must keep the session");
+        let retry = fixture
+            .turn
+            .state
+            .kill_session(&fixture.turn.session_id)
+            .err()
+            .expect("a retried Delete keeps terminal custody");
+        for diagnostic in [&error.message, &retry.message] {
+            assert!(diagnostic.contains(code), "{diagnostic}");
+            assert!(diagnostic.contains(&failed.host_turn_ref), "{diagnostic}");
             assert!(
-                !fixture
-                    .turn
-                    .record(|record| record.engram.unadmitted_worker_running),
-                "a terminal report must not schedule a new reporting worker"
-            );
-            assert_eq!(
-                fixture
-                    .turn
-                    .record(|record| record.engram.unadmitted_reports[setup].clone()),
-                failed
+                diagnostic.contains("Resume cannot resolve this report"),
+                "{diagnostic}"
             );
             assert!(
-                runtime_observation_report_is_durable(
-                    &fixture.turn.state.persistence_path,
-                    &fixture.turn.session_id,
-                    &failed
-                )
-                .unwrap()
+                diagnostic.contains("automatic reporting has stopped"),
+                "{diagnostic}"
             );
-            assert_eq!(
-                fixture.producer.requests(),
-                requests,
-                "a retried Delete or restart cannot renew a terminal send"
-            );
+            assert!(!diagnostic.contains("private retained transport detail"));
+            assert!(!diagnostic.contains("routing_token"));
+            if code == "runtime_observation_retry_exhausted" {
+                assert!(
+                    diagnostic.contains("Delivery outcome is unknown"),
+                    "{diagnostic}"
+                );
+            } else {
+                assert!(
+                    diagnostic.contains("could not be validated"),
+                    "{diagnostic}"
+                );
+            }
         }
-        fixture.turn.state.trigger_shutdown_signal();
-        fixture.turn.state.shutdown_persist_blocking();
+        assert!(
+            !fixture
+                .turn
+                .record(|record| record.engram.unadmitted_worker_running),
+            "a terminal report must not schedule a new reporting worker"
+        );
+        assert_eq!(
+            fixture
+                .turn
+                .record(|record| record.engram.unadmitted_reports[setup].clone()),
+            failed
+        );
+        assert!(
+            runtime_observation_report_is_durable(
+                &fixture.turn.state.persistence_path,
+                &fixture.turn.session_id,
+                &failed
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            fixture.producer.requests(),
+            requests,
+            "a retried Delete or restart cannot renew a terminal send"
+        );
     }
+    fixture.turn.state.trigger_shutdown_signal();
+    fixture.turn.state.shutdown_persist_blocking();
+}
+
+#[test]
+fn unadmitted_review_terminal_custody_delete_retry_and_restart_stay_truthful_retry_exhausted() {
+    assert_unadmitted_review_terminal_custody_delete_retry_and_restart_stay_truthful(
+        "runtime_observation_retry_exhausted",
+    );
+}
+
+#[test]
+fn unadmitted_review_terminal_custody_delete_retry_and_restart_stay_truthful_invalid_retained_image()
+ {
+    assert_unadmitted_review_terminal_custody_delete_retry_and_restart_stay_truthful(
+        "runtime_observation_invalid_retained_image",
+    );
 }
 
 #[test]

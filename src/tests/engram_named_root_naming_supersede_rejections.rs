@@ -379,33 +379,85 @@ fn naming_context_rejection(fault: &'static str, window: &'static str) {
 }
 
 #[test]
-fn first_selection_learning_refuses_binding_or_runtime_changes_without_owner_supersession() {
-    for fault in ["binding", "runtime"] {
-        naming_context_rejection(fault, "selection");
-    }
+fn first_selection_learning_refuses_binding_or_runtime_changes_without_owner_supersession_binding()
+{
+    naming_context_rejection("binding", "selection");
 }
 
 #[test]
-fn naming_learning_rechecks_each_context_under_its_returned_lock() {
-    for window in ["first", "recovery"] {
-        for fault in [
-            "binding",
-            "runtime",
-            "connection",
-            "settings",
-            "selection",
-            "journal",
-        ] {
-            naming_context_rejection(fault, window);
-        }
-    }
+fn first_selection_learning_refuses_binding_or_runtime_changes_without_owner_supersession_runtime()
+{
+    naming_context_rejection("runtime", "selection");
 }
 
 #[test]
-fn naming_installation_rechecks_the_selection_and_exact_pending_event_after_learning() {
-    for fault in ["selection", "pending"] {
-        naming_context_rejection(fault, "selection");
-    }
+fn naming_learning_rechecks_each_context_under_its_returned_lock_first_binding() {
+    naming_context_rejection("binding", "first");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_first_runtime() {
+    naming_context_rejection("runtime", "first");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_first_connection() {
+    naming_context_rejection("connection", "first");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_first_settings() {
+    naming_context_rejection("settings", "first");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_first_selection() {
+    naming_context_rejection("selection", "first");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_first_journal() {
+    naming_context_rejection("journal", "first");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_recovery_binding() {
+    naming_context_rejection("binding", "recovery");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_recovery_runtime() {
+    naming_context_rejection("runtime", "recovery");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_recovery_connection() {
+    naming_context_rejection("connection", "recovery");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_recovery_settings() {
+    naming_context_rejection("settings", "recovery");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_recovery_selection() {
+    naming_context_rejection("selection", "recovery");
+}
+
+#[test]
+fn naming_learning_rechecks_each_context_under_its_returned_lock_recovery_journal() {
+    naming_context_rejection("journal", "recovery");
+}
+
+#[test]
+fn naming_installation_rechecks_the_selection_and_exact_pending_event_after_learning_selection() {
+    naming_context_rejection("selection", "selection");
+}
+
+#[test]
+fn naming_installation_rechecks_the_selection_and_exact_pending_event_after_learning_pending() {
+    naming_context_rejection("pending", "selection");
 }
 
 #[test]
