@@ -18,6 +18,101 @@ mod registration;
 mod run_wait_evidence;
 mod verification_records;
 
+struct WaitFixtureGitSeed {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+fn collect_wait_fixture_git_seed_tree(
+    root: &FsPath,
+    relative: &FsPath,
+    dirs: &mut Vec<PathBuf>,
+    files: &mut Vec<(PathBuf, Vec<u8>)>,
+) {
+    let full = root.join(relative);
+    let meta = fs::symlink_metadata(&full).expect("inspect wait fixture git seed entry");
+    assert!(
+        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        "wait fixture git seed must not contain links: {}",
+        full.display()
+    );
+    if meta.is_dir() {
+        if !relative.as_os_str().is_empty() {
+            dirs.push(relative.to_path_buf());
+        }
+        let mut entries: Vec<_> = fs::read_dir(&full)
+            .expect("read wait fixture git seed directory")
+            .map(|entry| entry.expect("wait fixture git seed directory entry"))
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let child_rel = if relative.as_os_str().is_empty() {
+                PathBuf::from(&name)
+            } else {
+                relative.join(&name)
+            };
+            collect_wait_fixture_git_seed_tree(root, &child_rel, dirs, files);
+        }
+    } else {
+        assert!(
+            meta.is_file(),
+            "wait fixture git seed must contain only regular files: {}",
+            full.display()
+        );
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+        assert!(
+            !rel_str.ends_with(".lock"),
+            "wait fixture git seed must not contain lock files: {rel_str}"
+        );
+        assert!(
+            !rel_str.ends_with("/alternates"),
+            "wait fixture git seed must not contain object alternates: {rel_str}"
+        );
+        let bytes = fs::read(&full).expect("read wait fixture git seed file");
+        if rel_str == ".git/config" {
+            let text = String::from_utf8_lossy(&bytes);
+            let lower = text.to_ascii_lowercase();
+            assert!(
+                !lower.contains("worktree") && !lower.contains("[include"),
+                "wait fixture git seed .git/config must be self-contained: {text}"
+            );
+        }
+        files.push((relative.to_path_buf(), bytes));
+    }
+}
+
+fn wait_fixture_git_seed() -> &'static WaitFixtureGitSeed {
+    static SEED: std::sync::OnceLock<WaitFixtureGitSeed> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        let seed = TestTempRoot::create("wait-fixture-git-seed");
+        run_git_test_command(seed.path(), &["init", "--quiet"]);
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        collect_wait_fixture_git_seed_tree(seed.path(), FsPath::new(""), &mut dirs, &mut files);
+        WaitFixtureGitSeed { dirs, files }
+    })
+}
+
+fn materialize_wait_fixture_git_repo(root: &FsPath) {
+    assert!(
+        fs::symlink_metadata(root.join(".git")).is_err(),
+        "wait fixture root must not already have .git: {}",
+        root.display()
+    );
+    let seed = wait_fixture_git_seed();
+    for rel in &seed.dirs {
+        fs::create_dir_all(root.join(rel)).expect("create wait fixture git seed directory");
+    }
+    for (rel, bytes) in &seed.files {
+        let destination = root.join(rel);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).expect("create wait fixture git seed parent directory");
+        }
+        fs::write(&destination, bytes).expect("materialize wait fixture git seed file");
+    }
+}
+
 struct WaitFixture {
     state: AppState,
     root: PathBuf,
@@ -34,7 +129,7 @@ impl WaitFixture {
             .path()
             .join(format!("test-run-waits-{label}"));
         fs::create_dir_all(&root).unwrap();
-        run_git_test_command(&root, &["init", "--quiet"]);
+        materialize_wait_fixture_git_repo(&root);
         let project_id = create_test_project(&state, &root, "Waits");
         let session = create_test_project_session(&state, Agent::Claude, &project_id, &root);
         Self {
@@ -1139,4 +1234,28 @@ fn the_wait_and_its_events_have_the_contract_wire_shape() {
         }
         _ => panic!("expected a TestRunWaitResumeDispatchFailed delta"),
     }
+}
+
+#[test]
+fn wait_fixture_seed_materializes_clean_isolated_git_repository() {
+    let first = WaitFixture::new("seed-isolation-a");
+    let second = WaitFixture::new("seed-isolation-b");
+    for fixture in [&first, &second] {
+        assert_eq!(
+            run_git_test_command_output(&fixture.root, &["rev-parse", "--is-inside-work-tree"])
+                .trim(),
+            "true"
+        );
+        assert_eq!(
+            run_git_test_command_output(&fixture.root, &["status", "--porcelain"]).trim(),
+            ""
+        );
+        let head_meta = fs::symlink_metadata(fixture.root.join(".git").join("HEAD")).unwrap();
+        assert!(!crate::bounded_file_read::file_metadata_is_link(&head_meta));
+    }
+    fs::write(first.root.join("untracked.txt"), "only in first\n").unwrap();
+    assert_eq!(
+        run_git_test_command_output(&second.root, &["status", "--porcelain"]).trim(),
+        ""
+    );
 }

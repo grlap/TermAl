@@ -20,6 +20,168 @@ mod legacy_sighting;
 
 const SIGHTED_WORK_ID: &str = "01a0b6c5-4b4f-7b41-9e32-edc597077acf";
 
+struct SightingLinkedWorktreeSeed {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+fn collect_sighting_worktree_seed_tree(
+    root: &FsPath,
+    relative: &FsPath,
+    dirs: &mut Vec<PathBuf>,
+    files: &mut Vec<(PathBuf, Vec<u8>)>,
+    saw_worktree_gitdir: &mut bool,
+    saw_worktree_dot_git: &mut bool,
+) {
+    let full = root.join(relative);
+    let meta = fs::symlink_metadata(&full).expect("inspect sighting worktree seed entry");
+    assert!(
+        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        "sighting worktree seed must not contain links: {}",
+        full.display()
+    );
+    if meta.is_dir() {
+        if !relative.as_os_str().is_empty() {
+            dirs.push(relative.to_path_buf());
+        }
+        let mut entries: Vec<_> = fs::read_dir(&full)
+            .expect("read sighting worktree seed directory")
+            .map(|entry| entry.expect("sighting worktree seed directory entry"))
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let child_rel = if relative.as_os_str().is_empty() {
+                PathBuf::from(&name)
+            } else {
+                relative.join(&name)
+            };
+            collect_sighting_worktree_seed_tree(
+                root,
+                &child_rel,
+                dirs,
+                files,
+                saw_worktree_gitdir,
+                saw_worktree_dot_git,
+            );
+        }
+    } else {
+        assert!(
+            meta.is_file(),
+            "sighting worktree seed must contain only regular files: {}",
+            full.display()
+        );
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+        assert!(
+            !rel_str.ends_with(".lock"),
+            "sighting worktree seed must not contain lock files: {rel_str}"
+        );
+        assert!(
+            !rel_str.ends_with("/alternates"),
+            "sighting worktree seed must not contain object alternates: {rel_str}"
+        );
+        if rel_str == ".git/worktrees/wt/gitdir" {
+            *saw_worktree_gitdir = true;
+            return;
+        }
+        if rel_str == ".worktrees/wt/.git" {
+            *saw_worktree_dot_git = true;
+            return;
+        }
+        let bytes = fs::read(&full).expect("read sighting worktree seed file");
+        if rel_str == ".git/config" {
+            let text = String::from_utf8_lossy(&bytes);
+            let lower = text.to_ascii_lowercase();
+            assert!(
+                !lower.contains("worktree") && !lower.contains("[include"),
+                "sighting worktree seed .git/config must be self-contained: {text}"
+            );
+        }
+        files.push((relative.to_path_buf(), bytes));
+    }
+}
+
+fn sighting_linked_worktree_seed() -> &'static SightingLinkedWorktreeSeed {
+    static SEED: std::sync::OnceLock<SightingLinkedWorktreeSeed> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        let seed = TestTempRoot::create("sighting-linked-wt-seed");
+        source::make_workdir_a_worktree_ignoring(seed.path(), ".worktrees/\n");
+        let worktree = seed.path().join(".worktrees").join("wt");
+        run_git_test_command(
+            seed.path(),
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "wt",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        let mut saw_worktree_gitdir = false;
+        let mut saw_worktree_dot_git = false;
+        collect_sighting_worktree_seed_tree(
+            seed.path(),
+            FsPath::new(""),
+            &mut dirs,
+            &mut files,
+            &mut saw_worktree_gitdir,
+            &mut saw_worktree_dot_git,
+        );
+        assert!(
+            saw_worktree_gitdir && saw_worktree_dot_git,
+            "sighting linked worktree seed must include both linked worktree gitdir pointers"
+        );
+        SightingLinkedWorktreeSeed { dirs, files }
+    })
+}
+
+fn materialize_sighting_linked_worktree(root: &FsPath) -> PathBuf {
+    let seed = sighting_linked_worktree_seed();
+    // `fixture()` creates an empty `.git` directory; `remove_dir` verifies it is still empty.
+    let git_dir = root.join(".git");
+    let git_meta = fs::symlink_metadata(&git_dir).expect("inspect fixture .git");
+    assert!(
+        !crate::bounded_file_read::file_metadata_is_link(&git_meta) && git_meta.is_dir(),
+        "fixture .git must be a real empty directory: {}",
+        git_dir.display()
+    );
+    fs::remove_dir(&git_dir).expect("remove empty fixture .git directory");
+    for rel in &seed.dirs {
+        fs::create_dir_all(root.join(rel)).expect("create sighting worktree seed directory");
+    }
+    for (rel, bytes) in &seed.files {
+        let destination = root.join(rel);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).expect("create sighting worktree seed parent directory");
+        }
+        fs::write(&destination, bytes).expect("materialize sighting worktree seed file");
+    }
+    let canonical_root = fs::canonicalize(root).expect("canonical sighting root");
+    let root_git_path = normalize_user_facing_path(&canonical_root)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let gitdir_pointer = git_dir.join("worktrees").join("wt").join("gitdir");
+    if let Some(parent) = gitdir_pointer.parent() {
+        fs::create_dir_all(parent).expect("create linked worktree metadata directory");
+    }
+    fs::write(
+        &gitdir_pointer,
+        format!("{root_git_path}/.worktrees/wt/.git\n"),
+    )
+    .expect("write linked worktree gitdir pointer");
+    let worktree = root.join(".worktrees").join("wt");
+    fs::create_dir_all(&worktree).expect("create linked worktree directory");
+    fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {root_git_path}/.git/worktrees/wt\n"),
+    )
+    .expect("write linked worktree .git pointer");
+    worktree
+}
+
 /// A parent session bound to the claim that named a worktree as the work's
 /// source root, with that root's authority published: the setup of
 /// `acceptance_request_on_a_named_source_root_runs_and_measures_the_evaluator_there`.
@@ -27,19 +189,7 @@ const SIGHTED_WORK_ID: &str = "01a0b6c5-4b4f-7b41-9e32-edc597077acf";
 fn named_root_parent() -> (AppState, String, EngramAuthorityStoreKey, String) {
     let (state, project, parent, root) = fixture();
     install_store(&state, &project, &root);
-    source::make_workdir_a_worktree_ignoring(&root, ".worktrees/\n");
-    let worktree = root.join(".worktrees").join("wt");
-    run_git_test_command(
-        &root,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "-b",
-            "wt",
-            worktree.to_str().unwrap(),
-        ],
-    );
+    let worktree = materialize_sighting_linked_worktree(&root);
     fs::write(worktree.join("judged.txt"), "the work's own tree\n").unwrap();
     let store = established_store(&state, &project).expect("the store is established");
     let (named_root, common_dir_key) = validate_engram_source_root(
@@ -962,4 +1112,57 @@ fn acceptance_request_uses_the_ordinary_sighting_receipt_without_manufacturing_e
             "a sighting read cannot create a measurement or verification"
         );
     }
+}
+
+#[test]
+fn named_root_parent_seed_materializes_valid_isolated_linked_worktree() {
+    let (_state_a, _parent_a, _store_a, named_root_a) = named_root_parent();
+    let (_state_b, _parent_b, _store_b, named_root_b) = named_root_parent();
+    for named_root in [&named_root_a, &named_root_b] {
+        let wt = normalize_user_facing_path(FsPath::new(named_root));
+        let main_repo = wt
+            .parent()
+            .and_then(|parent| parent.parent())
+            .expect("linked worktree lives under <main>/.worktrees/wt");
+        let worktrees =
+            run_git_test_command_output(main_repo, &["worktree", "list", "--porcelain"]);
+        let worktree_lines: Vec<_> = worktrees
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .collect();
+        assert_eq!(worktree_lines.len(), 2, "{worktrees}");
+        let top_level = run_git_test_command_output(&wt, &["rev-parse", "--show-toplevel"]);
+        assert_eq!(
+            fs::canonicalize(top_level.trim()).unwrap(),
+            fs::canonicalize(&wt).unwrap()
+        );
+        let common_dir = run_git_test_command_output(&wt, &["rev-parse", "--git-common-dir"]);
+        let resolved_common = if FsPath::new(common_dir.trim()).is_absolute() {
+            PathBuf::from(common_dir.trim())
+        } else {
+            wt.join(common_dir.trim())
+        };
+        assert_eq!(
+            fs::canonicalize(resolved_common).unwrap(),
+            fs::canonicalize(main_repo.join(".git")).unwrap()
+        );
+        assert_eq!(
+            run_git_test_command_output(main_repo, &["status", "--porcelain"]).trim(),
+            ""
+        );
+        assert_eq!(
+            run_git_test_command_output(&wt, &["status", "--porcelain"]).trim(),
+            "M judged.txt"
+        );
+        let meta = fs::symlink_metadata(wt.join("judged.txt")).unwrap();
+        assert!(!crate::bounded_file_read::file_metadata_is_link(&meta));
+    }
+    let wt_a = normalize_user_facing_path(FsPath::new(&named_root_a));
+    let wt_b = normalize_user_facing_path(FsPath::new(&named_root_b));
+    fs::write(wt_a.join("isolated.txt"), "only in a\n").unwrap();
+    assert!(!wt_b.join("isolated.txt").exists());
+    assert_eq!(
+        run_git_test_command_output(&wt_b, &["status", "--porcelain"]).trim(),
+        "M judged.txt"
+    );
 }
