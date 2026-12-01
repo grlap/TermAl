@@ -28,6 +28,8 @@ impl FederationPairCapability {
 pub(crate) struct FederationLinkState {
     pub(crate) incarnation: Option<String>,
     pub(crate) recorded_incarnation: Option<String>,
+    // Authenticated feature result, valid only for its exact link incarnation.
+    pub(crate) ordinary_mailbox_wake_support: Option<(String, bool)>,
     pub(crate) security: Option<Arc<FederationSecurityContext>>,
     pub(crate) next_owner: u64,
     pub(crate) installed_owner: u64,

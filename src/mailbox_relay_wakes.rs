@@ -1276,32 +1276,86 @@ impl AppState {
         Ok(())
     }
 
+    async fn home_confirms_ordinary_wake(
+        &self,
+        handle: &FederationPeerHandle,
+        lease: &FederationLinkLease,
+        format: HomeMailboxRelayWakeFormat,
+        ordinary: bool,
+        message_id: &str,
+        original: &str,
+    ) -> Result<bool, ApiError> {
+        use HomeMailboxRelayWakeFormat::{ConfirmedOrdinary, Legacy, Unselected};
+        if format == Legacy {
+            return Ok(false);
+        }
+        let supported = (ordinary || format == ConfirmedOrdinary)
+            && self
+                .supports_home_confirmed_ordinary_wake(handle, lease)
+                .await?;
+        if format == ConfirmedOrdinary && !supported {
+            return Err(ApiError::conflict(
+                "native home wake retains its original wire format; compatible peer required",
+            ));
+        }
+        if format == Unselected {
+            let store = self.mailbox_store.clone();
+            let message_id = message_id.to_owned();
+            let original = original.to_owned();
+            run_blocking_api(move || {
+                store
+                    .select_home_mailbox_relay_wake_format(&message_id, &original, supported)
+                    .map_err(mailbox_api_error)
+            })
+            .await?;
+        }
+        Ok(supported)
+    }
+
     pub(crate) async fn run_mailbox_relay_wake_batch(
         &self,
         home_after: i64,
         native_after: i64,
     ) -> (i64, i64) {
         let started = Instant::now();
+        let batch_budget = Duration::from_secs(2);
+        self.run_mailbox_relay_wake_batch_with_budget(home_after, native_after, || {
+            started.elapsed() >= batch_budget
+        })
+        .await
+    }
+
+    pub(crate) async fn run_mailbox_relay_wake_batch_with_budget(
+        &self,
+        home_after: i64,
+        native_after: i64,
+        budget_elapsed: impl Fn() -> bool + Send,
+    ) -> (i64, i64) {
         let test_rows = mailbox_relay_test_batch_rows();
         let worker = self.clone();
         let rows = run_blocking_api(move || {
             let connection=worker.mailbox_store.connection().map_err(mailbox_api_error)?;
-            let mut statement=connection.prepare("SELECT rowid,wake_json FROM mailbox_relay_wakes WHERE rowid>?1 AND delivered=0 ORDER BY rowid LIMIT 8").map_err(|error|mailbox_api_error(error.into()))?;
-            let rows=statement.query_map([home_after],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?))).map_err(|error|mailbox_api_error(error.into()))?;
+            let mut statement=connection.prepare("SELECT rowid,wake_json,home_wake_format FROM mailbox_relay_wakes WHERE rowid>?1 AND delivered=0 ORDER BY rowid LIMIT 8").map_err(|error|mailbox_api_error(error.into()))?;
+            let rows=statement.query_map([home_after],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,i64>(2)?))).map_err(|error|mailbox_api_error(error.into()))?;
             rows.collect::<std::result::Result<Vec<_>,_>>().map_err(|error|mailbox_api_error(error.into()))
         }).await.unwrap_or_default();
         let mut home_next = home_after;
         let mut home_attempted = 0;
-        for (row, json) in &rows {
+        for (row, json, format) in &rows {
+            // Budget the start of each row. Negotiation can exhaust the sweep
+            // budget, but the current row still gets its bounded Wake attempt.
             if self.federation_executor_wake_signal.is_stopping()
-                || started.elapsed() >= Duration::from_secs(2)
+                || budget_elapsed()
                 || test_rows.is_some_and(|rows| home_attempted >= rows)
             {
                 break;
             }
             home_next = *row;
             home_attempted += 1;
-            let Ok(mut wake) = serde_json::from_str::<MailboxRelayWake>(json) else {
+            let (Ok(mut wake), Ok(format)) = (
+                serde_json::from_str::<MailboxRelayWake>(json),
+                HomeMailboxRelayWakeFormat::try_from(*format),
+            ) else {
                 continue;
             };
             let worker = self.clone();
@@ -1325,11 +1379,16 @@ impl AppState {
                         observed.sequence,
                     )
                     .map_err(mailbox_api_error)?;
-                Ok((unread, peer))
+                let ordinary = format == HomeMailboxRelayWakeFormat::Unselected
+                    && worker
+                        .mailbox_store
+                        .relay_wake_is_ordinary(&observed)
+                        .map_err(mailbox_api_error)?;
+                Ok((unread, peer, ordinary))
             })
             .await;
             let outcome = match status {
-                Ok((unread, original_peer)) => {
+                Ok((unread, original_peer, ordinary)) => {
                     wake.unread_count = unread.map_or(0, |unread| unread.unread_count);
                     if wake.target.host == wake.conversation.home.host {
                         match self.classify_mailbox_test_wake(&wake).await {
@@ -1355,14 +1414,30 @@ impl AppState {
                                 }
                                 Ok(())
                             }) {
-                                Ok(()) => {
-                                    self.request_mailbox_relay::<bool>(
+                                Ok(()) => match self
+                                    .home_confirms_ordinary_wake(
                                         &handle,
                                         &lease,
-                                        MailboxRelayOperation::Wake { wake: wake.clone() },
+                                        format,
+                                        ordinary,
+                                        &wake.message_id,
+                                        json,
                                     )
                                     .await
-                                }
+                                {
+                                    Ok(home_confirms_ordinary) => {
+                                        self.request_mailbox_relay::<bool>(
+                                            &handle,
+                                            &lease,
+                                            MailboxRelayOperation::Wake {
+                                                wake: wake.clone(),
+                                                home_confirms_ordinary,
+                                            },
+                                        )
+                                        .await
+                                    }
+                                    Err(error) => Err(error),
+                                },
                                 Err(error) => Err(error),
                             },
                             Err(error) => Err(error),

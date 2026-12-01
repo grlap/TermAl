@@ -57,6 +57,13 @@ pub(crate) const MAILBOX_RELAY_SCHEMA_SQL: &str = "
     );
 ";
 
+// Separate from the historical relay schema. An earlier pending row may
+// already have sent a legacy wake, so the migration pins it to Legacy.
+pub(crate) const MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL: &str = "
+    ALTER TABLE mailbox_relay_wakes ADD COLUMN home_wake_format INTEGER
+        NOT NULL DEFAULT 0 CHECK (home_wake_format IN (0, 1, 2));
+";
+
 pub(crate) fn initialize_mailbox_relay_schema(connection: &rusqlite::Connection) -> Result<()> {
     connection.execute_batch(MAILBOX_RELAY_SCHEMA_SQL)?;
     connection.execute(
@@ -80,7 +87,10 @@ pub(crate) fn mailbox_relay_store_id(connection: &rusqlite::Connection) -> Resul
     Ok(id)
 }
 
-pub(crate) fn validate_mailbox_relay_records(connection: &rusqlite::Connection) -> Result<()> {
+pub(crate) fn validate_mailbox_relay_records(
+    connection: &rusqlite::Connection,
+    has_home_wake_format: bool,
+) -> Result<()> {
     mailbox_relay_store_id(connection)?;
     let mut associations = connection.prepare(
         "SELECT record_version,pair_key,mailbox_id,conversation_json,names_json,acknowledged_through FROM mailbox_relay_associations",
@@ -163,9 +173,14 @@ pub(crate) fn validate_mailbox_relay_records(connection: &rusqlite::Connection) 
             }
         }
     }
-    let mut wakes = connection.prepare(
-        "SELECT record_version,message_id,mailbox_id,principal_key,through_sequence,wake_json,peer_json FROM mailbox_relay_wakes",
-    )?;
+    let format_column = if has_home_wake_format {
+        "home_wake_format"
+    } else {
+        "0"
+    };
+    let mut wakes = connection.prepare(&format!(
+        "SELECT record_version,message_id,mailbox_id,principal_key,through_sequence,wake_json,peer_json,{format_column} FROM mailbox_relay_wakes",
+    ))?;
     let records = wakes.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -175,11 +190,13 @@ pub(crate) fn validate_mailbox_relay_records(connection: &rusqlite::Connection) 
             row.get::<_, u64>(4)?,
             row.get::<_, String>(5)?,
             row.get::<_, String>(6)?,
+            row.get::<_, i64>(7)?,
         ))
     })?;
     for record in records {
-        let (version, message, mailbox, principal, sequence, json, peer) = record?;
+        let (version, message, mailbox, principal, sequence, json, peer, format) = record?;
         let wake: MailboxRelayWake = serde_json::from_str(&json)?;
+        let format = HomeMailboxRelayWakeFormat::try_from(format)?;
         wake.validate().map_err(|error| anyhow!(error.message))?;
         validate_mailbox_relay_wake_peer(&wake, &serde_json::from_str(&peer)?, true)?;
         if version != 1
@@ -187,6 +204,8 @@ pub(crate) fn validate_mailbox_relay_records(connection: &rusqlite::Connection) 
             || wake.mailbox_id != mailbox
             || wake.target.participant_key() != principal
             || wake.sequence != sequence
+            || (format != HomeMailboxRelayWakeFormat::Legacy
+                && wake.target.host == wake.conversation.home.host)
         {
             bail!("unsupported or malformed mailbox relay wake obligation");
         }

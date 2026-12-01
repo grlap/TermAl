@@ -81,7 +81,7 @@ fn remote_settlement_floor_preserves_original_rows_and_refuses_the_old_reader() 
     for old in &schema {
         if !matches!(
             old.name.as_str(),
-            "mailbox_messages" | "mailbox_relay_intents"
+            "mailbox_messages" | "mailbox_relay_intents" | "mailbox_relay_wakes"
         ) {
             assert!(
                 after.contains(old),
@@ -102,14 +102,36 @@ fn remote_settlement_floor_preserves_original_rows_and_refuses_the_old_reader() 
         let expected = old_rows
             .into_iter()
             .map(|mut row| {
-                if matches!(table.as_str(), "mailbox_messages" | "mailbox_relay_intents") {
-                    row.extend(std::iter::repeat_n(rusqlite::types::Value::Null, 3));
+                match table.as_str() {
+                    "mailbox_messages" | "mailbox_relay_intents" => {
+                        row.extend(std::iter::repeat_n(rusqlite::types::Value::Null, 3));
+                    }
+                    "mailbox_relay_wakes" => row.push(rusqlite::types::Value::Integer(
+                        HomeMailboxRelayWakeFormat::Legacy as i64,
+                    )),
+                    _ => {}
                 }
                 row
             })
             .collect::<Vec<_>>();
         assert_eq!(new_rows, expected, "{table} preserves every old value");
     }
+    let wake_column: (String, i64, String) = connection
+        .query_row(
+            "SELECT type, [notnull], dflt_value
+             FROM pragma_table_info('mailbox_relay_wakes') WHERE name='home_wake_format'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        wake_column,
+        (
+            "INTEGER".to_owned(),
+            1,
+            (HomeMailboxRelayWakeFormat::Legacy as i64).to_string(),
+        )
+    );
     assert_eq!(mailbox_relay_store_id(&connection).unwrap(), identity);
     assert!(
         validate_coordination_schema_version(

@@ -387,8 +387,14 @@ pub(crate) enum MailboxRelayOperation {
         mailbox_id: String,
         receipt: String,
     },
+    /// Read-only capability probe. Unknown peers still receive the legacy Wake.
+    SupportsHomeConfirmedOrdinaryWake,
     Wake {
         wake: MailboxRelayWake,
+        /// Only a current, authenticated home can attest that the exact
+        /// canonical message does not carry a test request.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        home_confirms_ordinary: bool,
     },
     InspectWake {
         actor: MailboxRelayPrincipal,

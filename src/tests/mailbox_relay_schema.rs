@@ -387,6 +387,7 @@ fn delegation_review_custody_index_upgrades_step_six_and_bounds_orphan_lookup() 
             "mailbox_messages_topic_key_sender",
             "mailbox_messages_causal_pending",
             "mailbox_relay_intents_causal_pending",
+            "mailbox_relay_wakes",
             "remote_prompt_intents",
             "remote_prompt_receives",
             "remote_prompt_intents_identity_immutable",
@@ -398,7 +399,7 @@ fn delegation_review_custody_index_upgrades_step_six_and_bounds_orphan_lookup() 
             .iter()
             .filter(|object| !matches!(
                 object.name.as_str(),
-                "mailbox_messages" | "mailbox_relay_intents"
+                "mailbox_messages" | "mailbox_relay_intents" | "mailbox_relay_wakes"
             ))
             .all(|object| after.contains(object)),
         "all unaffected step six objects stay frozen"

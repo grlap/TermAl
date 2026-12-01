@@ -868,7 +868,10 @@ async fn mailbox_relay_public_remote_proxy_send_reply_read_ack_keeps_local_histo
         request(
             &fixture.rpc,
             &fixture.channel,
-            MailboxRelayOperation::Wake { wake }
+            MailboxRelayOperation::Wake {
+                wake,
+                home_confirms_ordinary: false,
+            }
         )
         .await
         .unwrap()

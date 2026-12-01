@@ -197,6 +197,7 @@ pub(crate) fn mailbox_relay_diagnostic_metadata(request: &[u8]) -> (&'static str
         Some("read") => "read",
         Some("readMessage") => "readMessage",
         Some("acknowledge") => "acknowledge",
+        Some("supportsHomeConfirmedOrdinaryWake") => "supportsHomeConfirmedOrdinaryWake",
         Some("wake") => "wake",
         Some("inspectWake") => "inspectWake",
         _ => "unavailable",

@@ -855,7 +855,10 @@ async fn active_home_recovery_and_wake_keep_one_association_and_ack_owner() {
         request(
             &fixture.rpc,
             &fixture.channel,
-            MailboxRelayOperation::Wake { wake },
+            MailboxRelayOperation::Wake {
+                wake,
+                home_confirms_ordinary: false,
+            },
         )
         .await
         .unwrap();

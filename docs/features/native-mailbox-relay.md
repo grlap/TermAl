@@ -208,6 +208,20 @@ executor authority does: the same enrollment generation over the current
 link, with no quarantine, and short of revocation. Revocation, a changed
 enrollment, quarantine or a replaced target still hold the wake.
 
+The home can confirm a routine wake by matching its exact canonical message,
+including the mailbox boundary and both native identities, and observing no
+typed test request. The home uses this confirmation only on an authenticated
+link whose receiver has advertised support. It stores the choice of wire
+format before sending the wake and keeps it for retries. Earlier pending
+wakes keep the legacy form and can finish when the reverse lookup is available.
+A previously selected extended wake stays pending if the recipient is
+downgraded and can resume when a compatible link returns. The coordination
+store reader floor includes the wire choice, so a binary from before the
+upgrade refuses the upgraded local database. A wake without the confirmation still uses the
+exact message lookup for test-request classification. A confirmed routine
+wake can reach target admission over the incoming link while provider
+dispatch still waits for its own authority checks.
+
 A home wake that its target refuses keeps its obligation and is retried on
 each worker pass. The home logs it once per change of refusal and lists it at
 `GET /api/diagnostics/mailbox-relay-wakes`: `pendingHomeWakes` (undelivered

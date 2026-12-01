@@ -163,7 +163,11 @@ pub(crate) async fn serve_mailbox_relay(
     // Every StateInner wait runs on the blocking job, never on an async
     // worker, so a long state hold cannot stall the runtime or the deadline.
     let is_send = matches!(&request.operation, MailboxRelayOperation::Send { .. });
-    let typed_wake = if let MailboxRelayOperation::Wake { wake } = &request.operation {
+    let typed_wake = if let MailboxRelayOperation::Wake {
+        wake,
+        home_confirms_ordinary,
+    } = &request.operation
+    {
         let authority_app = app.clone();
         let authority_lease = lease.clone();
         let home = wake.conversation.home.host.clone();
@@ -178,7 +182,7 @@ pub(crate) async fn serve_mailbox_relay(
             })
         })
         .await?;
-        app.classify_mailbox_test_wake(wake).await?
+        !*home_confirms_ordinary && app.classify_mailbox_test_wake(wake).await?
     } else {
         false
     };
@@ -540,7 +544,8 @@ impl AppState {
                     .map_err(mailbox_relay_locator_lookup_error)?;
                 serde_json::to_value(summary)
             }
-            MailboxRelayOperation::Wake { wake } => {
+            MailboxRelayOperation::SupportsHomeConfirmedOrdinaryWake => serde_json::to_value(true),
+            MailboxRelayOperation::Wake { wake, .. } => {
                 wake.validate()?;
                 if wake.conversation.home.host != *authenticated_origin {
                     return Err(ApiError::conflict(
@@ -617,6 +622,57 @@ impl AppState {
         self.request_mailbox_relay_checked(handle, lease, operation, None)
             .await
             .map_err(MailboxRelayRequestError::into_api_error)
+    }
+
+    /// Select the compatible wire form before the first send. This probe
+    /// is read-only, so a legacy parser's refusal cannot settle a wake.
+    pub(crate) async fn supports_home_confirmed_ordinary_wake(
+        &self,
+        handle: &FederationPeerHandle,
+        lease: &FederationLinkLease,
+    ) -> Result<bool, ApiError> {
+        {
+            let state = lease
+                .channel
+                .state
+                .lock()
+                .expect("federation link mutex poisoned");
+            if state.incarnation.as_ref() != Some(&lease.incarnation) {
+                return Err(federation_stale_link());
+            }
+            if let Some((incarnation, supported)) = &state.ordinary_mailbox_wake_support
+                && incarnation == &lease.incarnation
+            {
+                return Ok(*supported);
+            }
+        }
+        let supported = match self
+            .request_mailbox_relay_checked::<bool>(
+                handle,
+                lease,
+                MailboxRelayOperation::SupportsHomeConfirmedOrdinaryWake,
+                Some(Duration::from_secs(10)),
+            )
+            .await
+        {
+            Ok(supported) => supported,
+            Err(MailboxRelayRequestError::Read(error))
+                if error.status == StatusCode::UNPROCESSABLE_ENTITY =>
+            {
+                false
+            }
+            Err(error) => return Err(error.into_api_error()),
+        };
+        let mut state = lease
+            .channel
+            .state
+            .lock()
+            .expect("federation link mutex poisoned");
+        if state.incarnation.as_ref() != Some(&lease.incarnation) {
+            return Err(federation_stale_link());
+        }
+        state.ordinary_mailbox_wake_support = Some((lease.incarnation.clone(), supported));
+        Ok(supported)
     }
 
     /// The relay request with its failure classified. A `timeout`, counted

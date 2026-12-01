@@ -431,6 +431,7 @@ fn coordination_predecessor() -> rusqlite::Connection {
     connection
         .execute_batch(
             "DROP TABLE remote_prompt_intents; DROP TABLE remote_prompt_receives;
+        ALTER TABLE mailbox_relay_wakes DROP COLUMN home_wake_format;
         INSERT INTO mailboxes VALUES('retained-box','source\ntarget','old',2);
         INSERT INTO mailbox_participants VALUES('retained-box','source','Source',0,'old',NULL);
         INSERT INTO mailbox_participants VALUES('retained-box','target','Target',0,'old',NULL);",
@@ -466,10 +467,14 @@ fn direct_prompt_coordination_upgrade_preserves_old_rows_and_adds_no_work() {
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
     };
-    let old_columns = ["mailbox_messages", "mailbox_relay_intents"]
-        .into_iter()
-        .map(|table| (table, columns(table)))
-        .collect::<BTreeMap<_, _>>();
+    let old_columns = [
+        "mailbox_messages",
+        "mailbox_relay_intents",
+        "mailbox_relay_wakes",
+    ]
+    .into_iter()
+    .map(|table| (table, columns(table)))
+    .collect::<BTreeMap<_, _>>();
     ensure_sqlite_coordination_schema(&connection).unwrap();
     validate_current_coordination_schema(&connection).unwrap();
     let after = image(&connection);
@@ -478,22 +483,30 @@ fn direct_prompt_coordination_upgrade_preserves_old_rows_and_adds_no_work() {
             continue;
         }
         if let Some(previous_columns) = old_columns.get(table.as_str()) {
+            let (additions, default): (&[(&str, &str, u64)], _) = if table == "mailbox_relay_wakes"
+            {
+                (
+                    &[("home_wake_format", "INTEGER", 1)],
+                    rusqlite::types::Value::Integer(HomeMailboxRelayWakeFormat::Legacy as i64),
+                )
+            } else {
+                (
+                    &[
+                        ("test_request_json", "TEXT", 0),
+                        ("test_request_scope_json", "TEXT", 0),
+                        ("test_request_settlement_json", "TEXT", 0),
+                        ("test_request_pending_json", "TEXT", 0),
+                        ("test_request_pending_order", "INTEGER", 0),
+                    ],
+                    rusqlite::types::Value::Null,
+                )
+            };
             let mut expected_columns = previous_columns.clone();
-            expected_columns.extend([
-                ("test_request_json".to_owned(), "TEXT".to_owned(), 0),
-                ("test_request_scope_json".to_owned(), "TEXT".to_owned(), 0),
-                (
-                    "test_request_settlement_json".to_owned(),
-                    "TEXT".to_owned(),
-                    0,
-                ),
-                ("test_request_pending_json".to_owned(), "TEXT".to_owned(), 0),
-                (
-                    "test_request_pending_order".to_owned(),
-                    "INTEGER".to_owned(),
-                    0,
-                ),
-            ]);
+            expected_columns.extend(
+                additions
+                    .iter()
+                    .map(|&(name, kind, required)| (name.to_owned(), kind.to_owned(), required)),
+            );
             assert_eq!(
                 columns(table),
                 expected_columns,
@@ -503,14 +516,14 @@ fn direct_prompt_coordination_upgrade_preserves_old_rows_and_adds_no_work() {
                 .iter()
                 .map(|row| {
                     let mut row = row.clone();
-                    row.extend(std::iter::repeat_n(rusqlite::types::Value::Null, 5));
+                    row.extend(std::iter::repeat_n(default.clone(), additions.len()));
                     row
                 })
                 .collect::<Vec<_>>();
             assert_eq!(
                 &after.iter().find(|(name, _, _)| name == table).unwrap().2,
                 &expected_rows,
-                "{table}: every old value preserved, new custody absent"
+                "{table}: every old value preserved with the migration defaults"
             );
             continue;
         }

@@ -22,6 +22,27 @@ pub(crate) fn check_mailbox_relay_home(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i64)]
+pub(crate) enum HomeMailboxRelayWakeFormat {
+    Legacy = 0,
+    Unselected = 1,
+    ConfirmedOrdinary = 2,
+}
+
+impl TryFrom<i64> for HomeMailboxRelayWakeFormat {
+    type Error = anyhow::Error;
+
+    fn try_from(value: i64) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Legacy),
+            1 => Ok(Self::Unselected),
+            2 => Ok(Self::ConfirmedOrdinary),
+            _ => Err(relay_store_error("invalid native home wake format")),
+        }
+    }
+}
+
 pub(crate) fn commit_mailbox_relay_append(
     connection: &rusqlite::Connection,
     relay: &MailboxRelayAppend,
@@ -83,10 +104,16 @@ pub(crate) fn commit_mailbox_relay_append(
             ));
         }
     }
+    let format = if wake.target.host != wake.conversation.home.host && relay.test_request.is_none()
+    {
+        HomeMailboxRelayWakeFormat::Unselected
+    } else {
+        HomeMailboxRelayWakeFormat::Legacy
+    };
     connection.execute(
-        "INSERT INTO mailbox_relay_wakes(message_id,record_version,mailbox_id,principal_key,through_sequence,wake_json,peer_json)
-         VALUES(?1,1,?2,?3,?4,?5,?6) ON CONFLICT(message_id) DO NOTHING",
-        rusqlite::params![message_id, mailbox_id, relay.target.participant_key(), sequence, serde_json::to_string(&wake)?,serde_json::to_string(peer)?],
+        "INSERT INTO mailbox_relay_wakes(message_id,record_version,mailbox_id,principal_key,through_sequence,wake_json,peer_json,home_wake_format)
+         VALUES(?1,1,?2,?3,?4,?5,?6,?7) ON CONFLICT(message_id) DO NOTHING",
+        rusqlite::params![message_id, mailbox_id, relay.target.participant_key(), sequence, serde_json::to_string(&wake)?,serde_json::to_string(peer)?,format as i64],
     )?;
     Ok(())
 }
@@ -130,6 +157,66 @@ fn remember_mailbox_relay_association(
 }
 
 impl MailboxStore {
+    /// Check only canonical metadata, under the same store snapshot as the
+    /// message. Participant keys include both complete native identities.
+    pub(crate) fn relay_wake_is_ordinary(&self, wake: &MailboxRelayWake) -> Result<bool> {
+        let connection = self.connection()?;
+        let read = connection.unchecked_transaction()?;
+        if mailbox_relay_store_id(&read)? != wake.conversation.home.store_id {
+            return Ok(false);
+        }
+        Ok(read
+            .query_row(
+                "SELECT test_request_json IS NULL FROM mailbox_messages
+                 WHERE id=?1 AND mailbox_id=?2 AND sequence=?3
+                   AND sender_session_id=?4 AND target_session_id=?5",
+                rusqlite::params![
+                    wake.message_id,
+                    wake.mailbox_id,
+                    wake.sequence,
+                    wake.sender.participant_key(),
+                    wake.target.participant_key(),
+                ],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    /// Persist the choice before the first send. A concurrent worker or
+    /// a retired obligation cannot be sent using this worker's stale choice.
+    pub(crate) fn select_home_mailbox_relay_wake_format(
+        &self,
+        message_id: &str,
+        original: &str,
+        confirm_ordinary: bool,
+    ) -> Result<()> {
+        let format = if confirm_ordinary {
+            HomeMailboxRelayWakeFormat::ConfirmedOrdinary
+        } else {
+            HomeMailboxRelayWakeFormat::Legacy
+        };
+        let _writer = self
+            .lock_writer_with_budget("selecting native home wake format", Duration::from_secs(2))?;
+        let connection = self.connection()?;
+        if connection.execute(
+            "UPDATE mailbox_relay_wakes SET home_wake_format=?1
+             WHERE message_id=?2 AND wake_json=?3 AND delivered=0 AND home_wake_format=?4",
+            rusqlite::params![
+                format as i64,
+                message_id,
+                original,
+                HomeMailboxRelayWakeFormat::Unselected as i64
+            ],
+        )? != 1
+        {
+            return Err(relay_store_error(
+                "native home wake changed while selecting its format",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn mailbox_relay_intent(
         &self,
         owner: &str,

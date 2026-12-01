@@ -25,6 +25,14 @@ pub(crate) fn federation_router(
     channel: FederationChannel,
     ensure_current: FederationAuthorityCheck,
 ) -> Router {
+    federation_router_with_relay(channel, ensure_current, mailbox_relay_rpc_routes())
+}
+
+pub(crate) fn federation_router_with_relay(
+    channel: FederationChannel,
+    ensure_current: FederationAuthorityCheck,
+    relay_routes: Router<FederationListenerState>,
+) -> Router {
     let state = FederationListenerState {
         channel,
         ensure_current,
@@ -50,7 +58,7 @@ pub(crate) fn federation_router(
         .merge(federation_onboarding_routes())
         .layer(DefaultBodyLimit::max(4096))
         .merge(federation_mailbox_routes())
-        .merge(mailbox_relay_rpc_routes())
+        .merge(relay_routes)
         .merge(federation_executor_routes())
         .merge(federation_executor_outcome_routes())
         .layer(axum::middleware::from_fn_with_state(

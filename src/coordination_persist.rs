@@ -4,12 +4,14 @@ Current coordination SQLite schema ownership.
 Owns the independent `coordination.sqlite` path plus current-schema
 initialization and validation. Runtime mailbox and board stores use these
 helpers but keep separate long-lived connections and writer-admission domains.
-Exact versions 1 through 7 upgrade atomically to the direct-prompt reader
-floor, preserving the frozen review-custody index and adding immutable intent
+Exact predecessors upgrade atomically to the current reader floor, preserving
+the frozen review-custody index and adding immutable intent
 and receive records. These records never activate work on load. Earlier upgrades add their missing receipts, intents,
 executor records, audits, relay ownership and central executor outcomes. Existing
 cursors, messages, delivery and executor records are preserved. Other unsupported
 schemas are rejected, never copied from `termal.sqlite`.
+The current format adds the home wake wire-choice column. An older reader
+refuses that floor before reading or retrying the pinned wakes.
 */
 
 use super::*;
@@ -24,8 +26,9 @@ pub(crate) const COORDINATION_REMOTE_VERIFICATION_PREDECESSOR: &str =
     "8-direct-prompt-1-test-request-custody-1";
 pub(crate) const COORDINATION_CAUSAL_PENDING_PREDECESSOR: &str =
     "8-direct-prompt-1-test-request-custody-1-remote-verification-1";
-pub(crate) const COORDINATION_SQLITE_SCHEMA_VERSION: &str =
+pub(crate) const COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR: &str =
     "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1";
+pub(crate) const COORDINATION_SQLITE_SCHEMA_VERSION: &str = "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1-home-wake-format-1";
 
 #[path = "coordination_test_request_custody.rs"]
 mod coordination_test_request_custody;
@@ -257,6 +260,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
         | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
         | COORDINATION_SQLITE_SCHEMA_VERSION => {}
         _ => {
             return Err(reject_unsupported_coordination_schema(format!(
@@ -282,6 +286,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL)?;
@@ -296,6 +301,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(FEDERATION_EXECUTOR_SCHEMA_SQL)?;
@@ -308,6 +314,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL)?;
@@ -320,6 +327,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_RELAY_SCHEMA_SQL)?;
@@ -331,6 +339,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL)?;
@@ -341,6 +350,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_REVIEW_CUSTODY_INDEX_SCHEMA_SQL)?;
@@ -350,6 +360,7 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
         COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(&remote_prompt_storage_schema_sql())?;
@@ -358,18 +369,27 @@ pub(crate) fn expected_coordination_schema_objects_for_version(
         version,
         COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_TEST_REQUEST_CUSTODY_SCHEMA_SQL)?;
     }
     if matches!(
         version,
-        COORDINATION_CAUSAL_PENDING_PREDECESSOR | COORDINATION_SQLITE_SCHEMA_VERSION
+        COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL)?;
     }
-    if version == COORDINATION_SQLITE_SCHEMA_VERSION {
+    if matches!(
+        version,
+        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR | COORDINATION_SQLITE_SCHEMA_VERSION
+    ) {
         connection.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
+    }
+    if version == COORDINATION_SQLITE_SCHEMA_VERSION {
+        connection.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
     }
     coordination_schema_objects(&connection)
 }
@@ -393,6 +413,7 @@ fn initialize_current_coordination_schema(transaction: &rusqlite::Transaction<'_
     transaction.execute_batch(MAILBOX_TEST_REQUEST_CUSTODY_SCHEMA_SQL)?;
     transaction.execute_batch(MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL)?;
     transaction.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
+    transaction.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
     transaction
         .execute(
             "INSERT INTO meta(key, value) VALUES('coordination_schema_version', ?1)",
@@ -497,20 +518,25 @@ fn validate_coordination_schema_contents(
             | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
-        validate_mailbox_relay_records(connection)?;
+        validate_mailbox_relay_records(connection, version == COORDINATION_SQLITE_SCHEMA_VERSION)?;
     }
     if matches!(
         version,
         COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+            | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         validate_remote_prompt_journals(connection)?;
     }
-    if version == COORDINATION_SQLITE_SCHEMA_VERSION {
+    if matches!(
+        version,
+        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR | COORDINATION_SQLITE_SCHEMA_VERSION
+    ) {
         validate_coordination_causal_pending(connection)?;
         validate_coordination_test_request_custody_with_legacy_quarantine(connection)?;
         validate_coordination_test_request_settlement_with_legacy_quarantine(connection)?;
@@ -568,6 +594,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
         COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR,
         COORDINATION_REMOTE_VERIFICATION_PREDECESSOR,
         COORDINATION_CAUSAL_PENDING_PREDECESSOR,
+        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR,
     ]
     .into_iter()
     .map(|version| {
@@ -657,6 +684,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+                        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
                 ) {
                     transaction.execute_batch(MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL)?;
                 }
@@ -669,6 +697,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+                        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
                 ) {
                     initialize_mailbox_relay_schema(&transaction)?;
                 }
@@ -679,6 +708,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+                        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
                 ) {
                     transaction.execute_batch(FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL)?;
                 }
@@ -688,6 +718,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                     COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+                        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
                 ) {
                     transaction.execute_batch(&remote_prompt_storage_schema_sql())?;
                 }
@@ -696,18 +727,26 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                     *old_version,
                     COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
+                        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
                 ) {
                     transaction.execute_batch(MAILBOX_TEST_REQUEST_CUSTODY_SCHEMA_SQL)?;
                 }
                 test_request_custody_floor_fault("coord_columns")?;
-                if *old_version != COORDINATION_CAUSAL_PENDING_PREDECESSOR {
+                if !matches!(
+                    *old_version,
+                    COORDINATION_CAUSAL_PENDING_PREDECESSOR
+                        | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                ) {
                     transaction.execute_batch(MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL)?;
                 }
                 test_request_custody_floor_fault("coord_settlement_columns")?;
-                transaction.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
-                test_request_custody_floor_fault("coord_pending_columns")?;
-                seed_causal_pending(&transaction)?;
-                test_request_custody_floor_fault("coord_pending_seed")?;
+                if *old_version != COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR {
+                    transaction.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
+                    test_request_custody_floor_fault("coord_pending_columns")?;
+                    seed_causal_pending(&transaction)?;
+                    test_request_custody_floor_fault("coord_pending_seed")?;
+                }
+                transaction.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
                 let changed = transaction.execute(
                     "UPDATE meta SET value = ?1 WHERE key = 'coordination_schema_version' AND value = ?2",
                     rusqlite::params![COORDINATION_SQLITE_SCHEMA_VERSION, old_version],

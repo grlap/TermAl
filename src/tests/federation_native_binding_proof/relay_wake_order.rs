@@ -79,6 +79,13 @@ async fn cancelled_acknowledged_typed_wake_stays_cancelled_after_reload() {
         )
         .unwrap();
     let wake: MailboxRelayWake = serde_json::from_str(&json).unwrap();
+    assert!(
+        !fixture
+            .central
+            .mailbox_store
+            .relay_wake_is_ordinary(&wake)
+            .unwrap()
+    );
     let typed = fixture
         .central
         .classify_mailbox_test_wake(&wake)
@@ -89,6 +96,24 @@ async fn cancelled_acknowledged_typed_wake_stays_cancelled_after_reload() {
         .central
         .queue_classified_native_mailbox_relay_wake(&wake, None, typed)
         .unwrap();
+    let refusal = fixture
+        .central
+        .queue_classified_native_mailbox_relay_wake(&wake, None, false)
+        .unwrap_err();
+    assert!(
+        refusal
+            .message
+            .contains("native relay notification identity changed")
+    );
+    assert!(
+        fixture
+            .central
+            .mailbox_store
+            .mailbox_relay_notification(&append.target, &receipt.mailbox_id, receipt.sequence)
+            .unwrap()
+            .unwrap()
+            .typed_test_request
+    );
     acknowledge_at_home(&fixture, &append, &receipt);
     let prompt = {
         let inner = fixture.central.inner.lock().unwrap();
