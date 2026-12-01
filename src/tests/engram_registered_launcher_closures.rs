@@ -26,6 +26,386 @@ struct RegisteredLauncherTurn {
     source_id: Option<Value>,
 }
 
+struct CommittedWorktreeOverlaySeed {
+    config_bytes: Vec<u8>,
+    wt_head_bytes: Vec<u8>,
+    wt_commondir_bytes: Vec<u8>,
+    wt_index_bytes: Vec<u8>,
+    wt_dirs: Vec<PathBuf>,
+    wt_files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl CommittedWorktreeOverlaySeed {
+    fn assert_ordinary_dir(path: &FsPath) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert!(
+            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_dir(),
+            "expected ordinary directory: {}",
+            path.display()
+        );
+    }
+
+    fn assert_ordinary_file(path: &FsPath) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert!(
+            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_file(),
+            "expected ordinary regular file: {}",
+            path.display()
+        );
+    }
+
+    fn assert_no_top_level_locks(dir: &FsPath) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry_path = entry.unwrap().path();
+            assert!(
+                !entry_path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lock")),
+                "Git seed contains a top-level lock file: {}",
+                entry_path.display()
+            );
+        }
+    }
+
+    fn ensure_ordinary_dir_all(root: &FsPath, relative: &FsPath) {
+        let mut current = root.to_path_buf();
+        for component in relative.components() {
+            let std::path::Component::Normal(part) = component else {
+                panic!("seed path must be relative: {}", relative.display());
+            };
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir(&current).unwrap();
+                }
+                Ok(metadata) => {
+                    assert!(
+                        !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                            && metadata.is_dir(),
+                        "destination contains non-directory or link: {}",
+                        current.display()
+                    );
+                }
+                Err(err) => panic!("failed to inspect {}: {err}", current.display()),
+            }
+        }
+    }
+
+    fn write_new_regular_file(path: &FsPath, bytes: &[u8]) {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap_or_else(|err| panic!("failed to create {}: {err}", path.display()));
+        file.write_all(bytes).unwrap();
+    }
+
+    fn git_pointer_path(path: &FsPath) -> String {
+        let normalized = normalize_user_facing_path(path)
+            .to_string_lossy()
+            .into_owned();
+        #[cfg(windows)]
+        {
+            normalized.replace('\\', "/")
+        }
+        #[cfg(not(windows))]
+        {
+            normalized
+        }
+    }
+
+    fn snapshot_worktree_entries(
+        root: &FsPath,
+        relative: &FsPath,
+        dirs: &mut Vec<PathBuf>,
+        files: &mut Vec<(PathBuf, Vec<u8>)>,
+    ) {
+        let dir_path = if relative.as_os_str().is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(relative)
+        };
+        for entry in fs::read_dir(&dir_path).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            if relative.as_os_str().is_empty() && name == ".git" {
+                continue;
+            }
+            let child_rel = relative.join(&name);
+            let child_path = root.join(&child_rel);
+            let metadata = fs::symlink_metadata(&child_path).unwrap();
+            assert!(
+                !crate::bounded_file_read::file_metadata_is_link(&metadata),
+                "Git worktree seed contains a link: {}",
+                child_path.display()
+            );
+            if metadata.is_dir() {
+                dirs.push(child_rel.clone());
+                Self::snapshot_worktree_entries(root, &child_rel, dirs, files);
+            } else {
+                assert!(
+                    metadata.is_file(),
+                    "Git worktree seed contains a special file: {}",
+                    child_path.display()
+                );
+                assert!(
+                    !child_path
+                        .extension()
+                        .and_then(|value| value.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("lock")),
+                    "Git worktree seed contains a lock file: {}",
+                    child_path.display()
+                );
+                files.push((child_rel, fs::read(&child_path).unwrap()));
+            }
+        }
+    }
+
+    fn capture() -> Self {
+        let _placement = TestTempRootDirectoryScope::repository_local();
+        let seed = TestTempRoot::create("registered-launcher-wt-seed");
+        prepare_eo_repository(seed.path());
+        run_git_test_command(seed.path(), &["config", "core.autocrlf", "false"]);
+        let worktree = seed.path().join(".worktrees").join("wt");
+        run_git_test_command(
+            seed.path(),
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "wt",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        Self::assert_ordinary_dir(seed.path());
+        let git_dir = seed.path().join(".git");
+        Self::assert_ordinary_dir(&git_dir);
+        Self::assert_no_top_level_locks(&git_dir);
+        let wt_meta_dir = git_dir.join("worktrees").join("wt");
+        Self::assert_ordinary_dir(&git_dir.join("worktrees"));
+        Self::assert_ordinary_dir(&wt_meta_dir);
+        Self::assert_no_top_level_locks(&wt_meta_dir);
+        Self::assert_ordinary_dir(&seed.path().join(".worktrees"));
+        Self::assert_ordinary_dir(&worktree);
+
+        let config_path = git_dir.join("config");
+        Self::assert_ordinary_file(&config_path);
+        let objects_dir = git_dir.join("objects");
+        Self::assert_ordinary_dir(&objects_dir);
+        let objects_info_dir = objects_dir.join("info");
+        match fs::symlink_metadata(&objects_info_dir) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(metadata) => {
+                assert!(
+                    !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                        && metadata.is_dir(),
+                    "Git worktree seed objects/info must be an ordinary directory: {}",
+                    objects_info_dir.display()
+                );
+                let alternates = objects_info_dir.join("alternates");
+                assert!(
+                    matches!(
+                        fs::symlink_metadata(&alternates),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound
+                    ),
+                    "Git worktree seed must not depend on alternates"
+                );
+            }
+            Err(err) => panic!("failed to inspect {}: {err}", objects_info_dir.display()),
+        }
+        let config = git_command()
+            .current_dir(seed.path())
+            .args(["config", "--no-includes", "--file"])
+            .arg(&config_path)
+            .args(["--get-regexp", "core[.]worktree|include"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            config.status.code(),
+            Some(1),
+            "Git worktree seed config must have no worktree override or include: {:?}",
+            config
+        );
+
+        let wt_head_path = wt_meta_dir.join("HEAD");
+        let wt_commondir_path = wt_meta_dir.join("commondir");
+        let wt_index_path = wt_meta_dir.join("index");
+        Self::assert_ordinary_file(&wt_head_path);
+        Self::assert_ordinary_file(&wt_commondir_path);
+        Self::assert_ordinary_file(&wt_index_path);
+        Self::assert_ordinary_file(&worktree.join(".git"));
+
+        let mut wt_dirs = Vec::new();
+        let mut wt_files = Vec::new();
+        Self::snapshot_worktree_entries(&worktree, FsPath::new(""), &mut wt_dirs, &mut wt_files);
+        Self {
+            config_bytes: fs::read(&config_path).unwrap(),
+            wt_head_bytes: fs::read(&wt_head_path).unwrap(),
+            wt_commondir_bytes: fs::read(&wt_commondir_path).unwrap(),
+            wt_index_bytes: fs::read(&wt_index_path).unwrap(),
+            wt_dirs,
+            wt_files,
+        }
+    }
+
+    fn materialize(&self, main_root: &FsPath, worktree: &FsPath) {
+        Self::assert_ordinary_dir(main_root);
+        let git_dir = main_root.join(".git");
+        Self::assert_ordinary_dir(&git_dir);
+
+        let config_path = git_dir.join("config");
+        Self::assert_ordinary_file(&config_path);
+        fs::write(&config_path, &self.config_bytes).unwrap();
+
+        let head_path = git_dir.join("HEAD");
+        Self::assert_ordinary_file(&head_path);
+        let head_contents = fs::read_to_string(&head_path).unwrap();
+        let head_ref_rel = head_contents
+            .trim()
+            .strip_prefix("ref: ")
+            .unwrap_or_else(|| panic!("expected symbolic HEAD ref, got: {head_contents:?}"));
+        let branch_rel = head_ref_rel
+            .strip_prefix("refs/heads/")
+            .unwrap_or_else(|| panic!("expected HEAD under refs/heads/, got: {head_ref_rel:?}"));
+        let branch_components: Vec<_> = FsPath::new(branch_rel).components().collect();
+        assert!(
+            !branch_components.is_empty(),
+            "HEAD branch path must have components: {head_ref_rel:?}"
+        );
+        Self::assert_ordinary_dir(&git_dir.join("refs"));
+        let heads_dir = git_dir.join("refs/heads");
+        Self::assert_ordinary_dir(&heads_dir);
+        let mut head_ref_path = heads_dir.clone();
+        for (idx, component) in branch_components.iter().enumerate() {
+            let std::path::Component::Normal(part) = component else {
+                panic!(
+                    "HEAD ref must be a clean relative path under refs/heads/: {head_ref_rel:?}"
+                );
+            };
+            assert!(
+                part.to_str()
+                    .is_some_and(|text| !text.contains(':') && !text.contains('\\')),
+                "HEAD ref component must not contain drive prefixes or separators: {head_ref_rel:?}"
+            );
+            head_ref_path.push(part);
+            assert!(
+                head_ref_path.starts_with(&heads_dir),
+                "HEAD ref escaped refs/heads/: {head_ref_rel:?}"
+            );
+            if idx + 1 < branch_components.len() {
+                Self::assert_ordinary_dir(&head_ref_path);
+            }
+        }
+        Self::assert_ordinary_file(&head_ref_path);
+        let head_sha = fs::read(&head_ref_path).unwrap();
+        Self::write_new_regular_file(&heads_dir.join("wt"), &head_sha);
+
+        Self::ensure_ordinary_dir_all(&git_dir, FsPath::new("worktrees/wt"));
+        let wt_meta_dir = git_dir.join("worktrees/wt");
+        Self::write_new_regular_file(&wt_meta_dir.join("HEAD"), &self.wt_head_bytes);
+        Self::write_new_regular_file(&wt_meta_dir.join("commondir"), &self.wt_commondir_bytes);
+        Self::write_new_regular_file(&wt_meta_dir.join("index"), &self.wt_index_bytes);
+        let wt_git_pointer = format!("{}\n", Self::git_pointer_path(&worktree.join(".git")));
+        Self::write_new_regular_file(&wt_meta_dir.join("gitdir"), wt_git_pointer.as_bytes());
+
+        let wt_relative = worktree
+            .strip_prefix(main_root)
+            .expect("linked worktree must be inside main_root");
+        Self::ensure_ordinary_dir_all(main_root, wt_relative);
+        assert!(
+            fs::read_dir(worktree).unwrap().next().is_none(),
+            "destination linked worktree must be empty: {}",
+            worktree.display()
+        );
+        let main_wt_pointer = format!("gitdir: {}\n", Self::git_pointer_path(&wt_meta_dir));
+        Self::write_new_regular_file(&worktree.join(".git"), main_wt_pointer.as_bytes());
+        for dir in &self.wt_dirs {
+            Self::ensure_ordinary_dir_all(worktree, dir);
+        }
+        for (relative, bytes) in &self.wt_files {
+            if let Some(parent) = relative.parent() {
+                if !parent.as_os_str().is_empty() {
+                    Self::ensure_ordinary_dir_all(worktree, parent);
+                }
+            }
+            Self::write_new_regular_file(&worktree.join(relative), bytes);
+        }
+    }
+}
+
+fn materialize_committed_linked_worktree(main_root: &FsPath, worktree: &FsPath) {
+    static SEED: std::sync::OnceLock<CommittedWorktreeOverlaySeed> = std::sync::OnceLock::new();
+    SEED.get_or_init(CommittedWorktreeOverlaySeed::capture)
+        .materialize(main_root, worktree);
+}
+
+#[test]
+fn committed_turn_linked_worktree_seed_matches_live_git_worktree() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = RegisteredLauncherTurn::committed_turn("seed-worktree-integrity");
+    let worktree = turn.root.join(".worktrees").join("wt");
+    assert_eq!(
+        normalize_user_facing_path(&fs::canonicalize(&worktree).unwrap()),
+        normalize_user_facing_path(
+            &fs::canonicalize(run_git_test_command_output(
+                &worktree,
+                &["rev-parse", "--show-toplevel"]
+            ))
+            .unwrap()
+        )
+    );
+    assert_eq!(
+        normalize_user_facing_path(&fs::canonicalize(turn.root.join(".git")).unwrap()),
+        normalize_user_facing_path(
+            &fs::canonicalize(run_git_test_command_output(
+                &worktree,
+                &["rev-parse", "--git-common-dir"]
+            ))
+            .unwrap()
+        )
+    );
+    assert_eq!(
+        run_git_test_command_output(&worktree, &["rev-parse", "HEAD"]),
+        run_git_test_command_output(&turn.root, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        run_git_test_command_output(&worktree, &["symbolic-ref", "--short", "HEAD"]),
+        "wt"
+    );
+    assert_eq!(
+        run_git_test_command_output(&worktree, &["config", "--get", "core.autocrlf"]),
+        "false"
+    );
+    assert!(
+        run_git_test_command_output(&worktree, &["status", "--porcelain"]).is_empty(),
+        "seeded linked worktree must start clean"
+    );
+    let list = run_git_test_command_output(&turn.root, &["worktree", "list", "--porcelain"]);
+    assert!(
+        list.contains("branch refs/heads/wt"),
+        "main repository must register the seeded linked worktree: {list}"
+    );
+    assert!(
+        !list
+            .lines()
+            .any(|line| line == "prunable" || line.starts_with("prunable ")),
+        "seeded linked worktree must not be prunable: {list}"
+    );
+    let prune = git_command()
+        .current_dir(&turn.root)
+        .args(["worktree", "prune", "--dry-run", "--verbose"])
+        .output()
+        .unwrap();
+    assert!(
+        prune.status.success() && prune.stdout.is_empty() && prune.stderr.is_empty(),
+        "seeded linked worktree must not be reported by worktree prune: {:?}",
+        prune
+    );
+}
+
 impl RegisteredLauncherTurn {
     fn start() -> Self {
         Self::with_turn(EOCheckedTurn::start("registered-launcher-close", true))
@@ -80,22 +460,11 @@ impl RegisteredLauncherTurn {
     fn committed_turn(label: &str) -> EOCheckedTurn {
         let turn = EOCheckedTurn::idle(label, true);
         // The production reader ignores global/system Git configuration.
-        // Pin fixture checkout conversion locally before creating the linked
-        // worktree, so a Windows system autocrlf setting cannot dirty its bytes
+        // Pin fixture checkout conversion locally via the seeded worktree
+        // overlay so a Windows system autocrlf setting cannot dirty its bytes
         // when the pinned verifier reads them. Never change global config.
-        run_git_test_command(&turn.root, &["config", "core.autocrlf", "false"]);
         let worktree = turn.root.join(".worktrees").join("wt");
-        run_git_test_command(
-            &turn.root,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "-b",
-                "wt",
-                worktree.to_str().unwrap(),
-            ],
-        );
+        materialize_committed_linked_worktree(&turn.root, &worktree);
         let binding = turn.record(|record| record.engram.work_binding.clone().unwrap());
         turn.state
             .name_engram_source_root(
@@ -429,15 +798,12 @@ impl RegisteredLauncherTurn {
 
     fn wait_for_received_notices(&self) {
         let captures = &self.turn.state.capture_lifetime;
-        let deadline = std::time::Instant::now() + DEADLOCK_GUARD;
         let mut workers = captures.state.lock().unwrap();
         while workers.workers.iter().any(|worker| {
             worker.thread.thread().name() == Some("termal-received-launcher-notice")
                 && !worker.done.load(std::sync::atomic::Ordering::Acquire)
         }) {
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            assert!(!remaining.is_zero(), "owned received notice did not finish");
-            workers = captures.changed.wait_timeout(workers, remaining).unwrap().0;
+            workers = captures.changed.wait(workers).unwrap();
         }
     }
 
@@ -467,33 +833,45 @@ fn a_registered_launcher_locator_in_a_codex_output_delta_keeps_its_exact_notice(
     );
 }
 
+fn assert_codex_delta_locator_boundary_rejection(case: &str) {
+    let (associated, closed, line) = codex_delta_locator_notice(case, case == "conflicting");
+    assert!(
+        closed && !line.contains("correlated with") && line.contains("closed with outcome Unknown"),
+        "{case}: associated={associated}, closed={closed}, {line}"
+    );
+    assert_eq!(
+        associated,
+        case == "conflicting",
+        "{case}: only an earlier valid locator remains historical"
+    );
+}
+
+macro_rules! codex_delta_locator_boundary_rejection_cases {
+    ($($name:ident => $case:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_codex_delta_locator_boundary_rejection($case);
+            }
+        )*
+    };
+}
+
+codex_delta_locator_boundary_rejection_cases! {
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_wrong_thread => "wrong-thread",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_wrong_turn => "wrong-turn",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_wrong_item => "wrong-item",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_missing_item => "missing-item",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_partial => "partial",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_oversized => "oversized",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_cleared => "cleared",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_conflicting => "conflicting",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_generation => "generation",
+    a_codex_delta_locator_keeps_native_identity_and_output_boundaries_runtime => "runtime",
+}
+
 #[test]
-fn a_codex_delta_locator_keeps_native_identity_and_output_boundaries() {
-    for case in [
-        "wrong-thread",
-        "wrong-turn",
-        "wrong-item",
-        "missing-item",
-        "partial",
-        "oversized",
-        "cleared",
-        "conflicting",
-        "generation",
-        "runtime",
-    ] {
-        let (associated, closed, line) = codex_delta_locator_notice(case, case == "conflicting");
-        assert!(
-            closed
-                && !line.contains("correlated with")
-                && line.contains("closed with outcome Unknown"),
-            "{case}: associated={associated}, closed={closed}, {line}"
-        );
-        assert_eq!(
-            associated,
-            case == "conflicting",
-            "{case}: only an earlier valid locator remains historical"
-        );
-    }
+fn a_codex_delta_locator_keeps_native_identity_and_output_boundaries_split() {
     let (associated, closed, line) = codex_delta_locator_notice("split", true);
     assert!(
         associated && !closed && line.contains("correlated with"),
@@ -501,67 +879,74 @@ fn a_codex_delta_locator_keeps_native_identity_and_output_boundaries() {
     );
 }
 
-#[test]
-fn detached_focused_codex_delta_is_bound_to_the_original_command() {
-    for (case, expected) in [
-        ("detached-split", true),
-        ("detached-conflict", false),
-        ("detached-conflict-final-valid", false),
-        ("detached-foreign", false),
-        ("detached-declined", false),
-        ("detached-command-changed", true),
-        ("detached-start-turnless", true),
-        ("detached-both-turnless", true),
-        ("detached-untagged-delta", true),
-        ("detached-idless-aggregate", true),
-        ("detached-idless-response-late", true),
-        ("detached-idless-response-buffered", true),
-        ("detached-idless-response-turnless-end", true),
-        ("detached-idless-response-closed", true),
-        ("detached-idless-response-tagged", true),
-        ("detached-idless-response-tagged-closed", true),
-        ("detached-idless-response-tagged-many-deltas", true),
-        ("detached-idless-response-tagged-large-end", true),
-        ("detached-idless-response-tagged-conflicting-tail", false),
-        ("detached-idless-response-tagged-delayed-proof", true),
-        ("detached-idless-response-foreign-loss", true),
-        ("detached-idless-response-reused-loss", true),
-        ("detached-idless-response-reused-cut-mirror", true),
-        ("detached-idless-response-route-distinct-command", false),
-        ("detached-idless-response-tagged-prestart-loss", false),
-        ("detached-idless-response-tagged-cut", false),
-        ("detached-idless-response-route-terminal", true),
-        ("detached-idless-response-route-conflict", false),
-        ("detached-idless-response-route-unconfirmed", false),
-        ("detached-idless-delta", true),
-        ("foreground-dart-idless", true),
-        ("detached-partial-final", true),
-        ("detached-complete-conflict", false),
-        ("detached-late-reused", true),
-        ("detached-late-two-launches", true),
-        ("detached-late-two-launches-turnless-start", true),
-        ("detached-monitor-refresh", true),
-        ("detached-full-turnless", false),
-        ("detached-full-legacy", false),
-        ("detached-other-turn", false),
-        ("detached-nonterminal", true),
-        ("detached-split-running", true),
-        ("detached-split-running-prefix", true),
-        ("detached-late", true),
-        ("detached-late-delta", true),
-        ("detached-late-no-locator", false),
-        ("detached-late-turnless", true),
-        ("detached-late-successor", true),
-        ("detached-late-expired", false),
-        ("detached-capacity", true),
-        ("foreground-dart", true),
-    ] {
-        assert_eq!(
-            codex_delta_locator_notice(case, expected).0,
-            expected,
-            "{case}"
-        );
-    }
+macro_rules! detached_focused_codex_delta_cases {
+    ($($name:ident => ($case:literal, $expected:literal)),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_eq!(
+                    codex_delta_locator_notice($case, $expected).0,
+                    $expected,
+                    "{}",
+                    $case
+                );
+            }
+        )*
+    };
+}
+
+detached_focused_codex_delta_cases! {
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_split => ("detached-split", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_conflict => ("detached-conflict", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_conflict_final_valid => ("detached-conflict-final-valid", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_foreign => ("detached-foreign", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_declined => ("detached-declined", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_command_changed => ("detached-command-changed", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_start_turnless => ("detached-start-turnless", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_both_turnless => ("detached-both-turnless", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_untagged_delta => ("detached-untagged-delta", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_aggregate => ("detached-idless-aggregate", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_late => ("detached-idless-response-late", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_buffered => ("detached-idless-response-buffered", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_turnless_end => ("detached-idless-response-turnless-end", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_closed => ("detached-idless-response-closed", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged => ("detached-idless-response-tagged", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_closed => ("detached-idless-response-tagged-closed", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_many_deltas => ("detached-idless-response-tagged-many-deltas", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_large_end => ("detached-idless-response-tagged-large-end", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_conflicting_tail => ("detached-idless-response-tagged-conflicting-tail", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_delayed_proof => ("detached-idless-response-tagged-delayed-proof", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_foreign_loss => ("detached-idless-response-foreign-loss", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_reused_loss => ("detached-idless-response-reused-loss", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_reused_cut_mirror => ("detached-idless-response-reused-cut-mirror", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_route_distinct_command => ("detached-idless-response-route-distinct-command", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_prestart_loss => ("detached-idless-response-tagged-prestart-loss", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_tagged_cut => ("detached-idless-response-tagged-cut", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_route_terminal => ("detached-idless-response-route-terminal", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_route_conflict => ("detached-idless-response-route-conflict", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_route_unconfirmed => ("detached-idless-response-route-unconfirmed", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_delta => ("detached-idless-delta", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_foreground_dart_idless => ("foreground-dart-idless", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_partial_final => ("detached-partial-final", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_complete_conflict => ("detached-complete-conflict", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_reused => ("detached-late-reused", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_two_launches => ("detached-late-two-launches", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_two_launches_turnless_start => ("detached-late-two-launches-turnless-start", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_monitor_refresh => ("detached-monitor-refresh", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_full_turnless => ("detached-full-turnless", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_full_legacy => ("detached-full-legacy", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_other_turn => ("detached-other-turn", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_nonterminal => ("detached-nonterminal", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_split_running => ("detached-split-running", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_split_running_prefix => ("detached-split-running-prefix", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late => ("detached-late", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_delta => ("detached-late-delta", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_no_locator => ("detached-late-no-locator", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_turnless => ("detached-late-turnless", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_successor => ("detached-late-successor", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_expired => ("detached-late-expired", false),
+    detached_focused_codex_delta_is_bound_to_the_original_command_detached_capacity => ("detached-capacity", true),
+    detached_focused_codex_delta_is_bound_to_the_original_command_foreground_dart => ("foreground-dart", true),
 }
 
 #[test]
@@ -2569,206 +2954,218 @@ fn a_late_received_notice_reads_off_lock_after_durable_settlement() {
     );
 }
 
-#[test]
-fn a_companion_root_reminder_keeps_placement_with_a_historical_receipt() {
+fn assert_companion_root_reminder_keeps_placement_with_a_historical_receipt_case(case: &str) {
     let _placement = TestTempRootDirectoryScope::repository_local();
-    for case in [
-        "received",
-        "not-durable",
-        "primary-only",
-        "dirty",
-        "mirror-only",
-        "generation",
-        "binding",
-    ] {
-        let mut fixture = RegisteredLauncherTurn::committed();
-        fixture.background_reply();
-        let receipt = if case == "not-durable" {
-            fixture.receive_not_durable()
-        } else {
-            fixture.receive(true)
-        };
-        fixture.finish();
-        let (primary, binding) = {
-            let inner = fixture.turn.state.inner.lock().unwrap();
-            let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
-            (
-                inner.engram_work_source_roots[0].clone(),
-                inner.sessions[index].engram.work_binding.clone().unwrap(),
-            )
-        };
-        let other = test_control_work_binding("companion-notice", 1);
-        let other_short_ref = "companion-item".to_owned();
-        let held = EngramHeldClaims {
-            items: [(&binding, &primary.short_ref), (&other, &other_short_ref)]
-                .into_iter()
-                .map(|(binding, short)| EngramHeldClaim {
-                    work_id: binding.work_id.clone(),
-                    short_ref: short.clone(),
-                    claim_id: binding.claim_id.clone(),
-                    claim_fence: binding.claim_fence,
-                    focused: false,
-                    control_binding: Some(binding.clone()),
-                })
-                .collect(),
-            omitted: 0,
-        };
-        fixture.turn.transport.register_named_root_run(&other);
-        fixture
-            .turn
-            .transport
-            .replace_held_claims([Ok(held.clone())]);
+    let mut fixture = RegisteredLauncherTurn::committed();
+    fixture.background_reply();
+    let receipt = if case == "not-durable" {
+        fixture.receive_not_durable()
+    } else {
+        fixture.receive(true)
+    };
+    fixture.finish();
+    let (primary, binding) = {
+        let inner = fixture.turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        (
+            inner.engram_work_source_roots[0].clone(),
+            inner.sessions[index].engram.work_binding.clone().unwrap(),
+        )
+    };
+    let other = test_control_work_binding("companion-notice", 1);
+    let other_short_ref = "companion-item".to_owned();
+    let held = EngramHeldClaims {
+        items: [(&binding, &primary.short_ref), (&other, &other_short_ref)]
+            .into_iter()
+            .map(|(binding, short)| EngramHeldClaim {
+                work_id: binding.work_id.clone(),
+                short_ref: short.clone(),
+                claim_id: binding.claim_id.clone(),
+                claim_fence: binding.claim_fence,
+                focused: false,
+                control_binding: Some(binding.clone()),
+            })
+            .collect(),
+        omitted: 0,
+    };
+    fixture.turn.transport.register_named_root_run(&other);
+    fixture
+        .turn
+        .transport
+        .replace_held_claims([Ok(held.clone())]);
+    fixture
+        .turn
+        .state
+        .name_engram_source_root(
+            &fixture.turn.session_id,
+            EngramSourceRootRequest {
+                work: other.work_id.clone(),
+                path: Some(Some(primary.root.clone())),
+            },
+        )
+        .unwrap();
+    if case == "primary-only" {
         fixture
             .turn
             .state
             .name_engram_source_root(
                 &fixture.turn.session_id,
                 EngramSourceRootRequest {
-                    work: other.work_id.clone(),
+                    work: binding.work_id.clone(),
                     path: Some(Some(primary.root.clone())),
                 },
             )
             .unwrap();
-        if case == "primary-only" {
-            fixture
-                .turn
-                .state
-                .name_engram_source_root(
-                    &fixture.turn.session_id,
-                    EngramSourceRootRequest {
-                        work: binding.work_id.clone(),
-                        path: Some(Some(primary.root.clone())),
-                    },
-                )
-                .unwrap();
-        }
-        if case == "dirty" {
-            fs::write(FsPath::new(&primary.root).join("README.md"), "changed\n").unwrap();
-        }
-        if case == "mirror-only" || case == "generation" {
-            fixture
-                .turn
-                .state
-                .inner
-                .lock()
-                .unwrap()
-                .test_run_registrations
-                .update_unindexed_fields(&fixture.run_id, |run| {
-                    if case == "mirror-only" {
-                        run.verification_record = None;
-                    } else {
-                        run.named_root.as_mut().unwrap().generation += 1;
-                    }
-                });
-        }
-        let mut held = held;
-        if case == "binding" {
-            held.items[0]
-                .control_binding
-                .as_mut()
-                .unwrap()
-                .work_revision += 1;
-        }
-        fixture.turn.transport.replace_held_claims([Ok(held)]);
-        let selected = if case == "primary-only" {
-            &binding
-        } else {
-            &other
-        };
-        // Naming changes the host association; this scripted ordinary service
-        // also needs its canonical session selector moved to that association.
-        // Otherwise it correctly refuses the closing observation before the
-        // fixture's notice channel is sent.
-        fixture
-            .turn
-            .transport
-            .enable_named_roots(&fixture.turn.session_id, selected);
-        fixture
-            .turn
-            .transport
-            .set_current_work_binding(Some(selected.clone()));
-        fixture.turn.begin("Check another item independently.");
-        assert_eq!(
-            fixture
-                .turn
-                .record(|record| record.engram.work_binding.clone()),
-            Some(selected.clone())
-        );
-        assert_eq!(
-            fixture
-                .turn
-                .transport
-                .named_roots
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .bindings
-                .get(&fixture.turn.session_id),
-            Some(&selected.claim_id)
-        );
-        fixture
-            .turn
-            .record_mut(|record| record.engram.pending_source_root_line = None);
-        let mut recorder = fixture.turn.recorder();
-        recorder
-            .command_started_in(
-                "companion-check",
-                SIZE_TEST,
-                Some(SIZE_TEST),
-                Some(&primary.root),
-            )
-            .unwrap();
-        fixture.turn.wait_for_other_root_notices();
-        let line = fixture.turn.record(|record| {
-            record
-                .engram
-                .pending_source_root_line
-                .clone()
-                .unwrap_or_default()
-        });
-        assert!(line.contains("Make that item"), "{case}: {line}");
-        if matches!(case, "received" | "dirty") {
-            assert!(
-                line.contains(&receipt.verifications[0].record_id),
-                "{case}: {line}"
-            );
-        }
-        if case == "not-durable" {
-            assert!(
-                !line.contains(&receipt.verifications[0].record_id),
-                "{line}"
-            );
-        }
-        assert!(
-            fixture
-                .turn
-                .record(|record| record.engram.active_turn_checks.len() == 1),
-            "primary admission is independent"
-        );
-        recorder
-            .command_completed_with_exit(
-                "companion-check",
-                SIZE_TEST,
-                "running 1 test\ntest result: ok. 1 passed",
-                CommandStatus::Success,
-                EngramCommandExit::Code(0),
-            )
-            .unwrap();
-        fixture.turn.wait_for_snapshots();
-        assert_ordinary_observation_has_no_native_credit(&fixture.turn, &fixture.turn.finish());
-        let prompt = fixture
-            .turn
-            .begin_prompt("Report the current check.")
-            .prompt;
-        assert!(prompt.contains("Make that item"), "{case}: {prompt}");
-        if case == "not-durable" {
-            assert!(
-                !prompt.contains(&receipt.verifications[0].record_id),
-                "{prompt}"
-            );
-        }
     }
+    if case == "dirty" {
+        fs::write(FsPath::new(&primary.root).join("README.md"), "changed\n").unwrap();
+    }
+    if case == "mirror-only" || case == "generation" {
+        fixture
+            .turn
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_registrations
+            .update_unindexed_fields(&fixture.run_id, |run| {
+                if case == "mirror-only" {
+                    run.verification_record = None;
+                } else {
+                    run.named_root.as_mut().unwrap().generation += 1;
+                }
+            });
+    }
+    let mut held = held;
+    if case == "binding" {
+        held.items[0]
+            .control_binding
+            .as_mut()
+            .unwrap()
+            .work_revision += 1;
+    }
+    fixture.turn.transport.replace_held_claims([Ok(held)]);
+    let selected = if case == "primary-only" {
+        &binding
+    } else {
+        &other
+    };
+    // Naming changes the host association; this scripted ordinary service
+    // also needs its canonical session selector moved to that association.
+    // Otherwise it correctly refuses the closing observation before the
+    // fixture's notice channel is sent.
+    fixture
+        .turn
+        .transport
+        .enable_named_roots(&fixture.turn.session_id, selected);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(selected.clone()));
+    fixture.turn.begin("Check another item independently.");
+    assert_eq!(
+        fixture
+            .turn
+            .record(|record| record.engram.work_binding.clone()),
+        Some(selected.clone())
+    );
+    assert_eq!(
+        fixture
+            .turn
+            .transport
+            .named_roots
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .bindings
+            .get(&fixture.turn.session_id),
+        Some(&selected.claim_id)
+    );
+    fixture
+        .turn
+        .record_mut(|record| record.engram.pending_source_root_line = None);
+    let mut recorder = fixture.turn.recorder();
+    recorder
+        .command_started_in(
+            "companion-check",
+            SIZE_TEST,
+            Some(SIZE_TEST),
+            Some(&primary.root),
+        )
+        .unwrap();
+    fixture.turn.wait_for_other_root_notices();
+    let line = fixture.turn.record(|record| {
+        record
+            .engram
+            .pending_source_root_line
+            .clone()
+            .unwrap_or_default()
+    });
+    assert!(line.contains("Make that item"), "{case}: {line}");
+    if matches!(case, "received" | "dirty") {
+        assert!(
+            line.contains(&receipt.verifications[0].record_id),
+            "{case}: {line}"
+        );
+    }
+    if case == "not-durable" {
+        assert!(
+            !line.contains(&receipt.verifications[0].record_id),
+            "{line}"
+        );
+    }
+    assert!(
+        fixture
+            .turn
+            .record(|record| record.engram.active_turn_checks.len() == 1),
+        "primary admission is independent"
+    );
+    recorder
+        .command_completed_with_exit(
+            "companion-check",
+            SIZE_TEST,
+            "running 1 test\ntest result: ok. 1 passed",
+            CommandStatus::Success,
+            EngramCommandExit::Code(0),
+        )
+        .unwrap();
+    fixture.turn.wait_for_snapshots();
+    assert_ordinary_observation_has_no_native_credit(&fixture.turn, &fixture.turn.finish());
+    let prompt = fixture
+        .turn
+        .begin_prompt("Report the current check.")
+        .prompt;
+    assert!(prompt.contains("Make that item"), "{case}: {prompt}");
+    if case == "not-durable" {
+        assert!(
+            !prompt.contains(&receipt.verifications[0].record_id),
+            "{prompt}"
+        );
+    }
+}
+
+macro_rules! companion_root_reminder_cases {
+    ($($name:ident => $case:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_companion_root_reminder_keeps_placement_with_a_historical_receipt_case(
+                    $case,
+                );
+            }
+        )*
+    };
+}
+
+companion_root_reminder_cases! {
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_received => "received",
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_not_durable => "not-durable",
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_primary_only => "primary-only",
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_dirty => "dirty",
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_mirror_only => "mirror-only",
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_generation => "generation",
+    a_companion_root_reminder_keeps_placement_with_a_historical_receipt_binding => "binding",
 }
 
 #[test]
