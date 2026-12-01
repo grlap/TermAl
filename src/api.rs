@@ -681,6 +681,11 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         );
     }
     if sent.is_ok() {
+        if let Some(index) = index {
+            inner.sessions[index]
+                .session_role_notice
+                .acknowledge_delivery(active_turn_generation);
+        }
         let turns = &mut inner.test_runs.typed_launch_turns;
         if let Some(previous) = turns.remove(&session_id) {
             previous.wake_waiters();

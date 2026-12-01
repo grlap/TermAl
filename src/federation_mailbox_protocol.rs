@@ -52,12 +52,43 @@ pub(crate) struct FederationMailboxParticipant {
     pub(crate) session_id: String,
     pub(crate) host_name: String,
     pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<String>,
+    /// Set to `Some(true)` only when this row's producing host certified role
+    /// metadata on an opted-in `includeRole=true` path, so callers distinguish
+    /// an authoritative role clear from legacy hosts that omit `role`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role_authoritative: Option<bool>,
 }
 
 impl FederationMailboxParticipant {
+    /// Clears optional role metadata for strict legacy wire responses that do
+    /// not opt into `includeRole=true`.
+    pub(crate) fn strip_role_metadata(&mut self) {
+        self.role = None;
+        self.role_authoritative = None;
+    }
+
+    /// Compares placement-level identity fields while ignoring descriptive
+    /// `role`, which `Register` strips for strict legacy wire compatibility.
+    pub(crate) fn matches_placement_identity(&self, other: &Self) -> bool {
+        self.binding == other.binding
+            && self.session_id == other.session_id
+            && self.host_name == other.host_name
+            && self.name == other.name
+    }
+
     pub(crate) fn validate(&self) -> Result<(), ApiError> {
         self.binding.validate()?;
+        let role_valid = self.role.as_deref().is_none_or(|role| {
+            crate::session_config::normalize_session_role(role)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(role)
+        });
         if self.session_id != self.binding.participant_key()
+            || !role_valid
             || [&self.name, &self.host_name].iter().any(|value| {
                 value.is_empty()
                     || value.chars().count() > 160
@@ -100,10 +131,12 @@ pub(crate) enum FederationMailboxOperation {
     Protocol,
     Register,
     Directory {
-        // Local transport preference only: the signed URI opts in. The JSON
+        // Local transport preferences only: the signed URI opts in. The JSON
         // body remains exactly the old {"operation":"directory"} shape.
         #[serde(skip)]
         alias_basis: bool,
+        #[serde(skip)]
+        include_role: bool,
     },
     GetOrCreate {
         target: String,

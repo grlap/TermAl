@@ -516,7 +516,10 @@ async fn newer_client_refuses_an_older_central_across_read_and_mutation_entry_po
         FederationMailboxOperation::Protocol,
         FederationMailboxOperation::Register,
         FederationMailboxOperation::List,
-        FederationMailboxOperation::Directory { alias_basis: false },
+        FederationMailboxOperation::Directory {
+            alias_basis: false,
+            include_role: false,
+        },
         FederationMailboxOperation::Read {
             mailbox_id: "mailbox".into(),
             after_sequence: None,

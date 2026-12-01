@@ -209,13 +209,20 @@ impl FederationRpcClient {
             FederationRpcRoute::Onboarding(lease, probe) => (lease, probe.path()),
             FederationRpcRoute::Mailbox(lease, request) => (
                 lease,
-                if matches!(
-                    request.operation,
-                    FederationMailboxOperation::Directory { alias_basis: true }
-                ) {
-                    "/federation/v1/mailbox?aliasBasis=true"
-                } else {
-                    "/federation/v1/mailbox"
+                match request.operation {
+                    FederationMailboxOperation::Directory {
+                        alias_basis: true,
+                        include_role: true,
+                    } => "/federation/v1/mailbox?aliasBasis=true&includeRole=true",
+                    FederationMailboxOperation::Directory {
+                        alias_basis: true,
+                        include_role: false,
+                    } => "/federation/v1/mailbox?aliasBasis=true",
+                    FederationMailboxOperation::Directory {
+                        alias_basis: false,
+                        include_role: true,
+                    } => "/federation/v1/mailbox?includeRole=true",
+                    _ => "/federation/v1/mailbox",
                 },
             ),
             FederationRpcRoute::ExecutorWake(lease, _) => (lease, FEDERATION_EXECUTOR_WAKE_ROUTE),
@@ -226,9 +233,18 @@ impl FederationRpcClient {
                 (lease, "/federation/v1/mailbox/native-binding")
             }
             FederationRpcRoute::Binding(lease, _) => (lease, "/federation/v1/mailbox/binding"),
-            FederationRpcRoute::Participation(lease, _) => {
-                (lease, "/federation/v1/mailbox/participation")
-            }
+            FederationRpcRoute::Participation(lease, command) => (
+                lease,
+                if matches!(
+                    command,
+                    FederationParticipationCommand::Catalog { .. }
+                        | FederationParticipationCommand::Describe { .. }
+                ) {
+                    "/federation/v1/mailbox/participation?includeRole=true"
+                } else {
+                    "/federation/v1/mailbox/participation"
+                },
+            ),
             FederationRpcRoute::MailboxRelay(lease, _) => (lease, MAILBOX_RELAY_RPC_ROUTE),
         };
         lease

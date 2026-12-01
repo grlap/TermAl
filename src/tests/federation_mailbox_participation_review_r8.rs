@@ -41,7 +41,7 @@ fn qualified_bridge_listing_preserves_metadata_without_cross_host_or_ambiguous_m
         "delegations":[]
     });
     let directory = json!({"participants":[caller,local,collision,exact,ambiguous,child],"unavailableHosts":[]});
-    let expected_path = format!("/api/sessions/{caller_id}/mailboxes/directory");
+    let expected_path = format!("/api/sessions/{caller_id}/mailboxes/directory?includeRole=true");
     let (base_url, requests, server) =
         crate::delegation_mcp_tests::spawn_test_mcp_http_server(2, move |request| {
             assert_eq!(request.method, "GET");
@@ -355,7 +355,7 @@ fn offline_bridge_listing(status: u16) {
             } else {
                 assert!(matches!(
                     request.path.as_str(),
-                    "/api/sessions/session-parent/mailboxes/directory"
+                    "/api/sessions/session-parent/mailboxes/directory?includeRole=true"
                         | "/api/sessions/session-parent/mailboxes/participants?aliasBasis=true"
                 ));
                 (
@@ -687,7 +687,10 @@ fn native_address_review_sibling_listing_preserves_canonical_domain_target() {
         move |request| {
             if request.path == "/api/state" {
                 (200, view.clone())
-            } else if request.path.ends_with("/mailboxes/directory") {
+            } else if request
+                .path
+                .ends_with("/mailboxes/directory?includeRole=true")
+            {
                 (200, rows.clone())
             } else {
                 *captured.lock().unwrap() =

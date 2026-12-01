@@ -1319,6 +1319,8 @@ impl PersistedSessionRecord {
             federation_retired_automatic_mailbox_bindings: self
                 .federation_retired_automatic_mailbox_bindings,
             federation_native_creation_id: self.federation_native_creation_id,
+            mirrored_mailbox_participant_id: None,
+            session_role_notice: SessionRoleNoticeState::default(),
             codex_delegation_release: None,
             codex_terminal_archive: self.codex_terminal_archive,
             active_codex_approval_policy: self.active_codex_approval_policy,

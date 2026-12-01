@@ -66,9 +66,19 @@ pub(crate) struct FederationParticipationRoot {
     pub(crate) native_creation_id: String,
     pub(crate) binding: Option<FederationMailboxBinding>,
     pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<String>,
     pub(crate) automatic: bool,
     #[serde(default)]
     pub(crate) catalog_after: Option<String>,
+}
+
+// Forward-compatible opt-in query (already MAC-bound in the signed URI).
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FederationParticipationQuery {
+    #[serde(default)]
+    pub(crate) include_role: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,6 +89,11 @@ pub(crate) struct FederationParticipationCatalog {
     pub(crate) link_incarnation: String,
     pub(crate) roots: Vec<FederationParticipationRoot>,
     pub(crate) next: Option<String>,
+    /// Set to `Some(true)` only when this catalog answered an opted-in
+    /// `includeRole=true` request, so Central distinguishes an authoritative
+    /// empty role from an older satellite that ignored the query parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) roles_included: Option<bool>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -321,18 +336,47 @@ impl AppState {
         &self,
         session: &str,
     ) -> Result<FederationMailboxDirectorySnapshot, ApiError> {
+        self.mailbox_directory_snapshot_with_role(session, false)
+            .await
+    }
+
+    pub(crate) async fn mailbox_directory_snapshot_with_role(
+        &self,
+        session: &str,
+        include_role: bool,
+    ) -> Result<FederationMailboxDirectorySnapshot, ApiError> {
         let unavailable_hosts = self
             .ensure_automatic_mailbox_participation(session, true)
             .await
             .map_err(|error| self.federation_mailbox_directory_refusal(session, error))?;
-        let (mut participants, _, mut alias_basis): (Vec<FederationMailboxParticipant>, _, _) =
-            self.dispatch_federation_mailbox_operation_with_alias_basis(
+        // Single await site so debug async futures do not duplicate the
+        // `dispatch_federation_mailbox_operation_with_alias_basis` frame.
+        // Older Centrals reject unknown `includeRole` on `/federation/v1/mailbox`
+        // with 400 Bad Request; fall back once to the legacy directory query.
+        let mut request_role = include_role;
+        let (mut participants, _, mut alias_basis): (Vec<FederationMailboxParticipant>, _, _) = loop {
+            match Box::pin(self.dispatch_federation_mailbox_operation_with_alias_basis(
                 session,
-                FederationMailboxOperation::Directory { alias_basis: true },
+                FederationMailboxOperation::Directory {
+                    alias_basis: true,
+                    include_role: request_role,
+                },
                 None,
-            )
+            ))
             .await
-            .map_err(|error| self.federation_mailbox_directory_refusal(session, error))?;
+            {
+                Ok(result) => break result,
+                Err(error) if request_role && error.status == StatusCode::BAD_REQUEST => {
+                    request_role = false;
+                }
+                Err(error) => return Err(self.federation_mailbox_directory_refusal(session, error)),
+            }
+        };
+        if !request_role {
+            for participant in &mut participants {
+                participant.strip_role_metadata();
+            }
+        }
         participants.retain(|row| {
             !unavailable_hosts
                 .iter()
@@ -353,6 +397,7 @@ impl AppState {
         handle: &FederationPeerHandle,
         lease: &FederationLinkLease,
         mut root: FederationParticipationRoot,
+        roles_included: bool,
     ) -> Result<FederationMailboxParticipant, ApiError> {
         let current = lease.with_current(self, |inner, current| {
             federation_participation_qualified(
@@ -487,13 +532,36 @@ impl AppState {
                 .await?;
             }
         }
+        let effective_role = if roles_included {
+            if let Some(role) = root.role.as_deref() {
+                if crate::session_config::normalize_session_role(role)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some(role)
+                {
+                    return Err(ApiError::bad_request(
+                        "invalid mailbox participant directory entry",
+                    ));
+                }
+            }
+            root.role.clone()
+        } else {
+            None
+        };
+        let expected_role_authoritative = roles_included.then_some(true);
         if let Some(binding) = root.binding.as_ref() {
             let existing = lease.with_current(self, |inner, _| {
                 Ok(inner
                     .federation
                     .mailbox_directory
                     .get(&binding.participant_key())
-                    .filter(|row| row.binding == *binding && row.name == root.name)
+                    .filter(|row| {
+                        row.binding == *binding
+                            && row.name == root.name
+                            && row.role == effective_role
+                            && row.role_authoritative == expected_role_authoritative
+                    })
                     .cloned())
             })?;
             if let Some(participant) = existing {
@@ -505,9 +573,14 @@ impl AppState {
                 binding: binding.clone(),
                 name: root.name.clone(),
             };
+            let role = effective_role;
             return run_blocking_api(move || {
                 let peer = observed.with_current(&worker, |_, peer| Ok(peer.clone()))?;
-                worker.register_federation_mailbox_actor(&peer, &actor)
+                worker.register_federation_mailbox_actor_with_role(
+                    &peer,
+                    &actor,
+                    Some((role, roles_included)),
+                )
             })
             .await;
         }
@@ -647,9 +720,14 @@ impl AppState {
         }
         let worker = self.clone();
         let observed = lease.clone();
+        let role = effective_role;
         let participant = run_blocking_api(move || {
             let peer = observed.with_current(&worker, |_, peer| Ok(peer.clone()))?;
-            worker.register_federation_mailbox_actor(&peer, &actor)
+            worker.register_federation_mailbox_actor_with_role(
+                &peer,
+                &actor,
+                Some((role, roles_included)),
+            )
         })
         .await?;
         lease.with_current(self, |inner, peer| {

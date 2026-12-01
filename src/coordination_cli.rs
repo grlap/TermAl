@@ -1267,15 +1267,33 @@ pub(crate) fn render_coordination_cli_output(
                 writeln!(out, "no root sessions")?;
             }
             for session in sessions {
-                writeln!(
-                    out,
-                    "{}\t{}\t{}\t{}\t{}",
-                    coordination_cli_field(session, "sessionId"),
-                    coordination_cli_field(session, "agent"),
-                    coordination_cli_field(session, "status"),
-                    coordination_cli_field(session, "name"),
-                    coordination_cli_field(session, "workdir"),
-                )?;
+                let role = session
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .map(|value| sanitize_coordination_cli_text(value, false))
+                    .filter(|value| !value.is_empty());
+                if let Some(role) = role {
+                    writeln!(
+                        out,
+                        "{}\t{}\t{}\t{}\t{}\trole={}",
+                        coordination_cli_field(session, "sessionId"),
+                        coordination_cli_field(session, "agent"),
+                        coordination_cli_field(session, "status"),
+                        coordination_cli_field(session, "name"),
+                        coordination_cli_field(session, "workdir"),
+                        role,
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "{}\t{}\t{}\t{}\t{}",
+                        coordination_cli_field(session, "sessionId"),
+                        coordination_cli_field(session, "agent"),
+                        coordination_cli_field(session, "status"),
+                        coordination_cli_field(session, "name"),
+                        coordination_cli_field(session, "workdir"),
+                    )?;
+                }
             }
         }
         CoordinationCliCommand::MailboxList { as_session } => {

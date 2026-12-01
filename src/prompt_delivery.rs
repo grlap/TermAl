@@ -1621,6 +1621,18 @@ impl AppState {
         let Some(index) = inner.find_session_index(session_id) else {
             return;
         };
+        if matches!(outcome, PromptDeliveryOutcome::Rejected(_))
+            && (!guard_handoff
+                || identity.is_none_or(|identity| {
+                    identity.server_instance_id == self.server_instance_id
+                        && identity.matches(&inner.sessions[index])
+                }))
+        {
+            // A definitive pre-turn refusal never reached the model; restore
+            // the pre-turn role notice state before the failure path drains the
+            // next queued turn on a retained runtime.
+            inner.sessions[index].rollback_session_role_notice_for_unsent_turn(turn_generation);
+        }
         if inner.sessions[index].prompt_deliveries.is_empty() {
             return;
         }

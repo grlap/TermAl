@@ -179,6 +179,8 @@ pub(crate) fn current_federation_mailbox_participant_locked(
         let record =
             federation_mailbox_root_locked(inner, &participant.binding.identity.session_id).ok()?;
         participant.name = federation_mailbox_display_name(&record.session.name);
+        participant.role = record.session.role.clone();
+        participant.role_authoritative = Some(true);
     }
     Some(participant)
 }

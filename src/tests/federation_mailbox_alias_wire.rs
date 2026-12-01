@@ -54,7 +54,10 @@ fn federation_mailbox_alias_grammar_old_strict_wire_without_opt_in_is_byte_shape
         federation_mailboxes::request(
             &state,
             &caller,
-            FederationMailboxOperation::Directory { alias_basis },
+            FederationMailboxOperation::Directory {
+                alias_basis,
+                include_role: false,
+            },
         )
     };
     for flag in [false, true] {

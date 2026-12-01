@@ -210,7 +210,7 @@ async fn enrolled_authenticated_satellite_joins_mail_without_execution_authority
     pair.finish().await;
 }
 
-pub(super) async fn qualified_pair() -> federation_onboarding_fixture::Pair {
+pub(in crate::tests) async fn qualified_pair() -> federation_onboarding_fixture::Pair {
     let pair = federation_onboarding_fixture::Pair::with_enrolled_profile(
         federation_mailboxes::central_store(),
         federation_onboarding_fixture::io(),

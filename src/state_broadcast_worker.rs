@@ -388,10 +388,7 @@ impl AppState {
                 }
             && *body_seq == current_sequence
             && body_seq_epoch.as_deref() == current_epoch
-            && *mailbox_participant_id
-                == record
-                    .mailbox_binding()
-                    .map(FederationMailboxBinding::participant_key)
+            && *mailbox_participant_id == record.projected_mailbox_participant_id()
             && *live_activity
                 == (session.status == SessionStatus::Active)
                     .then(|| bounded_live_activity_summary(&session.live_activity))

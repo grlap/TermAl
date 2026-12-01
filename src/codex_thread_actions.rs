@@ -642,6 +642,7 @@ impl AppState {
                 .session_mut_by_index(index)
                 .expect("session index should be valid");
             record.engram.mark_context_refresh_needed(None);
+            record.mark_session_role_compaction_refresh();
         }
         push_session_markdown_note_on_record(
             inner

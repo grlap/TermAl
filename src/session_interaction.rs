@@ -128,6 +128,12 @@ pub(crate) fn set_record_external_session_id(
         record.gemini_override_reservation = None;
         record.codex_terminal_archive = None;
         record.mark_gemini_conversation_dirty();
+        // Switching away from an existing external conversation starts fresh
+        // history, while recording the initial id of the current conversation
+        // (`None -> Some(id)`) preserves its delivered role state.
+        if record.external_session_id.is_some() {
+            record.session_role_notice.reset_for_new_runtime();
+        }
     }
     record.external_session_id = external_session_id.clone();
     record.session.external_session_id = external_session_id;

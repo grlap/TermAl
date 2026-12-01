@@ -282,6 +282,16 @@ impl AppState {
         &self,
         session: &str,
     ) -> Result<FederationMailboxDirectorySnapshot, ApiError> {
-        self.mailbox_directory_snapshot(session).await
+        self.federation_mailbox_alias_directory_with_role(session, false)
+            .await
+    }
+
+    pub(crate) async fn federation_mailbox_alias_directory_with_role(
+        &self,
+        session: &str,
+        include_role: bool,
+    ) -> Result<FederationMailboxDirectorySnapshot, ApiError> {
+        self.mailbox_directory_snapshot_with_role(session, include_role)
+            .await
     }
 }

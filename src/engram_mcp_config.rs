@@ -139,7 +139,7 @@ pub(crate) fn apply_agent_process_env(
     termal: Option<&BTreeMap<String, String>>,
     engram: Option<&TermalDelegationMcpStdioConfig>,
 ) -> Result<()> {
-    for name in TERMAL_AGENT_PROCESS_ENV_NAMES {
+    for name in TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES {
         command.env_remove(name);
     }
     if let Some(termal) = termal {
@@ -148,6 +148,9 @@ pub(crate) fn apply_agent_process_env(
                 format!("TermAl session environment is missing required value `{name}`")
             })?;
             command.env(name, value);
+        }
+        if let Some(role) = termal.get(TERMAL_SESSION_ROLE_ENV) {
+            command.env(TERMAL_SESSION_ROLE_ENV, role);
         }
     }
     for name in ENGRAM_AGENT_PROCESS_ENV_NAMES {
@@ -403,11 +406,18 @@ impl AppState {
         let Some(index) = inner.find_session_index(session_id) else {
             return false;
         };
-        inner
+        let record = inner
             .session_mut_by_index(index)
-            .expect("session index should be valid")
+            .expect("session index should be valid");
+        let marked = record
             .engram
-            .mark_context_refresh_needed(compaction_item_id)
+            .mark_context_refresh_needed(compaction_item_id);
+        if marked {
+            // Re-announce an active session role (or keep a pending live clear)
+            // on the next turn after compaction.
+            record.mark_session_role_compaction_refresh();
+        }
+        marked
     }
 
     /// Refreshes the repository-declaration cache without holding the global
@@ -891,11 +901,11 @@ impl AppState {
     ) -> Option<EngramCompactHookTicket> {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let index = inner.find_session_index(session_id)?;
-        inner
+        let record = inner
             .session_mut_by_index(index)
-            .expect("session index should be valid")
-            .engram
-            .mark_context_refresh_needed(None);
+            .expect("session index should be valid");
+        record.engram.mark_context_refresh_needed(None);
+        record.mark_session_role_compaction_refresh();
         let identity = engram_compact_hook_identity_locked(&inner, session_id)?;
         let engram = &inner.sessions[index].engram;
         let generation = if engram.context_refresh_needed {

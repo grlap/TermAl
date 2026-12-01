@@ -48,6 +48,10 @@ pub(crate) const CLAUDE_COMPACT_HOOK_REGISTERED_TIMEOUT_SECS: u64 =
 /// Settled request ids kept so a duplicate cannot reopen one.
 pub(crate) const CLAUDE_COMPACT_HOOK_SETTLED_LIMIT: usize = 64;
 
+/// Timeout registered with Claude Code for the in-memory `UserPromptSubmit`
+/// session-role callback.
+pub(crate) const CLAUDE_ROLE_HOOK_REGISTERED_TIMEOUT_SECS: u64 = 15;
+
 /// The SessionStart compact hook a runtime registered at initialize.
 pub(crate) struct ClaudeCompactHook {
     pub(crate) callback_id: String,
@@ -55,6 +59,54 @@ pub(crate) struct ClaudeCompactHook {
     /// How long a callback's context read may take before the empty answer:
     /// `CLAUDE_COMPACT_HOOK_ANSWER_BUDGET`, which a test may shorten.
     pub(crate) answer_budget: Duration,
+}
+
+/// The `UserPromptSubmit` session-role hook a local root Claude runtime
+/// registered at initialize so model-running `NativeSlash` commands keep their
+/// literal `/...` text while still receiving live role notices.
+pub(crate) struct ClaudeRoleHook {
+    pub(crate) callback_id: String,
+    state: Mutex<ClaudeRoleHookState>,
+}
+
+#[derive(Default)]
+struct ClaudeRoleHookState {
+    requests: ClaudeHookRequests,
+    /// Pre-write committed role-hook turn generation per `request_id`. Kept
+    /// bounded alongside `requests.settled` even after `finish_write(true)` so
+    /// an already-emitted `control_cancel_request` processed later on the
+    /// reader thread still rolls back that exact turn generation before
+    /// `result(ok)`. Always acquired strictly before `AppState::inner`.
+    committed_writes: HashMap<String, u64>,
+}
+
+impl ClaudeRoleHookState {
+    fn settle_and_prune(&mut self, request_id: &str) {
+        self.requests.settle(request_id);
+        let states = &self.requests.states;
+        self.committed_writes
+            .retain(|id, _| states.contains_key(id));
+    }
+}
+
+/// Session-role notice state captured for one `UserPromptSubmit` hook callback,
+/// committed atomically before writing the host's hook response and rolled back
+/// on cancellation or write failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClaudeRoleHookDelivery {
+    pub(crate) role: Option<String>,
+    pub(crate) turn_generation: u64,
+    pub(crate) compaction_epoch: u64,
+    pub(crate) previous_delivered_role: Option<Option<String>>,
+    pub(crate) previous_compaction_refresh_pending: bool,
+}
+
+/// Which runtime hook registration owns a queued `ClaudeHookResponse`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeHookRegistration {
+    Unregistered,
+    Compact,
+    Role,
 }
 
 /// Where each registered callback request is in its single lifecycle.
@@ -102,6 +154,13 @@ pub(crate) enum ClaudeHookAnswer {
         text: String,
         ticket: EngramCompactHookTicket,
     },
+    /// The session's role notice (or first-turn unset-role baseline when `text`
+    /// is `None`) delivered via `UserPromptSubmit`; committed atomically before
+    /// the pipe write and rolled back on cancellation or write failure.
+    RoleContext {
+        text: Option<String>,
+        delivery: ClaudeRoleHookDelivery,
+    },
     /// No context: an empty hook output.
     Empty,
     /// A malformed callback, refused.
@@ -113,21 +172,21 @@ pub(crate) enum ClaudeHookAnswer {
 pub(crate) struct ClaudeHookResponse {
     pub(crate) request_id: String,
     pub(crate) answer: ClaudeHookAnswer,
-    /// The answer of a request of this runtime's compact hook: the writer
-    /// writes it only if it can still take that request.
-    pub(crate) registered: bool,
-    /// When the registered request's answer budget ends, counted from the
-    /// callback's arrival: context still queued then is written as the empty
-    /// answer, and context whose write ends after it is not delivered.
+    /// Which registered hook owns this request: the writer writes it only if
+    /// it can still take that request.
+    pub(crate) registration: ClaudeHookRegistration,
+    /// When the registered compact request's answer budget ends, counted from
+    /// the callback's arrival: context still queued then is written as the
+    /// empty answer, and context whose write ends after it is not delivered.
     pub(crate) deadline: Option<std::time::Instant>,
 }
 
 /// What the writer settles once its write of a hook answer is over.
 pub(crate) struct ClaudeHookWrite {
     pub(crate) request_id: String,
-    pub(crate) registered: bool,
+    pub(crate) registration: ClaudeHookRegistration,
     pub(crate) deadline: Option<std::time::Instant>,
-    /// The context's ticket, when the answer written carries context.
+    /// The context's ticket, when the answer written carries compact context.
     pub(crate) ticket: Option<EngramCompactHookTicket>,
 }
 
@@ -135,7 +194,7 @@ impl ClaudeHookResponse {
     pub(crate) fn write_record(&self) -> ClaudeHookWrite {
         ClaudeHookWrite {
             request_id: self.request_id.clone(),
-            registered: self.registered,
+            registration: self.registration,
             deadline: self.deadline,
             ticket: match &self.answer {
                 ClaudeHookAnswer::Context { ticket, .. } => Some(ticket.clone()),
@@ -237,6 +296,115 @@ impl ClaudeCompactHook {
     }
 }
 
+impl ClaudeRoleHook {
+    pub(crate) fn new(runtime_id: &str) -> Self {
+        Self {
+            callback_id: format!("termal-user-prompt-submit-role-{runtime_id}"),
+            state: Mutex::new(ClaudeRoleHookState::default()),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, ClaudeRoleHookState> {
+        self.state.lock().expect("Claude role hook mutex poisoned")
+    }
+
+    pub(crate) fn begin_and_queue(&self, request_id: &str) -> bool {
+        let mut guard = self.state();
+        if guard.requests.states.contains_key(request_id) {
+            return false;
+        }
+        guard.requests.states.insert(
+            request_id.to_owned(),
+            ClaudeHookRequestState::Queued { expired: false },
+        );
+        true
+    }
+
+    /// Transitions `request_id` from `Queued` to `Writing` under the role-hook
+    /// lock, invoking `try_commit` (which acquires `AppState::inner` strictly
+    /// after this lock) if the request is still in time. Returns `None` if the
+    /// request was already cancelled/settled, or `Some(committed)` indicating
+    /// whether `try_commit` recorded a pre-write role delivery for this write.
+    pub(crate) fn take_for_write_with_commit(
+        &self,
+        request_id: &str,
+        try_commit: impl FnOnce() -> Option<u64>,
+    ) -> Option<bool> {
+        let mut guard = self.state();
+        let state = guard.requests.states.get_mut(request_id)?;
+        let ClaudeHookRequestState::Queued { expired } = *state else {
+            return None;
+        };
+        *state = ClaudeHookRequestState::Writing;
+        if expired {
+            return Some(false);
+        }
+        if let Some(turn_generation) = try_commit() {
+            guard
+                .committed_writes
+                .insert(request_id.to_owned(), turn_generation);
+            Some(true)
+        } else {
+            Some(false)
+        }
+    }
+
+    /// Completes a role-hook write on the writer thread. On write failure
+    /// (`written == false`) while still `Writing`, removes and rolls back its
+    /// exact pre-write committed turn generation. On successful write
+    /// (`written == true`), retains the bounded request-to-generation entry so
+    /// a `control_cancel_request` Claude already emitted on stdout still rolls
+    /// back that exact turn generation when processed on the reader thread.
+    pub(crate) fn finish_write_with_rollback(
+        &self,
+        request_id: &str,
+        written: bool,
+        rollback: impl FnOnce(u64),
+    ) {
+        let mut guard = self.state();
+        if guard.requests.states.get(request_id) != Some(&ClaudeHookRequestState::Writing) {
+            return;
+        }
+        guard.settle_and_prune(request_id);
+        if !written && let Some(turn_generation) = guard.committed_writes.remove(request_id) {
+            rollback(turn_generation);
+        }
+    }
+
+    /// Revokes `request_id` on the reader thread (`control_cancel_request`).
+    /// Whether this arrives before or after `finish_write_with_rollback(true)`,
+    /// removes any pre-write committed turn generation for this exact request
+    /// and rolls it back immediately under the same lock before any subsequent
+    /// `result` frame is processed.
+    pub(crate) fn cancel_and_rollback(&self, request_id: &str, rollback: impl FnOnce(u64)) {
+        let mut guard = self.state();
+        if guard
+            .requests
+            .states
+            .get(request_id)
+            .is_some_and(|state| *state != ClaudeHookRequestState::Settled)
+        {
+            guard.settle_and_prune(request_id);
+        }
+        if let Some(turn_generation) = guard.committed_writes.remove(request_id) {
+            rollback(turn_generation);
+        }
+    }
+
+    pub(crate) fn settle_unanswered(&self, request_id: &str) {
+        let mut guard = self.state();
+        guard.committed_writes.remove(request_id);
+        if guard
+            .requests
+            .states
+            .get(request_id)
+            .is_some_and(|state| *state != ClaudeHookRequestState::Settled)
+        {
+            guard.settle_and_prune(request_id);
+        }
+    }
+}
+
 /// The hook a runtime registers: one when its session is Engram-enabled at
 /// spawn, as the Engram MCP configuration the caller resolved under its state
 /// lock says. It takes no lock itself.
@@ -247,18 +415,46 @@ pub(crate) fn claude_compact_hook_for_runtime(
     engram_mcp.map(|_| ClaudeCompactHook::new(runtime_id))
 }
 
-/// The `hooks` object of the initialize request.
-pub(crate) fn claude_initialize_hooks(hook: Option<&ClaudeCompactHook>) -> Value {
-    match hook {
-        Some(hook) => json!({
-            "SessionStart": [{
+/// The `UserPromptSubmit` role-notice hook a local root Claude runtime
+/// registers at initialize. Skipped for non-root sessions and for
+/// `ReadOnlyAutoApprove` runtimes (which set `disableAllHooks: true`). Takes
+/// no lock itself.
+pub(crate) fn claude_role_hook_for_runtime(
+    is_local_root: bool,
+    approval_mode: ClaudeApprovalMode,
+    runtime_id: &str,
+) -> Option<ClaudeRoleHook> {
+    (is_local_root && approval_mode != ClaudeApprovalMode::ReadOnlyAutoApprove)
+        .then(|| ClaudeRoleHook::new(runtime_id))
+}
+
+/// The `hooks` object of the initialize request, combining optional
+/// `SessionStart(compact)` and `UserPromptSubmit` callbacks.
+pub(crate) fn claude_initialize_hooks_with_role(
+    compact_hook: Option<&ClaudeCompactHook>,
+    role_hook: Option<&ClaudeRoleHook>,
+) -> Value {
+    let mut map = serde_json::Map::new();
+    if let Some(hook) = compact_hook {
+        map.insert(
+            "SessionStart".to_owned(),
+            json!([{
                 "matcher": "compact",
                 "hookCallbackIds": [hook.callback_id],
                 "timeout": CLAUDE_COMPACT_HOOK_REGISTERED_TIMEOUT_SECS,
-            }]
-        }),
-        None => json!({}),
+            }]),
+        );
     }
+    if let Some(hook) = role_hook {
+        map.insert(
+            "UserPromptSubmit".to_owned(),
+            json!([{
+                "hookCallbackIds": [hook.callback_id],
+                "timeout": CLAUDE_ROLE_HOOK_REGISTERED_TIMEOUT_SECS,
+            }]),
+        );
+    }
+    Value::Object(map)
 }
 
 /// The control response for `response`, as the writer writes it.
@@ -277,7 +473,22 @@ pub(crate) fn claude_hook_response_message(response: &ClaudeHookResponse) -> Val
                 }
             }
         }),
-        ClaudeHookAnswer::Empty => json!({
+        ClaudeHookAnswer::RoleContext {
+            text: Some(text), ..
+        } => json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": response.request_id,
+                "response": {
+                    "hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit",
+                        "additionalContext": text,
+                    }
+                }
+            }
+        }),
+        ClaudeHookAnswer::RoleContext { text: None, .. } | ClaudeHookAnswer::Empty => json!({
             "type": "control_response",
             "response": {
                 "subtype": "success",
@@ -347,7 +558,7 @@ pub(crate) fn answer_claude_hook_callback(
             ClaudeHookResponse {
                 request_id: request_id.to_owned(),
                 answer,
-                registered: false,
+                registration: ClaudeHookRegistration::Unregistered,
                 deadline: None,
             },
         );
@@ -364,6 +575,35 @@ pub(crate) fn answer_claude_hook_callback(
         ));
         return ClaudeHookCallbackApplied::NoCompaction;
     };
+    if let Some(role_hook) = context.role_hook.as_ref().filter(|hook| {
+        hook.callback_id == callback_id
+            && input.get("hook_event_name").and_then(Value::as_str) == Some("UserPromptSubmit")
+    }) {
+        if !role_hook.begin_and_queue(request_id) {
+            return ClaudeHookCallbackApplied::NoCompaction;
+        }
+        let answer = match context
+            .state
+            .prepare_claude_role_hook_delivery(&context.session_id, &context.token)
+        {
+            Some((text, delivery)) => ClaudeHookAnswer::RoleContext { text, delivery },
+            None => ClaudeHookAnswer::Empty,
+        };
+        let sent = send_claude_hook_response(
+            input_tx,
+            &context.session_id,
+            ClaudeHookResponse {
+                request_id: request_id.to_owned(),
+                answer,
+                registration: ClaudeHookRegistration::Role,
+                deadline: None,
+            },
+        );
+        if !sent {
+            role_hook.settle_unanswered(request_id);
+        }
+        return ClaudeHookCallbackApplied::NoCompaction;
+    }
     let compact = context.compact_hook.as_ref().filter(|hook| {
         hook.callback_id == callback_id
             && input.get("hook_event_name").and_then(Value::as_str) == Some("SessionStart")
@@ -415,7 +655,7 @@ pub(crate) fn answer_claude_hook_callback(
             ClaudeHookResponse {
                 request_id: request_id.clone(),
                 answer,
-                registered: true,
+                registration: ClaudeHookRegistration::Compact,
                 deadline: Some(deadline),
             },
         );
@@ -485,6 +725,15 @@ pub(crate) fn cancel_claude_hook_callback(context: &ClaudeRuntimeContext, reques
     if let Some(hook) = context.compact_hook.as_ref() {
         hook.settle_unanswered(request_id);
     }
+    if let Some(hook) = context.role_hook.as_ref() {
+        hook.cancel_and_rollback(request_id, |turn_generation| {
+            context.state.rollback_session_role_notice_for_claude_retry(
+                &context.session_id,
+                &context.token,
+                turn_generation,
+            );
+        });
+    }
 }
 
 /// The writer's step for a hook answer: whether to write it, and what. A
@@ -496,46 +745,100 @@ pub(crate) fn claude_hook_response_to_write(
     context: &ClaudeRuntimeContext,
     mut response: ClaudeHookResponse,
 ) -> Option<ClaudeHookResponse> {
-    let mut in_time = true;
-    if response.registered {
-        in_time = context
-            .compact_hook
-            .as_ref()
-            .and_then(|hook| hook.take_for_write(&response.request_id))?;
-    }
-    if let ClaudeHookAnswer::Context { ticket, .. } = &response.answer {
-        let in_time = in_time
-            && response
-                .deadline
-                .is_some_and(|deadline| std::time::Instant::now() < deadline);
-        if !in_time
-            || !context.state.engram_compact_hook_context_is_current(
-                &context.session_id,
-                &context.token,
-                ticket,
-            )
-        {
+    if response.registration == ClaudeHookRegistration::Role {
+        let hook = context.role_hook.as_ref()?;
+        let keep_answer = match &response.answer {
+            ClaudeHookAnswer::RoleContext { delivery, .. } => {
+                hook.take_for_write_with_commit(&response.request_id, || {
+                    context
+                        .state
+                        .try_acknowledge_claude_role_hook_before_write(
+                            &context.session_id,
+                            &context.token,
+                            delivery,
+                        )
+                        .then_some(delivery.turn_generation)
+                })?
+            }
+            ClaudeHookAnswer::Empty | ClaudeHookAnswer::Error(_) => {
+                hook.take_for_write_with_commit(&response.request_id, || None)?;
+                true
+            }
+            ClaudeHookAnswer::Context { .. } => {
+                hook.take_for_write_with_commit(&response.request_id, || None)?;
+                false
+            }
+        };
+        if !keep_answer {
             response.answer = ClaudeHookAnswer::Empty;
         }
+        return Some(response);
+    }
+    let in_time = match response.registration {
+        ClaudeHookRegistration::Unregistered => true,
+        ClaudeHookRegistration::Compact => context
+            .compact_hook
+            .as_ref()
+            .and_then(|hook| hook.take_for_write(&response.request_id))?,
+        ClaudeHookRegistration::Role => unreachable!("handled above"),
+    };
+    match &response.answer {
+        ClaudeHookAnswer::Context { ticket, .. } => {
+            let in_time = in_time
+                && response
+                    .deadline
+                    .is_some_and(|deadline| std::time::Instant::now() < deadline);
+            if !in_time
+                || !context.state.engram_compact_hook_context_is_current(
+                    &context.session_id,
+                    &context.token,
+                    ticket,
+                )
+            {
+                response.answer = ClaudeHookAnswer::Empty;
+            }
+        }
+        ClaudeHookAnswer::RoleContext { .. } => {
+            response.answer = ClaudeHookAnswer::Empty;
+        }
+        ClaudeHookAnswer::Empty | ClaudeHookAnswer::Error(_) => {}
     }
     Some(response)
 }
 
 /// The writer's step once its write of a hook answer is over, `written` or
-/// failed. A registered request's lifecycle ends here. Its context counts as
-/// delivered only when it was written, its write ended before the deadline,
-/// and Claude Code did not cancel it nor did it expire while it was written;
-/// otherwise the page stays for the next prompt.
+/// failed. A registered request's lifecycle ends here. Compact-hook context
+/// counts as delivered only when it was written, its write ended before the
+/// deadline, and Claude Code did not cancel it nor did it expire while it was
+/// written; otherwise the page stays for the next prompt. Role-hook context
+/// committed before the write is rolled back here when the write itself failed
+/// (cancellation during write is already rolled back immediately on the reader
+/// thread in `cancel_claude_hook_callback`).
 pub(crate) fn finish_claude_hook_write(
     context: &ClaudeRuntimeContext,
     write: ClaudeHookWrite,
     written: bool,
 ) {
-    let unrevoked = !write.registered
-        || context
+    if write.registration == ClaudeHookRegistration::Role {
+        if let Some(hook) = context.role_hook.as_ref() {
+            hook.finish_write_with_rollback(&write.request_id, written, |turn_generation| {
+                context.state.rollback_session_role_notice_for_claude_retry(
+                    &context.session_id,
+                    &context.token,
+                    turn_generation,
+                );
+            });
+        }
+        return;
+    }
+    let unrevoked = match write.registration {
+        ClaudeHookRegistration::Unregistered => true,
+        ClaudeHookRegistration::Compact => context
             .compact_hook
             .as_ref()
-            .is_some_and(|hook| hook.finish_write(&write.request_id));
+            .is_some_and(|hook| hook.finish_write(&write.request_id)),
+        ClaudeHookRegistration::Role => unreachable!("handled above"),
+    };
     let in_time = write
         .deadline
         .is_some_and(|deadline| std::time::Instant::now() < deadline);

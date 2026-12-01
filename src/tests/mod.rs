@@ -91,6 +91,7 @@ mod delegation_worktree_location;
 mod delegation_worktree_owner;
 mod delegations;
 mod session_restart_recovery;
+mod session_role_discovery_and_injection;
 mod source_capture;
 // Also mounts initial_state_snapshot.rs and state_diff_broadcast.rs, sharing
 // the snapshot-cache fixtures.

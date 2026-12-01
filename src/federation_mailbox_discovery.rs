@@ -179,12 +179,15 @@ impl AppState {
                 after: Some(after),
             })
             .or(next_host);
+        let roles_included = catalog.roles_included == Some(true);
+        let expected_role_authoritative = roles_included.then_some(true);
         for root in catalog.roots {
             if root.catalog_after.is_none() || root.catalog_after == position.after {
                 return Err(ApiError::bad_gateway(
                     "peer mailbox catalog omitted its advancing cursor",
                 ));
             }
+            let expected_role = roles_included.then(|| root.role.clone()).flatten();
             let current = lease.with_current(self, |inner, peer| {
                 federation_participation_qualified(
                     &inner.federation,
@@ -200,6 +203,8 @@ impl AppState {
                         .is_some_and(|row| {
                             row.binding == *binding
                                 && row.name == root.name
+                                && row.role == expected_role
+                                && row.role_authoritative == expected_role_authoritative
                                 && federation_mailbox_remote_in_domain(
                                     &inner.federation,
                                     &inner.preferences.federation,
@@ -224,7 +229,7 @@ impl AppState {
             let reported_binding = root.binding.clone();
             let after = root.catalog_after.clone();
             if let Err(error) = self
-                .admit_automatic_mailbox_root(&handle, &lease, root)
+                .admit_automatic_mailbox_root(&handle, &lease, root, roles_included)
                 .await
             {
                 let current = lease.with_current(self, |inner, current| {

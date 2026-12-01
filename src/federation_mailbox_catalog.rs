@@ -175,6 +175,7 @@ pub(crate) fn federation_catalog_root(root: &SessionRecord) -> FederationPartici
         native_creation_id: root.federation_native_creation_id.clone(),
         binding: root.mailbox_binding().cloned(),
         name: federation_mailbox_display_name(&root.session.name),
+        role: root.session.role.clone(),
         automatic: root.federation_mailbox_binding.is_none(),
         catalog_after: None,
     }
@@ -220,6 +221,7 @@ pub(crate) fn federation_native_catalog_locked(
                 serde_json::to_string(&position)
                     .map_err(|_| ApiError::internal("catalog cursor encoding failed"))?,
             ),
+            roles_included: None,
         });
     }
     position.children_progress = 0;
@@ -260,5 +262,6 @@ pub(crate) fn federation_native_catalog_locked(
         link_incarnation: incarnation,
         roots,
         next,
+        roles_included: None,
     })
 }

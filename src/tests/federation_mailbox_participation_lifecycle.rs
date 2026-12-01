@@ -417,7 +417,10 @@ async fn unavailable_unrelated_peer_does_not_hide_the_central_directory() {
     let opted_in = list_federation_mailbox_participants_with_basis(
         AxumPath(c.clone()),
         State(pair.central.clone()),
-        Query(FederationMailboxDirectoryQuery { alias_basis: true }),
+        Query(FederationMailboxDirectoryQuery {
+            alias_basis: true,
+            include_role: false,
+        }),
     )
     .await
     .unwrap();
@@ -903,12 +906,14 @@ async fn interrupted_automatic_install_reuses_its_reservation_after_requalificat
     // Drive the actual admission/INSTALL path with the observed lease. The
     // incoming Ensure route has its own lease, so replacing an outgoing
     // handle alone cannot inject this precise commit-adjacent transport cut.
+    let described_roles_included = described.roles_included == Some(true);
     let first = pair
         .central
         .admit_automatic_mailbox_root(
             &controlled,
             &lease,
             described.roots.into_iter().next().unwrap(),
+            described_roles_included,
         )
         .await;
     assert!(first.is_err());

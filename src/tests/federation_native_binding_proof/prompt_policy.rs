@@ -306,9 +306,11 @@ async fn federation_prompt_policy_automatic_mailbox_participation_is_not_executi
                 native_creation_id: fixture.native_creation.clone(),
                 binding: None,
                 name: "Automatic prompt target".into(),
+                role: None,
                 automatic: true,
                 catalog_after: None,
             },
+            false,
         )
         .await
         .unwrap();

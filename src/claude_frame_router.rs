@@ -246,6 +246,10 @@ pub(crate) struct ClaudeFrameRouter {
     /// Hook callback requests routed and not yet cancelled or echoed, so their
     /// cancellation and the runtime's echo of their answer route as theirs.
     hook_requests: HashSet<String>,
+    /// The host-owned `UserPromptSubmit` role-notice callback id registered at
+    /// initialize for this runtime, if any. Only this exact callback is exempt
+    /// from the generic hook replay barrier.
+    role_hook_callback_id: Option<String>,
 }
 
 impl ClaudeFrameRouter {
@@ -263,7 +267,36 @@ impl ClaudeFrameRouter {
             retries: None,
             saw_process_init: false,
             hook_requests: HashSet::new(),
+            role_hook_callback_id: None,
         }
+    }
+
+    pub(crate) fn with_role_hook_callback_id(mut self, callback_id: Option<String>) -> Self {
+        self.role_hook_callback_id = callback_id;
+        self
+    }
+
+    fn is_registered_host_role_hook_callback(
+        &self,
+        request_id: Option<&str>,
+        message: &Value,
+    ) -> bool {
+        if request_id.is_none() {
+            return false;
+        }
+        let Some(expected_callback_id) = self.role_hook_callback_id.as_deref() else {
+            return false;
+        };
+        let Some(request) = message.get("request") else {
+            return false;
+        };
+        let callback_id = request.get("callback_id").and_then(Value::as_str);
+        let input = request.get("input").filter(|input| input.is_object());
+        callback_id == Some(expected_callback_id)
+            && input
+                .and_then(|input| input.get("hook_event_name"))
+                .and_then(Value::as_str)
+                == Some("UserPromptSubmit")
     }
 
     /// The plan for `message`. `parser_replay_safe` says whether the root
@@ -273,7 +306,7 @@ impl ClaudeFrameRouter {
         let request_id = message.get("request_id").and_then(Value::as_str);
         match frame_type {
             Some("control_request") if claude_message_is_hook_callback(message) => {
-                return self.route_hook_callback(request_id);
+                return self.route_hook_callback(request_id, message);
             }
             Some("control_cancel_request")
                 if request_id.is_some_and(|id| self.hook_requests.contains(id)) =>
@@ -408,16 +441,24 @@ impl ClaudeFrameRouter {
 
     /// A hook callback: the process's, answered by the hook responder. It
     /// observes no turn, so it opens and closes none, and it is never parsed.
-    /// It bars the attempt it reaches from replay, as every control request
-    /// does: its answer changes what the continuing model sees, and another
-    /// hook may do anything. Arriving while a written prompt waits outside
-    /// every turn, it bars that prompt's next attempt.
-    fn route_hook_callback(&mut self, request_id: Option<&str>) -> ClaudeFramePlan {
-        let ownership = lock_claude_turn_ownership(&self.ownership);
-        let between_turns = !ownership.turn_is_open() && ownership.prompt_is_waiting();
-        drop(ownership);
-        if between_turns {
-            self.barrier_between_turns = true;
+    /// Generic hook callbacks bar the attempt from replay because another hook
+    /// may have arbitrary side effects. Only this runtime's registered
+    /// host-owned `UserPromptSubmit` role-notice callback (which performs no
+    /// external side effects and only supplies in-memory role context) is
+    /// exempt so replay-safe transient provider failures still retry.
+    fn route_hook_callback(
+        &mut self,
+        request_id: Option<&str>,
+        message: &Value,
+    ) -> ClaudeFramePlan {
+        let is_host_role_hook = self.is_registered_host_role_hook_callback(request_id, message);
+        if !is_host_role_hook {
+            let ownership = lock_claude_turn_ownership(&self.ownership);
+            let between_turns = !ownership.turn_is_open() && ownership.prompt_is_waiting();
+            drop(ownership);
+            if between_turns {
+                self.barrier_between_turns = true;
+            }
         }
         if let Some(request_id) = request_id {
             // At most a few are ever pending; bound what a runtime that never
@@ -431,7 +472,11 @@ impl ClaudeFrameRouter {
             ClaudeFrameScope::Process,
             ClaudeFrameOwnership::Unchanged,
             ClaudeParserStep::Skip,
-            ClaudeReplayStep::Block,
+            if is_host_role_hook {
+                ClaudeReplayStep::Retain
+            } else {
+                ClaudeReplayStep::Block
+            },
         );
         plan.control = Some(ClaudeControlStep::HookCallback);
         plan

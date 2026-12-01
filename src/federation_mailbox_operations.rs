@@ -64,9 +64,14 @@ impl AppState {
                 "protocol operation does not require an actor",
             )),
             FederationMailboxOperation::Register => {
-                federation_mailbox_response(central, &participant)
+                let mut wire = participant;
+                wire.strip_role_metadata();
+                federation_mailbox_response(central, &wire)
             }
-            FederationMailboxOperation::Directory { alias_basis } => {
+            FederationMailboxOperation::Directory {
+                alias_basis,
+                include_role,
+            } => {
                 let guard = authority.lock().map_err(mailbox_api_error)?;
                 let entries: Vec<_> = guard
                     ._inner
@@ -74,7 +79,12 @@ impl AppState {
                     .mailbox_directory
                     .values()
                     .filter_map(|row| {
-                        current_federation_mailbox_participant_locked(&guard._inner, row)
+                        let mut entry =
+                            current_federation_mailbox_participant_locked(&guard._inner, row)?;
+                        if !include_role {
+                            entry.strip_role_metadata();
+                        }
+                        Some(entry)
                     })
                     .collect();
                 let mut response = federation_mailbox_response(central, &entries)?;

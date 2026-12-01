@@ -613,6 +613,7 @@ pub(crate) fn apply_remote_session_summary_to_record(
         local_project_id,
         remote_session,
     );
+    record.mirrored_mailbox_participant_id = remote_session.mailbox_participant_id.clone();
     record.body_sequence.remote_applied = record.session.body_seq;
     record.body_sequence.remote_epoch = record.session.body_seq_epoch.clone();
     if remote_session.session_mutation_stamp.is_none() {
@@ -719,7 +720,7 @@ pub(crate) fn upsert_remote_proxy_session_record(
         local_project_id,
         remote_session,
     );
-    push_remote_proxy_session_record(inner, remote_id, &remote_session.id, session);
+    push_remote_proxy_session_record(inner, remote_id, &remote_session.id, session, None);
     local_session_id
 }
 
@@ -728,12 +729,15 @@ fn push_remote_proxy_session_record(
     remote_id: &str,
     remote_session_id: &str,
     session: Session,
+    mirrored_mailbox_participant_id: Option<String>,
 ) {
     let mut record = SessionRecord {
         federation_mailbox_binding: None,
         federation_automatic_mailbox_binding: None,
         federation_retired_automatic_mailbox_bindings: Vec::new(),
         federation_native_creation_id: new_federation_native_creation_id(),
+        mirrored_mailbox_participant_id,
+        session_role_notice: SessionRoleNoticeState::default(),
         codex_delegation_release: None,
         codex_terminal_archive: None,
         active_codex_approval_policy: None,
@@ -900,7 +904,13 @@ fn upsert_remote_proxy_session_summary_record(
         local_project_id,
         remote_session,
     );
-    push_remote_proxy_session_record(inner, remote_id, &remote_session.id, session);
+    push_remote_proxy_session_record(
+        inner,
+        remote_id,
+        &remote_session.id,
+        session,
+        remote_session.mailbox_participant_id.clone(),
+    );
     local_session_id
 }
 

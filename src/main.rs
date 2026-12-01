@@ -685,7 +685,7 @@ fn app_router_with_acceptance_policy_limiter(
         )
         .route(
             "/api/sessions/{id}/mailboxes/directory",
-            get(list_federation_mailbox_directory),
+            get(list_federation_mailbox_directory_with_query),
         )
         .route(
             "/api/sessions/{id}/mailbox-intents",

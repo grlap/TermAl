@@ -1990,6 +1990,10 @@ impl AppState {
                 &registered_check_notices,
             );
             let record = &mut inner.sessions[index];
+            let settled_turn_generation = record.active_turn_generation;
+            record
+                .session_role_notice
+                .confirm_settled_turn(settled_turn_generation);
 
             if record.session.status == SessionStatus::Active {
                 record.session.status = SessionStatus::Idle;

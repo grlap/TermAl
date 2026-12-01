@@ -27,8 +27,16 @@ pub(crate) async fn list_federation_mailbox_participants(
     AxumPath(session): AxumPath<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<FederationMailboxParticipant>>, ApiError> {
+    list_federation_mailbox_participants_with_role(session, state, false).await
+}
+
+async fn list_federation_mailbox_participants_with_role(
+    session: String,
+    state: AppState,
+    include_role: bool,
+) -> Result<Json<Vec<FederationMailboxParticipant>>, ApiError> {
     state
-        .mailbox_directory_snapshot(&session)
+        .mailbox_directory_snapshot_with_role(&session, include_role)
         .await
         .map(|snapshot| Json(snapshot.participants))
 }
@@ -37,7 +45,19 @@ pub(crate) async fn list_federation_mailbox_directory(
     AxumPath(session): AxumPath<String>,
     State(state): State<AppState>,
 ) -> Result<Json<FederationMailboxDirectorySnapshot>, ApiError> {
-    let mut snapshot = state.mailbox_directory_snapshot(&session).await?;
+    let mut snapshot =
+        Box::pin(state.mailbox_directory_snapshot_with_role(&session, false)).await?;
+    snapshot.alias_basis = None;
+    Ok(Json(snapshot))
+}
+
+pub(crate) async fn list_federation_mailbox_directory_with_query(
+    AxumPath(session): AxumPath<String>,
+    State(state): State<AppState>,
+    Query(query): Query<FederationMailboxDirectoryQuery>,
+) -> Result<Json<FederationMailboxDirectorySnapshot>, ApiError> {
+    let mut snapshot =
+        Box::pin(state.mailbox_directory_snapshot_with_role(&session, query.include_role)).await?;
     snapshot.alias_basis = None;
     Ok(Json(snapshot))
 }
@@ -48,10 +68,12 @@ pub(crate) async fn list_federation_mailbox_participants_with_basis(
     Query(query): Query<FederationMailboxDirectoryQuery>,
 ) -> Result<Response, ApiError> {
     if query.alias_basis {
-        let directory = state.federation_mailbox_alias_directory(&session).await?;
+        let directory = state
+            .federation_mailbox_alias_directory_with_role(&session, query.include_role)
+            .await?;
         Ok(Json(directory).into_response())
     } else {
-        list_federation_mailbox_participants(AxumPath(session), State(state))
+        list_federation_mailbox_participants_with_role(session, state, query.include_role)
             .await
             .map(IntoResponse::into_response)
     }
@@ -62,6 +84,8 @@ pub(crate) async fn list_federation_mailbox_participants_with_basis(
 pub(crate) struct FederationMailboxDirectoryQuery {
     #[serde(default)]
     pub(crate) alias_basis: bool,
+    #[serde(default)]
+    pub(crate) include_role: bool,
 }
 
 #[derive(Deserialize)]
@@ -581,10 +605,15 @@ async fn serve_federation_mailbox(
     Query(query): Query<FederationMailboxDirectoryQuery>,
     Json(mut request): Json<FederationMailboxRequest>,
 ) -> Result<Response, ApiError> {
-    if let FederationMailboxOperation::Directory { alias_basis } = &mut request.operation {
+    if let FederationMailboxOperation::Directory {
+        alias_basis,
+        include_role,
+    } = &mut request.operation
+    {
         // The existing MAC binds the full URI including this query. Old
         // centrals ignore it and return the legacy response with no basis.
         *alias_basis = query.alias_basis;
+        *include_role = query.include_role;
     }
     let lease = peer.lease.ok_or_else(federation_stale_link)?;
     let permit = peer

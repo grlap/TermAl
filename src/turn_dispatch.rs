@@ -233,6 +233,7 @@ impl AppState {
         engram_mcp: Option<&TermalDelegationMcpStdioConfig>,
         project_environment: &AppliedProjectEnvironment,
         read_only_git: bool,
+        session_role: Option<&str>,
     ) -> Result<AcpRuntimeHandle> {
         #[cfg(test)]
         {
@@ -257,6 +258,7 @@ impl AppState {
             engram_mcp,
             project_environment,
             read_only_git,
+            session_role,
         )
     }
 
@@ -519,6 +521,86 @@ impl AppState {
         // with outcome Unknown here, before the host line below is composed,
         // so this very prompt tells the holder (`EngramHost`).
         EngramHost::turn_prompt_composing(record);
+        // A one-time host line about the session's own role on the first turn
+        // (when set) or on the next turn after a live role set/update/clear.
+        // Cleared/updated only once the runtime accepts this prompt
+        // (`acknowledge_session_role_notice_delivery`). Skip Claude leading
+        // slash commands so native `/...` commands stay intact.
+        let root_session_role = (!record.hidden
+            && record.is_local_session()
+            && record.session.parent_delegation_id.is_none())
+        .then(|| record.session.role.clone());
+        let is_claude_slash_prompt =
+            record.session.agent == Agent::Claude && runtime_prompt.trim_start().starts_with('/');
+        let role_notice_inline = root_session_role.is_some() && !is_claude_slash_prompt;
+        let role_notice_via_claude_hook = root_session_role.is_some() && is_claude_slash_prompt;
+        let runtime_will_reset = record.runtime_reset_required
+            || (record.session.agent == Agent::Codex && record.codex_mcp_config_refresh_pending);
+        let (effective_delivered, effective_compaction_refresh) = if runtime_will_reset {
+            if record.external_session_id.is_some() {
+                (
+                    record
+                        .session_role_notice
+                        .effective_delivered_for_resumed_runtime(),
+                    true,
+                )
+            } else {
+                (None, false)
+            }
+        } else {
+            (
+                record.session_role_notice.delivered_role.as_ref(),
+                record.session_role_notice.compaction_refresh_pending,
+            )
+        };
+        let role_notice_line = if root_session_role.is_some() {
+            format_session_role_notice(
+                effective_delivered,
+                record.session.role.as_deref(),
+                effective_compaction_refresh,
+            )
+        } else {
+            None
+        };
+        let pending_role_delivery = if role_notice_inline {
+            Some(InFlightSessionRoleNotice {
+                role: record.session.role.clone(),
+                turn_generation: active_turn_generation,
+                compaction_epoch: record.session_role_notice.compaction_epoch,
+                previous_delivered_role: effective_delivered.cloned(),
+                previous_compaction_refresh_pending: effective_compaction_refresh,
+            })
+        } else {
+            None
+        };
+        let pending_claude_hook_turn = if role_notice_via_claude_hook {
+            let needs_baseline = effective_delivered.is_none() || effective_compaction_refresh;
+            if role_notice_line.is_some() || needs_baseline {
+                Some(PendingClaudeRoleHookTurn {
+                    turn_generation: active_turn_generation,
+                    notice: role_notice_line.clone(),
+                    delivery: ClaudeRoleHookDelivery {
+                        role: record.session.role.clone(),
+                        turn_generation: active_turn_generation,
+                        compaction_epoch: record.session_role_notice.compaction_epoch,
+                        previous_delivered_role: effective_delivered.cloned(),
+                        previous_compaction_refresh_pending: effective_compaction_refresh,
+                    },
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let runtime_prompt = if role_notice_inline {
+            match role_notice_line {
+                Some(line) => format!("{line}\n\n{runtime_prompt}"),
+                None => runtime_prompt,
+            }
+        } else {
+            runtime_prompt
+        };
         // A one-time host line about where the agent's turns on claimed work
         // are measured (`engram_source_roots.rs`): after the context fence
         // when one is delivered, before the prompt. It is cleared only once the
@@ -626,6 +708,7 @@ impl AppState {
                             None,
                             &applied,
                             read_only_git,
+                            root_session_role.as_ref().map(|role| role.as_deref()),
                         )
                         .map_err(|err| {
                             ApiError::internal(format!(
@@ -805,6 +888,7 @@ impl AppState {
                                 engram_mcp.as_ref().map(|config| &config.stdio),
                                 &applied,
                                 read_only_git,
+                                root_session_role.as_ref().and_then(|role| role.as_deref()),
                             )
                             .map_err(|err| {
                                 ApiError::internal(format!(
@@ -851,6 +935,15 @@ impl AppState {
             }
         };
 
+        record.session_role_notice.in_flight = pending_role_delivery.map(|mut pending| {
+            pending.compaction_epoch = record.session_role_notice.compaction_epoch;
+            pending
+        });
+        record.session_role_notice.pending_claude_hook_turn =
+            pending_claude_hook_turn.map(|mut hook_turn| {
+                hook_turn.delivery.compaction_epoch = record.session_role_notice.compaction_epoch;
+                hook_turn
+            });
         record.set_auto_dispatch_blocked(false);
         record.active_turn_file_changes.clear();
         record.active_turn_file_change_grace_deadline = None;

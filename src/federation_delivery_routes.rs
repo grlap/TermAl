@@ -267,6 +267,8 @@ impl AppState {
                     binding: exact.target,
                     host_name: "Retained target".into(),
                     name: "Retained target".into(),
+                    role: None,
+                    role_authoritative: None,
                 }
             }
             _ => {
@@ -276,6 +278,8 @@ impl AppState {
                         binding,
                         host_name: "Captured target".into(),
                         name: "Captured target".into(),
+                        role: None,
+                        role_authoritative: None,
                     }
                 } else {
                     self.resolve_delivery_recipient(session, role, &target)
@@ -385,7 +389,10 @@ impl AppState {
             let rows: Vec<FederationMailboxParticipant> = self
                 .dispatch_federation_mailbox_operation(
                     session,
-                    FederationMailboxOperation::Directory { alias_basis: false },
+                    FederationMailboxOperation::Directory {
+                        alias_basis: false,
+                        include_role: false,
+                    },
                 )
                 .await?;
             return resolve_federation_delivery_target(&rows, &qualified);
@@ -406,7 +413,10 @@ impl AppState {
             let rows: Vec<FederationMailboxParticipant> = self
                 .dispatch_federation_mailbox_operation(
                     session,
-                    FederationMailboxOperation::Directory { alias_basis: false },
+                    FederationMailboxOperation::Directory {
+                        alias_basis: false,
+                        include_role: false,
+                    },
                 )
                 .await?;
             return resolve_federation_delivery_target(&rows, reference);

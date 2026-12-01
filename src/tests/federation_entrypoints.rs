@@ -436,7 +436,10 @@ async fn placement_installs_registers_and_recovers_original_key_without_a_second
         .central
         .federation_mailbox_operation(
             &local.binding.identity.session_id,
-            FederationMailboxOperation::Directory { alias_basis: false },
+            FederationMailboxOperation::Directory {
+                alias_basis: false,
+                include_role: false,
+            },
         )
         .await
         .unwrap();

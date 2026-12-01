@@ -70,7 +70,7 @@ impl TermalDelegationMcpBridge {
             if include_basis {
                 "participants?aliasBasis=true"
             } else {
-                "directory"
+                "directory?includeRole=true"
             },
         ));
         let response = match response {
@@ -197,6 +197,23 @@ impl TermalDelegationMcpBridge {
                     listed["hostId"] = row.binding.identity.host_id.into();
                     listed["localSessionId"] = row.binding.identity.session_id.into();
                     listed["creationId"] = row.binding.identity.creation_id.into();
+                    // Honor `row.role == None` as an authoritative clear only
+                    // when this row's producing host certified role metadata on
+                    // the opted-in path; otherwise fall back to the mirrored or
+                    // local summary role for older Centrals and Satellites.
+                    listed["role"] = if row.role_authoritative == Some(true) {
+                        row.role.map(Value::String).unwrap_or(Value::Null)
+                    } else {
+                        row.role
+                            .map(Value::String)
+                            .or_else(|| {
+                                summary
+                                    .and_then(|session| session.get("role"))
+                                    .filter(|value| !value.is_null())
+                                    .cloned()
+                            })
+                            .unwrap_or(Value::Null)
+                    };
                     listed
                 })
                 .collect(),
@@ -245,6 +262,7 @@ fn mailbox_peer_session_row(state: &Value, session: &Value) -> Value {
     json!({
         "sessionId": session.get("id").cloned().unwrap_or(Value::Null),
         "name": session.get("name").cloned().unwrap_or(Value::Null),
+        "role": session.get("role").cloned().unwrap_or(Value::Null),
         "agent": session.get("agent").cloned().unwrap_or(Value::Null),
         "status": session.get("status").cloned().unwrap_or(Value::Null),
         "queuePaused": queue_paused.map(Value::Bool).unwrap_or(Value::Null),

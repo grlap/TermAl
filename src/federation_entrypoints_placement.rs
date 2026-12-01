@@ -232,7 +232,11 @@ pub(crate) async fn reserve_federation_mailbox_placement_route(
                 if current.membership!=FederationMembershipState::Active
                     || inner.federation.placements.get(&placement.admission_key)!=Some(&placement)
                     || inner.federation.binding_install_intents.get(&placement.admission_key)!=Some(&intent)
-                    || inner.federation.mailbox_directory.get(&installed.participant.session_id)!=Some(&installed.participant) {
+                    || !inner
+                        .federation
+                        .mailbox_directory
+                        .get(&installed.participant.session_id)
+                        .is_some_and(|stored| stored.matches_placement_identity(&installed.participant)) {
                     return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
                 }
                 Ok((StatusCode::OK,Json(json!({"state":"installed","operationKey":intent.operation_key,

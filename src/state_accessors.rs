@@ -691,9 +691,7 @@ impl AppState {
         let session = &record.session;
         let mut summary = StateSessionSummary {
             test_run_activity: SessionTestRunActivitySnapshot::default(),
-            mailbox_participant_id: record
-                .mailbox_binding()
-                .map(FederationMailboxBinding::participant_key),
+            mailbox_participant_id: record.projected_mailbox_participant_id(),
             id: session.id.clone(),
             name: session.name.clone(),
             role: session.role.clone(),

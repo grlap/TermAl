@@ -4,8 +4,18 @@ pub(crate) const TERMAL_DELEGATION_MCP_SERVER_NAME: &str = "termal-delegation";
 pub(crate) const TERMAL_SESSION_ID_ENV: &str = "TERMAL_SESSION_ID";
 pub(crate) const TERMAL_BASE_URL_ENV: &str = "TERMAL_BASE_URL";
 pub(crate) const TERMAL_CLI_ENV: &str = "TERMAL_CLI";
+/// Startup snapshot of the session's optional descriptive role injected into
+/// newly spawned agent processes and Codex thread shell environments. Live
+/// edits deliver a concise turn notice without restarting the runtime.
+pub(crate) const TERMAL_SESSION_ROLE_ENV: &str = "TERMAL_SESSION_ROLE";
 pub(crate) const TERMAL_AGENT_PROCESS_ENV_NAMES: [&str; 3] =
     [TERMAL_SESSION_ID_ENV, TERMAL_BASE_URL_ENV, TERMAL_CLI_ENV];
+pub(crate) const TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES: [&str; 4] = [
+    TERMAL_SESSION_ID_ENV,
+    TERMAL_BASE_URL_ENV,
+    TERMAL_CLI_ENV,
+    TERMAL_SESSION_ROLE_ENV,
+];
 pub(crate) const TERMAL_SUBMIT_REVIEW_RESULT_TOOL_NAME: &str = "termal_submit_review_result";
 pub(crate) const TERMAL_SUBMIT_REVIEW_RESULT_QUALIFIED_TOOL_NAME: &str =
     "mcp__termal-delegation__termal_submit_review_result";
@@ -259,23 +269,51 @@ pub(crate) fn termal_agent_process_env_with_command(
     session_id: &str,
     base_url: &str,
 ) -> BTreeMap<String, String> {
-    BTreeMap::from([
+    termal_agent_process_env_with_command_and_role(command, session_id, base_url, None)
+}
+
+pub(crate) fn termal_agent_process_env_with_command_and_role(
+    command: &str,
+    session_id: &str,
+    base_url: &str,
+    session_role: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::from([
         (TERMAL_SESSION_ID_ENV.to_owned(), session_id.to_owned()),
         (
             TERMAL_BASE_URL_ENV.to_owned(),
             normalize_termal_http_base_url(base_url),
         ),
         (TERMAL_CLI_ENV.to_owned(), command.to_owned()),
-    ])
+    ]);
+    if let Some(role) = session_role
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        env.insert(TERMAL_SESSION_ROLE_ENV.to_owned(), role.to_owned());
+    }
+    env
 }
 
+#[cfg(test)]
 pub(crate) fn termal_agent_process_env(
     session_id: &str,
     base_url: &str,
 ) -> Result<BTreeMap<String, String>> {
+    termal_agent_process_env_with_role(session_id, base_url, None)
+}
+
+pub(crate) fn termal_agent_process_env_with_role(
+    session_id: &str,
+    base_url: &str,
+    session_role: Option<&str>,
+) -> Result<BTreeMap<String, String>> {
     let command = termal_delegation_mcp_current_exe()?;
-    Ok(termal_agent_process_env_with_command(
-        &command, session_id, base_url,
+    Ok(termal_agent_process_env_with_command_and_role(
+        &command,
+        session_id,
+        base_url,
+        session_role,
     ))
 }
 
@@ -635,8 +673,6 @@ impl AppState {
     ) -> Result<Value> {
         let command = termal_delegation_mcp_current_exe()?;
         let base_url = self.local_http_base_url();
-        let termal_env =
-            termal_agent_process_env_with_command(&command, parent_session_id, &base_url);
         let seeded_config = match codex_home.map(load_seeded_shared_codex_thread_config) {
             Some(Ok(config)) => config,
             Some(Err(err)) => {
@@ -660,10 +696,28 @@ impl AppState {
         // tracker's CLI in the child's shell is held by Codex's read-only
         // sandbox, which an evaluator runs in (`shared_codex_profile.rs`).
         let acceptance_evaluator = self.session_is_acceptance_evaluator_child(parent_session_id);
-        let read_only_child = {
+        let (read_only_child, session_role) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
-            session_is_read_only_delegation_child_locked(&inner, parent_session_id)
+            let read_only_child =
+                session_is_read_only_delegation_child_locked(&inner, parent_session_id);
+            let session_role = (!acceptance_evaluator)
+                .then(|| inner.find_session_index(parent_session_id))
+                .flatten()
+                .map(|index| &inner.sessions[index])
+                .filter(|record| {
+                    record.is_local_session()
+                        && !record.hidden
+                        && record.session.parent_delegation_id.is_none()
+                })
+                .and_then(|record| record.session.role.clone());
+            (read_only_child, session_role)
         };
+        let termal_env = termal_agent_process_env_with_command_and_role(
+            &command,
+            parent_session_id,
+            &base_url,
+            session_role.as_deref(),
+        );
         let engram = if acceptance_evaluator {
             servers.clear();
             None
@@ -692,7 +746,7 @@ impl AppState {
         merge_owned_agent_shell_env_into_codex_config(
             &mut config,
             &termal_env,
-            &TERMAL_AGENT_PROCESS_ENV_NAMES,
+            &TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES,
             &TERMAL_AGENT_PROCESS_ENV_NAMES,
             "TermAl",
         )?;
@@ -2933,7 +2987,7 @@ pub(crate) fn mcp_tools_list_result() -> Value {
             },
             {
                 "name": "termal_list_sessions",
-                "description": "List root-level sessions for termal_send_to_session. For ordinary remote native delivery, use the returned host:<host UUID>::<native session-id> name; sessionId retains the canonical domain principal for domain operations. In domain mode, name is a bare local native id, a usable host:<host UUID>::<native session-id> target, or an exact canonical domain id. If a satellite cannot reach its authenticated central directory, only local native roots are listed: name is the bare id and localName preserves the friendly label; global aliases remain unavailable. hostId and localSessionId are the exact host/native components; localName and hostName preserve friendly names. agent, status, workdir, preview and projectId come from an exact existing session summary; unavailable or ambiguous metadata is null. These fields describe the summary and grant no routing or wake authority. The send backend proves exact native pairs over the qualified host link; they never fall back to names or require a manual session binding. Ordinary native mail and wakes require the enrolled authenticated pair, without a verification report or activation; execution authority stays separate. Explicit name:<literal> selects a literal domain name; bare known-host-qualified spellings are refused. Outside domain mode, name remains the local session display name. Excludes delegation-child sessions. Takes no arguments.",
+                "description": "List root-level sessions for termal_send_to_session. For ordinary remote native delivery, use the returned host:<host UUID>::<native session-id> name; sessionId retains the canonical domain principal for domain operations. In domain mode, name is a bare local native id, a usable host:<host UUID>::<native session-id> target, or an exact canonical domain id. If a satellite cannot reach its authenticated central directory, only local native roots are listed: name is the bare id and localName preserves the friendly label; global aliases remain unavailable. hostId and localSessionId are the exact host/native components; localName and hostName preserve friendly names. role reports the optional descriptive session role (local or federated) when set, or null when unset. agent, status, workdir, preview and projectId come from an exact existing session summary; unavailable or ambiguous metadata is null. These fields describe the summary and grant no routing or wake authority. The send backend proves exact native pairs over the qualified host link; they never fall back to names or require a manual session binding. Ordinary native mail and wakes require the enrolled authenticated pair, without a verification report or activation; execution authority stays separate. Explicit name:<literal> selects a literal domain name; bare known-host-qualified spellings are refused. Outside domain mode, name remains the local session display name. Excludes delegation-child sessions. Takes no arguments.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {}

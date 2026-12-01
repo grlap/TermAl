@@ -49,6 +49,9 @@ pub(crate) struct ClaudeRuntimeContext {
     /// The SessionStart compact hook this runtime registered at initialize,
     /// if any (`claude_compact_hook.rs`).
     pub(crate) compact_hook: Option<Arc<ClaudeCompactHook>>,
+    /// The UserPromptSubmit role-notice hook this runtime registered at
+    /// initialize for local root sessions, if any (`claude_compact_hook.rs`).
+    pub(crate) role_hook: Option<Arc<ClaudeRoleHook>>,
     /// What runs this runtime's Bash tool, decided once at spawn
     /// (`claude_bash_tool_shell`): unproven, and so strict, unless set.
     pub(crate) bash_tool_shell: ClaudeBashToolShell,
@@ -122,6 +125,12 @@ impl ClaudeReaderFrames {
                 context.ownership.clone(),
                 context.replay_prompt.clone(),
                 context.session_id.clone(),
+            )
+            .with_role_hook_callback_id(
+                context
+                    .role_hook
+                    .as_ref()
+                    .map(|hook| hook.callback_id.clone()),
             ),
             root: ClaudeTurnState::default(),
             nested: ClaudeTurnState::default(),
@@ -162,6 +171,7 @@ impl ClaudeRuntimeContext {
             replay_prompt,
             cwd,
             compact_hook: None,
+            role_hook: None,
             bash_tool_shell: ClaudeBashToolShell::Unproven,
         }
     }
@@ -172,6 +182,12 @@ impl ClaudeRuntimeContext {
         compact_hook: Option<Arc<ClaudeCompactHook>>,
     ) -> Self {
         self.compact_hook = compact_hook;
+        self
+    }
+
+    /// This runtime's UserPromptSubmit role hook, decided before initialize.
+    pub(crate) fn with_role_hook(mut self, role_hook: Option<Arc<ClaudeRoleHook>>) -> Self {
+        self.role_hook = role_hook;
         self
     }
 
@@ -224,12 +240,85 @@ pub(crate) fn apply_claude_frame(
     ClaudeFrameOutcome { next, plan }
 }
 
+#[cfg(test)]
+pub(crate) fn apply_claude_frame_with_retry_scheduler(
+    context: &ClaudeRuntimeContext,
+    frames: &mut ClaudeReaderFrames,
+    recorder: &mut SessionRecorder,
+    message: &Value,
+    schedule_retry: impl FnOnce(
+        &ClaudeRuntimeContext,
+        &Sender<ClaudeRuntimeCommand>,
+        ClaudeRetryPlan,
+        String,
+    ),
+) -> ClaudeFrameOutcome {
+    let plan = frames
+        .router
+        .route(message, !frames.root.replay_became_unsafe);
+    let next = apply_claude_frame_plan_with_retry_scheduler(
+        context,
+        frames,
+        recorder,
+        message,
+        &plan,
+        schedule_retry,
+    );
+    ClaudeFrameOutcome { next, plan }
+}
+
 pub(crate) fn apply_claude_frame_plan(
     context: &ClaudeRuntimeContext,
     frames: &mut ClaudeReaderFrames,
     recorder: &mut SessionRecorder,
     message: &Value,
     plan: &ClaudeFramePlan,
+) -> ClaudeFrameApplied {
+    apply_claude_frame_plan_with_retry_scheduler(
+        context,
+        frames,
+        recorder,
+        message,
+        plan,
+        spawn_delayed_claude_retry,
+    )
+}
+
+fn spawn_delayed_claude_retry(
+    context: &ClaudeRuntimeContext,
+    input_tx: &Sender<ClaudeRuntimeCommand>,
+    retry: ClaudeRetryPlan,
+    retry_detail: String,
+) {
+    let retry_context = context.clone();
+    let retry_tx = input_tx.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(retry.delay);
+        dispatch_claude_retry_if_current(
+            &retry_context.state,
+            &retry_context.session_id,
+            &retry_context.token,
+            &retry_tx,
+            &retry_context.replay_prompt,
+            &retry_context.ownership,
+            &retry.ticket,
+            &retry_detail,
+        );
+    });
+}
+
+fn apply_claude_frame_plan_with_retry_scheduler(
+    context: &ClaudeRuntimeContext,
+    frames: &mut ClaudeReaderFrames,
+    recorder: &mut SessionRecorder,
+    message: &Value,
+    plan: &ClaudeFramePlan,
+    schedule_retry: impl FnOnce(
+        &ClaudeRuntimeContext,
+        &Sender<ClaudeRuntimeCommand>,
+        ClaudeRetryPlan,
+        String,
+    ),
 ) -> ClaudeFrameApplied {
     // A turn Claude Code started by itself is opened on its session here,
     // before its first frame is recorded.
@@ -379,21 +468,7 @@ pub(crate) fn apply_claude_frame_plan(
                 "failed to reset Claude turn for automatic retry: {err:#}"
             ));
         }
-        let retry_context = context.clone();
-        let retry_tx = frames.input_tx.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(retry.delay);
-            dispatch_claude_retry_if_current(
-                &retry_context.state,
-                &retry_context.session_id,
-                &retry_context.token,
-                &retry_tx,
-                &retry_context.replay_prompt,
-                &retry_context.ownership,
-                &retry.ticket,
-                &retry_detail,
-            );
-        });
+        schedule_retry(context, &frames.input_tx, retry, retry_detail);
         return ClaudeFrameApplied::Continue;
     }
 

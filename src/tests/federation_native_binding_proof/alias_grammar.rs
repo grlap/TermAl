@@ -92,7 +92,10 @@ async fn federation_mailbox_alias_grammar_real_directory_rpc_and_mcp_retain_inve
                     .satellite
                     .federation_mailbox_actor(&satellite_native)
                     .unwrap(),
-                operation: FederationMailboxOperation::Directory { alias_basis: false },
+                operation: FederationMailboxOperation::Directory {
+                    alias_basis: false,
+                    include_role: false,
+                },
             },
         ))
         .await

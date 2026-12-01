@@ -58,7 +58,7 @@ use super::*;
 /// browser `<input maxLength={120}>` contract.
 pub(crate) const MAX_SESSION_ROLE_UTF16_UNITS: usize = 120;
 
-fn normalize_session_role(role: &str) -> std::result::Result<Option<String>, ApiError> {
+pub(crate) fn normalize_session_role(role: &str) -> std::result::Result<Option<String>, ApiError> {
     let trimmed = role.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -1145,6 +1145,10 @@ impl AppState {
                         "failed to build Claude delegation MCP config: {err:#}"
                     ))
                 })?;
+            let root_session_role = (!record.hidden
+                && record.is_local_session()
+                && record.session.parent_delegation_id.is_none())
+            .then(|| record.session.role.as_deref());
             let handle = spawn_claude_runtime_with_environment(
                 self.clone(),
                 record.session.id.clone(),
@@ -1165,6 +1169,7 @@ impl AppState {
                 Some(response_tx),
                 &project_environment,
                 read_only_git,
+                root_session_role,
             )
             .map_err(|err| {
                 ApiError::internal(format!(
@@ -1392,6 +1397,11 @@ impl AppState {
                 ));
             }
             SessionRuntime::None => {
+                let session_role = (!record.hidden
+                    && record.is_local_session()
+                    && record.session.parent_delegation_id.is_none())
+                .then(|| record.session.role.as_deref())
+                .flatten();
                 let handle = self
                     .start_acp_runtime_for_turn(
                         record.session.id.clone(),
@@ -1401,6 +1411,7 @@ impl AppState {
                         engram_mcp.as_ref().map(|config| &config.stdio),
                         &project_environment,
                         read_only_git,
+                        session_role,
                     )
                     .map_err(|err| {
                         ApiError::internal(format!(

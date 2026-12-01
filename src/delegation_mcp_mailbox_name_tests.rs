@@ -27,6 +27,8 @@ fn participant(host: &str, native: &str, name: &str) -> FederationMailboxPartici
         }
         .into(),
         name: name.into(),
+        role: None,
+        role_authoritative: None,
     }
 }
 

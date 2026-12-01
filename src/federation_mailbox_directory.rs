@@ -57,6 +57,15 @@ impl AppState {
         peer: &FederationPeerSnapshot,
         actor: &FederationMailboxActor,
     ) -> Result<FederationMailboxParticipant, ApiError> {
+        self.register_federation_mailbox_actor_with_role(peer, actor, None)
+    }
+
+    pub(crate) fn register_federation_mailbox_actor_with_role(
+        &self,
+        peer: &FederationPeerSnapshot,
+        actor: &FederationMailboxActor,
+        role_update: Option<(Option<String>, bool)>,
+    ) -> Result<FederationMailboxParticipant, ApiError> {
         actor.binding.validate()?;
         let participant = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -70,9 +79,19 @@ impl AppState {
             ) {
                 return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
             }
+            let session_id = actor.binding.participant_key();
+            let (role, role_authoritative) = match &role_update {
+                Some((role, authoritative)) => (role.clone(), authoritative.then_some(true)),
+                None => inner
+                    .federation
+                    .mailbox_directory
+                    .get(&session_id)
+                    .map(|row| (row.role.clone(), row.role_authoritative))
+                    .unwrap_or((None, None)),
+            };
             let participant = FederationMailboxParticipant {
                 binding: actor.binding.clone(),
-                session_id: actor.binding.participant_key(),
+                session_id,
                 name: federation_mailbox_display_name(&actor.name),
                 host_name: inner
                     .federation
@@ -81,6 +100,8 @@ impl AppState {
                     .expect("peer checked")
                     .display_name
                     .clone(),
+                role,
+                role_authoritative,
             };
             participant.validate()?;
             if inner
@@ -100,10 +121,21 @@ impl AppState {
                 if !federation_mailbox_remote_in_domain(domain, settings, peer, &actor.binding) {
                     return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
                 }
+                let mut updated = participant.clone();
+                if role_update.is_none() {
+                    if let Some(existing) = domain.mailbox_directory.get(&updated.session_id) {
+                        updated.role = existing.role.clone();
+                        updated.role_authoritative = existing.role_authoritative;
+                    } else {
+                        updated.role = None;
+                        updated.role_authoritative = None;
+                    }
+                }
+                updated.validate()?;
                 domain
                     .mailbox_directory
-                    .insert(participant.session_id.clone(), participant.clone());
-                Ok(participant.clone())
+                    .insert(updated.session_id.clone(), updated.clone());
+                Ok(updated)
             },
             |_| {},
             EngramBudgetClock::Real,

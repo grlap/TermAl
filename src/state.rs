@@ -2472,6 +2472,11 @@ pub(crate) struct SessionRecord {
     pub(crate) federation_automatic_mailbox_binding: Option<FederationMailboxBinding>,
     pub(crate) federation_retired_automatic_mailbox_bindings: Vec<FederationMailboxBinding>,
     pub(crate) federation_native_creation_id: String,
+    /// Display-only mirrored participant id copied from a remote summary for
+    /// remote proxy sessions; never persisted and never grants local authority.
+    pub(crate) mirrored_mailbox_participant_id: Option<String>,
+    /// Process-local host-context delivery tracking for this session's role.
+    pub(crate) session_role_notice: SessionRoleNoticeState,
     /// Starts at zero when loaded; never persisted across server instances.
     pub(crate) body_sequence: SessionBodySequence,
     /// Process-local synchronization; rebuilt only from matching archive provenance.
@@ -2801,6 +2806,25 @@ impl SessionRecord {
         }
     }
 
+    pub(crate) fn projected_mailbox_participant_id(&self) -> Option<String> {
+        self.mailbox_binding()
+            .map(FederationMailboxBinding::participant_key)
+            .or_else(|| {
+                (!self.is_local_session())
+                    .then(|| self.mirrored_mailbox_participant_id.clone())
+                    .flatten()
+            })
+    }
+
+    pub(crate) fn mark_session_role_compaction_refresh(&mut self) {
+        self.session_role_notice.mark_compaction_refresh();
+    }
+
+    pub(crate) fn rollback_session_role_notice_for_unsent_turn(&mut self, turn_generation: u64) {
+        self.session_role_notice
+            .rollback_for_unsent_turn(turn_generation);
+    }
+
     pub(crate) fn clear_runtime(&mut self) {
         self.pending_launcher_outputs.clear();
         self.codex_terminal_identity_unresolved = false;
@@ -2809,6 +2833,11 @@ impl SessionRecord {
         self.retained_dedicated_owners
             .retain(|owner| !owner.tree.is_confirmed());
         self.runtime = SessionRuntime::None;
+        if self.external_session_id.is_some() {
+            self.session_role_notice.prepare_for_resumed_runtime();
+        } else {
+            self.session_role_notice.reset_for_new_runtime();
+        }
         self.session.gemini_reasoning.clear_observation();
         self.engram_mcp_installed = None;
         // A runtime-started turn ends with its runtime.
@@ -2923,6 +2952,7 @@ impl SessionRecord {
         self.queue_pause_reason = snapshot.queue_pause_reason;
         self.engram.operator_paused = snapshot.operator_paused;
         self.auto_dispatch_pause_epoch = snapshot.pause_epoch;
+        self.session_role_notice.clear_in_flight();
     }
 
     /// Sets the explicit-resume latch and mirrors it onto the embedded

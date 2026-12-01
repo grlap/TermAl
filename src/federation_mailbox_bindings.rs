@@ -78,6 +78,8 @@ impl AppState {
                 binding,
                 host_name: "Central".to_owned(),
                 name: federation_mailbox_display_name(&record.session.name),
+                role: record.session.role.clone(),
+                role_authoritative: Some(true),
             };
             participant.validate()?;
             let index = inner.find_session_index(session_id).expect("root checked");

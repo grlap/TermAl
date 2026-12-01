@@ -5,8 +5,10 @@ use super::*;
 
 pub(crate) async fn serve_federation_participation(
     axum::Extension(peer): axum::Extension<FederationAuthenticatedPeer>,
+    Query(query): Query<FederationParticipationQuery>,
     Json(command): Json<FederationParticipationCommand>,
 ) -> Result<Json<Value>, ApiError> {
+    let include_role = query.include_role;
     let lease = peer.lease.ok_or_else(federation_stale_link)?;
     let app = lease
         .channel
@@ -26,13 +28,20 @@ pub(crate) async fn serve_federation_participation(
                     {
                         return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
                     }
-                    let catalog = federation_native_catalog_locked(
+                    let mut catalog = federation_native_catalog_locked(
                         inner,
                         after.as_deref(),
                         current.local.clone(),
                         current.central.clone(),
                         lease.incarnation.clone(),
                     )?;
+                    if include_role {
+                        catalog.roles_included = Some(true);
+                    } else {
+                        for root in &mut catalog.roots {
+                            root.role = None;
+                        }
+                    }
                     serde_json::to_value(catalog)
                         .map(Json)
                         .map_err(|_| ApiError::internal("mailbox catalog encoding failed"))
@@ -50,12 +59,17 @@ pub(crate) async fn serve_federation_participation(
                         return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
                     }
                     let root = federation_mailbox_root_locked(inner, &native_session_id)?;
+                    let mut catalog_root = federation_catalog_root(root);
+                    if !include_role {
+                        catalog_root.role = None;
+                    }
                     serde_json::to_value(FederationParticipationCatalog {
                         host: current.local.clone(),
                         central: current.central.clone(),
                         link_incarnation: lease.incarnation.clone(),
-                        roots: vec![federation_catalog_root(root)],
+                        roots: vec![catalog_root],
                         next: None,
+                        roles_included: include_role.then_some(true),
                     })
                     .map(Json)
                     .map_err(|_| ApiError::internal("native root encoding failed"))
@@ -117,6 +131,7 @@ pub(crate) async fn serve_federation_participation(
             {
                 return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
             }
+            let described_roles_included = described.roles_included == Some(true);
             let root = described
                 .roots
                 .into_iter()
@@ -126,9 +141,12 @@ pub(crate) async fn serve_federation_participation(
                         && root.native_creation_id == native_creation_id
                 })
                 .ok_or_else(|| ApiError::conflict(FEDERATION_STALE_AUTHORITY))?;
-            let participant = app
-                .admit_automatic_mailbox_root(&handle, &lease, root)
+            let mut participant = app
+                .admit_automatic_mailbox_root(&handle, &lease, root, described_roles_included)
                 .await?;
+            if !include_role {
+                participant.strip_role_metadata();
+            }
             serde_json::to_value(participant)
                 .map(Json)
                 .map_err(|_| ApiError::internal("mailbox participant encoding failed"))

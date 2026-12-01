@@ -274,6 +274,7 @@ pub(crate) fn spawn_acp_runtime(
         engram,
         &AppliedProjectEnvironment::default(),
         false,
+        None,
     )
 }
 
@@ -305,6 +306,7 @@ pub(crate) fn spawn_claude_runtime(
         model_options_tx,
         &AppliedProjectEnvironment::default(),
         approval_mode == ClaudeApprovalMode::ReadOnlyAutoApprove,
+        None,
     )
 }
 

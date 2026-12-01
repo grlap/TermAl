@@ -320,10 +320,20 @@ pub(crate) fn apply_claude_writer_command(
             clear_claude_replay_prompt_if_matches(&context.replay_prompt, replay_generation);
             return true;
         }
+        // If this turn delivered its role notice through the `UserPromptSubmit`
+        // hook (rather than an inline prompt prefix), roll back that hook
+        // acknowledgement so the retried attempt re-delivers the exact notice.
+        context.state.rollback_session_role_notice_for_claude_retry(
+            &context.session_id,
+            &context.token,
+            ticket.turn_generation,
+        );
     }
     // A hook answer is checked at the write boundary: a cancelled request is
-    // not written, and stale context is not either. Its context is delivered
-    // once it is written, and only then (`claude_compact_hook.rs`).
+    // not written, and stale context is not either. Compact-hook context is
+    // acknowledged after the write completes; role-hook context commits
+    // atomically before the write and rolls back on cancellation or write
+    // failure (`claude_compact_hook.rs`).
     let command = match command {
         ClaudeRuntimeCommand::Prompt(mut prompt) => {
             // Claude interprets native commands only when the original user
@@ -651,6 +661,7 @@ pub(crate) fn spawn_claude_runtime_with_environment(
     model_options_tx: Option<Sender<std::result::Result<Vec<SessionModelOption>, String>>>,
     project_environment: &AppliedProjectEnvironment,
     read_only_git: bool,
+    root_session_role: Option<Option<&str>>,
 ) -> Result<ClaudeRuntimeHandle> {
     if !state.agent_runtime_spawning_enabled {
         return Err(anyhow!(
@@ -693,7 +704,11 @@ pub(crate) fn spawn_claude_runtime_with_environment(
         Ok(command)
     })?;
     command.env("CLAUDE_CODE_ENTRYPOINT", "termal");
-    let termal_env = termal_agent_process_env(&session_id, &state.local_http_base_url())?;
+    let termal_env = termal_agent_process_env_with_role(
+        &session_id,
+        &state.local_http_base_url(),
+        root_session_role.flatten(),
+    )?;
     apply_agent_process_env(&mut command, Some(&termal_env), engram_mcp)?;
     project_environment.apply(&mut command);
     apply_read_only_git_environment(read_only_git, &mut command);
@@ -723,6 +738,9 @@ pub(crate) fn spawn_claude_runtime_with_environment(
     // writer registers, and a later settings change does not add or remove it
     // for this runtime (`claude_compact_hook.rs`).
     let compact_hook = claude_compact_hook_for_runtime(engram_mcp, &runtime_id).map(Arc::new);
+    let role_hook =
+        claude_role_hook_for_runtime(root_session_role.is_some(), approval_mode, &runtime_id)
+            .map(Arc::new);
 
     let replay_prompt = Arc::new(Mutex::new(None));
     // Which turn each stdout frame belongs to, shared by the writer (which
@@ -742,15 +760,17 @@ pub(crate) fn spawn_claude_runtime_with_environment(
         let writer_turn_ownership = turn_ownership.clone();
         let writer_cwd = cwd.clone();
         let writer_compact_hook = compact_hook.clone();
+        let writer_role_hook = role_hook.clone();
         // The writer owns no sender of the command channel it receives on,
         // so its loop ends once the runtime handle and the reader are gone.
         std::thread::spawn(move || {
             let mut stdin = stdin;
-            if let Err(err) = write_claude_initialize(
+            if let Err(err) = write_claude_initialize_with_hooks(
                 &mut stdin,
                 &writer_state,
                 &writer_session_id,
                 writer_compact_hook.as_deref(),
+                writer_role_hook.as_deref(),
             ) {
                 let _ = writer_state.handle_runtime_exit_if_matches(
                     &writer_session_id,
@@ -768,7 +788,8 @@ pub(crate) fn spawn_claude_runtime_with_environment(
                 writer_replay_prompt,
                 writer_cwd,
             )
-            .with_compact_hook(writer_compact_hook);
+            .with_compact_hook(writer_compact_hook)
+            .with_role_hook(writer_role_hook);
             run_claude_writer(&writer_context, &mut stdin, input_rx);
         });
     }
@@ -789,6 +810,7 @@ pub(crate) fn spawn_claude_runtime_with_environment(
         // (a no-op) does not trip the cd+git exec-sink guard.
         let reader_cwd = cwd.clone();
         let reader_compact_hook = compact_hook.clone();
+        let reader_role_hook = role_hook.clone();
         // The private MCP configuration file is owned by the stdout reader: it
         // is released on the first valid line Claude prints (startup and
         // configuration parsing are complete by then) and, as the fallback,
@@ -808,6 +830,7 @@ pub(crate) fn spawn_claude_runtime_with_environment(
                 reader_cwd.clone(),
             )
             .with_compact_hook(reader_compact_hook)
+            .with_role_hook(reader_role_hook)
             .with_bash_tool_shell(bash_tool_shell);
             let mut frames =
                 ClaudeReaderFrames::new(&context, reader_input_tx.clone(), model_options_tx);
@@ -1003,6 +1026,18 @@ pub(crate) fn write_claude_initialize(
     session_id: &str,
     compact_hook: Option<&ClaudeCompactHook>,
 ) -> Result<()> {
+    write_claude_initialize_with_hooks(writer, state, session_id, compact_hook, None)
+}
+
+/// Writes Claude initialize with both the optional SessionStart compact hook
+/// and the optional UserPromptSubmit session-role hook.
+pub(crate) fn write_claude_initialize_with_hooks(
+    writer: &mut impl Write,
+    state: &AppState,
+    session_id: &str,
+    compact_hook: Option<&ClaudeCompactHook>,
+    role_hook: Option<&ClaudeRoleHook>,
+) -> Result<()> {
     let guidance = termal_root_mailbox_guidance(state, session_id).unwrap_or_default();
     write_claude_message(
         writer,
@@ -1011,7 +1046,7 @@ pub(crate) fn write_claude_initialize(
             "type": "control_request",
             "request": {
                 "subtype": "initialize",
-                "hooks": claude_initialize_hooks(compact_hook),
+                "hooks": claude_initialize_hooks_with_role(compact_hook, role_hook),
                 "systemPrompt": "",
                 "appendSystemPrompt": guidance,
             }
