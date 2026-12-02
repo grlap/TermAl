@@ -822,6 +822,9 @@ fn engram_note_command_worktrees(
 /// on writing where it was placed; and it may now write under a check another
 /// session of its worktree has open.
 pub(crate) fn engram_note_turn_started(inner: &mut StateInner, index: usize) {
+    let session_id = inner.sessions[index].session.id.clone();
+    let turn_generation = inner.sessions[index].active_turn_generation;
+    clear_finished_unclassified_test_commands_locked(inner, &session_id, turn_generation, false);
     let record = &mut inner.sessions[index];
     let outstanding = &record.claude_outstanding;
     record

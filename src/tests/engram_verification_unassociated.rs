@@ -490,3 +490,398 @@ fn an_unassociated_receipt_stays_final_across_a_restart() {
         EngramVerificationRecordPrepared::Finished
     ));
 }
+
+#[test]
+fn a_finished_acp_turn_clears_orphaned_unclassified_command_and_settles_received_receipt() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = RegisteredLauncherTurn::committed_turn("unassociated-acp-turn-end");
+    let (runtime, _runtime_rx) = test_acp_runtime_handle(AcpAgent::Gemini, "acp-unassociated-rt");
+    let token = RuntimeToken::Acp(runtime.runtime_id.clone());
+    let input_tx = runtime.input_tx.clone();
+    turn.record_mut(|record| {
+        record.session.agent = Agent::Gemini;
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+    });
+    let mut turn_state = AcpTurnState::default();
+    let mut recorder = turn.recorder();
+    // Simulate a Gemini ACP tool call with no `/rawInput/command` that never
+    // emits a terminal `tool_call_update` before the turn finishes.
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "orphaned-acp-tool",
+            "status": "in_progress",
+            "title": "Run command",
+            "kind": "execute"
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    assert_eq!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .unclassified_commands
+            .len(),
+        1
+    );
+    let fixture = RegisteredLauncherTurn::after_start_with_stage(
+        turn,
+        recorder,
+        true,
+        &["node", "--test", "scripts/test-launcher.test.mjs"],
+        DETACHED_COMMAND,
+    );
+
+    // While the ACP turn is still active, the open unclassified tool call keeps
+    // the held receipt in `Received` (`NoLaunchRow`).
+    let (receipt, settlement) = complete(&fixture);
+    assert_eq!(settlement, EngramVerificationRecordSettlement::NoLaunchRow);
+    let digest = held_digest(&fixture);
+    assert!(held_unassociated(&fixture));
+
+    // Finishing the ACP turn (without restarting the runtime or server) clears
+    // that turn's orphaned `unclassified_commands` entry and lets the held
+    // receipt transition cleanly to `Unassociated`.
+    fixture
+        .turn
+        .state
+        .finish_turn_ok_if_runtime_matches(&fixture.turn.session_id, &token)
+        .unwrap();
+    assert!(
+        fixture
+            .turn
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .unclassified_commands
+            .is_empty(),
+        "finishing the turn must drop its orphaned unclassified_commands entries"
+    );
+    let EngramVerificationRecordSettlement::Unassociated { reason } = look_again(&fixture) else {
+        panic!("held receipt must become final unassociated after its ACP turn finishes");
+    };
+    assert_eq!(
+        assert_final_unassociated(&fixture, &receipt, &digest),
+        reason
+    );
+}
+
+#[test]
+fn an_unclassified_command_from_an_earlier_turn_or_idle_session_never_holds_a_received_receipt() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = RegisteredLauncherTurn::committed_turn("unassociated-stale-unclassified");
+    let (runtime, _runtime_rx) = test_acp_runtime_handle(AcpAgent::Gemini, "acp-stale-rt");
+    let input_tx = runtime.input_tx.clone();
+    turn.record_mut(|record| {
+        record.session.agent = Agent::Gemini;
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+    });
+    let mut turn_state = AcpTurnState::default();
+    let mut recorder = turn.recorder();
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "earlier-turn-tool",
+            "status": "in_progress",
+            "title": "Read file",
+            "kind": "read"
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    let fixture = RegisteredLauncherTurn::after_start_with_stage(
+        turn,
+        recorder,
+        true,
+        &["node", "--test", "scripts/test-launcher.test.mjs"],
+        DETACHED_COMMAND,
+    );
+    let (receipt, settlement) = complete(&fixture);
+    assert_eq!(settlement, EngramVerificationRecordSettlement::NoLaunchRow);
+    let digest = held_digest(&fixture);
+
+    // Defense in depth: even if an unclassified entry somehow remained in the
+    // map after the session moved to Idle, it cannot hold the receipt forever.
+    fixture
+        .turn
+        .record_mut(|record| record.session.status = SessionStatus::Idle);
+    let reg = registration(&fixture);
+    assert!(
+        engram_verification_record_unassociable_locked(
+            &fixture.turn.state.inner.lock().unwrap(),
+            &reg,
+        )
+        .is_some(),
+        "an idle session cannot hold a receipt on an unclassified command placeholder"
+    );
+
+    // Defense in depth: even while Active in a newer turn generation, an
+    // unpruned placeholder from an earlier generation cannot hold the receipt.
+    {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        inner.sessions[index].session.status = SessionStatus::Active;
+        inner.sessions[index].active_turn_generation += 1;
+        assert_eq!(
+            inner.test_runs.unclassified_commands.len(),
+            1,
+            "stale placeholder should still be present before turn-start pruning"
+        );
+        assert!(
+            engram_verification_record_unassociable_locked(&inner, &reg).is_some(),
+            "an earlier-generation placeholder must not hold a receipt in a newer active turn"
+        );
+        engram_note_turn_started(&mut inner, index);
+        assert!(
+            inner.test_runs.unclassified_commands.is_empty(),
+            "engram_note_turn_started must prune earlier turns' unclassified_commands"
+        );
+    }
+
+    let EngramVerificationRecordSettlement::Unassociated { reason } = look_again(&fixture) else {
+        panic!("held receipt must become final unassociated once no live turn command remains");
+    };
+    assert_eq!(
+        assert_final_unassociated(&fixture, &receipt, &digest),
+        reason
+    );
+}
+
+#[test]
+fn a_failed_acp_turn_clears_orphaned_unclassified_command_and_settles_received_receipt() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = RegisteredLauncherTurn::committed_turn("unassociated-acp-turn-fail");
+    let (runtime, _runtime_rx) =
+        test_acp_runtime_handle(AcpAgent::Gemini, "acp-unassociated-fail-rt");
+    let token = RuntimeToken::Acp(runtime.runtime_id.clone());
+    let input_tx = runtime.input_tx.clone();
+    turn.record_mut(|record| {
+        record.session.agent = Agent::Gemini;
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+    });
+    let mut turn_state = AcpTurnState::default();
+    let mut recorder = turn.recorder();
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "failed-turn-orphaned-acp-tool",
+            "status": "in_progress",
+            "title": "Run command",
+            "kind": "execute"
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    let fixture = RegisteredLauncherTurn::after_start_with_stage(
+        turn,
+        recorder,
+        true,
+        &["node", "--test", "scripts/test-launcher.test.mjs"],
+        DETACHED_COMMAND,
+    );
+
+    let (receipt, settlement) = complete(&fixture);
+    assert_eq!(settlement, EngramVerificationRecordSettlement::NoLaunchRow);
+    let digest = held_digest(&fixture);
+
+    // Ending the ACP turn via the error path must also prune its orphaned
+    // unclassified placeholder and let the held receipt settle to Unassociated.
+    fixture
+        .turn
+        .state
+        .fail_turn_if_runtime_matches(&fixture.turn.session_id, &token, "acp turn failed")
+        .unwrap();
+    assert!(
+        fixture
+            .turn
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .unclassified_commands
+            .is_empty(),
+        "failing the turn must drop its orphaned unclassified_commands entries"
+    );
+    let EngramVerificationRecordSettlement::Unassociated { reason } = look_again(&fixture) else {
+        panic!("held receipt must become final unassociated after its ACP turn fails");
+    };
+    assert_eq!(
+        assert_final_unassociated(&fixture, &receipt, &digest),
+        reason
+    );
+}
+
+#[test]
+fn a_first_frame_terminal_acp_tool_call_cannot_open_a_retroactive_measured_check() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = RegisteredLauncherTurn::committed_turn("acp-first-frame-terminal-no-check");
+    let (runtime, _runtime_rx) =
+        test_acp_runtime_handle(AcpAgent::Gemini, "acp-terminal-no-check-rt");
+    let input_tx = runtime.input_tx.clone();
+    let named_root =
+        turn.record(|record| record.engram.observed_source_root().unwrap().root.clone());
+    turn.record_mut(|record| {
+        record.session.agent = Agent::Gemini;
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+    });
+    let mut turn_state = AcpTurnState::default();
+    let mut recorder = turn.recorder();
+
+    // A first-frame terminal tool_call carrying a recognizable test command in
+    // the named root must record the terminal card without synthesizing a
+    // post-execution start, opening a measured check, or recording a launch
+    // observation row.
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "retroactive-cargo-test",
+            "status": "completed",
+            "title": "cargo test",
+            "kind": "execute",
+            "rawInput": { "command": "cargo test", "cwd": named_root },
+            "rawOutput": { "exitCode": 0, "stdout": "ok" }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+
+    // Start capture inserts `active_turn_checks` and `test_run_observations`
+    // synchronously inside `handle_acp_session_update`; assert directly without
+    // waiting on snapshot timers.
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session_id).unwrap();
+        let record = &inner.sessions[index];
+        assert!(
+            record.engram.active_turn_checks.is_empty(),
+            "first-frame terminal tool_call must not open a retroactive measured check: {:?}",
+            record.engram.active_turn_checks
+        );
+        assert!(
+            inner.test_runs.unclassified_commands.is_empty(),
+            "first-frame terminal tool_call must not leak into unclassified_commands"
+        );
+        assert!(
+            inner.test_run_observations.is_empty(),
+            "first-frame terminal tool_call must not create an observed command start"
+        );
+        assert!(
+            record.session.messages.iter().any(|message| matches!(
+                message,
+                Message::Command {
+                    command,
+                    status: CommandStatus::Success,
+                    ..
+                } if command == "cargo test"
+            )),
+            "first-frame terminal tool_call should still record its terminal command card"
+        );
+    }
+
+    // Positive control: an `in_progress` tool_call with the exact same command
+    // and named-root `cwd` opens both a measured check and a test observation
+    // row synchronously, and a subsequent `cancelled` update closes both with
+    // an `Unknown` exit outcome.
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "started-cargo-test",
+            "status": "in_progress",
+            "title": "cargo test",
+            "kind": "execute",
+            "rawInput": { "command": "cargo test", "cwd": named_root }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session_id).unwrap();
+        let checks = &inner.sessions[index].engram.active_turn_checks;
+        assert_eq!(
+            checks.len(),
+            1,
+            "in_progress cargo test in the named root must open a measured check"
+        );
+        assert_eq!(checks[0].key, "started-cargo-test");
+        assert!(checks[0].end.is_none());
+        assert_eq!(inner.test_run_observations.len(), 1);
+        assert!(
+            inner
+                .test_run_observations
+                .values()
+                .all(|row| row.summary.ended_at.is_none())
+        );
+    }
+
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "started-cargo-test",
+            "status": "cancelled",
+            "title": "cargo test",
+            "kind": "execute",
+            "rawInput": { "command": "cargo test", "cwd": named_root }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session_id).unwrap();
+        let checks = &inner.sessions[index].engram.active_turn_checks;
+        assert_eq!(checks.len(), 1);
+        let end = checks[0]
+            .end
+            .as_ref()
+            .expect("cancelled tool_call_update must close the open measured check");
+        assert_eq!(end.exit, EngramCommandExit::Unknown);
+        assert!(
+            inner
+                .test_run_observations
+                .values()
+                .all(|row| row.summary.ended_at.is_some()),
+            "cancelled tool_call_update must close the observed test row"
+        );
+    }
+}

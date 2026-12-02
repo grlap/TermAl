@@ -1924,3 +1924,146 @@ fn a_results_file_unreadable_at_the_first_resume_never_ends_the_wait() {
     );
     assert!(fixture.pending_waits().is_empty());
 }
+
+#[test]
+fn a_record_follow_up_wait_clears_after_acp_turn_finish_releases_orphaned_unclassified_command() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let (fixture, directory) = resumed_on_failure("record-acp-unclassified-clear");
+    let (runtime, _runtime_rx) = test_acp_runtime_handle(AcpAgent::Gemini, "acp-wait-clear-rt");
+    let token = RuntimeToken::Acp(runtime.runtime_id.clone());
+    let input_tx = runtime.input_tx.clone();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.session).unwrap();
+        let record = &mut inner.sessions[index];
+        record.session.agent = Agent::Gemini;
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+        record.active_turn_generation = 1;
+    }
+
+    // Seed a committed-input body + receipt for the run in `record_follow_up`.
+    let reg = registration(&fixture, RUN);
+    let record_id = "fedcba9876543210fedcba9876543210";
+    let source_id = EngramSourceId {
+        commit: COMMIT.into(),
+        tree: "1111111111111111111111111111111111111111".into(),
+        submodules: Vec::new(),
+        changes: Vec::new(),
+        git_delta: None,
+    };
+    let body = EngramVerificationRecordBody {
+        registration: EngramVerificationRecordRegistration {
+            host_run_id: reg.run_id.clone(),
+            request_identity: reg.request_identity.clone(),
+            registered_at: reg.registered_at.clone(),
+            initiating_session_id: reg.initiating_session_id.clone(),
+            owning_session_id: Some(reg.owning_session_id.clone()),
+            binding: reg.work_binding.clone().unwrap(),
+            root: EngramVerificationRecordRoot {
+                workspace_id: reg.named_root.as_ref().unwrap().workspace_id.clone(),
+                generation: reg.named_root.as_ref().unwrap().generation as i64,
+                state: EngramVerificationRecordRootState::Named,
+            },
+        },
+        input: EngramVerificationRecordInput::SourceId {
+            source_id: source_id.clone(),
+        },
+        run: EngramVerificationRecordRun {
+            mode: EngramVerificationRecordMode::Focused,
+            command: "node scripts/test-launcher.mjs focused --input commit -- cargo test".into(),
+            started_at: test_run_timestamp(),
+            finished_at: test_run_timestamp(),
+            outcome: EngramVerificationRecordRunOutcome::Failed,
+        },
+        checks: vec![EngramVerificationRecordCheck {
+            stage: "focused".into(),
+            check_kind: EngramVerificationRecordCheckKind::Test,
+            command: "cargo test".into(),
+            check_fingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                .into(),
+            started_at: Some(test_run_timestamp()),
+            completed_at: Some(test_run_timestamp()),
+            outcome: EngramVerificationRecordCheckOutcome::Failed,
+            summary: Some("fixture terminal failure".into()),
+            refs: Vec::new(),
+            counts: None,
+        }],
+        post_run: EngramVerificationRecordPostRun::SourceId(
+            EngramVerificationRecordSourcePostRun { source_id },
+        ),
+    };
+    let receipt = EngramVerificationRecordReceipt {
+        operation: "0123456789abcdef0123456789abcdef".into(),
+        producer: "0123456789abcdef0123456789abcdef".into(),
+        verifications: vec![EngramVerificationRecordVerification {
+            stage: "focused".into(),
+            record_id: record_id.into(),
+        }],
+        run_outcome: body.run.outcome,
+    };
+
+    // An open ACP tool call with no `/rawInput/command` enters `unclassified_commands`.
+    let mut turn_state = AcpTurnState::default();
+    let mut recorder = SessionRecorder::new(fixture.state.clone(), fixture.session.clone());
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "wait-orphaned-tool",
+            "status": "in_progress",
+            "title": "Run command",
+            "kind": "execute"
+        }),
+        &fixture.state,
+        &fixture.session,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+
+    // While that ACP turn is still active, completion holds the receipt as
+    // `Received` and the `record_follow_up` wait stays pending.
+    let settlement = fixture
+        .state
+        .complete_engram_verification_record(&reg, &body, &receipt);
+    assert_eq!(settlement, EngramVerificationRecordSettlement::NoLaunchRow);
+    fixture.state.refresh_test_run_waits();
+    assert_eq!(fixture.pending_waits().len(), 1);
+    assert!(
+        engram_verification_record_progress(&directory)
+            .is_some_and(|p| matches!(p, EngramVerificationRecordProgress::Received { .. }))
+    );
+
+    // Finishing the ACP turn clears the orphaned placeholder; the next producer
+    // look marks the receipt `Unassociated` and `refresh_test_run_waits`
+    // consumes the wait so the idle session stops reporting a pending wait.
+    fixture
+        .state
+        .finish_turn_ok_if_runtime_matches(&fixture.session, &token)
+        .unwrap();
+    let updated_reg = registration(&fixture, RUN);
+    let final_settlement =
+        fixture
+            .state
+            .complete_engram_verification_record(&updated_reg, &body, &receipt);
+    assert!(matches!(
+        final_settlement,
+        EngramVerificationRecordSettlement::Unassociated { .. }
+    ));
+    fixture.state.refresh_test_run_waits();
+    assert!(
+        fixture.pending_waits().is_empty(),
+        "test-run wait must clear once the held receipt becomes Unassociated"
+    );
+    let prompts = fixture.queued_prompts();
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(
+        prompts[0].contains(&format!(
+            "- `{RUN}`: unassociated; Engram record(s) `{record_id}`"
+        )),
+        "{}",
+        prompts[0]
+    );
+}

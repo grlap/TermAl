@@ -340,6 +340,14 @@ impl AppState {
         // Retained work can become hazardous without a fresh frame callback.
         // Freeze the source-attribution decision under this same close lock.
         engram_reconcile_claude_consumer(inner, index);
+        let closed_session_id = inner.sessions[index].session.id.clone();
+        let closed_turn_generation = inner.sessions[index].active_turn_generation;
+        clear_finished_unclassified_test_commands_locked(
+            inner,
+            &closed_session_id,
+            closed_turn_generation,
+            true,
+        );
         let record = &inner.sessions[index];
         let Some(mut trace) = record.engram.unadmitted_active_turn.as_ref().cloned() else {
             return;

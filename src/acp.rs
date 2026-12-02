@@ -2447,6 +2447,29 @@ pub(crate) fn is_acp_config_update_kind(kind: &str, agent: AcpAgent) -> bool {
         || (matches!(agent, AcpAgent::Gemini | AcpAgent::Kimi) && kind == "config_option_update")
 }
 
+/// Refines any earlier ACP tool start and completes its command card without
+/// synthesizing a retroactive start when a terminal frame arrives first.
+fn finish_acp_tool_call(
+    recorder: &mut SessionRecorder,
+    key: &str,
+    command: &str,
+    ran: Option<&str>,
+    cwd: Option<&str>,
+    update: &Value,
+    agent: AcpAgent,
+    exit: EngramCommandExit,
+) -> Result<()> {
+    recorder.command_described(key, ran, cwd)?;
+    recorder.command_completed_with_reported_command(
+        key,
+        command,
+        ran,
+        &summarize_acp_tool_output(update, agent),
+        acp_tool_status(update),
+        exit,
+    )
+}
+
 /// Handles ACP session update.
 pub(crate) fn handle_acp_session_update(
     update: &Value,
@@ -2484,21 +2507,43 @@ pub(crate) fn handle_acp_session_update(
         "tool_call" => {
             finish_acp_thinking(recorder, turn_state, agent)?;
             recorder.finish_streaming_text()?;
-            // Kimi's pending create is the placeholder its provider streams
-            // the call's arguments into; the call is dispatched only by the
-            // later frame that carries its input, and a command registered
-            // from the placeholder would begin a check before its first
-            // snapshot (`named_late` in the turn's checks).
-            let starts_call = agent != AcpAgent::Kimi
-                || update.get("status").and_then(Value::as_str) != Some("pending");
-            if starts_call {
-                if let Some((key, command)) = acp_tool_identity(update) {
-                    recorder.command_started_in(
-                        &key,
-                        &command,
-                        acp_tool_command(update),
-                        acp_tool_cwd(update),
-                    )?;
+            if let Some((key, command)) = acp_tool_identity(update) {
+                let (ran, cwd) = (acp_tool_command(update), acp_tool_cwd(update));
+                match update.get("status").and_then(Value::as_str) {
+                    Some("completed" | "failed" | "error") => {
+                        finish_acp_tool_call(
+                            recorder,
+                            &key,
+                            &command,
+                            ran,
+                            cwd,
+                            update,
+                            agent,
+                            EngramHost::acp_command_exit(agent, update),
+                        )?;
+                    }
+                    Some("cancelled" | "canceled") => {
+                        finish_acp_tool_call(
+                            recorder,
+                            &key,
+                            &command,
+                            ran,
+                            cwd,
+                            update,
+                            agent,
+                            EngramCommandExit::Unknown,
+                        )?;
+                    }
+                    status => {
+                        // Kimi's pending create is the placeholder its provider streams
+                        // the call's arguments into; the call is dispatched only by the
+                        // later frame that carries its input, and a command registered
+                        // from the placeholder would begin a check before its first
+                        // snapshot (`named_late` in the turn's checks).
+                        if agent != AcpAgent::Kimi || status != Some("pending") {
+                            recorder.command_started_in(&key, &command, ran, cwd)?;
+                        }
+                    }
                 }
             }
         }
@@ -2515,17 +2560,30 @@ pub(crate) fn handle_acp_session_update(
                             recorder.command_started_in(&key, &command, ran, cwd)?;
                         }
                     }
-                    Some("completed") | Some("failed") | Some("error") => {
+                    Some("completed" | "failed" | "error") => {
                         // What the call ran, or where, may be told only as
                         // it ends.
-                        recorder.command_described(&key, ran, cwd)?;
-                        recorder.command_completed_with_reported_command(
+                        finish_acp_tool_call(
+                            recorder,
                             &key,
                             &command,
                             ran,
-                            &summarize_acp_tool_output(update, agent),
-                            acp_tool_status(update),
+                            cwd,
+                            update,
+                            agent,
                             EngramHost::acp_command_exit(agent, update),
+                        )?;
+                    }
+                    Some("cancelled" | "canceled") => {
+                        finish_acp_tool_call(
+                            recorder,
+                            &key,
+                            &command,
+                            ran,
+                            cwd,
+                            update,
+                            agent,
+                            EngramCommandExit::Unknown,
                         )?;
                     }
                     // An update without a status may still say what the call
@@ -2709,7 +2767,9 @@ pub(crate) fn acp_tool_status(update: &Value) -> CommandStatus {
                 CommandStatus::Success
             }
         }
-        Some("failed") | Some("error") => CommandStatus::Error,
+        Some("failed") | Some("error") | Some("cancelled") | Some("canceled") => {
+            CommandStatus::Error
+        }
         _ => CommandStatus::Running,
     }
 }

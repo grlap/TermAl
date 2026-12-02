@@ -171,3 +171,161 @@ fn a_successful_unaliased_detached_launch_never_reports_a_terminal_test_pass() {
         assert!(row.evidence.is_empty());
     }
 }
+
+#[test]
+fn acp_terminal_tool_call_and_cancelled_update_do_not_leak_unclassified_commands() {
+    let fixture = RunFixture::new("acp-terminal-and-cancelled-unclassified");
+    let session = owner(&fixture);
+    let (runtime, _runtime_rx) = test_acp_runtime_handle(AcpAgent::Gemini, "gemini-acp-runtime");
+    let input_tx = runtime.input_tx.clone();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&session).unwrap();
+        let record = &mut inner.sessions[index];
+        record.session.agent = Agent::Gemini;
+        record.session.status = SessionStatus::Active;
+        record.runtime = SessionRuntime::Acp(runtime);
+        record.active_turn_generation = 1;
+    }
+    let mut turn_state = AcpTurnState::default();
+    let mut recorder = SessionRecorder::new(fixture.state.clone(), session.clone());
+
+    // 1. One-shot terminal `tool_call` (no `/rawInput/command`) must not leave an
+    //    orphaned placeholder in `unclassified_commands`.
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "one-shot-completed",
+            "status": "completed",
+            "title": "Read file",
+            "kind": "read"
+        }),
+        &fixture.state,
+        &session,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .unclassified_commands
+            .is_empty(),
+        "one-shot completed tool_call must not leak into unclassified_commands"
+    );
+
+    // 2. One-shot cancelled `tool_call` must also leave `unclassified_commands` empty.
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "one-shot-cancelled",
+            "status": "cancelled",
+            "title": "Background command",
+            "kind": "execute"
+        }),
+        &fixture.state,
+        &session,
+        &input_tx,
+        &mut turn_state,
+        &mut recorder,
+        AcpAgent::Gemini,
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .unclassified_commands
+            .is_empty(),
+        "one-shot cancelled tool_call must not leak into unclassified_commands"
+    );
+
+    // 3. `tool_call` starting in_progress followed by `tool_call_update` with
+    //    `cancelled` or `canceled` clears `unclassified_commands` and ends the card.
+    for (id, terminal_status) in [("cancel-uk", "cancelled"), ("cancel-us", "canceled")] {
+        handle_acp_session_update(
+            &json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": id,
+                "status": "in_progress",
+                "title": "Run command",
+                "kind": "execute"
+            }),
+            &fixture.state,
+            &session,
+            &input_tx,
+            &mut turn_state,
+            &mut recorder,
+            AcpAgent::Gemini,
+        )
+        .unwrap();
+        assert_eq!(
+            fixture
+                .state
+                .inner
+                .lock()
+                .unwrap()
+                .test_runs
+                .unclassified_commands
+                .len(),
+            1
+        );
+        handle_acp_session_update(
+            &json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "status": terminal_status,
+                "title": "Run command",
+                "kind": "execute"
+            }),
+            &fixture.state,
+            &session,
+            &input_tx,
+            &mut turn_state,
+            &mut recorder,
+            AcpAgent::Gemini,
+        )
+        .unwrap();
+        assert!(
+            fixture
+                .state
+                .inner
+                .lock()
+                .unwrap()
+                .test_runs
+                .unclassified_commands
+                .is_empty(),
+            "tool_call_update status `{terminal_status}` must clear unclassified_commands"
+        );
+    }
+
+    let inner = fixture.state.inner.lock().unwrap();
+    let index = inner.find_session_index(&session).unwrap();
+    let statuses: Vec<CommandStatus> = inner.sessions[index]
+        .session
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::Command { status, .. } => Some(*status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        vec![
+            CommandStatus::Success,
+            CommandStatus::Error,
+            CommandStatus::Error,
+            CommandStatus::Error,
+        ]
+    );
+}

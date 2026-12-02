@@ -136,6 +136,7 @@ fn focused_dart_receipt_settlement_respects_original_worktree_and_shell_boundari
         {
             let mut inner = fixture.state.inner.lock().unwrap();
             let index = inner.find_session_index(&session).unwrap();
+            inner.sessions[index].session.status = SessionStatus::Active;
             inner.sessions[index].runtime = SessionRuntime::Codex(runtime);
             inner.sessions[index].engram.work_binding = Some(binding());
             inner.engram_work_source_roots.push(named.clone());

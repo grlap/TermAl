@@ -2980,7 +2980,8 @@ pub(crate) fn engram_verification_record_unassociable_locked(
     }
     {
         // An ACP start can acquire both its command and cwd on a later
-        // description. No historical observation scan is needed here.
+        // description while its turn is still live. Entries left behind by a
+        // finished turn or on an idle session cannot describe a new launch.
         if inner
             .test_runs
             .unclassified_commands
@@ -2988,6 +2989,11 @@ pub(crate) fn engram_verification_record_unassociable_locked(
             .any(|pending| {
                 pending.origin.session_id == session_id
                     && pending.origin.runtime_identity == runtime
+                    && pending.origin.turn_generation == record.active_turn_generation
+                    && matches!(
+                        record.session.status,
+                        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+                    )
             })
             || record.pending_launcher_outputs.keys().any(|id| {
                 observations.get(id).is_some_and(|row| {

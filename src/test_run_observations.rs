@@ -39,6 +39,29 @@ pub(crate) enum LauncherOutputOwner {
     CodexItem,
 }
 
+/// Drops `unclassified_commands` placeholders belonging to finished turns of
+/// `session_id` (including `turn_generation` itself when `include_turn` is true
+/// at turn close). Commands whose output can outlive a turn (such as Claude
+/// background Bash tasks or Codex launcher items) supply their command at start
+/// and live in `test_run_observations` / `pending_launcher_outputs`, never here.
+pub(crate) fn clear_finished_unclassified_test_commands_locked(
+    inner: &mut StateInner,
+    session_id: &str,
+    turn_generation: u64,
+    include_turn: bool,
+) {
+    inner.test_runs.unclassified_commands.retain(|_, pending| {
+        if pending.origin.session_id != session_id {
+            return true;
+        }
+        if include_turn {
+            pending.origin.turn_generation > turn_generation
+        } else {
+            pending.origin.turn_generation >= turn_generation
+        }
+    });
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TestRunCommandObservation {
