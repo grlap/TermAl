@@ -74,6 +74,7 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
                 let _decode_timing = timings.scoped(BootStateLoadPhase::SessionDecode);
                 let mut record: PersistedSessionRecord = serde_json::from_str(&encoded)
                     .with_context(|| format!("failed to parse persisted session `{session_id}`"))?;
+                record.loaded_from_sqlite = true;
                 if record.session.id != session_id {
                     bail!(
                         "row id `{session_id}` does not match embedded id `{}`",

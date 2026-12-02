@@ -82,9 +82,11 @@ impl AppState {
         model_override_applied: bool,
         promotion_guidance: Option<bool>,
         reservation: Option<Uuid>,
-        deadline: std::time::Instant,
+        timeout: Duration,
     ) -> Result<Option<GeminiConversationState>> {
-        let (expected, dispatch) = {
+        let clock = self.engram_budget_clock();
+        let fence_deadline = clock.now() + timeout;
+        let (expected, dispatch, captured_generation) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let index = inner
                 .find_session_index(session_id)
@@ -124,13 +126,21 @@ impl AppState {
                     previous.is_some_and(|previous| previous.guidance_owed)
                 },
             };
-            let dispatch = if previous == Some(&expected) {
-                None
+            if previous == Some(&expected)
+                && reservation.is_none()
+                && record.gemini_conversation_is_durable(external_id, &expected)
+            {
+                return Ok(Some(expected));
+            }
+            let (dispatch, captured_generation) = if previous == Some(&expected) {
+                (None, record.gemini_conversation_generation)
             } else {
                 if newly_bound {
                     set_record_external_session_id(record, Some(external_id.to_owned()));
                 }
                 record.gemini_conversation = Some(expected.clone());
+                record.mark_gemini_conversation_dirty();
+                let generation = record.gemini_conversation_generation;
                 inner.stamp_session_at_index(index);
                 let outcome = if newly_bound {
                     self.commit_gemini_snapshot_locked(&mut inner)?
@@ -138,16 +148,17 @@ impl AppState {
                     self.persist_internal_locked_with_outcome(&inner)?
                 };
                 outcome.require_session_saved(session_id)?;
-                Some(outcome.dispatch)
+                (Some(outcome.dispatch), generation)
             };
-            (expected, dispatch)
+            (expected, dispatch, captured_generation)
         };
         let target = PersistFenceTarget::GeminiConversation {
             session_id: session_id.to_owned(),
             expected: expected.clone(),
         };
         if dispatch != Some(PersistDispatch::Synchronous) {
-            let (fence, waiter) = PersistFence::new(target.clone(), deadline);
+            let (fence, waiter) =
+                PersistFence::new_with_clock(target.clone(), fence_deadline, clock);
             if self
                 .persist_tx
                 .send(PersistRequest::Fence(Box::new(fence)))
@@ -156,6 +167,12 @@ impl AppState {
                 waiter.wait().map_err(|error| {
                     anyhow!("Gemini conversation row was not acknowledged: {error:?}")
                 })?;
+                self.record_durable_gemini_conversation(
+                    session_id,
+                    captured_generation,
+                    external_id,
+                    &expected,
+                );
                 return Ok(Some(expected));
             }
             if dispatch == Some(PersistDispatch::BackgroundQueued) {
@@ -166,7 +183,31 @@ impl AppState {
         if !target.is_already_durable(&connection)? {
             bail!("Gemini conversation was not confirmed in its saved row");
         }
+        self.record_durable_gemini_conversation(
+            session_id,
+            captured_generation,
+            external_id,
+            &expected,
+        );
         Ok(Some(expected))
+    }
+
+    fn record_durable_gemini_conversation(
+        &self,
+        session_id: &str,
+        generation: u64,
+        external_id: &str,
+        expected: &GeminiConversationState,
+    ) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            return;
+        };
+        inner.sessions[index].record_durable_gemini_conversation(
+            generation,
+            Some(external_id.to_owned()),
+            Some(expected.clone()),
+        );
     }
 
     // Called with the ACP reader's cache locked after fencing the protected row.
@@ -208,9 +249,11 @@ impl AppState {
         }
         conversation.confirmed_reset = Some(confirmation);
         conversation.model_override_applied = false;
+        record.mark_gemini_conversation_dirty();
         inner.stamp_session_at_index(index);
         if let Err(error) = self.persist_session_internal_locked(&inner, session_id) {
             inner.sessions[index].gemini_conversation = Some(expected.clone());
+            inner.sessions[index].mark_gemini_conversation_dirty();
             inner.stamp_session_at_index(index);
             return Err(error.context(GeminiPromptDeferred::ConversationNotDurable));
         }
@@ -240,6 +283,7 @@ impl AppState {
         }
         if let Some(conversation) = &mut record.gemini_conversation {
             conversation.model_override_applied = false;
+            record.mark_gemini_conversation_dirty();
         }
         inner.stamp_session_at_index(index);
         self.persist_session_internal_locked(&inner, session_id)
@@ -284,9 +328,11 @@ impl AppState {
                 conversation.model_override_applied = false;
                 conversation.confirmed_reset = Some(proof.clone());
             }
+            record.mark_gemini_conversation_dirty();
             inner.stamp_session_at_index(index);
             if let Err(error) = self.persist_session_internal_locked(&inner, session_id) {
                 inner.sessions[index].gemini_conversation = expected.cloned();
+                inner.sessions[index].mark_gemini_conversation_dirty();
                 inner.stamp_session_at_index(index);
                 return Err(error.context(GeminiPromptDeferred::ConversationNotDurable));
             }

@@ -1191,6 +1191,45 @@ impl GeminiConfigFixture {
         Ok(())
     }
 
+    fn prompt_until_settled(&self, model: &str, on_request: impl FnMut(&Value)) -> Result<()> {
+        let mut command = self.command(model);
+        command.resume_session_id = self.durable_id();
+        handle_acp_prompt_command(
+            &mut GeminiConfigWriter {
+                frame: Vec::new(),
+                on_request,
+            },
+            &self.pending,
+            &self.state,
+            &self.session_id,
+            &self.runtime,
+            &self.handle.turn_lifecycle,
+            &RuntimeToken::Acp(self.handle.runtime_id.clone()),
+            None,
+            AcpAgent::Gemini,
+            command,
+        )?;
+        // Require the synchronous test callback to have already answered
+        // `session/prompt` before waiting; once answered, the spawned response
+        // thread unconditionally clears `turn_lifecycle` (on both Ok and Err)
+        // with no wall-clock timeout dependency.
+        assert!(
+            self.pending
+                .lock()
+                .expect("ACP pending requests mutex poisoned")
+                .is_empty(),
+            "prompt_until_settled requires on_request to answer session/prompt synchronously"
+        );
+        let (active_lock, condvar) = &*self.handle.turn_lifecycle;
+        let active = active_lock
+            .lock()
+            .expect("ACP turn lifecycle mutex poisoned");
+        let _active = condvar
+            .wait_while(active, |active| *active)
+            .expect("ACP turn lifecycle mutex poisoned while waiting");
+        Ok(())
+    }
+
     fn prepare_prompt_discovery(
         &self,
         discovery: &GeminiPromptDiscovery<'_>,
@@ -2216,6 +2255,13 @@ fn refresh_during_reset_save(
         })
         .unwrap();
     fixture.update_settings(json!({"model":"default"})).unwrap();
+    // Model an in-flight unpersisted override write so the reset save genuinely
+    // requires a persistence fence before clearing `model_override_applied`.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.session_id).unwrap();
+        inner.sessions[index].mark_gemini_conversation_dirty();
+    }
     let (tx, rx) = mpsc::channel();
     let original = std::mem::replace(&mut fixture.state.persist_tx, tx);
     let result = std::thread::scope(|scope| {
@@ -2649,13 +2695,12 @@ fn gemini_refresh_persists_reset_for_a_legacy_bound_conversation() {
                     db,
                 )));
                 let mut batch = PersistFenceBatch::default();
-                // Service the reservation before dispatch and the check after
-                // the reply. Leave the subsequent proof delta queued.
-                for _ in 0..2 {
-                    batch.accept(PersistRequest::Fence(next_gemini_row_fence(&rx)));
-                    let delta = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
-                    persist_delta_with_fences(&mut cache, path, &delta, &mut batch).unwrap();
-                }
+                // Service the reservation fence before dispatch; the post-reply
+                // check fast-paths on the already-durable row, leaving the
+                // subsequent proof delta queued.
+                batch.accept(PersistRequest::Fence(next_gemini_row_fence(&rx)));
+                let delta = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
+                persist_delta_with_fences(&mut cache, path, &delta, &mut batch).unwrap();
             }
             refresh.join().unwrap();
         });
@@ -4856,5 +4901,344 @@ fn gemini_reasoning_preference_persists_and_only_applies_to_new_gemini_sessions(
                 serde_json::from_value(json!({"geminiEffort": "auto"})).unwrap()
             )
             .is_err()
+    );
+}
+
+#[test]
+fn gemini_save_conversation_fast_paths_unchanged_already_durable_row_without_fencing_persist_tx() {
+    let mut fixture = gemini_fixture_with_bound_conversation();
+    fixture
+        .refresh("gemini-flash", |request| {
+            assert_eq!(request["params"]["value"], "gemini-flash");
+            fixture.reply(request, gemini_reasoning_fixture("gemini-flash", None));
+        })
+        .unwrap();
+
+    // Stall the background persistence worker completely: nothing drains `rx`.
+    let (tx, rx) = mpsc::channel();
+    fixture.state.persist_tx = tx;
+    let token = RuntimeToken::Acp(fixture.handle.runtime_id.clone());
+
+    // An unchanged, already-durable row must return immediately without
+    // enqueuing a PersistFence onto `persist_tx`, even with a zero timeout.
+    let saved = fixture
+        .state
+        .save_gemini_conversation(
+            &fixture.session_id,
+            &token,
+            "agy-conversation",
+            true,
+            None,
+            None,
+            Duration::ZERO,
+        )
+        .unwrap()
+        .expect("bound Gemini conversation should resolve");
+    assert!(saved.model_override_applied);
+    assert!(
+        matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "unchanged already-durable row must not enqueue a fence on persist_tx"
+    );
+
+    // Reloading from SQLite at boot must also establish the durable witness so
+    // the first steady-state turn after restart does not block on `persist_tx`.
+    let loaded = load_state(&fixture.state.persistence_path)
+        .unwrap()
+        .unwrap();
+    let index = loaded.find_session_index(&fixture.session_id).unwrap();
+    assert!(
+        loaded.sessions[index].gemini_conversation_is_durable("agy-conversation", &saved),
+        "SQLite-loaded Gemini row should start with a durable witness"
+    );
+}
+
+#[test]
+fn gemini_save_conversation_still_fences_aba_transition_when_sqlite_has_old_matching_row() {
+    let mut fixture = GeminiConfigFixture::new("auto");
+    // Choose a scripted budget clock before any Gemini persistence call so the
+    // fence wait is completely event-driven with no wall-clock dependency.
+    fixture.state.select_test_scripted_engram_budget_clock();
+    fixture
+        .prompt_until_settled("gemini-pro", |request| {
+            match request["method"].as_str().unwrap() {
+                "session/new" => {
+                    fixture.reply(request, gemini_reasoning_fixture("gemini-pro", None))
+                }
+                "session/prompt" => fixture.reply(request, json!({"stopReason":"end_turn"})),
+                method => panic!("unexpected request: {method}"),
+            }
+        })
+        .unwrap();
+    fixture
+        .update_settings(json!({"model":"gemini-flash"}))
+        .unwrap();
+    fixture
+        .refresh("gemini-flash", |request| {
+            assert_eq!(request["params"]["value"], "gemini-flash");
+            fixture.reply(request, gemini_reasoning_fixture("gemini-flash", None));
+        })
+        .unwrap();
+    let token = RuntimeToken::Acp(fixture.handle.runtime_id.clone());
+    let state_a = fixture
+        .state
+        .gemini_conversation(&fixture.session_id, "agy-conversation")
+        .expect("bound Gemini conversation");
+    assert!(state_a.model_override_applied);
+
+    // Drive the persistence worker explicitly so we can interleave A -> B -> A
+    // while the intermediate B delta is still in flight.
+    let (tx, rx) = mpsc::channel();
+    let wake_tx = tx.clone();
+    fixture.state.persist_tx = tx;
+
+    // A -> B: record a confirmed reset (clears model_override_applied in memory).
+    fixture
+        .state
+        .save_confirmed_gemini_reset(
+            &fixture.session_id,
+            &token,
+            &state_a,
+            GeminiResetConfirmation {
+                selection: "default".into(),
+                resolved_model: "gemini-pro".into(),
+            },
+            None,
+        )
+        .unwrap();
+    let delta_b = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
+
+    // B -> A: a contradictory catalog revokes the reset back to A in memory,
+    // while SQLite still holds the old A row and `delta_b` has not committed yet.
+    let revoked = fixture
+        .state
+        .observe_gemini_conversation_model(
+            &fixture.session_id,
+            &token,
+            "agy-conversation",
+            &GeminiObservedModels::One("gemini-flash".into()),
+        )
+        .unwrap()
+        .expect("revoked Gemini conversation");
+    assert_eq!(revoked, state_a);
+
+    let reader = open_sqlite_state_read_connection(&fixture.state.persistence_path).unwrap();
+    assert!(
+        PersistFenceTarget::GeminiConversation {
+            session_id: fixture.session_id.clone(),
+            expected: state_a.clone(),
+        }
+        .is_already_durable(&reader)
+        .unwrap(),
+        "precondition: SQLite still contains the stale A row before delta_b commits"
+    );
+
+    enum AbaEvent {
+        Fence(Box<PersistFence>),
+        Completed(Result<Option<GeminiConversationState>>),
+    }
+
+    let (event_tx, event_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let fence_tx = event_tx.clone();
+        scope.spawn(move || {
+            for request in rx {
+                match request {
+                    PersistRequest::Fence(fence)
+                        if matches!(
+                            fence.target,
+                            PersistFenceTarget::GeminiConversation { .. }
+                        ) =>
+                    {
+                        let _ = fence_tx.send(AbaEvent::Fence(fence));
+                        break;
+                    }
+                    PersistRequest::Shutdown => break,
+                    PersistRequest::Delta | PersistRequest::Fence(_) => {}
+                }
+            }
+        });
+        let done_tx = event_tx;
+        let state = &fixture.state;
+        let session_id = fixture.session_id.as_str();
+        let token = &token;
+        scope.spawn(move || {
+            let result = state.save_gemini_conversation(
+                session_id,
+                token,
+                "agy-conversation",
+                true,
+                None,
+                None,
+                SQLITE_BUSY_TIMEOUT,
+            );
+            let _ = done_tx.send(AbaEvent::Completed(result));
+            let _ = wake_tx.send(PersistRequest::Shutdown);
+        });
+
+        // Must NOT fast-path: an early completion reports the missing fence directly.
+        let fence = match event_rx.recv().unwrap() {
+            AbaEvent::Fence(fence) => fence,
+            AbaEvent::Completed(result) => {
+                panic!("ABA transition fast-pathed without fencing: {result:?}");
+            }
+        };
+        let path = &fixture.state.persistence_path;
+        let db = open_sqlite_state_connection(path).unwrap();
+        let mut cache =
+            SqlitePersistConnectionCache::from_validated_connection(Some((path.to_path_buf(), db)));
+        let mut batch = PersistFenceBatch::default();
+        batch.accept(PersistRequest::Fence(fence));
+
+        // Commit in-flight `delta_b`: writes B to SQLite; fence must stay pending.
+        persist_delta_with_fences(&mut cache, path, &delta_b, &mut batch).unwrap();
+        assert!(
+            batch.has_pending(),
+            "committing intermediate B delta must not acknowledge A fence"
+        );
+
+        // Next tick commits A: fence acknowledges and `save_gemini_conversation` finishes.
+        let delta_a = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
+        persist_delta_with_fences(&mut cache, path, &delta_a, &mut batch).unwrap();
+        assert!(!batch.has_pending());
+
+        let saved = match event_rx.recv().unwrap() {
+            AbaEvent::Completed(result) => result.unwrap().unwrap(),
+            AbaEvent::Fence(_) => panic!("unexpected second Gemini conversation fence"),
+        };
+        assert_eq!(saved, state_a);
+    });
+
+    assert!(
+        PersistFenceTarget::GeminiConversation {
+            session_id: fixture.session_id.clone(),
+            expected: state_a,
+        }
+        .is_already_durable(&reader)
+        .unwrap()
+    );
+}
+
+#[test]
+fn record_persisted_gemini_conversations_only_marks_committed_sessions_durable() {
+    let mut fixture = GeminiConfigFixture::new("auto");
+    fixture.state.select_test_scripted_engram_budget_clock();
+    fixture
+        .prompt_until_settled("gemini-pro", |request| {
+            match request["method"].as_str().unwrap() {
+                "session/new" => {
+                    fixture.reply(request, gemini_reasoning_fixture("gemini-pro", None))
+                }
+                "session/prompt" => fixture.reply(request, json!({"stopReason":"end_turn"})),
+                method => panic!("unexpected request: {method}"),
+            }
+        })
+        .unwrap();
+    fixture
+        .update_settings(json!({"model":"gemini-flash"}))
+        .unwrap();
+    fixture
+        .refresh("gemini-flash", |request| {
+            assert_eq!(request["params"]["value"], "gemini-flash");
+            fixture.reply(request, gemini_reasoning_fixture("gemini-flash", None));
+        })
+        .unwrap();
+    let token = RuntimeToken::Acp(fixture.handle.runtime_id.clone());
+    let state_a = fixture
+        .state
+        .gemini_conversation(&fixture.session_id, "agy-conversation")
+        .expect("bound Gemini conversation");
+
+    // Mark the Gemini row dirty and add an unrelated non-Gemini session so one
+    // delta carries both a Gemini snapshot and a non-Gemini snapshot.
+    let unrelated_id = {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.session_id).unwrap();
+        inner.sessions[index].mark_gemini_conversation_dirty();
+        inner.stamp_session_at_index(index);
+        let workdir = inner.sessions[index].session.workdir.clone();
+        let unrelated = inner.create_session(
+            Agent::Codex,
+            Some("Unrelated Codex".into()),
+            workdir,
+            None,
+            None,
+        );
+        unrelated.session.id
+    };
+    let delta = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
+
+    // If only the unrelated non-Gemini session committed (the Gemini row was
+    // rejected/quarantined and omitted from `persisted_session_ids`), the
+    // Gemini session must NOT gain a durable witness.
+    record_persisted_gemini_conversations(&fixture.state.inner, &delta, &[unrelated_id.clone()]);
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.session_id).unwrap();
+        assert!(
+            !inner.sessions[index].gemini_conversation_is_durable("agy-conversation", &state_a),
+            "rejected Gemini session must not be marked durable"
+        );
+    }
+
+    // With a stalled persist worker, a rejected Gemini row still enqueues a fence.
+    let (tx, rx) = mpsc::channel();
+    let wake_tx = tx.clone();
+    fixture.state.persist_tx = tx;
+    std::thread::scope(|scope| {
+        let save = scope.spawn(|| {
+            let result = fixture.state.save_gemini_conversation(
+                &fixture.session_id,
+                &token,
+                "agy-conversation",
+                true,
+                None,
+                None,
+                SQLITE_BUSY_TIMEOUT,
+            );
+            let _ = wake_tx.send(PersistRequest::Shutdown);
+            result
+        });
+        let fence = loop {
+            match rx.recv().unwrap() {
+                PersistRequest::Fence(fence)
+                    if matches!(fence.target, PersistFenceTarget::GeminiConversation { .. }) =>
+                {
+                    break fence;
+                }
+                PersistRequest::Shutdown => {
+                    panic!("rejected Gemini row fast-pathed without fencing");
+                }
+                PersistRequest::Delta | PersistRequest::Fence(_) => {}
+            }
+        };
+        fence.finish(Err(PersistFenceError::WorkerStopped));
+        assert!(save.join().unwrap().is_err());
+        assert!(matches!(rx.recv(), Ok(PersistRequest::Shutdown)));
+    });
+
+    // Once the delta commits the Gemini session id, the witness is recorded and
+    // `save_gemini_conversation` fast-paths without touching the stalled worker.
+    record_persisted_gemini_conversations(
+        &fixture.state.inner,
+        &delta,
+        &[unrelated_id, fixture.session_id.clone()],
+    );
+    let saved = fixture
+        .state
+        .save_gemini_conversation(
+            &fixture.session_id,
+            &token,
+            "agy-conversation",
+            true,
+            None,
+            None,
+            Duration::ZERO,
+        )
+        .unwrap()
+        .expect("committed Gemini row should fast-path");
+    assert_eq!(saved, state_a);
+    assert!(
+        matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "committed Gemini row must not enqueue a fence on persist_tx"
     );
 }

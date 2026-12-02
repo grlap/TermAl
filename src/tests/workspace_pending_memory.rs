@@ -27,7 +27,7 @@ fn memory() -> Value {
 
 fn event(n: usize) -> NotifyEvent {
     NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File)).add_path(
-        PathBuf::from("/__termal_synthetic_watch_probe__/project/.tmp/large-fixture/source")
+        PathBuf::from("/__termal_synthetic_watch_probe__/project/src/large-fixture/source")
             .join(format!("synthetic-file-{n}.rs")),
     )
 }

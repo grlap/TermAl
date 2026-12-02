@@ -1202,6 +1202,40 @@ fn windows_sqlite_state_redirection_rejects_main_database_link() {
 
 #[cfg(windows)]
 #[test]
+fn windows_sqlite_state_redirection_rejects_directory_junction() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let root = TestTempRoot::create("termal-windows-dir-junction");
+    let target_dir = root.join("real-state-dir");
+    let junction_dir = root.join("redirected-state-dir");
+    fs::create_dir_all(&target_dir).unwrap();
+
+    // Regular directory and database file pass without redirection error.
+    let regular_db = target_dir.join("termal.sqlite");
+    fs::write(&regular_db, b"sqlite-placeholder").unwrap();
+    reject_existing_sqlite_state_path_redirection(&regular_db).unwrap();
+
+    // NTFS directory junctions (`mklink /J`) work without administrator rights
+    // and must be rejected via `FILE_ATTRIBUTE_REPARSE_POINT`.
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction_dir)
+        .arg(&target_dir)
+        .output()
+        .expect("mklink /J should run");
+    assert!(
+        status.status.success(),
+        "mklink /J failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let redirected_db = junction_dir.join("termal.sqlite");
+    let error = reject_existing_sqlite_state_path_redirection(&redirected_db)
+        .expect_err("junction state directory must be rejected");
+    assert_windows_state_redirection_rejected(error);
+    fs::remove_dir(&junction_dir).expect("remove test junction before temp root cleanup");
+}
+
+#[cfg(windows)]
+#[test]
 fn windows_sqlite_state_redirection_rejects_sidecar_link_independently() {
     let state_root = TestTempRoot::create("termal-windows-sidecar-redirection");
     let db = state_root.join("termal.sqlite");
@@ -5029,5 +5063,224 @@ fn session_role_persists_across_sqlite_restart_and_legacy_sessions_without_role_
             .find_session_index(&session_id)
             .expect("legacy session should be present");
         assert_eq!(legacy_loaded.sessions[legacy_index].session.role, None);
+        reloaded.shutdown_persist_blocking();
     }
+}
+
+#[test]
+fn sqlite_state_and_coordination_connections_configure_bounded_cache_size() {
+    let root = TestTempRoot::create("sqlite-cache-size-pragmas");
+    let state_path = root.path().join("termal.sqlite");
+    let coord_path = root.path().join("coordination.sqlite");
+
+    let cache_size = |connection: &rusqlite::Connection| -> i64 {
+        connection
+            .query_row("PRAGMA cache_size", [], |row| row.get(0))
+            .expect("PRAGMA cache_size should read")
+    };
+    let foreign_keys = |connection: &rusqlite::Connection| -> i64 {
+        connection
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .expect("PRAGMA foreign_keys should read")
+    };
+    let journal_mode = |connection: &rusqlite::Connection| -> String {
+        connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("PRAGMA journal_mode should read")
+    };
+
+    // State connection via persist connection cache (schema setup + configure).
+    let mut cache = SqlitePersistConnectionCache::new();
+    let state_conn = cache
+        .connection_for(&state_path)
+        .expect("state cache should open and configure state db");
+    assert_eq!(cache_size(state_conn), SQLITE_STATE_CACHE_SIZE_KIB);
+    assert_eq!(foreign_keys(state_conn), 1);
+    assert_eq!(journal_mode(state_conn).to_ascii_lowercase(), "wal");
+    drop(cache);
+
+    // Direct state connection opener.
+    let direct_state =
+        open_sqlite_state_connection(&state_path).expect("direct state opener should succeed");
+    assert_eq!(cache_size(&direct_state), SQLITE_STATE_CACHE_SIZE_KIB);
+    assert_eq!(foreign_keys(&direct_state), 1);
+    drop(direct_state);
+
+    // Read-only state connection opener.
+    let read_conn = open_sqlite_state_read_connection(&state_path)
+        .expect("read-only state opener should succeed");
+    assert_eq!(cache_size(&read_conn), SQLITE_READ_CACHE_SIZE_KIB);
+    assert_eq!(
+        read_conn
+            .query_row("PRAGMA query_only", [], |row| row.get::<_, i64>(0))
+            .expect("PRAGMA query_only should read"),
+        1
+    );
+    drop(read_conn);
+
+    // Coordination connections: bootstrap, MailboxStore, CoordinationBoardStore.
+    let boot_coord = bootstrap_coordination_database(&coord_path)
+        .expect("coordination bootstrap should succeed");
+    assert_eq!(cache_size(&boot_coord), SQLITE_STATE_CACHE_SIZE_KIB);
+    assert_eq!(foreign_keys(&boot_coord), 1);
+    assert_eq!(journal_mode(&boot_coord).to_ascii_lowercase(), "wal");
+    drop(boot_coord);
+
+    let mailbox_store = MailboxStore::open(&coord_path).expect("MailboxStore should open");
+    assert_eq!(
+        cache_size(&mailbox_store.connection().expect("mailbox connection")),
+        SQLITE_STATE_CACHE_SIZE_KIB
+    );
+    drop(mailbox_store);
+
+    let board_store =
+        CoordinationBoardStore::open(&coord_path).expect("CoordinationBoardStore should open");
+    assert_eq!(
+        cache_size(&board_store.connection().expect("board connection")),
+        SQLITE_STATE_CACHE_SIZE_KIB
+    );
+}
+
+#[test]
+fn sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads() {
+    // Bundled `libsqlite3-sys` compiles with `-DSQLITE_ENABLE_MEMORY_MANAGEMENT`,
+    // which shares a single process-global `pcache1.grp.lru` list across every
+    // SQLite connection in the process (`pcache1.separateCache = 0`). Under
+    // parallel `cargo test`, another test scanning a >2 MiB database on a
+    // default-cache connection steals unpinned pages from this connection
+    // between scans. Run the page-cache assertions in an isolated child of this
+    // test binary so no unrelated connection shares `pcache1.grp`.
+    const ISOLATED_ENV: &str = "TERMAL_TEST_SQLITE_CACHE_REUSE_ISOLATED";
+    if std::env::var_os(ISOLATED_ENV).is_none() {
+        let output = std::process::Command::new(
+            std::env::current_exe().expect("resolve current test executable"),
+        )
+        .args([
+            "--exact",
+            "tests::persist::sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads",
+            "--nocapture",
+        ])
+        .env(ISOLATED_ENV, "1")
+        .output()
+        .expect("spawn isolated sqlite cache reuse check");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed"),
+            "isolated sqlite cache reuse check failed (status={}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status,
+        );
+        return;
+    }
+
+    let root = TestTempRoot::create("sqlite-cache-size-reuse");
+    let db_path = root.path().join("fixture.sqlite");
+
+    // Build a ~6 MiB table (comfortably above SQLite's 2 MiB default cache and
+    // comfortably inside both our 16 MiB read cache and 64 MiB state cache).
+    {
+        let mut conn = open_sqlite_state_connection(&db_path).expect("fixture open");
+        conn.execute_batch(
+            "CREATE TABLE payload_pages (id INTEGER PRIMARY KEY, body BLOB NOT NULL);",
+        )
+        .expect("create table");
+        let tx = conn.transaction().expect("begin fixture populate");
+        let chunk = vec![0x5Au8; 3_800];
+        let mut insert = tx
+            .prepare("INSERT INTO payload_pages(body) VALUES(?1)")
+            .expect("prepare insert");
+        for _ in 0..1_600 {
+            insert.execute([&chunk]).expect("insert chunk");
+        }
+        drop(insert);
+        tx.commit().expect("commit fixture");
+    }
+
+    let db_cache_stats = |conn: &rusqlite::Connection, reset: bool| -> (i32, i32) {
+        let mut hit = 0;
+        let mut miss = 0;
+        let mut hiwtr = 0;
+        let flag = i32::from(reset);
+        // SAFETY: `conn.handle()` is exclusively borrowed by this test thread.
+        unsafe {
+            let db = conn.handle();
+            assert_eq!(
+                rusqlite::ffi::sqlite3_db_status(
+                    db,
+                    rusqlite::ffi::SQLITE_DBSTATUS_CACHE_HIT,
+                    &mut hit,
+                    &mut hiwtr,
+                    flag,
+                ),
+                rusqlite::ffi::SQLITE_OK
+            );
+            assert_eq!(
+                rusqlite::ffi::sqlite3_db_status(
+                    db,
+                    rusqlite::ffi::SQLITE_DBSTATUS_CACHE_MISS,
+                    &mut miss,
+                    &mut hiwtr,
+                    flag,
+                ),
+                rusqlite::ffi::SQLITE_OK
+            );
+        }
+        (hit, miss)
+    };
+    let full_scan = |conn: &rusqlite::Connection| -> i64 {
+        conn.query_row("SELECT SUM(length(body)) FROM payload_pages", [], |row| {
+            row.get(0)
+        })
+        .expect("full scan should succeed")
+    };
+
+    // 1. Long-lived state connection (64 MiB): second scan is 100% cache hits.
+    let state_conn = open_sqlite_state_connection(&db_path).expect("state reopen");
+    assert_eq!(full_scan(&state_conn), 1_600 * 3_800);
+    let (_, warm_misses) = db_cache_stats(&state_conn, true);
+    assert!(
+        warm_misses > 1_000,
+        "fixture should span >1000 pages: {warm_misses}"
+    );
+    assert_eq!(full_scan(&state_conn), 1_600 * 3_800);
+    let (reuse_hits, reuse_misses) = db_cache_stats(&state_conn, true);
+    assert_eq!(
+        reuse_misses, 0,
+        "configured 64 MiB cache must reuse all pages on repeat 6 MiB scan"
+    );
+    assert!(
+        reuse_hits > 1_000,
+        "expected >1000 cache hits, got {reuse_hits}"
+    );
+    drop(state_conn);
+
+    // 2. Read-only connection (16 MiB): second scan is also 100% cache hits.
+    let read_conn = open_sqlite_state_read_connection(&db_path).expect("read reopen");
+    assert_eq!(full_scan(&read_conn), 1_600 * 3_800);
+    let _ = db_cache_stats(&read_conn, true);
+    assert_eq!(full_scan(&read_conn), 1_600 * 3_800);
+    let (read_hits, read_misses) = db_cache_stats(&read_conn, true);
+    assert_eq!(
+        read_misses, 0,
+        "configured 16 MiB read cache must reuse all pages on repeat 6 MiB scan"
+    );
+    assert!(
+        read_hits > 1_000,
+        "expected >1000 read cache hits, got {read_hits}"
+    );
+    drop(read_conn);
+
+    // 3. Control: default 2 MiB cache (-2000) thrashes on the exact same 6 MiB fixture.
+    let default_conn = rusqlite::Connection::open(&db_path).expect("default reopen");
+    default_conn
+        .execute_batch("PRAGMA cache_size = -2000;")
+        .expect("set default 2 MiB cache");
+    assert_eq!(full_scan(&default_conn), 1_600 * 3_800);
+    let _ = db_cache_stats(&default_conn, true);
+    assert_eq!(full_scan(&default_conn), 1_600 * 3_800);
+    let (_, default_misses) = db_cache_stats(&default_conn, true);
+    assert!(
+        default_misses > 1_000,
+        "2 MiB default cache should thrash on repeat 6 MiB scan, got {default_misses} misses"
+    );
 }

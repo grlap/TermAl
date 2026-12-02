@@ -500,51 +500,275 @@ pub(crate) fn read_persisted_metadata_json(
     )?)?))
 }
 
-pub(crate) fn read_persisted_metadata_field(
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TestMetadataUnitQueryStats {
+    /// Number of `state_metadata_units` rows decoded into Rust by metadata-unit
+    /// read paths (companion to the SQLite VM/fullscan counters below).
+    pub(crate) rows_decoded: usize,
+    /// Cumulative SQLite `SQLITE_STMTSTATUS_FULLSCAN_STEP` increments recorded
+    /// across metadata-unit queries.
+    pub(crate) fullscan_steps: usize,
+    /// Cumulative SQLite `SQLITE_STMTSTATUS_VM_STEP` increments recorded across
+    /// metadata-unit queries.
+    pub(crate) vm_steps: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_METADATA_UNIT_QUERY_STATS: std::cell::Cell<TestMetadataUnitQueryStats> =
+        const { std::cell::Cell::new(TestMetadataUnitQueryStats {
+            rows_decoded: 0,
+            fullscan_steps: 0,
+            vm_steps: 0,
+        }) };
+}
+
+#[cfg(test)]
+fn count_metadata_unit_row_read() {
+    TEST_METADATA_UNIT_QUERY_STATS.with(|cell| {
+        let mut stats = cell.get();
+        stats.rows_decoded += 1;
+        cell.set(stats);
+    });
+}
+
+#[cfg(test)]
+fn snapshot_statement_steps(statement: &rusqlite::Statement<'_>) -> (i32, i32) {
+    (
+        statement.get_status(rusqlite::StatementStatus::FullscanStep),
+        statement.get_status(rusqlite::StatementStatus::VmStep),
+    )
+}
+
+#[cfg(test)]
+fn record_statement_step_delta(statement: &rusqlite::Statement<'_>, before: (i32, i32)) {
+    let (after_fullscan, after_vm) = snapshot_statement_steps(statement);
+    let fullscan_delta = after_fullscan.saturating_sub(before.0).max(0) as usize;
+    let vm_delta = after_vm.saturating_sub(before.1).max(0) as usize;
+    TEST_METADATA_UNIT_QUERY_STATS.with(|cell| {
+        let mut stats = cell.get();
+        stats.fullscan_steps += fullscan_delta;
+        stats.vm_steps += vm_delta;
+        cell.set(stats);
+    });
+}
+
+/// Reads every distinct `field_name` root descriptor (`item_key = ''`) via a
+/// loose index scan over `PRIMARY KEY(field_name, item_key) WITHOUT ROWID`.
+/// Each step performs one primary-key seek to the next distinct `field_name`,
+/// avoiding a full multi-megabyte table scan of `state_metadata_units` while
+/// still catching missing required descriptors and unknown/unsupported fields.
+fn read_metadata_unit_root_inventory(
     connection: &rusqlite::Connection,
-    field: &str,
-) -> Result<Option<Value>> {
-    let version = persisted_metadata_storage_version(connection)?;
-    if !matches!(
-        version.as_str(),
-        SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
-    ) {
-        return read_persisted_metadata_json(connection)?
-            .map(|encoded| -> Result<Option<Value>> {
-                let mut value: Value = serde_json::from_str(&encoded)?;
-                Ok(value
-                    .as_object_mut()
-                    .and_then(|fields| fields.remove(field)))
+) -> Result<PersistMetadataUnits> {
+    let mut inventory = PersistMetadataUnits::new();
+    let mut first = connection.prepare_cached(
+        "SELECT field_name, item_key, kind, value_json
+         FROM state_metadata_units
+         ORDER BY field_name, item_key
+         LIMIT 1",
+    )?;
+    let mut next = connection.prepare_cached(
+        "SELECT field_name, item_key, kind, value_json
+         FROM state_metadata_units
+         WHERE field_name > ?1
+         ORDER BY field_name, item_key
+         LIMIT 1",
+    )?;
+    #[cfg(test)]
+    let before_first = snapshot_statement_steps(&first);
+    let mut row = first
+        .query_row([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .optional()?;
+    #[cfg(test)]
+    record_statement_step_delta(&first, before_first);
+    while let Some((field_name, item_key, kind, value_json)) = row {
+        #[cfg(test)]
+        count_metadata_unit_row_read();
+        let cursor = field_name.clone();
+        inventory.insert((field_name, item_key), (kind, value_json));
+        #[cfg(test)]
+        let before_next = snapshot_statement_steps(&next);
+        row = next
+            .query_row([&cursor], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
             })
-            .transpose()
-            .map(Option::flatten);
+            .optional()?;
+        #[cfg(test)]
+        record_statement_step_delta(&next, before_next);
     }
-    let mut roots = connection.prepare(
-        "SELECT field_name,kind,value_json FROM state_metadata_units WHERE item_key='' ORDER BY field_name")?;
-    let root_rows = roots.query_map([], |row| {
-        Ok((
-            (row.get::<_, String>(0)?, String::new()),
-            (row.get::<_, String>(1)?, row.get::<_, String>(2)?),
-        ))
-    })?;
-    let inventory = root_rows.collect::<rusqlite::Result<PersistMetadataUnits>>()?;
+    Ok(inventory)
+}
+
+fn validated_metadata_unit_inventory(
+    connection: &rusqlite::Connection,
+) -> Result<Option<PersistMetadataUnits>> {
+    let inventory = read_metadata_unit_root_inventory(connection)?;
     if inventory.is_empty() && metadata_units_are_uninitialized(connection)? {
         return Ok(None);
     }
     validate_metadata_unit_inventory_for_store(connection, &inventory)?;
-    let mut statement = connection.prepare(
-        "SELECT item_key,kind,value_json FROM state_metadata_units WHERE field_name=?1 ORDER BY item_key")?;
+    Ok(Some(inventory))
+}
+
+fn read_persisted_metadata_field_validated(
+    connection: &rusqlite::Connection,
+    field: &str,
+) -> Result<Option<Value>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT item_key,kind,value_json FROM state_metadata_units WHERE field_name=?1 ORDER BY item_key",
+    )?;
+    #[cfg(test)]
+    let before = snapshot_statement_steps(&statement);
     let rows = statement.query_map([field], |row| {
+        #[cfg(test)]
+        count_metadata_unit_row_read();
         Ok((
             (field.to_owned(), row.get::<_, String>(0)?),
             (row.get::<_, String>(1)?, row.get::<_, String>(2)?),
         ))
     })?;
     let units = rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    #[cfg(test)]
+    record_statement_step_delta(&statement, before);
     let mut value = metadata_units_to_value(&units)?;
     Ok(value
         .as_object_mut()
         .and_then(|fields| fields.remove(field)))
+}
+
+/// Reads a selected set of metadata fields under one schema and root-inventory
+/// check. Returns `Ok(None)` only when persisted metadata is uninitialized.
+pub(crate) fn read_persisted_metadata_fields(
+    connection: &rusqlite::Connection,
+    fields: &[&str],
+) -> Result<Option<serde_json::Map<String, Value>>> {
+    let version = persisted_metadata_storage_version(connection)?;
+    if !matches!(
+        version.as_str(),
+        SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+    ) {
+        return read_persisted_metadata_json(connection)?
+            .map(|encoded| -> Result<serde_json::Map<String, Value>> {
+                let mut value: Value = serde_json::from_str(&encoded)?;
+                let mut selected = serde_json::Map::new();
+                if let Some(object) = value.as_object_mut() {
+                    for field in fields {
+                        if let Some(field_value) = object.remove(*field) {
+                            selected.insert((*field).to_owned(), field_value);
+                        }
+                    }
+                }
+                Ok(selected)
+            })
+            .transpose();
+    }
+    if validated_metadata_unit_inventory(connection)?.is_none() {
+        return Ok(None);
+    }
+    let mut selected = serde_json::Map::new();
+    for field in fields {
+        if let Some(field_value) = read_persisted_metadata_field_validated(connection, field)? {
+            selected.insert((*field).to_owned(), field_value);
+        }
+    }
+    Ok(Some(selected))
+}
+
+pub(crate) fn read_persisted_metadata_field(
+    connection: &rusqlite::Connection,
+    field: &str,
+) -> Result<Option<Value>> {
+    Ok(read_persisted_metadata_fields(connection, &[field])?
+        .and_then(|mut fields| fields.remove(field)))
+}
+
+/// Reads a single keyed entry from an object-typed metadata collection via one
+/// primary-key lookup. Intentionally validates schema version, whole-store root
+/// inventory, the collection's `"object"` descriptor and non-zero count, and
+/// the looked-up entry without scanning sibling entries in the collection
+/// (matching `read_native_completion_unit`). Callers verifying keyed durability
+/// must still assert that the decoded entry's embedded identifier matches `key`.
+/// Returns `Ok(None)` when metadata is uninitialized, `Ok(Some(None))` when
+/// the entry is absent, and `Ok(Some(Some(entry)))` when present and valid.
+pub(crate) fn read_persisted_metadata_object_entry<T: serde::de::DeserializeOwned>(
+    connection: &rusqlite::Connection,
+    field: &str,
+    key: &str,
+) -> Result<Option<Option<T>>> {
+    let version = persisted_metadata_storage_version(connection)?;
+    if !matches!(
+        version.as_str(),
+        SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+    ) {
+        return read_persisted_metadata_json(connection)?
+            .map(|encoded| -> Result<Option<T>> {
+                let mut value: Value = serde_json::from_str(&encoded)?;
+                let entry = value
+                    .as_object_mut()
+                    .and_then(|fields| fields.get_mut(field))
+                    .and_then(Value::as_object_mut)
+                    .and_then(|entries| entries.remove(key));
+                entry
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(Into::into)
+            })
+            .transpose();
+    }
+    let Some(inventory) = validated_metadata_unit_inventory(connection)? else {
+        return Ok(None);
+    };
+    let Some((descriptor_kind, descriptor_encoded)) =
+        inventory.get(&(field.to_owned(), String::new()))
+    else {
+        return Err(anyhow!("missing required metadata descriptor `{field}`"));
+    };
+    if descriptor_kind != "object" {
+        return Err(anyhow!("invalid metadata descriptor kind for `{field}`"));
+    }
+    let count: usize =
+        serde_json::from_str(descriptor_encoded).context("invalid metadata collection count")?;
+    let item_key = format!("/{key}");
+    let mut statement = connection.prepare_cached(
+        "SELECT kind,value_json FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
+    )?;
+    #[cfg(test)]
+    let before = snapshot_statement_steps(&statement);
+    let stored: Option<(String, String)> = statement
+        .query_row(rusqlite::params![field, item_key], |row| {
+            #[cfg(test)]
+            count_metadata_unit_row_read();
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    #[cfg(test)]
+    record_statement_step_delta(&statement, before);
+    let Some((kind, encoded)) = stored else {
+        return Ok(Some(None));
+    };
+    if kind != "entry" {
+        return Err(anyhow!("invalid metadata entry kind"));
+    }
+    if count == 0 {
+        return Err(anyhow!(
+            "metadata collection `{field}` has missing or extra entries"
+        ));
+    }
+    Ok(Some(Some(serde_json::from_str(&encoded)?)))
 }
 
 pub(crate) fn metadata_unit_generation(connection: &rusqlite::Connection) -> Result<u64> {
@@ -567,6 +791,9 @@ pub(crate) fn read_metadata_for_fence(
     connection: &rusqlite::Connection,
     fields: &[&str],
 ) -> Result<Option<PersistedState>> {
+    let Some(mut loaded) = read_persisted_metadata_fields(connection, fields)? else {
+        return Ok(None);
+    };
     let mut value = serde_json::json!({
         "nextSessionNumber": 0, "nextMessageNumber": 0, "projects": [], "sessions": [],
         // This selected-field projection is never a whole-store reader.
@@ -574,7 +801,7 @@ pub(crate) fn read_metadata_for_fence(
         "engramSessionObligations": EngramSessionObligationLedger::empty()
     });
     for field in fields {
-        let Some(field_value) = read_persisted_metadata_field(connection, field)? else {
+        let Some(field_value) = loaded.remove(*field) else {
             return Ok(None);
         };
         value[*field] = field_value;

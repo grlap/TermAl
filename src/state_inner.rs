@@ -92,8 +92,27 @@ impl StateInner {
             engram: None,
             engram_cleanup_warning: None,
         };
+        if project.remote_id == LOCAL_REMOTE_ID {
+            self.note_workspace_watch_root(FsPath::new(&project.root_path));
+        }
         self.projects.push(project.clone());
         project
+    }
+
+    pub(crate) fn note_workspace_watch_root(&self, root: &FsPath) {
+        let normalized = normalize_user_facing_path(root);
+        if normalized.as_os_str().is_empty() {
+            return;
+        }
+        self.workspace_watch_live_roots
+            .lock()
+            .expect("workspace live watch roots mutex poisoned")
+            .insert(normalized);
+    }
+
+    pub(crate) fn note_workspace_watch_active_check(&self) {
+        self.workspace_watch_has_active_checks
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Appends a new [`SessionRecord`] to `self.sessions`. Callers
@@ -156,6 +175,8 @@ impl StateInner {
             codex_thread_account_generation: None,
             external_session_id: None,
             gemini_conversation: None,
+            gemini_conversation_generation: 0,
+            durable_gemini_conversation: None,
             gemini_override_reservation: None,
             pending_claude_approvals: HashMap::new(),
             pending_claude_user_inputs: HashMap::new(),
@@ -303,6 +324,9 @@ impl StateInner {
             record.session.claude_effort = Some(self.preferences.default_claude_effort);
         }
 
+        if record.is_local_session() {
+            self.note_workspace_watch_root(FsPath::new(&record.session.workdir));
+        }
         self.push_session(record.clone());
         record
     }
@@ -1211,6 +1235,51 @@ pub(crate) fn collect_persist_delta_from_shared_state(
         watermark,
         &BTreeSet::new(),
     )
+}
+
+pub(crate) fn record_persisted_gemini_conversations(
+    inner: &StateMutex<StateInner>,
+    delta: &PersistDelta,
+    persisted_session_ids: &[String],
+) {
+    if delta.changed_sessions.is_empty()
+        || persisted_session_ids.is_empty()
+        || !delta
+            .changed_sessions
+            .iter()
+            .any(|captured| captured.gemini_conversation.is_some())
+    {
+        return;
+    }
+    let committed = persisted_session_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let mut gemini_updates = HashMap::new();
+    for captured in &delta.changed_sessions {
+        if captured.gemini_conversation.is_some()
+            && committed.contains(captured.session.id.as_str())
+        {
+            gemini_updates.insert(captured.session.id.as_str(), captured);
+        }
+    }
+    if gemini_updates.is_empty() {
+        return;
+    }
+    let mut state = inner.lock().expect("state mutex poisoned");
+    for record in &mut state.sessions {
+        let Some(captured) = gemini_updates.remove(record.session.id.as_str()) else {
+            continue;
+        };
+        record.record_durable_gemini_conversation(
+            captured.captured_gemini_generation,
+            captured.external_session_id.clone(),
+            captured.gemini_conversation.clone(),
+        );
+        if gemini_updates.is_empty() {
+            break;
+        }
+    }
 }
 
 /// Reuse the session mutation owner for rejected rows. The successful global

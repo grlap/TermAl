@@ -302,13 +302,21 @@ pub(crate) fn open_sqlite_state_connection_unconfigured(
     Ok(connection)
 }
 
+/// Bounded SQLite page cache for long-lived state and coordination connections
+/// (`-65536` = 64 MiB, allocated lazily by SQLite as pages are read).
+pub(crate) const SQLITE_STATE_CACHE_SIZE_KIB: i64 = -65_536;
+/// Bounded SQLite page cache for short-lived read-only snapshot connections
+/// (`-16384` = 16 MiB, allocated lazily by SQLite as pages are read).
+pub(crate) const SQLITE_READ_CACHE_SIZE_KIB: i64 = -16_384;
+
 pub(crate) fn configure_sqlite_state_connection(connection: &rusqlite::Connection) -> Result<()> {
     // WAL lets readers coexist with the background persistence writer. NORMAL
     // sync is the common local-app tradeoff: durable enough for TermAl state,
     // with much lower fsync cost than FULL on every small create-session write.
     // Under #[cfg(test)], disable OS fsyncs on disposable test databases so
     // thousands of short-lived commits do not stall on NTFS/POSIX sync calls
-    // while keeping WAL, foreign keys, locking, and disk persistence unchanged.
+    // while keeping WAL, foreign keys, cache_size, locking, and disk persistence
+    // unchanged.
     const SQLITE_STATE_PRAGMAS: &str = if cfg!(test) {
         "
         PRAGMA journal_mode = WAL;
@@ -324,7 +332,10 @@ pub(crate) fn configure_sqlite_state_connection(connection: &rusqlite::Connectio
     };
     connection
         .execute_batch(SQLITE_STATE_PRAGMAS)
-        .context("failed to configure SQLite state pragmas")
+        .context("failed to configure SQLite state pragmas")?;
+    connection
+        .pragma_update(None, "cache_size", SQLITE_STATE_CACHE_SIZE_KIB)
+        .context("failed to configure SQLite state cache_size")
 }
 
 pub(crate) fn open_sqlite_state_connection(path: &FsPath) -> Result<rusqlite::Connection> {
@@ -402,6 +413,14 @@ fn open_sqlite_state_read_connection_with_busy_timeout(
         .with_context(|| {
             format!(
                 "failed to configure SQLite transcript reader for `{}`",
+                path.display()
+            )
+        })?;
+    connection
+        .pragma_update(None, "cache_size", SQLITE_READ_CACHE_SIZE_KIB)
+        .with_context(|| {
+            format!(
+                "failed to configure SQLite transcript reader cache_size for `{}`",
                 path.display()
             )
         })?;
@@ -635,9 +654,9 @@ fn reject_existing_sqlite_state_file_symlinks(path: &FsPath) -> Result<()> {
     reject_existing_windows_state_path_redirection(path)?;
     for suffix in ["-wal", "-shm", "-journal"] {
         let sidecar = sqlite_sidecar_path(path, suffix);
-        reject_windows_state_path_metadata_redirection(
+        reject_windows_state_path_attributes_redirection(
             &sidecar,
-            windows_sqlite_sidecar_symlink_metadata(&sidecar),
+            windows_sqlite_sidecar_file_attributes(&sidecar),
         )?;
     }
     Ok(())
@@ -660,7 +679,11 @@ thread_local! {
 }
 
 #[cfg(windows)]
-fn windows_state_path_symlink_metadata(path: &FsPath) -> io::Result<fs::Metadata> {
+fn windows_state_path_file_attributes(path: &FsPath) -> io::Result<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+
     #[cfg(test)]
     if let Some(code) = WINDOWS_STATE_PATH_METADATA_FAILURES.with(|slot| {
         let mut failures = slot.borrow_mut();
@@ -672,20 +695,46 @@ fn windows_state_path_symlink_metadata(path: &FsPath) -> io::Result<fs::Metadata
     }) {
         return Err(io::Error::from_raw_os_error(code));
     }
-    fs::symlink_metadata(path)
+
+    // `GetFileAttributesW` inspects the reparse point itself via
+    // `NtQueryAttributesFile` without creating/closing a file handle
+    // (`CreateFileW`/`CloseHandle`), avoiding repeated handle-open/cleanup
+    // overhead on multi-GB SQLite files and WAL sidecars. Fall back to
+    // `fs::symlink_metadata` only for non-verbatim paths near `MAX_PATH`.
+    let mut wide = path.as_os_str().encode_wide().collect::<Vec<u16>>();
+    if wide.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains interior NUL byte",
+        ));
+    }
+    let has_verbatim_prefix =
+        wide.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16])
+            || wide.starts_with(&[b'\\' as u16, b'\\' as u16, b'.' as u16, b'\\' as u16]);
+    if !has_verbatim_prefix && wide.len() >= 248 {
+        return fs::symlink_metadata(path).map(|metadata| metadata.file_attributes());
+    }
+    wide.push(0);
+    // SAFETY: `wide` is a valid NUL-terminated UTF-16 string for the duration
+    // of the synchronous `GetFileAttributesW` call.
+    let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attributes == INVALID_FILE_ATTRIBUTES {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(attributes)
 }
 
 #[cfg(windows)]
 const WINDOWS_SQLITE_SIDECAR_INSPECTION_BACKOFF_MS: [u64; 4] = [1, 4, 16, 64];
 
 #[cfg(windows)]
-fn windows_sqlite_sidecar_symlink_metadata(path: &FsPath) -> io::Result<fs::Metadata> {
+fn windows_sqlite_sidecar_file_attributes(path: &FsPath) -> io::Result<u32> {
     // Sidecar inspection can briefly fail before writer admission. A denial
     // is never proof of absence or a safe path.
     // Reinspect only these transient Windows errors, with a fixed attempt cap;
     // main-file and directory checks keep their original one-shot behavior.
     let is_contention = |err: &io::Error| matches!(err.raw_os_error(), Some(5 | 32));
-    let first_error = match windows_state_path_symlink_metadata(path) {
+    let first_error = match windows_state_path_file_attributes(path) {
         Err(err) if is_contention(&err) => err,
         result => return result,
     };
@@ -694,7 +743,7 @@ fn windows_sqlite_sidecar_symlink_metadata(path: &FsPath) -> io::Result<fs::Meta
         #[cfg(test)]
         WINDOWS_STATE_PATH_METADATA_PAUSES.with(|slot| slot.borrow_mut().push(delay));
         std::thread::sleep(delay);
-        match windows_state_path_symlink_metadata(path) {
+        match windows_state_path_file_attributes(path) {
             Err(err) if is_contention(&err) => {}
             result => return result,
         }
@@ -706,30 +755,24 @@ fn windows_sqlite_sidecar_symlink_metadata(path: &FsPath) -> io::Result<fs::Meta
 /// directory, database, or sidecars. A reparse point can redirect persisted
 /// session history through a symlink, junction, or mount point; this is path
 /// integrity, not Unix-style chmod hardening, so the insecure-permissions
-/// escape hatch intentionally does not apply. `0x400` is the stable
-/// `FILE_ATTRIBUTE_REPARSE_POINT` value; spelling it locally avoids adding a
-/// Windows API crate only for this metadata bit.
+/// escape hatch intentionally does not apply.
 #[cfg(windows)]
 fn reject_existing_windows_state_path_redirection(path: &FsPath) -> Result<()> {
-    reject_windows_state_path_metadata_redirection(path, windows_state_path_symlink_metadata(path))
+    reject_windows_state_path_attributes_redirection(path, windows_state_path_file_attributes(path))
 }
 
 #[cfg(windows)]
-fn reject_windows_state_path_metadata_redirection(
+fn reject_windows_state_path_attributes_redirection(
     path: &FsPath,
-    metadata: io::Result<fs::Metadata>,
+    attributes: io::Result<u32>,
 ) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-
-    match metadata {
-        Ok(metadata) if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
-            Err(anyhow!(
-                "refusing to follow redirected state path `{}`",
-                path.display()
-            ))
-        }
+    match attributes {
+        Ok(attributes) if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 => Err(anyhow!(
+            "refusing to follow redirected state path `{}`",
+            path.display()
+        )),
         Ok(_) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => {

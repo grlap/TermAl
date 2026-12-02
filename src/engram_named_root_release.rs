@@ -333,9 +333,7 @@ pub(crate) fn engram_named_root_unacknowledged_releases(inner: &StateInner) -> u
         .count()
 }
 
-/// Whether `metadata` holds the release `audit` committed: its record is
-/// there and its selection is gone. The fence's proof, delta or read-back.
-pub(crate) fn engram_named_root_release_in_metadata(
+pub(crate) fn engram_named_root_release_audit_recorded(
     audit: &EngramNamedRootReleaseAudit,
     metadata: &PersistedState,
 ) -> bool {
@@ -343,7 +341,23 @@ pub(crate) fn engram_named_root_release_in_metadata(
         .engram_named_root_release_audit
         .iter()
         .any(|record| record.id == audit.id && record.selection == audit.selection)
-        && !metadata.engram_work_source_roots.contains(&audit.selection)
+}
+
+pub(crate) fn engram_named_root_release_selection_cleared(
+    audit: &EngramNamedRootReleaseAudit,
+    metadata: &PersistedState,
+) -> bool {
+    !metadata.engram_work_source_roots.contains(&audit.selection)
+}
+
+/// Whether `metadata` holds the release `audit` committed: its record is
+/// there and its selection is gone. The fence's proof, delta or read-back.
+pub(crate) fn engram_named_root_release_in_metadata(
+    audit: &EngramNamedRootReleaseAudit,
+    metadata: &PersistedState,
+) -> bool {
+    engram_named_root_release_audit_recorded(audit, metadata)
+        && engram_named_root_release_selection_cleared(audit, metadata)
 }
 
 // Test-only: makes a release's own persistence confirmation fail, as a

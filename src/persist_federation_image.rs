@@ -11,11 +11,15 @@ pub(crate) fn federation_persist_image(metadata: &PersistedState) -> Value {
 pub(crate) fn read_federation_persist_image(
     connection: &rusqlite::Connection,
 ) -> Result<Option<Value>> {
-    let Some(domain) = read_persisted_metadata_field(connection, "federation")? else {
+    let Some(mut fields) =
+        read_persisted_metadata_fields(connection, &["federation", "preferences"])?
+    else {
         return Ok(None);
     };
-    let preferences =
-        read_persisted_metadata_field(connection, "preferences")?.unwrap_or(Value::Null);
+    let Some(domain) = fields.remove("federation") else {
+        return Ok(None);
+    };
+    let preferences = fields.remove("preferences").unwrap_or(Value::Null);
     // Read only this domain's units. A session persist must not reconstruct
     // the entire global document merely to validate federation's marker.
     Ok(Some(

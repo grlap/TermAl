@@ -123,7 +123,17 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
     // Each event carries when its notification reached the host, before it
     // waits behind earlier events: the Engram fence judges a change by it.
     // The diagnostic observation is captured beside it and authorizes nothing.
-    let pending = Arc::new(Mutex::new(WorkspacePendingChanges::default()));
+    let (live_watch_roots, has_active_engram_checks) = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        (
+            Arc::clone(&inner.workspace_watch_live_roots),
+            Arc::clone(&inner.workspace_watch_has_active_checks),
+        )
+    };
+    let mut pending = WorkspacePendingChanges::default();
+    pending.live_watch_roots = Some(live_watch_roots);
+    pending.has_active_engram_checks = Some(has_active_engram_checks);
+    let pending = Arc::new(Mutex::new(pending));
     let callback_pending = Arc::clone(&pending);
     // Only a wake is queued. The bounded trie owns all pending path state.
     let (event_tx, event_rx) = mpsc::sync_channel::<()>(1);
@@ -136,13 +146,16 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
                 .expect("workspace pending mutex poisoned");
             let log_error = result.is_err() && pending.error_log_due(now);
             pending.ingest(result, arrival, now);
+            let has_pending = pending.oldest.is_some();
             drop(pending);
             if log_error {
                 eprintln!(
                     "file watch> workspace watcher error; invalidating all roots (rate limited to once per 30s)"
                 );
             }
-            let _ = event_tx.try_send(());
+            if has_pending {
+                let _ = event_tx.try_send(());
+            }
         },
         NotifyConfig::default(),
     ) {
@@ -188,6 +201,30 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
     }
 }
 
+pub(crate) fn reconcile_workspace_pending_watch_roots(
+    state: &AppState,
+    pending: &Mutex<WorkspacePendingChanges>,
+) -> Vec<WorkspaceFileWatchScope> {
+    let (next_scopes, captured_generation) =
+        collect_workspace_file_watch_scopes_with_generation(state);
+    let next_watch_roots: Vec<PathBuf> = next_scopes
+        .iter()
+        .map(|scope| scope.root_path.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    {
+        let mut pending = pending.lock().expect("workspace pending mutex poisoned");
+        pending.watch_roots = next_watch_roots;
+        if let Some(live) = &pending.live_watch_roots {
+            live.lock()
+                .expect("workspace live watch roots mutex poisoned")
+                .prune_through(captured_generation);
+        }
+    }
+    next_scopes
+}
+
 #[cfg(not(test))]
 fn reconcile_workspace_file_watch_roots(
     state: &AppState,
@@ -196,16 +233,7 @@ fn reconcile_workspace_file_watch_roots(
     watch_scopes: &mut Vec<WorkspaceFileWatchScope>,
     pending: &Mutex<WorkspacePendingChanges>,
 ) {
-    let next_scopes = collect_workspace_file_watch_scopes(state);
-    pending
-        .lock()
-        .expect("workspace pending mutex poisoned")
-        .watch_roots = next_scopes
-        .iter()
-        .map(|scope| scope.root_path.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let next_scopes = reconcile_workspace_pending_watch_roots(state, pending);
     let next_roots = prune_nested_workspace_file_watch_roots(
         next_scopes
             .iter()
@@ -245,8 +273,19 @@ fn reconcile_workspace_file_watch_roots(
 pub(crate) fn collect_workspace_file_watch_scopes(
     state: &AppState,
 ) -> Vec<WorkspaceFileWatchScope> {
-    let roots = {
+    collect_workspace_file_watch_scopes_with_generation(state).0
+}
+
+fn collect_workspace_file_watch_scopes_with_generation(
+    state: &AppState,
+) -> (Vec<WorkspaceFileWatchScope>, u64) {
+    let (roots, captured_generation) = {
         let inner = state.inner.lock().expect("state mutex poisoned");
+        let captured_generation = inner
+            .workspace_watch_live_roots
+            .lock()
+            .expect("workspace live watch roots mutex poisoned")
+            .current_generation();
         let local_project_ids = inner
             .projects
             .iter()
@@ -259,9 +298,15 @@ pub(crate) fn collect_workspace_file_watch_scopes(
                 roots.push((project.root_path.clone(), None));
             }
         }
+        let mut any_active_checks = false;
         for record in &inner.sessions {
             if !record.is_local_session() {
                 continue;
+            }
+            if !record.engram.active_turn_checks.is_empty()
+                || !record.engram.carried_checks.is_empty()
+            {
+                any_active_checks = true;
             }
 
             let is_local_session = record
@@ -278,9 +323,24 @@ pub(crate) fn collect_workspace_file_watch_scopes(
                 if let Some(source) = record.engram.observed_source_root() {
                     roots.push((source.root.clone(), Some(record.session.id.clone())));
                 }
+                for check in &record.engram.active_turn_checks {
+                    roots.push((
+                        check.target.root.to_string_lossy().into_owned(),
+                        Some(record.session.id.clone()),
+                    ));
+                }
+                for carried in &record.engram.carried_checks {
+                    roots.push((
+                        carried.check.target.root.to_string_lossy().into_owned(),
+                        Some(record.session.id.clone()),
+                    ));
+                }
             }
         }
-        roots
+        inner
+            .workspace_watch_has_active_checks
+            .store(any_active_checks, std::sync::atomic::Ordering::Release);
+        (roots, captured_generation)
     };
 
     let mut scopes = roots
@@ -300,7 +360,7 @@ pub(crate) fn collect_workspace_file_watch_scopes(
     scopes.dedup_by(|left, right| {
         left.root_path == right.root_path && left.session_id == right.session_id
     });
-    scopes
+    (scopes, captured_generation)
 }
 
 pub(crate) fn canonical_workspace_file_watch_root(root: &str) -> Option<PathBuf> {
@@ -354,7 +414,7 @@ pub(crate) fn workspace_file_changes_from_notify_event(
 /// those have their own paths. Keep namespace events even when a replacement
 /// directory already exists, and never excuse a file write from equal endpoint
 /// contents (a real write may have been restored before notification handling).
-fn workspace_directory_metadata_hint(kind: &NotifyEventKind, path: &FsPath) -> bool {
+pub(super) fn workspace_directory_metadata_hint(kind: &NotifyEventKind, path: &FsPath) -> bool {
     if !matches!(
         kind,
         NotifyEventKind::Modify(
@@ -490,7 +550,21 @@ pub(crate) fn workspace_file_change_event_key(change: &WorkspaceFileChangeEvent)
     )
 }
 
-pub(crate) fn is_ignored_workspace_file_event_path(path: &FsPath, root: &FsPath) -> bool {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WorkspaceEventClass {
+    Observe,
+    RootScratch(PathBuf),
+    Ignored,
+}
+
+fn is_root_scratch_component(path: &FsPath, root: &FsPath) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    relative.components().next() == Some(std::path::Component::Normal(std::ffi::OsStr::new(".tmp")))
+}
+
+fn is_hard_ignored_workspace_file_event_path(path: &FsPath, root: &FsPath) -> bool {
     const IGNORED_COMPONENTS: &[&str] = &[
         ".beads",
         ".collab",
@@ -517,18 +591,108 @@ pub(crate) fn is_ignored_workspace_file_event_path(path: &FsPath, root: &FsPath)
     })
 }
 
-fn workspace_file_event_is_ignored(path: &FsPath, roots: &[PathBuf]) -> bool {
+#[cfg(test)]
+pub(crate) fn is_ignored_workspace_file_event_path(path: &FsPath, root: &FsPath) -> bool {
+    // Match only the root-level exact lowercase `.tmp` scratch directory,
+    // aligned with `engram_is_worktree_scratch` so nested `src/.tmp` paths and
+    // uppercase `.TMP` directories (including case-sensitive Windows folders)
+    // remain observable.
+    is_root_scratch_component(path, root) || is_hard_ignored_workspace_file_event_path(path, root)
+}
+
+#[cfg(test)]
+pub(crate) fn workspace_file_event_is_ignored(path: &FsPath, roots: &[PathBuf]) -> bool {
+    workspace_file_event_classification(path, roots, &[]) != WorkspaceEventClass::Observe
+}
+
+pub(crate) fn workspace_file_event_classification(
+    path: &FsPath,
+    roots: &[PathBuf],
+    extra_roots: &[PathBuf],
+) -> WorkspaceEventClass {
     let path = normalize_user_facing_path(path);
+    if path
+        .components()
+        .any(|component| component == std::path::Component::ParentDir)
+    {
+        return WorkspaceEventClass::Observe;
+    }
     // A covering notification can include a separately watched repository
     // below a parent's build directory. Keep that root's coverage intact.
-    if roots.iter().any(|root| root.starts_with(&path)) {
-        return false;
+    if roots
+        .iter()
+        .chain(extra_roots.iter())
+        .any(|root| root.starts_with(&path))
+    {
+        return WorkspaceEventClass::Observe;
     }
     // Paths outside all known roots remain observable. The drain rechecks
     // against current state before notifying any consumer.
-    roots
+    let Some(root) = roots
         .iter()
+        .chain(extra_roots.iter())
         .filter(|root| path.starts_with(root))
         .max_by_key(|root| root.components().count())
-        .is_some_and(|root| is_ignored_workspace_file_event_path(&path, root))
+    else {
+        return WorkspaceEventClass::Observe;
+    };
+    if is_hard_ignored_workspace_file_event_path(&path, root) {
+        WorkspaceEventClass::Ignored
+    } else if is_root_scratch_component(&path, root) {
+        WorkspaceEventClass::RootScratch(root.clone())
+    } else {
+        WorkspaceEventClass::Observe
+    }
+}
+
+fn workspace_metadata_is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks whether a root-level `.tmp/` path beneath `root` traverses a symlink
+/// or Windows reparse point (or an intermediate directory that disappeared
+/// before drain), in which case it may alias tracked source outside `.tmp/` and
+/// must be forwarded to Engram's canonical interference routing. Plain `.tmp/`
+/// directories and plain/deleted leaf files return `false`.
+pub(super) fn workspace_scratch_path_may_alias(path: &FsPath, root: &FsPath) -> bool {
+    let normalized = normalize_user_facing_path(path);
+    let Ok(relative) = normalized.strip_prefix(root) else {
+        return false;
+    };
+    let components: Vec<_> = relative.components().collect();
+    if components.is_empty() {
+        return false;
+    }
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        let is_last = index + 1 == components.len();
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if workspace_metadata_is_link_or_reparse(&metadata) {
+                    return true;
+                }
+            }
+            Err(_) => {
+                // An intermediate directory disappearing before drain could
+                // have been a transient symlink/junction; a missing leaf inside
+                // a confirmed plain directory cannot redirect into source.
+                if !is_last {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

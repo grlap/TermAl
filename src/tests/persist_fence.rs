@@ -1445,3 +1445,741 @@ fn a_late_wait_registration_is_proven_by_metadata_without_a_new_mutation() {
     );
     assert_eq!(poll(&waiter), Some(Ok(())));
 }
+
+struct MetadataFenceScaleFixture {
+    fixture: FenceFixture,
+    store: EngramAuthorityStoreKey,
+    target_reg: TestRunRegistration,
+    target_obs: TestRunCommandObservation,
+    target_compacted: TestRunCompacted,
+    target_authority: EngramAuthorityImage,
+    federation_image: Value,
+}
+
+fn build_metadata_fence_scale_fixture(
+    count: usize,
+    target_index: usize,
+) -> MetadataFenceScaleFixture {
+    let mut fixture = FenceFixture::new();
+    let store = EngramAuthorityStoreKey {
+        project_id: "github.com/grlap/TermAl".to_owned(),
+        database_path: PathBuf::from("C:/store-bounded-fence/engram.db"),
+    };
+    let seeded_host =
+        read_federation_host_identity(fixture.cache.connection.as_ref().unwrap()).unwrap();
+    let target_run_id = format!("run-{target_index:04}");
+    let target_exec_id = format!("exec-{target_index:04}");
+    let target_work_id = format!("work-{target_index:04}");
+    let (target_reg, target_obs, target_compacted, target_authority, federation_image) = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(seeded_host);
+        inner.federation.version = 1;
+        for i in 0..count {
+            let run_id = format!("run-{i:04}");
+            let summary = TestRunSummary {
+                registration: TestRunRegistrationView::default(),
+                run_id: run_id.clone(),
+                project_id: Some("project-1".to_owned()),
+                worktree: "C:/repo".to_owned(),
+                run_dir: format!(".tmp/runs/{run_id}"),
+                preset: TestRunPreset::Focused,
+                command: Some(vec!["cargo".to_owned(), "test".to_owned()]),
+                command_truncated: false,
+                detached: Some(false),
+                state: TestRunState::Passed,
+                unknown_reason: None,
+                interrupted: false,
+                current_stage: None,
+                stages: Vec::new(),
+                owner_session_id: Some("session-1".to_owned()),
+                notify_to: None,
+                notify_session_id: None,
+                started_at: Some("2026-12-01T00:00:00Z".to_owned()),
+                ended_at: Some("2026-12-01T00:00:01Z".to_owned()),
+                exit_code: Some(0),
+                error: None,
+                detail_version: None,
+            };
+            let registration = TestRunRegistration {
+                run_id: run_id.clone(),
+                native_origin: None,
+                causal_binding: None,
+                typed_launch_admitted: false,
+                native_completion: None,
+                native_completion_refusal: None,
+                source_owner: None,
+                project_id: Some("project-1".to_owned()),
+                run_directory: format!(".tmp/runs/{run_id}"),
+                locator_identity: None,
+                worktree: "C:/repo".to_owned(),
+                request_identity: format!("req-{i:04}"),
+                initiating_session_id: "session-1".to_owned(),
+                owning_session_id: "session-1".to_owned(),
+                creator_pid: None,
+                registered_at: "2026-12-01T00:00:00Z".to_owned(),
+                started_at: Some("2026-12-01T00:00:00Z".to_owned()),
+                preset: TestRunPreset::Focused,
+                detached: Some(false),
+                stage_names: Vec::new(),
+                declared: None,
+                declared_native: None,
+                declared_terminal: None,
+                work_binding: None,
+                named_root: None,
+                authority_store: None,
+                validated_unbound: false,
+                monitoring_interrupted_at: None,
+                verification_record: None,
+                retired_check_disposition: None,
+                settlement_notice_undelivered: false,
+            };
+            let observation = TestRunCommandObservation {
+                execution_id: format!("exec-{i:04}"),
+                runtime_identity: None,
+                tool_identity: format!("tool-{i:04}"),
+                grant_identity: None,
+                command_fingerprint: "cargo test".to_owned(),
+                turn_generation: 1,
+                observed_at: "2026-12-01T00:00:00Z".to_owned(),
+                summary: summary.clone(),
+                work_binding: None,
+                source_root: None,
+                validated_unbound: false,
+                monitoring_interrupted_at: None,
+                evidence: Vec::new(),
+                artifact: None,
+                native_completion_refusal: None,
+                declared_artifact: None,
+                declared_binding: None,
+                declared_native: None,
+                launch_only: false,
+                final_unbound_proof: None,
+                declared_verdict_pending: false,
+            };
+            let compacted = TestRunCompacted {
+                compacted: true,
+                request_identity: Some(format!("req-{i:04}")),
+                summary,
+                registration: Some(registration.clone()),
+                observations: vec![observation.clone()],
+                request_stamp: None,
+                results_stamp: None,
+                reason: "fixture".to_owned(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            };
+            inner
+                .test_run_registrations
+                .insert(run_id.clone(), registration);
+            inner
+                .test_run_observations
+                .insert(format!("exec-{i:04}"), observation);
+            inner.test_run_compacted.insert(run_id, compacted);
+            inner
+                .engram_work_naming_history
+                .push(EngramWorkNamingHistory {
+                    store: store.clone(),
+                    work_id: format!("work-{i:04}"),
+                    acknowledged_root_binding: None,
+                    revision: 1,
+                    known_generation: i as u64 + 1,
+                    epoch: 1,
+                    frontier: None,
+                    owner_version: 1,
+                    transition: None,
+                    unresolved_runs: Vec::new(),
+                    retired_runs: Vec::new(),
+                    proofs: Vec::new(),
+                    recovery_reason: None,
+                    retirements: Vec::new(),
+                });
+        }
+        let target_reg = inner
+            .test_run_registrations
+            .get(&target_run_id)
+            .unwrap()
+            .clone();
+        let target_obs = inner
+            .test_run_observations
+            .get(&target_exec_id)
+            .unwrap()
+            .clone();
+        let target_compacted = inner
+            .test_run_compacted
+            .get(&target_run_id)
+            .unwrap()
+            .clone();
+        let target_authority =
+            EngramAuthorityImage::capture(&inner, &store, &target_work_id).unwrap();
+        let federation_image =
+            federation_persist_image(&PersistedState::metadata_from_inner(&inner));
+        (
+            target_reg,
+            target_obs,
+            target_compacted,
+            target_authority,
+            federation_image,
+        )
+    };
+
+    let initial = fixture.collect();
+    fixture.write(&initial).unwrap();
+    MetadataFenceScaleFixture {
+        fixture,
+        store,
+        target_reg,
+        target_obs,
+        target_compacted,
+        target_authority,
+        federation_image,
+    }
+}
+
+fn measure_metadata_unit_query(f: impl FnOnce() -> Result<bool>) -> TestMetadataUnitQueryStats {
+    TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.set(TestMetadataUnitQueryStats::default()));
+    assert!(f().unwrap());
+    TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get())
+}
+
+#[test]
+fn metadata_fence_readback_avoids_full_table_scan_and_whole_collection_decode() {
+    let small = build_metadata_fence_scale_fixture(40, 25);
+    let mut large = build_metadata_fence_scale_fixture(400, 250);
+    let small_conn = small.fixture.cache.connection.as_ref().unwrap();
+    let large_conn = large.fixture.cache.connection.as_ref().unwrap();
+
+    // Verify keyed object fence readbacks and root inventory checks execute zero
+    // SQLite full-table scan steps, keep SQLite VM steps invariant as unrelated
+    // collection size grows 10x (40 -> 400 per collection, ~1,600+ unit rows),
+    // and decode only O(distinct metadata fields + 1) rows into Rust.
+    let max_keyed_rows = METADATA_UNIT_FIELDS.len() + 4;
+    let small_reg = measure_metadata_unit_query(|| {
+        PersistFenceTarget::TestRunRegistration(small.target_reg.clone())
+            .is_already_durable(small_conn)
+    });
+    let large_reg = measure_metadata_unit_query(|| {
+        PersistFenceTarget::TestRunRegistration(large.target_reg.clone())
+            .is_already_durable(large_conn)
+    });
+    assert_eq!(small_reg.fullscan_steps, 0);
+    assert_eq!(large_reg.fullscan_steps, 0);
+    assert_eq!(
+        small_reg.vm_steps, large_reg.vm_steps,
+        "TestRunRegistration SQLite VM steps must not grow with unrelated collection size (small={small_reg:?}, large={large_reg:?})"
+    );
+    assert!(
+        large_reg.rows_decoded <= max_keyed_rows,
+        "TestRunRegistration decoded {} rows (expected <= {max_keyed_rows})",
+        large_reg.rows_decoded
+    );
+
+    let small_obs = measure_metadata_unit_query(|| {
+        PersistFenceTarget::TestRunObservation(Box::new(small.target_obs.clone()))
+            .is_already_durable(small_conn)
+    });
+    let large_obs = measure_metadata_unit_query(|| {
+        PersistFenceTarget::TestRunObservation(Box::new(large.target_obs.clone()))
+            .is_already_durable(large_conn)
+    });
+    assert_eq!(small_obs.fullscan_steps, 0);
+    assert_eq!(large_obs.fullscan_steps, 0);
+    assert_eq!(
+        small_obs.vm_steps, large_obs.vm_steps,
+        "TestRunObservation SQLite VM steps must not grow with unrelated collection size (small={small_obs:?}, large={large_obs:?})"
+    );
+    assert!(large_obs.rows_decoded <= max_keyed_rows);
+
+    let small_comp = measure_metadata_unit_query(|| {
+        PersistFenceTarget::TestRunCompaction(Box::new(small.target_compacted.clone()))
+            .is_already_durable(small_conn)
+    });
+    let large_comp = measure_metadata_unit_query(|| {
+        PersistFenceTarget::TestRunCompaction(Box::new(large.target_compacted.clone()))
+            .is_already_durable(large_conn)
+    });
+    assert_eq!(small_comp.fullscan_steps, 0);
+    assert_eq!(large_comp.fullscan_steps, 0);
+    assert_eq!(
+        small_comp.vm_steps, large_comp.vm_steps,
+        "TestRunCompaction SQLite VM steps must not grow with unrelated collection size (small={small_comp:?}, large={large_comp:?})"
+    );
+    assert!(large_comp.rows_decoded <= max_keyed_rows);
+
+    let small_fed = measure_metadata_unit_query(|| {
+        PersistFenceTarget::Federation(small.federation_image.clone())
+            .is_already_durable(small_conn)
+    });
+    let large_fed = measure_metadata_unit_query(|| {
+        PersistFenceTarget::Federation(large.federation_image.clone())
+            .is_already_durable(large_conn)
+    });
+    assert_eq!(small_fed.fullscan_steps, 0);
+    assert_eq!(large_fed.fullscan_steps, 0);
+    assert_eq!(
+        small_fed.vm_steps, large_fed.vm_steps,
+        "Federation SQLite VM steps must not grow with unrelated collection size (small={small_fed:?}, large={large_fed:?})"
+    );
+    assert!(
+        large_fed.rows_decoded < 100,
+        "Federation readback decoded {} rows (must not scan 400-entry collections)",
+        large_fed.rows_decoded
+    );
+
+    // Mutate only one `engramWorkNamingHistory` entry so the next delta carries
+    // `engramWorkNamingHistory` while omitting unchanged companion collections
+    // (`engramWorkSourceRoots`, `engramNamedRootJournal`).
+    let updated_authority = {
+        let mut inner = large.fixture.inner.lock().unwrap();
+        let entry = inner
+            .engram_work_naming_history
+            .iter_mut()
+            .find(|row| row.work_id == "work-0250")
+            .unwrap();
+        entry.revision += 1;
+        EngramAuthorityImage::capture(&inner, &large.store, "work-0250").unwrap()
+    };
+    let next = large.fixture.collect();
+    assert!(
+        !next
+            .metadata
+            .metadata_collection_is_omitted("engramWorkNamingHistory")
+    );
+    assert!(
+        next.metadata
+            .metadata_collection_is_omitted("engramWorkSourceRoots")
+    );
+    assert!(
+        next.metadata
+            .metadata_collection_is_omitted("engramNamedRootJournal")
+    );
+    large.fixture.write(&next).unwrap();
+    let large_conn = large.fixture.cache.connection.as_ref().unwrap();
+    let authority_stats = measure_metadata_unit_query(|| {
+        PersistFenceTarget::EngramWorkAuthority(Box::new(updated_authority.clone()))
+            .is_durable_after_delta(&next, large_conn)
+    });
+    assert_eq!(authority_stats.fullscan_steps, 0);
+    assert!(
+        authority_stats.rows_decoded < 100,
+        "EngramWorkAuthority post-delta check decoded {} rows (must not re-read 400 naming-history rows)",
+        authority_stats.rows_decoded
+    );
+    // Keep unused binding checked as well: the superseded initial image must not match.
+    assert!(
+        !PersistFenceTarget::EngramWorkAuthority(Box::new(large.target_authority))
+            .is_durable_after_delta(&next, large_conn)
+            .unwrap()
+    );
+
+    // Fail-closed inventory integrity: an unknown/unsupported field inserted into
+    // `state_metadata_units` is still detected and rejected by the loose scan.
+    large_conn
+        .execute(
+            "INSERT INTO state_metadata_units(field_name,item_key,kind,value_json) VALUES('futureUnknownField','/0','entry','1')",
+            [],
+        )
+        .unwrap();
+    assert!(
+        PersistFenceTarget::TestRunRegistration(large.target_reg)
+            .is_already_durable(large_conn)
+            .is_err()
+    );
+}
+
+#[test]
+fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections() {
+    let mut fixture = FenceFixture::new();
+    let seeded_host =
+        read_federation_host_identity(fixture.cache.connection.as_ref().unwrap()).unwrap();
+    let selection = EngramWorkSourceRoot {
+        store: EngramAuthorityStoreKey {
+            project_id: "github.com/grlap/TermAl".into(),
+            database_path: PathBuf::from("C:/store-release/engram.db"),
+        },
+        work_id: "work-release".into(),
+        short_ref: "w-release".into(),
+        claim_id: "claim-release".into(),
+        claim_fence: 1,
+        root: fixture.root.path().to_string_lossy().into_owned(),
+        common_dir_key: "repo".into(),
+        named_by_session: "session-1".into(),
+        named_at: stamp_now(),
+        generation: 1,
+    };
+    let audit = EngramNamedRootReleaseAudit {
+        id: "release-1".into(),
+        acknowledged: false,
+        selection: selection.clone(),
+        route: "operator".into(),
+        reason: "cleanup".into(),
+        requested_by: None,
+        lifecycle: "open".into(),
+        released_at: stamp_now(),
+        authority_owner: None,
+        phase: None,
+    };
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(seeded_host);
+        inner.federation.version = 1;
+        inner.engram_work_source_roots.push(selection);
+    }
+    let initial = fixture.collect();
+    fixture.write(&initial).unwrap();
+    let target = PersistFenceTarget::EngramNamedRootRelease(Box::new(audit.clone()));
+
+    // Step 1: Write audit while selection still exists in SQLite -> delta carries
+    // `engramNamedRootReleaseAudit` and omits `engramWorkSourceRoots`. Must stay false.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_named_root_release_audit
+        .push(audit);
+    let delta_audit_only = fixture.collect();
+    assert!(
+        !delta_audit_only
+            .metadata
+            .metadata_collection_is_omitted("engramNamedRootReleaseAudit")
+    );
+    assert!(
+        delta_audit_only
+            .metadata
+            .metadata_collection_is_omitted("engramWorkSourceRoots")
+    );
+    fixture.write(&delta_audit_only).unwrap();
+    let conn = fixture.cache.connection.as_ref().unwrap();
+    assert!(
+        !target
+            .is_durable_after_delta(&delta_audit_only, conn)
+            .unwrap()
+    );
+
+    // Step 2: Clear selection -> delta carries `engramWorkSourceRoots` and omits
+    // `engramNamedRootReleaseAudit`. After commit, audit is proven from SQLite
+    // and selection removal from the delta -> returns true.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_work_source_roots
+        .clear();
+    let delta_roots_only = fixture.collect();
+    assert!(
+        delta_roots_only
+            .metadata
+            .metadata_collection_is_omitted("engramNamedRootReleaseAudit")
+    );
+    assert!(
+        !delta_roots_only
+            .metadata
+            .metadata_collection_is_omitted("engramWorkSourceRoots")
+    );
+    fixture.write(&delta_roots_only).unwrap();
+    let conn = fixture.cache.connection.as_ref().unwrap();
+    assert!(
+        target
+            .is_durable_after_delta(&delta_roots_only, conn)
+            .unwrap()
+    );
+
+    // Step 3: Unrelated mutation -> delta omits BOTH `engramNamedRootReleaseAudit`
+    // and `engramWorkSourceRoots`. Both are verified from SQLite -> returns true.
+    fixture.inner.lock().unwrap().next_session_number += 1;
+    let delta_both_omitted = fixture.collect();
+    assert!(
+        delta_both_omitted
+            .metadata
+            .metadata_collection_is_omitted("engramNamedRootReleaseAudit")
+    );
+    assert!(
+        delta_both_omitted
+            .metadata
+            .metadata_collection_is_omitted("engramWorkSourceRoots")
+    );
+    fixture.write(&delta_both_omitted).unwrap();
+    let conn = fixture.cache.connection.as_ref().unwrap();
+    assert!(
+        target
+            .is_durable_after_delta(&delta_both_omitted, conn)
+            .unwrap()
+    );
+}
+
+#[test]
+fn keyed_metadata_fences_verify_retired_check_compacted_fallback_and_declared_reservation() {
+    let mut fixture = FenceFixture::new();
+    let seeded_host =
+        read_federation_host_identity(fixture.cache.connection.as_ref().unwrap()).unwrap();
+    let receipt: AcceptanceRetiredCheckReceipt = serde_json::from_value(json!({
+        "bodyDigest": "sha256:abc123",
+        "evidenceRecord": "rec-retired-1",
+    }))
+    .unwrap();
+    let reservation = DeclaredRunReservation {
+        host_instance: "host-1".into(),
+        execution_id: "exec-declared-1".into(),
+        session_id: "session-1".into(),
+        run_id: "run-declared-1".into(),
+        run_directory: ".tmp/runs/run-declared-1".into(),
+        common_dir: "C:/repo/.git".into(),
+        request_identity: "req-declared-1".into(),
+        registered_at: "2026-12-01T00:00:00Z".into(),
+        source: DeclaredRunSource {
+            root: PathBuf::from("C:/repo"),
+            source_id: serde_json::from_value(json!({
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "tree": "fedcba9876543210fedcba9876543210fedcba98",
+                "git_delta": {
+                    "sha256": "5430cbcb9ad1e16d75f34cdb7da09e49cccdde83d652cd7665eeabb31e855631",
+                    "dirty": false,
+                    "gitlinks": []
+                }
+            }))
+            .unwrap(),
+            source_owner: EngramSourceOwnerPin {
+                binary_path: "C:/bin/engram.exe".into(),
+                sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                binary_version: "1.0.0".into(),
+                source_version: 1,
+            },
+            measured_at: "2026-12-01T00:00:00Z".into(),
+        },
+        declaration: EngramDeclaredBinding {
+            root: PathBuf::from("C:/repo"),
+            entry: EngramDeclaredEntry {
+                command: "cargo test".into(),
+                cwd: ".".into(),
+                artifact: ".tmp/out.json".into(),
+                env: Vec::new(),
+            },
+            environment_missing: None,
+            declaration_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                .into(),
+            declaration_bytes: 128,
+            artifact_start: EngramArtifactStart::Absent,
+            artifact_canonical: "C:/repo/.tmp/out.json".into(),
+            started: std::time::SystemTime::UNIX_EPOCH,
+        },
+        store: EngramAuthorityStoreKey {
+            project_id: "github.com/grlap/TermAl".into(),
+            database_path: PathBuf::from("C:/store/engram.db"),
+        },
+        binding: EngramControlWorkBinding {
+            root_execution_id: "root-exec-1".into(),
+            work_id: "work-1".into(),
+            run_id: "engram-run-1".into(),
+            work_revision: 1,
+            claim_id: "claim-1".into(),
+            claim_fence: 1,
+        },
+        named: TestRunNamedRoot {
+            workspace_id: "ws-1".into(),
+            generation: 1,
+        },
+        provider_time: BTreeMap::new(),
+    };
+
+    let make_summary = |run_id: &str| TestRunSummary {
+        registration: TestRunRegistrationView::default(),
+        run_id: run_id.to_owned(),
+        project_id: Some("project-1".into()),
+        worktree: "C:/repo".into(),
+        run_dir: format!(".tmp/runs/{run_id}"),
+        preset: TestRunPreset::Focused,
+        command: Some(vec!["cargo".into(), "test".into()]),
+        command_truncated: false,
+        detached: Some(false),
+        state: TestRunState::Passed,
+        unknown_reason: None,
+        interrupted: false,
+        current_stage: None,
+        stages: Vec::new(),
+        owner_session_id: Some("session-1".into()),
+        notify_to: None,
+        notify_session_id: None,
+        started_at: Some("2026-12-01T00:00:00Z".into()),
+        ended_at: Some("2026-12-01T00:00:01Z".into()),
+        exit_code: Some(0),
+        error: None,
+        detail_version: None,
+    };
+    let make_registration =
+        |run_id: &str, disposition: Option<AcceptanceRetiredCheckReceipt>| TestRunRegistration {
+            run_id: run_id.to_owned(),
+            native_origin: None,
+            causal_binding: None,
+            typed_launch_admitted: false,
+            native_completion: None,
+            native_completion_refusal: None,
+            source_owner: None,
+            project_id: Some("project-1".into()),
+            run_directory: format!(".tmp/runs/{run_id}"),
+            locator_identity: None,
+            worktree: "C:/repo".into(),
+            request_identity: format!("req-{run_id}"),
+            initiating_session_id: "session-1".into(),
+            owning_session_id: "session-1".into(),
+            creator_pid: None,
+            registered_at: "2026-12-01T00:00:00Z".into(),
+            started_at: Some("2026-12-01T00:00:00Z".into()),
+            preset: TestRunPreset::Focused,
+            detached: Some(false),
+            stage_names: Vec::new(),
+            declared: None,
+            declared_native: None,
+            declared_terminal: None,
+            work_binding: None,
+            named_root: None,
+            authority_store: None,
+            validated_unbound: false,
+            monitoring_interrupted_at: None,
+            verification_record: None,
+            retired_check_disposition: disposition,
+            settlement_notice_undelivered: false,
+        };
+    let make_observation = |execution_id: &str, declared_native: Option<DeclaredRunReservation>| {
+        TestRunCommandObservation {
+            execution_id: execution_id.to_owned(),
+            runtime_identity: None,
+            tool_identity: "tool-1".into(),
+            grant_identity: None,
+            command_fingerprint: "cargo test".into(),
+            turn_generation: 1,
+            observed_at: "2026-12-01T00:00:00Z".into(),
+            summary: make_summary("run-declared-1"),
+            work_binding: None,
+            source_root: None,
+            validated_unbound: false,
+            monitoring_interrupted_at: None,
+            evidence: Vec::new(),
+            artifact: None,
+            native_completion_refusal: None,
+            declared_artifact: None,
+            declared_binding: None,
+            declared_native,
+            launch_only: false,
+            final_unbound_proof: None,
+            declared_verdict_pending: false,
+        }
+    };
+
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(seeded_host);
+        inner.federation.version = 1;
+        // 1) Compacted run (absent from testRunRegistrations) with compacted=true.
+        inner.test_run_compacted.insert(
+            "run-compacted-ok".into(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: Some("req-compacted-ok".into()),
+                summary: make_summary("run-compacted-ok"),
+                registration: Some(make_registration("run-compacted-ok", Some(receipt.clone()))),
+                observations: Vec::new(),
+                request_stamp: None,
+                results_stamp: None,
+                reason: "compacted".into(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            },
+        );
+        // 2) Compacted entry with compacted=false must NOT satisfy RetiredCheckDisposition.
+        inner.test_run_compacted.insert(
+            "run-compacted-false".into(),
+            TestRunCompacted {
+                compacted: false,
+                request_identity: Some("req-compacted-false".into()),
+                summary: make_summary("run-compacted-false"),
+                registration: Some(make_registration(
+                    "run-compacted-false",
+                    Some(receipt.clone()),
+                )),
+                observations: Vec::new(),
+                request_stamp: None,
+                results_stamp: None,
+                reason: "not-compacted".into(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            },
+        );
+        // 3) Observation carrying matching DeclaredRunReservation.
+        inner.test_run_observations.insert(
+            "exec-declared-1".into(),
+            make_observation("exec-declared-1", Some(reservation.clone())),
+        );
+        // 4) Observation keyed under a different key than its embedded execution_id.
+        inner.test_run_observations.insert(
+            "exec-mismatched-key".into(),
+            make_observation("exec-other", Some(reservation.clone())),
+        );
+        // 5) Registration keyed under a different key than its embedded run_id.
+        inner.test_run_registrations.insert(
+            "run-mismatched-key".into(),
+            make_registration("run-other", Some(receipt.clone())),
+        );
+    }
+
+    let delta = fixture.collect();
+    fixture.write(&delta).unwrap();
+    let conn = fixture.cache.connection.as_ref().unwrap();
+
+    // Compacted fallback succeeds when compacted=true and embedded run_id matches.
+    assert!(
+        PersistFenceTarget::RetiredCheckDisposition {
+            run_id: "run-compacted-ok".into(),
+            receipt: receipt.clone(),
+        }
+        .is_already_durable(conn)
+        .unwrap()
+    );
+    // Compacted fallback refuses when compacted=false.
+    assert!(
+        !PersistFenceTarget::RetiredCheckDisposition {
+            run_id: "run-compacted-false".into(),
+            receipt: receipt.clone(),
+        }
+        .is_already_durable(conn)
+        .unwrap()
+    );
+    // Mismatched embedded run_id under the lookup key is refused.
+    assert!(
+        !PersistFenceTarget::RetiredCheckDisposition {
+            run_id: "run-mismatched-key".into(),
+            receipt,
+        }
+        .is_already_durable(conn)
+        .unwrap()
+    );
+
+    // DeclaredRunReservation matches exact key + embedded execution_id + reservation.
+    assert!(
+        PersistFenceTarget::DeclaredRunReservation(Box::new(reservation.clone()))
+            .is_already_durable(conn)
+            .unwrap()
+    );
+    // Absent key is refused.
+    let mut missing = reservation.clone();
+    missing.execution_id = "exec-missing".into();
+    assert!(
+        !PersistFenceTarget::DeclaredRunReservation(Box::new(missing))
+            .is_already_durable(conn)
+            .unwrap()
+    );
+    // Mismatched embedded execution_id under lookup key is refused.
+    let mut mismatched = reservation.clone();
+    mismatched.execution_id = "exec-mismatched-key".into();
+    assert!(
+        !PersistFenceTarget::DeclaredRunReservation(Box::new(mismatched))
+            .is_already_durable(conn)
+            .unwrap()
+    );
+    // Mismatched reservation payload under matching key is refused.
+    let mut wrong_payload = reservation;
+    wrong_payload.run_id = "run-different".into();
+    assert!(
+        !PersistFenceTarget::DeclaredRunReservation(Box::new(wrong_payload))
+            .is_already_durable(conn)
+            .unwrap()
+    );
+}

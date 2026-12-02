@@ -76,6 +76,9 @@ fn coalesced_path_crossing_launch_uses_latest_arrival_and_keeps_first_provenance
             WorkspaceDirtyFact {
                 kind: WorkspaceFileChangeKind::Modified,
                 covers_watched_root: false,
+                scratch_alias_only: false,
+                scratch_collapsed: false,
+                scratch_namespace_event: false,
                 first: arrival,
                 last: arrival,
                 raw_kind: None,
@@ -107,6 +110,9 @@ fn covering_parent_marker_reaches_check_in_nested_worktree_without_scratch_exemp
         WorkspaceDirtyFact {
             kind: WorkspaceFileChangeKind::Subtree,
             covers_watched_root: false,
+            scratch_alias_only: false,
+            scratch_collapsed: false,
+            scratch_namespace_event: false,
             first: arrival,
             last: arrival,
             raw_kind: None,

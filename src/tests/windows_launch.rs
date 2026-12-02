@@ -391,11 +391,20 @@ fn native_windows_launch_scratch_is_ignored_by_workspace_watcher() {
         &directory,
         &root()
     ));
-    // A nested worktree under .tmp still needs source-write observation.
-    // Keeping fixture writes out of the watcher must not hide that worktree.
-    assert!(!crate::is_ignored_workspace_file_event_path(
-        &root().join(".tmp/wt-visible/src/main.rs"),
+    // Unowned scratch under .tmp is ignored, while a separately watched nested
+    // worktree under .tmp still observes source writes and ignores its own .tmp.
+    let nested_worktree = root().join(".tmp/wt-visible");
+    assert!(crate::is_ignored_workspace_file_event_path(
+        &root().join(".tmp/unowned/fixture.txt"),
         &root()
+    ));
+    assert!(!crate::workspace_file_event_is_ignored(
+        &nested_worktree.join("src/main.rs"),
+        &[root(), nested_worktree.clone()]
+    ));
+    assert!(crate::workspace_file_event_is_ignored(
+        &nested_worktree.join(".tmp/scratch.txt"),
+        &[root(), nested_worktree]
     ));
     drop(directory);
     assert!(

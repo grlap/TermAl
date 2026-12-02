@@ -387,6 +387,7 @@ fn delegation_review_custody_index_upgrades_step_six_and_bounds_orphan_lookup() 
             "mailbox_messages_topic_key_sender",
             "mailbox_messages_causal_pending",
             "mailbox_relay_intents_causal_pending",
+            "mailbox_relay_intents_pending",
             "mailbox_relay_wakes",
             "remote_prompt_intents",
             "remote_prompt_receives",
@@ -551,4 +552,118 @@ fn delegation_review_custody_index_concurrent_upgrade_revalidates_committed_floo
     assert_eq!(version(&first), COORDINATION_SQLITE_SCHEMA_VERSION);
     assert_eq!(mailbox_relay_store_id(&first).unwrap(), identity);
     validate_current_coordination_schema(&first).unwrap();
+}
+
+#[test]
+fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_plans() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_sqlite_coordination_schema(&connection).unwrap();
+    let identity = mailbox_relay_store_id(&connection).unwrap();
+    // Reconstruct the exact predecessor floor (`home-wake-format-1`).
+    connection
+        .execute_batch("DROP INDEX mailbox_relay_intents_pending;")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE meta SET value=?1 WHERE key='coordination_schema_version'",
+            [COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR],
+        )
+        .unwrap();
+    validate_coordination_schema_version(
+        &connection,
+        COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR,
+    )
+    .unwrap();
+    let before = coordination_schema_objects(&connection).unwrap();
+
+    // Pre-commit failure rolls back atomically.
+    TEST_COORDINATION_UPGRADE_BEFORE_COMMIT.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(|_| {
+            bail!("injected pending-index pre-commit failure")
+        }));
+    });
+    assert!(
+        ensure_sqlite_coordination_schema(&connection)
+            .unwrap_err()
+            .to_string()
+            .contains("pre-commit")
+    );
+    assert_eq!(
+        version(&connection),
+        COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
+    );
+    assert_eq!(coordination_schema_objects(&connection).unwrap(), before);
+
+    // Upgrade adds only `mailbox_relay_intents_pending` and preserves store identity.
+    ensure_sqlite_coordination_schema(&connection).unwrap();
+    assert_eq!(version(&connection), COORDINATION_SQLITE_SCHEMA_VERSION);
+    assert_eq!(mailbox_relay_store_id(&connection).unwrap(), identity);
+    let after = coordination_schema_objects(&connection).unwrap();
+    let added = after
+        .iter()
+        .filter(|object| !before.contains(object))
+        .map(|object| object.name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(added, BTreeSet::from(["mailbox_relay_intents_pending"]));
+    assert!(
+        validate_coordination_schema_version(
+            &connection,
+            COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
+        )
+        .is_err(),
+        "predecessor reader must refuse the upgraded schema"
+    );
+
+    // Both relay hot-path queries must use `mailbox_relay_intents_pending` rather than
+    // full-scanning `mailbox_relay_intents`.
+    let explain = |sql: &str| {
+        let mut statement = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let capacity_plan = explain(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
+    assert!(
+        capacity_plan
+            .iter()
+            .any(|step| step.contains("COVERING INDEX mailbox_relay_intents_pending")),
+        "capacity check must use covering partial index: {capacity_plan:?}"
+    );
+    assert!(
+        !capacity_plan
+            .iter()
+            .any(|step| step.contains("SCAN mailbox_relay_intents")
+                && !step.contains("mailbox_relay_intents_pending")),
+        "capacity check must not full-scan mailbox_relay_intents: {capacity_plan:?}"
+    );
+
+    let conversations_plan = explain(MAILBOX_RELAY_CONVERSATIONS_SQL);
+    assert!(
+        conversations_plan
+            .iter()
+            .any(|step| step.contains("INDEX mailbox_relay_intents_pending")),
+        "conversation lookup must use partial index on mailbox_relay_intents: {conversations_plan:?}"
+    );
+    assert!(
+        !conversations_plan
+            .iter()
+            .any(|step| step.contains("SCAN mailbox_relay_intents")
+                && !step.contains("mailbox_relay_intents_pending")),
+        "conversation lookup must not full-scan mailbox_relay_intents: {conversations_plan:?}"
+    );
+
+    // Dropping or altering the partial index must fail closed without repairing.
+    connection
+        .execute_batch(
+            "DROP INDEX mailbox_relay_intents_pending;
+             CREATE INDEX mailbox_relay_intents_pending ON mailbox_relay_intents(sender_key);",
+        )
+        .unwrap();
+    let altered = coordination_schema_objects(&connection).unwrap();
+    assert!(ensure_sqlite_coordination_schema(&connection).is_err());
+    assert_eq!(coordination_schema_objects(&connection).unwrap(), altered);
 }

@@ -2932,7 +2932,7 @@ pub(crate) fn start_gemini_prompt_request(
                     model_override_applied,
                     promote_conversation.then_some(guidance_in_first_frame),
                     None,
-                    std::time::Instant::now() + SQLITE_BUSY_TIMEOUT,
+                    SQLITE_BUSY_TIMEOUT,
                 )
                 .map_err(GeminiPromptDeferred::from_persistence)?;
             let admitted = {

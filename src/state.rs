@@ -2084,6 +2084,16 @@ pub(crate) struct StateInner {
     /// alive, abandoned ones included (`engram_run_source_root_validation_within`).
     /// Memory only, one count for the host.
     pub(crate) engram_source_root_validations_live: Arc<std::sync::atomic::AtomicUsize>,
+    /// Memory-only live watch roots registered immediately as projects,
+    /// sessions, named source roots, or checks become active, so watcher
+    /// ingress does not drop nested `.tmp/` worktree edits before the next
+    /// periodic root reconciliation.
+    pub(crate) workspace_watch_live_roots: Arc<Mutex<WorkspaceWatchLiveRoots>>,
+    /// Memory-only flag indicating whether any local session currently holds an
+    /// active turn check or carried check, so root-level `.tmp/` events can be
+    /// dropped at ingress when idle and checked for symlink/junction aliases
+    /// into source while checks are open.
+    pub(crate) workspace_watch_has_active_checks: Arc<std::sync::atomic::AtomicBool>,
     /// The test launcher's runs, mirrored from their run directories by the
     /// rescan in `test_runs.rs`. Memory only: disk stays the record.
     pub(crate) test_runs: TestRunIndex,
@@ -2278,6 +2288,8 @@ impl StateInner {
             #[cfg(test)]
             test_acceptance_source_owner_capture: None,
             engram_source_root_validations_live: Arc::default(),
+            workspace_watch_live_roots: Arc::default(),
+            workspace_watch_has_active_checks: Arc::default(),
             test_runs: TestRunIndex::default(),
             test_run_registrations: TestRunRegistrationStore::default(),
             pending_retired_check_receipts: HashMap::new(),
@@ -2524,6 +2536,11 @@ pub(crate) struct SessionRecord {
     pub(crate) codex_thread_account_generation: Option<u64>,
     pub(crate) external_session_id: Option<String>,
     pub(crate) gemini_conversation: Option<GeminiConversationState>,
+    // Process-local generation bumped on every in-memory change to
+    // `external_session_id` or `gemini_conversation`, paired with the last
+    // durably committed witness to fast-path unchanged rows without ABA races.
+    pub(crate) gemini_conversation_generation: u64,
+    pub(crate) durable_gemini_conversation: Option<DurableGeminiConversation>,
     // Process-local owner of a speculative write to the bound conversation's row.
     pub(crate) gemini_override_reservation: Option<Uuid>,
     pub(crate) pending_claude_approvals: HashMap<String, ClaudePendingApproval>,
@@ -2684,6 +2701,16 @@ pub(crate) struct QueuePromotionSnapshot {
     pub(crate) prompt_deliveries: BTreeMap<String, PromptDelivery>,
 }
 
+/// Process-local witness of the exact `(external_session_id,
+/// gemini_conversation)` pair durably committed for a session at a specific
+/// `gemini_conversation_generation`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DurableGeminiConversation {
+    pub(crate) external_session_id: Option<String>,
+    pub(crate) conversation: Option<GeminiConversationState>,
+    pub(crate) generation: u64,
+}
+
 impl SessionRecord {
     pub(crate) fn gemini_conversation_for(
         &self,
@@ -2693,6 +2720,54 @@ impl SessionRecord {
             self.external_session_id.as_deref() == Some(external_id)
                 && conversation.external_id == external_id
         })
+    }
+
+    pub(crate) fn mark_gemini_conversation_dirty(&mut self) {
+        self.gemini_conversation_generation = self.gemini_conversation_generation.wrapping_add(1);
+        if self
+            .durable_gemini_conversation
+            .as_ref()
+            .is_some_and(|durable| durable.generation == self.gemini_conversation_generation)
+        {
+            self.durable_gemini_conversation = None;
+        }
+    }
+
+    pub(crate) fn record_durable_gemini_conversation(
+        &mut self,
+        generation: u64,
+        external_session_id: Option<String>,
+        conversation: Option<GeminiConversationState>,
+    ) {
+        let current_conversation = self
+            .gemini_conversation
+            .as_ref()
+            .filter(|state| self.external_session_id.as_deref() == Some(&state.external_id));
+        if generation != self.gemini_conversation_generation
+            || external_session_id != self.external_session_id
+            || conversation.as_ref() != current_conversation
+        {
+            return;
+        }
+        self.durable_gemini_conversation = Some(DurableGeminiConversation {
+            external_session_id,
+            conversation,
+            generation,
+        });
+    }
+
+    pub(crate) fn gemini_conversation_is_durable(
+        &self,
+        external_id: &str,
+        expected: &GeminiConversationState,
+    ) -> bool {
+        self.durable_gemini_conversation
+            .as_ref()
+            .is_some_and(|durable| {
+                durable.generation == self.gemini_conversation_generation
+                    && durable.external_session_id.as_deref() == Some(external_id)
+                    && durable.conversation.as_ref() == Some(expected)
+            })
     }
 
     pub(crate) fn mailbox_binding(&self) -> Option<&FederationMailboxBinding> {

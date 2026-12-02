@@ -64,6 +64,15 @@ pub(crate) const MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL: &str = "
         NOT NULL DEFAULT 0 CHECK (home_wake_format IN (0, 1, 2));
 ";
 
+// Partial index over unsettled relay intents (`receipt_json IS NULL`). Keeps
+// pending-capacity checks as a covering index search and keeps conversation
+// discovery off settled relay history.
+pub(crate) const MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL: &str = "
+    CREATE INDEX mailbox_relay_intents_pending
+      ON mailbox_relay_intents(receipt_json)
+      WHERE receipt_json IS NULL;
+";
+
 pub(crate) fn initialize_mailbox_relay_schema(connection: &rusqlite::Connection) -> Result<()> {
     connection.execute_batch(MAILBOX_RELAY_SCHEMA_SQL)?;
     connection.execute(

@@ -594,6 +594,8 @@ impl PersistedState {
             review_packet_retention_failures: HashMap::new(),
             acceptance_source_captures_live: Arc::default(),
             engram_turn_basis_captures_live: Arc::default(),
+            workspace_watch_live_roots: Arc::default(),
+            workspace_watch_has_active_checks: Arc::default(),
             #[cfg(test)]
             test_engram_source_capture: None,
             #[cfg(test)]
@@ -922,6 +924,10 @@ pub(crate) struct PersistedSessionRecord {
     pub(crate) external_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) gemini_conversation: Option<GeminiConversationState>,
+    #[serde(skip)]
+    pub(crate) captured_gemini_generation: u64,
+    #[serde(skip)]
+    pub(crate) loaded_from_sqlite: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) codex_terminal_archive: Option<CodexTerminalArchive>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
@@ -1066,6 +1072,8 @@ impl PersistedSessionRecord {
             codex_thread_account_generation: self.codex_thread_account_generation,
             external_session_id: self.external_session_id.clone(),
             gemini_conversation: self.gemini_conversation.clone(),
+            captured_gemini_generation: self.captured_gemini_generation,
+            loaded_from_sqlite: self.loaded_from_sqlite,
             codex_terminal_archive: self.codex_terminal_archive.clone(),
             queued_prompts: self.queued_prompts.clone(),
             cancelled_typed_mailbox_messages: self.cancelled_typed_mailbox_messages.clone(),
@@ -1128,6 +1136,8 @@ impl PersistedSessionRecord {
                 .as_ref()
                 .filter(|state| record.external_session_id.as_deref() == Some(&state.external_id))
                 .cloned(),
+            captured_gemini_generation: record.gemini_conversation_generation,
+            loaded_from_sqlite: false,
             codex_terminal_archive: record.codex_terminal_archive.clone(),
             queued_prompts: record.queued_prompts.clone(),
             cancelled_typed_mailbox_messages: record.cancelled_typed_mailbox_messages.clone(),
@@ -1333,8 +1343,21 @@ impl PersistedSessionRecord {
             codex_sandbox_mode: self.codex_sandbox_mode,
             codex_thread_profile: self.codex_thread_profile,
             codex_thread_account_generation: self.codex_thread_account_generation,
-            external_session_id: self.external_session_id,
-            gemini_conversation: self.gemini_conversation,
+            external_session_id: self.external_session_id.clone(),
+            gemini_conversation: self.gemini_conversation.clone(),
+            gemini_conversation_generation: 0,
+            durable_gemini_conversation: self.loaded_from_sqlite.then(|| {
+                let conversation = self
+                    .gemini_conversation
+                    .as_ref()
+                    .filter(|state| self.external_session_id.as_deref() == Some(&state.external_id))
+                    .cloned();
+                DurableGeminiConversation {
+                    external_session_id: self.external_session_id,
+                    conversation,
+                    generation: 0,
+                }
+            }),
             gemini_override_reservation: None,
             pending_claude_approvals: HashMap::new(),
             pending_claude_user_inputs: HashMap::new(),

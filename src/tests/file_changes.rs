@@ -2632,3 +2632,234 @@ fn late_turn_file_change_grace_window_emits_only_once() {
     assert_eq!(file_change_messages, 1);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched_worktree() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let state = test_app_state();
+    let outer = normalize_user_facing_path(
+        &fs::canonicalize(state.test_temp_root.as_ref().unwrap().path()).unwrap(),
+    );
+    let nested = outer.join(".tmp").join("wt-active");
+    fs::create_dir_all(nested.join("src")).unwrap();
+    fs::create_dir_all(nested.join(".tmp")).unwrap();
+    fs::create_dir_all(outer.join(".tmp").join("unowned-fixture")).unwrap();
+    run_git_test_command_output(&outer, &["init"]);
+    run_git_test_command_output(&nested, &["init"]);
+
+    {
+        let mut inner = state.inner.lock().unwrap();
+        for root in [&outer, &nested] {
+            inner.create_session(
+                Agent::Codex,
+                None,
+                root.to_string_lossy().into_owned(),
+                None,
+                None,
+            );
+            let record = inner.sessions.last_mut().unwrap();
+            record.active_turn_generation = 1;
+            record.active_turn_start_message_count = Some(record.session.messages.len());
+        }
+    }
+
+    let scopes = collect_workspace_file_watch_scopes(&state);
+    let watch_roots = scopes
+        .iter()
+        .map(|scope| scope.root_path.clone())
+        .collect::<Vec<_>>();
+    assert!(watch_roots.contains(&outer));
+    assert!(watch_roots.contains(&nested));
+
+    // Unowned .tmp churn under the outer root and nested worktree's own .tmp
+    // scratch are dropped right at ingress before entering the pending trie.
+    let unowned_tmp_file = outer
+        .join(".tmp")
+        .join("unowned-fixture")
+        .join("churn.json");
+    let nested_own_tmp_file = nested.join(".tmp").join("scratch.log");
+    fs::write(&unowned_tmp_file, "{}\n").unwrap();
+    fs::write(&nested_own_tmp_file, "scratch\n").unwrap();
+
+    let mut pending = WorkspacePendingChanges::default();
+    pending.watch_roots = watch_roots.clone();
+    for ignored in [&unowned_tmp_file, &nested_own_tmp_file] {
+        pending.ingest(
+            Ok(
+                NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                    .add_path(ignored.clone()),
+            ),
+            EngramHost::watcher_arrival_now(),
+            std::time::Instant::now(),
+        );
+    }
+    assert!(
+        pending.oldest.is_none(),
+        "ignored .tmp writes should not enter the pending trie or wake drain"
+    );
+    assert!(pending.take().is_empty());
+
+    // Even when ingested before watch roots were synced, drain still drops .tmp.
+    let mut unsynced = WorkspacePendingChanges::default();
+    unsynced.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(unowned_tmp_file.clone()),
+        ),
+        EngramHost::watcher_arrival_now(),
+        std::time::Instant::now(),
+    );
+    assert!(
+        state
+            .process_workspace_dirty_batch(unsynced.take())
+            .is_empty()
+    );
+
+    // Source files inside the watched nested worktree under .tmp remain observable.
+    let nested_source = nested.join("src").join("lib.rs");
+    fs::write(&nested_source, "pub fn ok() {}\n").unwrap();
+    pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(nested_source.clone()),
+        ),
+        EngramHost::watcher_arrival_now(),
+        std::time::Instant::now(),
+    );
+    let batch = pending.take();
+    assert_eq!(batch.len(), 1);
+    let publication = state.process_workspace_dirty_batch(batch);
+    assert_eq!(publication.len(), 1);
+    assert_eq!(publication[0].path, nested_source.to_string_lossy());
+
+    // A covering removal of the enclosing .tmp folder still preserves coverage
+    // for the separately watched nested worktree beneath it.
+    pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Remove(notify::event::RemoveKind::Folder))
+                .add_path(outer.join(".tmp")),
+        ),
+        EngramHost::watcher_arrival_now(),
+        std::time::Instant::now(),
+    );
+    let covering_batch = pending.take();
+    assert_eq!(covering_batch.len(), 1);
+    assert!(covering_batch[0].1.covers_watched_root);
+
+    // Root-level exact `.tmp` is ignored, while nested `src/.tmp` and
+    // uppercase `.TMP` remain observable on every platform.
+    assert!(!is_ignored_workspace_file_event_path(
+        &outer.join("src").join(".tmp").join("source.rs"),
+        &outer
+    ));
+    assert!(!is_ignored_workspace_file_event_path(
+        &outer.join(".TMP").join("source.rs"),
+        &outer
+    ));
+
+    // Newly selected nested target under `.tmp` is protected at ingress
+    // immediately via `workspace_watch_live_roots` even when `watch_roots`
+    // only contains the stale outer snapshot (before periodic reconciliation).
+    let fresh_nested = outer.join(".tmp").join("wt-fresh");
+    fs::create_dir_all(fresh_nested.join("src")).unwrap();
+    run_git_test_command_output(&fresh_nested, &["init"]);
+    let fresh_nested = normalize_user_facing_path(&fs::canonicalize(&fresh_nested).unwrap());
+    let fresh_source = fresh_nested.join("src").join("fresh.rs");
+    fs::write(&fresh_source, "pub fn fresh() {}\n").unwrap();
+
+    let live_roots = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.create_session(
+            Agent::Codex,
+            None,
+            fresh_nested.to_string_lossy().into_owned(),
+            None,
+            None,
+        );
+        Arc::clone(&inner.workspace_watch_live_roots)
+    };
+    let mut stale_snapshot_pending = WorkspacePendingChanges::default();
+    stale_snapshot_pending.watch_roots = vec![outer.clone()];
+    stale_snapshot_pending.live_watch_roots = Some(live_roots);
+    stale_snapshot_pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(unowned_tmp_file.clone()),
+        ),
+        EngramHost::watcher_arrival_now(),
+        std::time::Instant::now(),
+    );
+    assert!(
+        stale_snapshot_pending.oldest.is_none(),
+        "unowned .tmp must still be dropped at ingress"
+    );
+    stale_snapshot_pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(fresh_source.clone()),
+        ),
+        EngramHost::watcher_arrival_now(),
+        std::time::Instant::now(),
+    );
+    let fresh_batch = stale_snapshot_pending.take();
+    assert_eq!(
+        fresh_batch.len(),
+        1,
+        "newly selected nested .tmp worktree must not be dropped by a stale outer-only ingress snapshot"
+    );
+    let fresh_pub = state.process_workspace_dirty_batch(fresh_batch);
+    assert_eq!(fresh_pub.len(), 1);
+    assert_eq!(fresh_pub[0].path, fresh_source.to_string_lossy());
+
+    // A session created under `.tmp/` and removed before reconciliation must
+    // be pruned from `live_watch_roots` on reconcile instead of leaking forever.
+    let ephemeral = outer.join(".tmp").join("wt-removed-before-reconcile");
+    fs::create_dir_all(&ephemeral).unwrap();
+    let ephemeral = normalize_user_facing_path(&fs::canonicalize(&ephemeral).unwrap());
+    let ephemeral_session_id = {
+        let mut inner = state.inner.lock().unwrap();
+        let created = inner.create_session(
+            Agent::Codex,
+            None,
+            ephemeral.to_string_lossy().into_owned(),
+            None,
+            None,
+        );
+        created.session.id
+    };
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .sessions
+            .retain(|record| record.session.id != ephemeral_session_id);
+    }
+    let reconciled_pending = Mutex::new(stale_snapshot_pending);
+    reconcile_workspace_pending_watch_roots(&state, &reconciled_pending);
+    {
+        let pending = reconciled_pending.lock().unwrap();
+        assert!(
+            pending
+                .live_watch_roots
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .roots_vec()
+                .is_empty(),
+            "reconcile must prune roots registered through the captured generation, including removed sessions"
+        );
+    }
+    let mut pending = reconciled_pending.into_inner().unwrap();
+    pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(ephemeral.join("stale.txt")),
+        ),
+        EngramHost::watcher_arrival_now(),
+        std::time::Instant::now(),
+    );
+    assert!(
+        pending.oldest.is_none(),
+        "removed .tmp session subtree must be ignored again after reconcile"
+    );
+}

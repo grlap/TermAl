@@ -96,14 +96,75 @@ impl AppState {
         let processed = engram_interference_tick();
         let started_at = std::time::Instant::now();
         let mut publication = Vec::new();
+        // Aggregate scratch overflow diagnostics per root (or global budget)
+        // per drain batch: `(collapsed_facts, min_first_order, max_last_order)`.
+        let mut scratch_overflows: BTreeMap<Option<PathBuf>, (usize, u64, u64)> = BTreeMap::new();
+        let record_scratch_overflow =
+            |map: &mut BTreeMap<Option<PathBuf>, (usize, u64, u64)>,
+             key: Option<PathBuf>,
+             fact: WorkspaceDirtyFact| {
+                map.entry(key)
+                    .and_modify(|(count, first, last)| {
+                        *count += 1;
+                        *first = (*first).min(fact.first.order);
+                        *last = (*last).max(fact.last.order);
+                    })
+                    .or_insert((1, fact.first.order, fact.last.order));
+            };
         for (path, fact) in batch {
             // Re-resolving scopes cannot erase the ingress coverage of a
             // removed selected root. Unknown ingress scopes still use the
             // current-state ignore decision.
-            if !fact.covers_watched_root && workspace_file_event_is_ignored(&path, &roots) {
+            let class = if fact.covers_watched_root {
+                WorkspaceEventClass::Observe
+            } else {
+                workspace_file_event_classification(&path, &roots, &[])
+            };
+            if class == WorkspaceEventClass::Ignored {
                 continue;
             }
-            if fact.kind != WorkspaceFileChangeKind::Subtree
+            let scratch_only =
+                fact.scratch_alias_only || matches!(class, WorkspaceEventClass::RootScratch(_));
+            let mut forward_path = path.clone();
+            if scratch_only {
+                let normalized = normalize_user_facing_path(&path);
+                let matched_root = match &class {
+                    WorkspaceEventClass::RootScratch(root) => Some(root),
+                    _ => roots
+                        .iter()
+                        .filter(|root| normalized.starts_with(root))
+                        .max_by_key(|root| root.components().count()),
+                };
+                let Some(root) = matched_root else {
+                    if fact.scratch_collapsed {
+                        record_scratch_overflow(&mut scratch_overflows, None, fact);
+                    }
+                    continue;
+                };
+                if fact.scratch_collapsed {
+                    record_scratch_overflow(&mut scratch_overflows, Some(root.clone()), fact);
+                }
+                if !workspace_scratch_path_may_alias(&normalized, root) {
+                    continue;
+                }
+                // If pure budget coalescing collapsed delivered descendant
+                // writes onto a stable symlink/junction node itself (with no
+                // direct namespace change on the link in this batch), resolve
+                // the link target so Engram routes the collapsed descendant
+                // writes to the aliased subtree instead of exempting the link's
+                // `.tmp` parent. If a namespace event (such as a rename
+                // retargeting the link from A to B) arrived on the link in the
+                // same batch, keep the un-canonicalized link path and rely on
+                // the `scratch_overflow` loss diagnostic rather than
+                // misattributing the earlier descendant writes to target B.
+                if fact.scratch_collapsed && !fact.scratch_namespace_event {
+                    if let Ok(resolved) = fs::canonicalize(&normalized) {
+                        forward_path = normalize_user_facing_path(&resolved);
+                    }
+                }
+            }
+            if !scratch_only
+                && fact.kind != WorkspaceFileChangeKind::Subtree
                 && fact
                     .raw_kind
                     .as_ref()
@@ -111,8 +172,6 @@ impl AppState {
             {
                 continue;
             }
-            // No scope fan-out: consumers match the source path themselves.
-            let changes = workspace_file_changes_from_path(&path, fact.kind, &[]);
             let observation = fact
                 .observation
                 .map(|raw| raw.processing(processed, started_at))
@@ -126,11 +185,39 @@ impl AppState {
                 fact.last.order,
                 fact.kind == WorkspaceFileChangeKind::Subtree
             );
+            // No scope fan-out: consumers match the source path themselves.
+            let changes = workspace_file_changes_from_path(&forward_path, fact.kind, &[]);
             // Keep each interval: a late arrival for a different path must not
             // cancel a pre-launch exemption for this path.
             self.engram_host()
                 .observed_workspace_files_changed(&changes, &facts, Some(fact.last));
-            publication.extend(changes);
+            if !scratch_only {
+                publication.extend(changes);
+            }
+        }
+        if !scratch_overflows.is_empty() {
+            let diagnostics = scratch_overflows
+                .into_iter()
+                .map(|(root_opt, (collapsed_facts, first_order, last_order))| match root_opt {
+                    Some(root) => {
+                        let scope_idx = roots
+                            .iter()
+                            .position(|known| known == &root)
+                            .map(|idx| idx.to_string())
+                            .unwrap_or_else(|| "unknown".to_owned());
+                        let root_key: String = engram_path_key(&root).chars().take(256).collect();
+                        format!(
+                            "scratch_overflow scope_idx={} root_key={} collapsed_facts={} first_order={} last_order={} detail_lost=true",
+                            scope_idx, root_key, collapsed_facts, first_order, last_order
+                        )
+                    }
+                    None => format!(
+                        "scratch_overflow scope_idx=global root_key=budget_exhausted collapsed_facts={} first_order={} last_order={} detail_lost=true",
+                        collapsed_facts, first_order, last_order
+                    ),
+                })
+                .collect();
+            self.publish_workspace_watch_diagnostics(diagnostics);
         }
         let publication = self.filter_workspace_publication(publication);
         self.record_active_turn_file_changes(&publication);
@@ -170,6 +257,15 @@ impl AppState {
     ) -> Vec<WorkspaceFileChangeEvent> {
         let mut pending = WorkspacePendingChanges::default();
         pending.watch_roots = scopes.iter().map(|scope| scope.root_path.clone()).collect();
+        let (live_roots, has_active_checks) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            (
+                Arc::clone(&inner.workspace_watch_live_roots),
+                Arc::clone(&inner.workspace_watch_has_active_checks),
+            )
+        };
+        pending.live_watch_roots = Some(live_roots);
+        pending.has_active_engram_checks = Some(has_active_checks);
         pending.ingest_observed(
             Ok(event.clone()),
             arrival,

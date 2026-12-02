@@ -681,7 +681,7 @@ pub(crate) fn configure_gemini_acp_session(
                         true,
                         None,
                         None,
-                        std::time::Instant::now() + timeout,
+                        timeout,
                     )
                     .map_err(GeminiPromptDeferred::from_persistence)?;
                 cache = runtime.lock().expect("ACP runtime state mutex poisoned");
@@ -758,7 +758,7 @@ pub(crate) fn configure_gemini_acp_session(
                     true,
                     None,
                     Some(operation),
-                    std::time::Instant::now() + timeout,
+                    timeout,
                 ) {
                     Ok(Some(_)) => protect_override = true,
                     Ok(None) => {}
@@ -874,7 +874,7 @@ pub(crate) fn configure_gemini_acp_session(
                             true,
                             None,
                             None,
-                            std::time::Instant::now() + timeout,
+                            timeout,
                         )
                         .map_err(GeminiPromptDeferred::from_persistence)?;
                 }
@@ -1132,6 +1132,7 @@ impl AppState {
         revoked.model_override_applied = true;
         record.gemini_conversation = Some(revoked.clone());
         record.gemini_override_reservation = None;
+        record.mark_gemini_conversation_dirty();
         inner.stamp_session_at_index(index);
         self.persist_session_internal_locked(&inner, session_id)?;
         Ok(Some(revoked))

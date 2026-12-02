@@ -28,7 +28,8 @@ pub(crate) const COORDINATION_CAUSAL_PENDING_PREDECESSOR: &str =
     "8-direct-prompt-1-test-request-custody-1-remote-verification-1";
 pub(crate) const COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR: &str =
     "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1";
-pub(crate) const COORDINATION_SQLITE_SCHEMA_VERSION: &str = "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1-home-wake-format-1";
+pub(crate) const COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR: &str = "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1-home-wake-format-1";
+pub(crate) const COORDINATION_SQLITE_SCHEMA_VERSION: &str = "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1-home-wake-format-1-relay-intents-pending-index-1";
 
 #[path = "coordination_test_request_custody.rs"]
 mod coordination_test_request_custody;
@@ -252,6 +253,7 @@ const HISTORICAL_COORDINATION_SCHEMA_VERSIONS: &[&str] = &[
     COORDINATION_REMOTE_VERIFICATION_PREDECESSOR,
     COORDINATION_CAUSAL_PENDING_PREDECESSOR,
     COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR,
+    COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR,
 ];
 
 fn coordination_schema_cache_slot(
@@ -279,6 +281,8 @@ fn coordination_schema_cache_slot(
         std::sync::OnceLock::new();
     static RELAY_WAKE_FORMAT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
         std::sync::OnceLock::new();
+    static RELAY_INTENTS_PENDING_INDEX: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
+        std::sync::OnceLock::new();
     static CURRENT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
     match version {
         "1" => Some(("1", &V1)),
@@ -305,6 +309,10 @@ fn coordination_schema_cache_slot(
         COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR => Some((
             COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR,
             &RELAY_WAKE_FORMAT,
+        )),
+        COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR => Some((
+            COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR,
+            &RELAY_INTENTS_PENDING_INDEX,
         )),
         COORDINATION_SQLITE_SCHEMA_VERSION => Some((COORDINATION_SQLITE_SCHEMA_VERSION, &CURRENT)),
         _ => None,
@@ -378,6 +386,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL)?;
@@ -393,6 +402,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(FEDERATION_EXECUTOR_SCHEMA_SQL)?;
@@ -406,6 +416,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL)?;
@@ -419,6 +430,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_RELAY_SCHEMA_SQL)?;
@@ -431,6 +443,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL)?;
@@ -442,6 +455,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_REVIEW_CUSTODY_INDEX_SCHEMA_SQL)?;
@@ -452,6 +466,7 @@ fn build_coordination_schema_objects_for_version(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(&remote_prompt_storage_schema_sql())?;
@@ -461,6 +476,7 @@ fn build_coordination_schema_objects_for_version(
         COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_TEST_REQUEST_CUSTODY_SCHEMA_SQL)?;
@@ -469,18 +485,27 @@ fn build_coordination_schema_objects_for_version(
         version,
         COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL)?;
     }
     if matches!(
         version,
-        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR | COORDINATION_SQLITE_SCHEMA_VERSION
+        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
+            | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         connection.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
     }
-    if version == COORDINATION_SQLITE_SCHEMA_VERSION {
+    if matches!(
+        version,
+        COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR | COORDINATION_SQLITE_SCHEMA_VERSION
+    ) {
         connection.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
+    }
+    if version == COORDINATION_SQLITE_SCHEMA_VERSION {
+        connection.execute_batch(MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL)?;
     }
     coordination_schema_objects(&connection)
 }
@@ -505,6 +530,7 @@ fn initialize_current_coordination_schema(transaction: &rusqlite::Transaction<'_
     transaction.execute_batch(MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL)?;
     transaction.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
     transaction.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
+    transaction.execute_batch(MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL)?;
     transaction
         .execute(
             "INSERT INTO meta(key, value) VALUES('coordination_schema_version', ?1)",
@@ -606,9 +632,17 @@ fn validate_coordination_schema_contents(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
-        validate_mailbox_relay_records(connection, version == COORDINATION_SQLITE_SCHEMA_VERSION)?;
+        validate_mailbox_relay_records(
+            connection,
+            matches!(
+                version,
+                COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
+                    | COORDINATION_SQLITE_SCHEMA_VERSION
+            ),
+        )?;
     }
     if matches!(
         version,
@@ -616,13 +650,16 @@ fn validate_coordination_schema_contents(
             | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
             | COORDINATION_CAUSAL_PENDING_PREDECESSOR
             | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
             | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         validate_remote_prompt_journals(connection)?;
     }
     if matches!(
         version,
-        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR | COORDINATION_SQLITE_SCHEMA_VERSION
+        COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+            | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
+            | COORDINATION_SQLITE_SCHEMA_VERSION
     ) {
         validate_coordination_causal_pending(connection)?;
         validate_coordination_test_request_custody_with_legacy_quarantine(connection)?;
@@ -752,6 +789,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
                         | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
                 ) {
                     transaction.execute_batch(MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL)?;
                 }
@@ -765,6 +803,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
                         | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
                 ) {
                     initialize_mailbox_relay_schema(&transaction)?;
                 }
@@ -776,6 +815,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
                         | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
                 ) {
                     transaction.execute_batch(FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL)?;
                 }
@@ -786,6 +826,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                         | COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
                         | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
                 ) {
                     transaction.execute_batch(&remote_prompt_storage_schema_sql())?;
                 }
@@ -795,6 +836,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                     COORDINATION_REMOTE_VERIFICATION_PREDECESSOR
                         | COORDINATION_CAUSAL_PENDING_PREDECESSOR
                         | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
                 ) {
                     transaction.execute_batch(MAILBOX_TEST_REQUEST_CUSTODY_SCHEMA_SQL)?;
                 }
@@ -803,17 +845,25 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
                     *old_version,
                     COORDINATION_CAUSAL_PENDING_PREDECESSOR
                         | COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
                 ) {
                     transaction.execute_batch(MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL)?;
                 }
                 test_request_custody_floor_fault("coord_settlement_columns")?;
-                if *old_version != COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR {
+                if !matches!(
+                    *old_version,
+                    COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR
+                        | COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR
+                ) {
                     transaction.execute_batch(MAILBOX_CAUSAL_PENDING_SCHEMA_SQL)?;
                     test_request_custody_floor_fault("coord_pending_columns")?;
                     seed_causal_pending(&transaction)?;
                     test_request_custody_floor_fault("coord_pending_seed")?;
                 }
-                transaction.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
+                if *old_version != COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR {
+                    transaction.execute_batch(MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL)?;
+                }
+                transaction.execute_batch(MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL)?;
                 let changed = transaction.execute(
                     "UPDATE meta SET value = ?1 WHERE key = 'coordination_schema_version' AND value = ?2",
                     rusqlite::params![COORDINATION_SQLITE_SCHEMA_VERSION, old_version],

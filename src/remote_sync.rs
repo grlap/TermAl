@@ -649,6 +649,9 @@ pub(crate) fn apply_remote_session_summary_to_record(
 }
 
 fn finish_remote_session_record_refresh(record: &mut SessionRecord) {
+    if record.external_session_id != record.session.external_session_id {
+        record.mark_gemini_conversation_dirty();
+    }
     record.external_session_id = record.session.external_session_id.clone();
     sync_codex_thread_state(record);
     record.codex_approval_policy = record
@@ -764,6 +767,8 @@ fn push_remote_proxy_session_record(
         codex_thread_account_generation: None,
         external_session_id: session.external_session_id.clone(),
         gemini_conversation: None,
+        gemini_conversation_generation: 0,
+        durable_gemini_conversation: None,
         gemini_override_reservation: None,
         pending_claude_approvals: HashMap::new(),
         pending_claude_user_inputs: HashMap::new(),

@@ -593,3 +593,376 @@ fn mailbox_relay_pin_allows_only_connection_accounting_to_advance_not_enrollment
         "logical recovery never rewrites the original pin provenance"
     );
 }
+
+#[test]
+fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_settled_history() {
+    let (_root, _path, store) = store();
+    let (base_relay, peer) = envelope(&store);
+    let store_id = mailbox_relay_store_id(&store.connection().unwrap()).unwrap();
+
+    // Seed two settled conversations (persisted in mailbox_relay_associations)
+    // plus one unrelated settled conversation.
+    let mut second_relay = base_relay.clone();
+    second_relay.target.native_session_id = "session-2".into();
+    second_relay.target.native_creation_id = Uuid::new_v4().to_string();
+    second_relay.conversation = MailboxRelayConversation::new(
+        base_relay.conversation.home.clone(),
+        second_relay.sender.clone(),
+        second_relay.target.clone(),
+    )
+    .unwrap();
+
+    let mut unrelated_relay = base_relay.clone();
+    unrelated_relay.sender.native_session_id = "session-other-local".into();
+    unrelated_relay.sender.native_creation_id = Uuid::new_v4().to_string();
+    unrelated_relay.conversation = MailboxRelayConversation::new(
+        base_relay.conversation.home.clone(),
+        unrelated_relay.sender.clone(),
+        unrelated_relay.target.clone(),
+    )
+    .unwrap();
+
+    let mut pending_only_relay = base_relay.clone();
+    pending_only_relay.target.native_session_id = "session-pending-only".into();
+    pending_only_relay.target.native_creation_id = Uuid::new_v4().to_string();
+    pending_only_relay.conversation = MailboxRelayConversation::new(
+        base_relay.conversation.home.clone(),
+        pending_only_relay.sender.clone(),
+        pending_only_relay.target.clone(),
+    )
+    .unwrap();
+    pending_only_relay.idempotency_key = "pending-only-key".into();
+
+    // Pin and settle one real message per settled conversation so associations exist.
+    let mut seed_receipt = None;
+    for (idx, relay) in [&base_relay, &second_relay, &unrelated_relay]
+        .into_iter()
+        .enumerate()
+    {
+        let mut first = relay.clone();
+        first.idempotency_key = format!("seed-settled-{idx}");
+        assert!(
+            store
+                .pin_mailbox_relay(&first, &peer, || Ok(()))
+                .unwrap()
+                .is_none()
+        );
+        let receipt = store
+            .append_mailbox_relay(&first, &peer, || Ok(()), |_| Ok(()))
+            .unwrap();
+        store
+            .settle_mailbox_relay(&first, &receipt, || Ok(()))
+            .unwrap();
+        if idx == 0 {
+            seed_receipt = Some(receipt);
+        }
+    }
+    let seed_receipt_json = serde_json::to_string(&seed_receipt.unwrap()).unwrap();
+    // Pin one unsettled conversation that has no association row yet.
+    assert!(
+        store
+            .pin_mailbox_relay(&pending_only_relay, &peer, || Ok(()))
+            .unwrap()
+            .is_none()
+    );
+
+    let insert_settled_history = |start: usize, end: usize| {
+        let mut connection = store.connection().unwrap();
+        let tx = connection.transaction().unwrap();
+        let sender_key = base_relay.sender.participant_key();
+        let conv_json = serde_json::to_string(&base_relay.conversation).unwrap();
+        let peer_json = serde_json::to_string(&peer).unwrap();
+        let digest = base_relay.digest().unwrap();
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO mailbox_relay_intents(
+                   sender_key, owner_session_id, idempotency_key, record_version,
+                   request_digest, conversation_json, peer_json, receipt_json,
+                   created_at, requested_target
+                 ) VALUES(?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, '2026-12-01T00:00:00Z', 'target')",
+            )
+            .unwrap();
+        for i in start..end {
+            stmt.execute(rusqlite::params![
+                sender_key,
+                base_relay.sender.native_session_id,
+                format!("settled-history-{i}"),
+                digest,
+                conv_json,
+                peer_json,
+                seed_receipt_json,
+            ])
+            .unwrap();
+        }
+        drop(stmt);
+        tx.commit().unwrap();
+    };
+
+    let measure_vm_steps = |sql: &str| -> (i32, i32) {
+        let connection = store.connection().unwrap();
+        let c_sql = std::ffi::CString::new(sql).unwrap();
+        let mut raw: *mut rusqlite::ffi::sqlite3_stmt = std::ptr::null_mut();
+        // SAFETY: `connection.handle()` is exclusively borrowed under the mutex guard,
+        // `c_sql` is NUL-terminated, and `raw` is finalized before returning.
+        unsafe {
+            let db = connection.handle();
+            assert_eq!(
+                rusqlite::ffi::sqlite3_prepare_v2(
+                    db,
+                    c_sql.as_ptr(),
+                    -1,
+                    &mut raw,
+                    std::ptr::null_mut(),
+                ),
+                rusqlite::ffi::SQLITE_OK
+            );
+            loop {
+                let rc = rusqlite::ffi::sqlite3_step(raw);
+                if rc == rusqlite::ffi::SQLITE_DONE {
+                    break;
+                }
+                assert_eq!(rc, rusqlite::ffi::SQLITE_ROW);
+            }
+            let vm_steps = rusqlite::ffi::sqlite3_stmt_status(
+                raw,
+                rusqlite::ffi::SQLITE_STMTSTATUS_VM_STEP,
+                0,
+            );
+            let fullscan_steps = rusqlite::ffi::sqlite3_stmt_status(
+                raw,
+                rusqlite::ffi::SQLITE_STMTSTATUS_FULLSCAN_STEP,
+                0,
+            );
+            assert_eq!(
+                rusqlite::ffi::sqlite3_finalize(raw),
+                rusqlite::ffi::SQLITE_OK
+            );
+            (vm_steps, fullscan_steps)
+        }
+    };
+
+    // Baseline with 200 settled rows, then grow settled history 12.5x to 2,500 rows.
+    insert_settled_history(0, 200);
+    let (cap_steps_200, cap_scans_200) =
+        measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
+    let (conv_steps_200, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+
+    insert_settled_history(200, 2_500);
+    let (cap_steps_2500, cap_scans_2500) =
+        measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
+    let (conv_steps_2500, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+
+    assert_eq!(
+        cap_steps_200, cap_steps_2500,
+        "pending capacity check VM steps must be independent of settled history size"
+    );
+    assert_eq!(
+        cap_scans_200, cap_scans_2500,
+        "pending capacity check index steps must be independent of settled history size"
+    );
+    assert_eq!(
+        conv_steps_200, conv_steps_2500,
+        "conversation discovery VM steps must be independent of settled history size"
+    );
+
+    // Membership and deduplication remain exact across settled associations + pending intents.
+    let conversations = store
+        .mailbox_relay_conversations(&base_relay.sender)
+        .unwrap();
+    let expected = BTreeSet::from([
+        base_relay.conversation.pair_key(),
+        second_relay.conversation.pair_key(),
+        pending_only_relay.conversation.pair_key(),
+    ]);
+    let actual = conversations
+        .iter()
+        .map(MailboxRelayConversation::pair_key)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, expected);
+    assert_eq!(conversations.len(), 3, "duplicates must be collapsed");
+    assert_eq!(
+        mailbox_relay_store_id(&store.connection().unwrap()).unwrap(),
+        store_id
+    );
+
+    // Exact 1024 pending-capacity boundary holds despite 2,500 settled rows in the table:
+    // 1 pending intent already exists (`pending_only_relay`), so 1,023 more must succeed,
+    // the 1,025th pending intent must fail with Capacity, and settling one frees a slot.
+    {
+        let mut connection = store.connection().unwrap();
+        let tx = connection.transaction().unwrap();
+        let sender_key = base_relay.sender.participant_key();
+        let conv_json = serde_json::to_string(&base_relay.conversation).unwrap();
+        let peer_json = serde_json::to_string(&peer).unwrap();
+        let digest = base_relay.digest().unwrap();
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO mailbox_relay_intents(
+                   sender_key, owner_session_id, idempotency_key, record_version,
+                   request_digest, conversation_json, peer_json, receipt_json,
+                   created_at, requested_target
+                 ) VALUES(?1, ?2, ?3, 1, ?4, ?5, ?6, NULL, '2026-12-01T00:00:00Z', 'target')",
+            )
+            .unwrap();
+        for i in 0..1022 {
+            stmt.execute(rusqlite::params![
+                sender_key,
+                base_relay.sender.native_session_id,
+                format!("bulk-pending-{i}"),
+                digest,
+                conv_json,
+                peer_json,
+            ])
+            .unwrap();
+        }
+        drop(stmt);
+        tx.commit().unwrap();
+    }
+    // 1 + 1022 = 1023 pending so far -> #1024 must succeed.
+    let mut intent_1024 = base_relay.clone();
+    intent_1024.idempotency_key = "pending-1024".into();
+    assert!(
+        store
+            .pin_mailbox_relay(&intent_1024, &peer, || Ok(()))
+            .unwrap()
+            .is_none()
+    );
+    // 1024 pending now -> #1025 must be refused with Capacity.
+    let mut intent_1025 = base_relay.clone();
+    intent_1025.idempotency_key = "pending-1025".into();
+    let err = store
+        .pin_mailbox_relay(&intent_1025, &peer, || Ok(()))
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<MailboxStoreError>()
+            .map(|error| error.kind),
+        Some(MailboxStoreErrorKind::Capacity),
+        "{err:#}"
+    );
+    // Settling intent #1024 drops pending back to 1023 -> #1025 now succeeds.
+    let receipt_1024 = store
+        .append_mailbox_relay(&intent_1024, &peer, || Ok(()), |_| Ok(()))
+        .unwrap();
+    store
+        .settle_mailbox_relay(&intent_1024, &receipt_1024, || Ok(()))
+        .unwrap();
+    assert!(
+        store
+            .pin_mailbox_relay(&intent_1025, &peer, || Ok(()))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn mailbox_relay_settled_remote_home_send_remains_discoverable_on_sender_store() {
+    // Separate sender (satellite) and remote-home (central) stores: settling on
+    // the sender must keep the remote-home conversation discoverable without
+    // scanning settled rows in mailbox_relay_intents.
+    let (_sender_root, _sender_path, sender_store) = store();
+    let (_home_root, _home_path, home_store) = store();
+
+    let central = FederationHostIdentity {
+        host_id: Uuid::new_v4().to_string(),
+        host_generation: 1,
+    };
+    let satellite = federation_registry::peer(47004);
+    let sender_store_id = mailbox_relay_store_id(&sender_store.connection().unwrap()).unwrap();
+    let home_store_id = mailbox_relay_store_id(&home_store.connection().unwrap()).unwrap();
+
+    let sender = MailboxRelayPrincipal {
+        host: satellite.identity.clone(),
+        store_id: sender_store_id,
+        native_session_id: "session-sat-1".into(),
+        native_creation_id: Uuid::new_v4().to_string(),
+    };
+    let target = MailboxRelayPrincipal {
+        host: central.clone(),
+        store_id: home_store_id.clone(),
+        native_session_id: "session-central-1".into(),
+        native_creation_id: Uuid::new_v4().to_string(),
+    };
+    let conversation = MailboxRelayConversation::new(
+        MailboxRelayHome {
+            host: central.clone(),
+            store_id: home_store_id,
+        },
+        sender.clone(),
+        target.clone(),
+    )
+    .unwrap();
+    let sender_peer = FederationPeerSnapshot {
+        local: satellite.identity.clone(),
+        local_role: FederationRole::Satellite,
+        central: central.clone(),
+        peer: central.clone(),
+        enrollment_generation: 1,
+        record_generation: 1,
+        transport_generation: 1,
+        pair_capability_ref: satellite.pair_capability_ref.clone(),
+        endpoint: satellite.endpoint.clone(),
+        membership: FederationMembershipState::Active,
+    };
+    let home_peer = FederationPeerSnapshot {
+        local: central.clone(),
+        local_role: FederationRole::Central,
+        central: central.clone(),
+        peer: satellite.identity.clone(),
+        enrollment_generation: 1,
+        record_generation: 1,
+        transport_generation: 1,
+        pair_capability_ref: satellite.pair_capability_ref,
+        endpoint: satellite.endpoint,
+        membership: FederationMembershipState::Active,
+    };
+    let relay = MailboxRelayAppend {
+        test_request: None,
+        requested_target: "session-central-1".into(),
+        conversation: conversation.clone(),
+        sender: sender.clone(),
+        target,
+        sender_name: "Satellite root".into(),
+        target_name: "Central root".into(),
+        message: "remote-home send".into(),
+        idempotency_key: "remote-home-send-1".into(),
+        topic: Some("Remote".into()),
+        state_stamp: None,
+    };
+
+    // 1. Pinned unsettled intent on sender makes the remote-home conversation discoverable.
+    assert!(
+        sender_store
+            .pin_mailbox_relay(&relay, &sender_peer, || Ok(()))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        sender_store.mailbox_relay_conversations(&sender).unwrap(),
+        vec![conversation.clone()]
+    );
+
+    // 2. Append happens on the separate remote home store, then sender settles locally.
+    let receipt = home_store
+        .append_mailbox_relay(&relay, &home_peer, || Ok(()), |_| Ok(()))
+        .unwrap();
+    sender_store
+        .settle_mailbox_relay(&relay, &receipt, || Ok(()))
+        .unwrap();
+
+    // 3. No unsettled intents remain on sender, yet the remote-home conversation
+    //    is still discoverable via mailbox_relay_associations written by settlement.
+    let pending: i64 = sender_store
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM mailbox_relay_intents WHERE receipt_json IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(pending, 0);
+    assert_eq!(
+        sender_store.mailbox_relay_conversations(&sender).unwrap(),
+        vec![conversation]
+    );
+}

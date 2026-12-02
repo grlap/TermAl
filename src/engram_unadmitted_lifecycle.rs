@@ -92,6 +92,10 @@ pub(crate) fn start_ordinary_runtime_observation(inner: &mut StateInner, index: 
         prompt.prompt_id.clone(),
         record.active_turn_generation,
     ));
+    let watch_root = opening_root
+        .as_ref()
+        .and_then(|opening| opening.source_root.as_ref())
+        .map(|source| PathBuf::from(&source.root));
     record
         .engram
         .unadmitted_active_turn
@@ -106,6 +110,9 @@ pub(crate) fn start_ordinary_runtime_observation(inner: &mut StateInner, index: 
         .opening_scope = opening_scope;
     if record.claude_outstanding.any() {
         mark_runtime_observation_source_uncertain(record);
+    }
+    if let Some(root) = watch_root {
+        inner.note_workspace_watch_root(&root);
     }
 }
 

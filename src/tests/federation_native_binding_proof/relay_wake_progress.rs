@@ -466,7 +466,10 @@ async fn native_wake_format_schema_upgrade_preserves_pending_legacy_wake() {
         let connection = fixture.central.mailbox_store.connection().unwrap();
         let store_id = mailbox_relay_store_id(&connection).unwrap();
         connection
-            .execute_batch("ALTER TABLE mailbox_relay_wakes DROP COLUMN home_wake_format")
+            .execute_batch(
+                "DROP INDEX mailbox_relay_intents_pending;
+                 ALTER TABLE mailbox_relay_wakes DROP COLUMN home_wake_format;",
+            )
             .unwrap();
         connection
             .execute(

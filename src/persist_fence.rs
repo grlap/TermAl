@@ -7,6 +7,19 @@ delegation admission, provider delivery, SQL schema, or HTTP response policy.
 
 use super::*;
 
+fn deferred_snapshot_if_autocommit(
+    connection: &rusqlite::Connection,
+) -> rusqlite::Result<Option<rusqlite::Transaction<'_>>> {
+    if connection.is_autocommit() {
+        Ok(Some(rusqlite::Transaction::new_unchecked(
+            connection,
+            rusqlite::TransactionBehavior::Deferred,
+        )?))
+    } else {
+        Ok(None)
+    }
+}
+
 /// A captured session-row mutation sequence. Its identity survives clones,
 /// but a reload starts a different sequence even if counters repeat.
 #[derive(Clone)]
@@ -259,6 +272,101 @@ impl PersistFenceTarget {
         Ok(image.is_superseded_by_metadata(&delta.metadata))
     }
 
+    /// Checks durability after `delta` just committed on `connection`.
+    /// Non-omitted collections in `delta.metadata` were written by that commit,
+    /// so multi-collection targets only read the omitted companion collections
+    /// from SQLite instead of re-reading multi-megabyte collections already in
+    /// `delta` (e.g., `engramWorkNamingHistory`).
+    pub(crate) fn is_durable_after_delta(
+        &self,
+        delta: &PersistDelta,
+        connection: &rusqlite::Connection,
+    ) -> Result<bool> {
+        match self {
+            Self::EngramWorkAuthority(image) => {
+                if !image.matches_allocation_floor(&delta.metadata) {
+                    return Ok(false);
+                }
+                let history_omitted = delta
+                    .metadata
+                    .metadata_collection_is_omitted("engramWorkNamingHistory");
+                let roots_omitted = delta
+                    .metadata
+                    .metadata_collection_is_omitted("engramWorkSourceRoots");
+                let journal_omitted = delta
+                    .metadata
+                    .metadata_collection_is_omitted("engramNamedRootJournal");
+                if (!history_omitted && !image.matches_history(&delta.metadata))
+                    || (!roots_omitted && !image.matches_selection(&delta.metadata))
+                    || (!journal_omitted && !image.matches_journals(&delta.metadata))
+                {
+                    return Ok(false);
+                }
+                let mut omitted = Vec::with_capacity(3);
+                if history_omitted {
+                    omitted.push("engramWorkNamingHistory");
+                }
+                if roots_omitted {
+                    omitted.push("engramWorkSourceRoots");
+                }
+                if journal_omitted {
+                    omitted.push("engramNamedRootJournal");
+                }
+                if omitted.is_empty() {
+                    return Ok(true);
+                }
+                let _snapshot = deferred_snapshot_if_autocommit(connection)?;
+                let Some(stored) = read_metadata_for_fence(connection, &omitted)? else {
+                    return Ok(false);
+                };
+                if (history_omitted && !image.matches_history(&stored))
+                    || (roots_omitted && !image.matches_selection(&stored))
+                    || (journal_omitted && !image.matches_journals(&stored))
+                {
+                    return Ok(false);
+                }
+                Ok(true)
+            }
+            Self::EngramNamedRootRelease(audit) => {
+                let audit_omitted = delta
+                    .metadata
+                    .metadata_collection_is_omitted("engramNamedRootReleaseAudit");
+                let roots_omitted = delta
+                    .metadata
+                    .metadata_collection_is_omitted("engramWorkSourceRoots");
+                if (!audit_omitted
+                    && !engram_named_root_release_audit_recorded(audit, &delta.metadata))
+                    || (!roots_omitted
+                        && !engram_named_root_release_selection_cleared(audit, &delta.metadata))
+                {
+                    return Ok(false);
+                }
+                let mut omitted = Vec::with_capacity(2);
+                if audit_omitted {
+                    omitted.push("engramNamedRootReleaseAudit");
+                }
+                if roots_omitted {
+                    omitted.push("engramWorkSourceRoots");
+                }
+                if omitted.is_empty() {
+                    return Ok(true);
+                }
+                let _snapshot = deferred_snapshot_if_autocommit(connection)?;
+                let Some(stored) = read_metadata_for_fence(connection, &omitted)? else {
+                    return Ok(false);
+                };
+                if (audit_omitted && !engram_named_root_release_audit_recorded(audit, &stored))
+                    || (roots_omitted
+                        && !engram_named_root_release_selection_cleared(audit, &stored))
+                {
+                    return Ok(false);
+                }
+                Ok(true)
+            }
+            _ => self.is_already_durable(connection),
+        }
+    }
+
     /// A request can arrive after the worker drained its channel but before
     /// that tick committed this content. Its next delta then omits the stable
     /// row. Verify the stored bytes on the SAME cached writer connection; do
@@ -266,14 +374,7 @@ impl PersistFenceTarget {
     /// exception is a test state's manual write refused as stale, whose cached
     /// connection is already invalidated (`engram_authority_manual_write`).
     pub(crate) fn is_already_durable(&self, connection: &rusqlite::Connection) -> Result<bool> {
-        let _snapshot = if connection.is_autocommit() {
-            Some(rusqlite::Transaction::new_unchecked(
-                connection,
-                rusqlite::TransactionBehavior::Deferred,
-            )?)
-        } else {
-            None
-        };
+        let _snapshot = deferred_snapshot_if_autocommit(connection)?;
         match self {
             // Runtime-only writer proof; stored bytes or a delta watermark
             // cannot certify the captured incarnation and own-row write.
@@ -454,54 +555,75 @@ impl PersistFenceTarget {
                 typed_registration_pair_is_durable(connection, expected)
             }
             Self::TestRunRegistration(expected) | Self::TestRunRegistrationReadback(expected) => {
-                Ok(
-                    read_metadata_for_fence(connection, &["testRunRegistrations"])?.is_some_and(
-                        |metadata| {
-                            metadata
-                                .test_run_registrations
-                                .get(&expected.run_id)
-                                .is_some_and(|actual| {
-                                    actual.matches_registration_snapshot(expected)
-                                })
-                        },
-                    ),
-                )
+                Ok(read_persisted_metadata_object_entry::<TestRunRegistration>(
+                    connection,
+                    "testRunRegistrations",
+                    &expected.run_id,
+                )?
+                .flatten()
+                .is_some_and(|actual| {
+                    actual.run_id == expected.run_id
+                        && actual.matches_registration_snapshot(expected)
+                }))
             }
             Self::RetiredCheckDisposition { run_id, receipt } => {
-                for field in ["testRunRegistrations", "testRunCompacted"] {
-                    if read_metadata_for_fence(connection, &[field])?.is_some_and(|metadata| {
-                        retired_check_disposition_in_metadata(&metadata, run_id, receipt)
-                    }) {
-                        return Ok(true);
-                    }
+                let matches = |row: &TestRunRegistration| {
+                    row.run_id == *run_id && row.retired_check_disposition.as_ref() == Some(receipt)
+                };
+                if read_persisted_metadata_object_entry::<TestRunRegistration>(
+                    connection,
+                    "testRunRegistrations",
+                    run_id,
+                )?
+                .flatten()
+                .is_some_and(|row| matches(&row))
+                {
+                    return Ok(true);
                 }
-                Ok(false)
+                Ok(read_persisted_metadata_object_entry::<TestRunCompacted>(
+                    connection,
+                    "testRunCompacted",
+                    run_id,
+                )?
+                .flatten()
+                .filter(|row| row.compacted && row.summary.run_id == *run_id)
+                .and_then(|row| row.registration)
+                .is_some_and(|row| matches(&row)))
             }
-            Self::TestRunObservation(expected) => Ok(read_metadata_for_fence(
+            Self::TestRunObservation(expected) => Ok(read_persisted_metadata_object_entry::<
+                TestRunCommandObservation,
+            >(
                 connection,
-                &["testRunObservations"],
+                "testRunObservations",
+                &expected.execution_id,
             )?
-            .is_some_and(|metadata| {
-                metadata.test_run_observations.get(&expected.execution_id)
-                    == Some(expected.as_ref())
+            .flatten()
+            .is_some_and(|actual| {
+                actual.execution_id == expected.execution_id && actual == *expected.as_ref()
             })),
-            Self::DeclaredRunReservation(expected) => Ok(read_metadata_for_fence(
+            Self::DeclaredRunReservation(expected) => Ok(read_persisted_metadata_object_entry::<
+                TestRunCommandObservation,
+            >(
                 connection,
-                &["testRunObservations"],
+                "testRunObservations",
+                &expected.execution_id,
             )?
-            .is_some_and(|metadata| {
-                metadata
-                    .test_run_observations
-                    .get(&expected.execution_id)
-                    .is_some_and(|row| row.declared_native.as_ref() == Some(expected.as_ref()))
+            .flatten()
+            .is_some_and(|row| {
+                row.execution_id == expected.execution_id
+                    && row.declared_native.as_ref() == Some(expected.as_ref())
             })),
-            Self::TestRunCompaction(expected) => Ok(read_metadata_for_fence(
-                connection,
-                &["testRunCompacted"],
-            )?
-            .is_some_and(|metadata| {
-                metadata.test_run_compacted.get(&expected.summary.run_id) == Some(expected.as_ref())
-            })),
+            Self::TestRunCompaction(expected) => {
+                Ok(read_persisted_metadata_object_entry::<TestRunCompacted>(
+                    connection,
+                    "testRunCompacted",
+                    &expected.summary.run_id,
+                )?
+                .flatten()
+                .is_some_and(|actual| {
+                    actual.summary.run_id == expected.summary.run_id && actual == *expected.as_ref()
+                }))
+            }
             // The hold's nonce and the exact queued entry must both be in the
             // committed row; a removed or replaced entry never matches.
             Self::QueuedPromptDurability {
@@ -1138,7 +1260,7 @@ impl PersistFenceBatch {
             } else if fence.target.is_in_delta(delta) {
                 Ok(true)
             } else if let Some(connection) = connection {
-                fence.target.is_already_durable(connection)
+                fence.target.is_durable_after_delta(delta, connection)
             } else {
                 Ok(false)
             };

@@ -2027,6 +2027,7 @@ impl AppState {
             .engram
             .unended_check_closures
             .retain(|closed| closed.key != key);
+        let watch_root = target.root.clone();
         record.engram.active_turn_checks.push(EngramTurnCheck {
             host_turn_ref,
             key: key.to_owned(),
@@ -2053,6 +2054,8 @@ impl AppState {
             ended_at: None,
             keyed_by_line: ran == Some(key),
         });
+        inner.note_workspace_watch_root(&watch_root);
+        inner.note_workspace_watch_active_check();
     }
 
     /// The runtime of `session_id` said again what the running command `key`
@@ -2977,6 +2980,7 @@ impl AppState {
             EngramLaunchDisposition::Ordinary => {}
             EngramLaunchDisposition::Carry => {
                 let mut launched = record.engram.active_turn_checks.remove(position);
+                let watch_root = launched.target.root.clone();
                 if let Some(cause) = other_writer {
                     launched.note_overlap(|| cause);
                 }
@@ -2988,6 +2992,8 @@ impl AppState {
                     eprintln!("engram> session={session_id} {line}");
                     record.engram.set_pending_source_root_line(line);
                 }
+                inner.note_workspace_watch_root(&watch_root);
+                inner.note_workspace_watch_active_check();
                 return;
             }
             EngramLaunchDisposition::Drop(why) => {

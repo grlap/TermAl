@@ -431,6 +431,7 @@ fn coordination_predecessor() -> rusqlite::Connection {
     connection
         .execute_batch(
             "DROP TABLE remote_prompt_intents; DROP TABLE remote_prompt_receives;
+        DROP INDEX mailbox_relay_intents_pending;
         ALTER TABLE mailbox_relay_wakes DROP COLUMN home_wake_format;
         INSERT INTO mailboxes VALUES('retained-box','source\ntarget','old',2);
         INSERT INTO mailbox_participants VALUES('retained-box','source','Source',0,'old',NULL);

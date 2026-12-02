@@ -577,16 +577,43 @@ impl EngramAuthorityImage {
         })
     }
 
+    pub(crate) fn matches_history(&self, metadata: &PersistedState) -> bool {
+        metadata
+            .engram_work_naming_history
+            .iter()
+            .find(|history| history.store == self.store && history.work_id == self.work_id)
+            == Some(&self.history)
+    }
+
+    pub(crate) fn matches_selection(&self, metadata: &PersistedState) -> bool {
+        engram_work_source_root_for_work(
+            &metadata.engram_work_source_roots,
+            &self.store,
+            &self.work_id,
+        ) == self.selection.as_ref()
+    }
+
+    pub(crate) fn matches_journals(&self, metadata: &PersistedState) -> bool {
+        metadata
+            .engram_named_root_journal
+            .iter()
+            .filter(|journal| {
+                journal.store == self.store && engram_journal_names_work(journal, &self.work_id)
+            })
+            .eq(self.journals.iter())
+    }
+
+    pub(crate) fn matches_allocation_floor(&self, metadata: &PersistedState) -> bool {
+        // Other work may allocate while this scoped image is in flight;
+        // only lowering the watermark would fail to preserve our image.
+        metadata.engram_source_root_generation >= self.allocation_floor
+    }
+
     pub(crate) fn matches_metadata(&self, metadata: &PersistedState) -> bool {
-        metadata.engram_work_naming_history.iter()
-            .find(|history| history.store == self.store && history.work_id == self.work_id) == Some(&self.history)
-            && engram_work_source_root_for_work(&metadata.engram_work_source_roots, &self.store, &self.work_id) == self.selection.as_ref()
-            && metadata.engram_named_root_journal.iter()
-                .filter(|journal| journal.store == self.store && engram_journal_names_work(journal, &self.work_id))
-                .eq(self.journals.iter())
-            // Other work may allocate while this scoped image is in flight;
-            // only lowering the watermark would fail to preserve our image.
-            && metadata.engram_source_root_generation >= self.allocation_floor
+        self.matches_history(metadata)
+            && self.matches_selection(metadata)
+            && self.matches_journals(metadata)
+            && self.matches_allocation_floor(metadata)
     }
 
     /// True when `metadata` holds a later owner of this work than the image,

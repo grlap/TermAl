@@ -382,6 +382,13 @@ impl AppState {
                 session_seq,
             )
         };
+        if let Some(root) = inner.sessions[index]
+            .engram
+            .observed_source_root()
+            .map(|source| PathBuf::from(&source.root))
+        {
+            inner.note_workspace_watch_root(&root);
+        }
         // The session may now write under a check another session of its
         // worktree has open. An adopted turn starts as a dispatched one does,
         // and its earlier turn's commands are over; one running beside the

@@ -780,6 +780,11 @@ impl AppState {
                                 return Err(err);
                             }
                         };
+                        record_persisted_gemini_conversations(
+                            &inner_for_persist,
+                            &delta,
+                            &persisted_session_ids,
+                        );
                         retain_unpersisted_session_changes(
                             &inner_for_persist,
                             &delta,

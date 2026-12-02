@@ -3,6 +3,12 @@
 
 use super::*;
 
+pub(crate) const MAILBOX_RELAY_CONVERSATIONS_SQL: &str = "SELECT conversation_json FROM mailbox_relay_associations \
+     UNION \
+     SELECT conversation_json FROM mailbox_relay_intents WHERE receipt_json IS NULL";
+
+pub(crate) const MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM mailbox_relay_intents WHERE receipt_json IS NULL LIMIT 1 OFFSET 1023)";
+
 pub(crate) fn relay_store_error(message: &str) -> anyhow::Error {
     mailbox_store_error(MailboxStoreErrorKind::Conflict, message)
 }
@@ -241,7 +247,7 @@ impl MailboxStore {
         actor: &MailboxRelayPrincipal,
     ) -> Result<Vec<MailboxRelayConversation>> {
         let connection = self.connection()?;
-        let mut statement=connection.prepare("SELECT conversation_json FROM mailbox_relay_associations UNION SELECT conversation_json FROM mailbox_relay_intents")?;
+        let mut statement = connection.prepare(MAILBOX_RELAY_CONVERSATIONS_SQL)?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut conversations = Vec::new();
         for row in rows {
@@ -456,12 +462,12 @@ impl MailboxStore {
                 .map(|json| serde_json::from_str(&json))
                 .transpose()?
         } else {
-            let pending: u64 = transaction.query_row(
-                "SELECT count(*) FROM mailbox_relay_intents WHERE receipt_json IS NULL",
+            let at_capacity: bool = transaction.query_row(
+                MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL,
                 [],
                 |row| row.get(0),
             )?;
-            if pending >= 1024 {
+            if at_capacity {
                 return Err(mailbox_store_error(
                     MailboxStoreErrorKind::Capacity,
                     "native relay pending intent capacity reached",
