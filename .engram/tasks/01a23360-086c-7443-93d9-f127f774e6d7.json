@@ -1,0 +1,33 @@
+{
+  "id": "01a23360-086c-7443-93d9-f127f774e6d7",
+  "external_ref": null,
+  "title": "Consolidate test Git-seed snapshot helpers and tighten POSIX/NotFound guards",
+  "outcome": "Consolidate duplicated immutable Git-seed snapshot/materialize helpers and close the three Low review findings from w-fb635e9ff71a and w-74f1993d756f once pending seed packages land on master.",
+  "acceptance": [
+    "Consolidate the duplicated immutable Git-seed snapshot/materialize walkers across test modules (acceptance_evaluation_sighting.rs, test_run_waits.rs, engram_declared_checks.rs, engram_verification_declared.rs, eo_repository_seed.rs) into one shared hardened helper once pending w-12446b5a89b4 seed items land.",
+    "In acceptance_evaluation_sighting.rs linked-worktree pointer generation, convert backslashes to forward slashes (and apply normalize_user_facing_path) only on Windows so POSIX paths with literal backslashes or macOS /private/var canonical paths match native git worktree add verbatim.",
+    "In test_run_waits.rs materialize_wait_fixture_git_repo, require ErrorKind::NotFound when checking .git absence instead of accepting any symlink_metadata error."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

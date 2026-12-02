@@ -1,0 +1,31 @@
+{
+  "id": "01a22e9d-d3d5-7c11-9bbe-0748a27ecba6",
+  "external_ref": null,
+  "title": "Remove time-driven release and cleanup in shared Node launcher fixtures",
+  "outcome": "Shared fixtures signal release and join all started children. Cleanup reports a concrete filesystem failure after owned handles close. Remove wall-clock verdicts, polling waits and fixture release timers.",
+  "acceptance": [
+    "Remove time-driven release and cleanup in shared Node launcher fixtures is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "no-timeouts",
+    "source-identity",
+    "test-launcher",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

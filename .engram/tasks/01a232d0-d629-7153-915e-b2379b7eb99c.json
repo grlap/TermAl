@@ -1,0 +1,29 @@
+{
+  "id": "01a232d0-d629-7153-915e-b2379b7eb99c",
+  "external_ref": null,
+  "title": "real_process_deadline_reports_the_running_control_process leaves empty temp dir on Windows FULL gate",
+  "outcome": "real_process_deadline_reports_the_running_control_process does not race TestTempRoot cleanup against the terminated PowerShell control fixture's CWD handle release on Windows.",
+  "acceptance": [
+    "real_process_deadline_reports_the_running_control_process in src/tests/engram_control_transport.rs waits for its terminated control child process / reaper to finish releasing the temp directory handle before dropping TestTempRoot, so Windows FULL-gate runs never leave an empty engram-control-fixture-deadline-evidence-* directory behind.",
+    "Focused Windows verification of engram_control_transport passes with zero leftover entries in its TestTempRoot run directory."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "gate-flake",
+    "tests",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

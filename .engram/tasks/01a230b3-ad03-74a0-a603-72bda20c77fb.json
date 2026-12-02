@@ -1,0 +1,27 @@
+{
+  "id": "01a230b3-ad03-74a0-a603-72bda20c77fb",
+  "external_ref": null,
+  "title": "Use upper-bound assertions for non-idle hidden-retention work counters",
+  "outcome": "Relax non-idle hidden-retention work assertions from exact equalities to complexity upper bounds so future optimizations do not fail the regression guard.",
+  "acceptance": [
+    "hidden_retention_pass_work_stays_bounded_on_large_hidden_populations asserts upper bounds for non-idle work counters (while preserving exact zero assertions for the idle early return and exact retention outcomes) and describes deferral_session_lookups as find_session_index lookup calls."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "review-low",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

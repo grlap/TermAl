@@ -1,0 +1,27 @@
+{
+  "id": "01a23486-0011-7293-8eca-8caacf1415b5",
+  "external_ref": null,
+  "title": "Reconcile review-attempt-retention.md and scripts/export-review-attempt.mjs with no-file-hashing ban",
+  "outcome": "Review-attempt custody before follow-ups complies with Greg's 2026-11-30 no-file-hashing ban without conflicting with review-changes Step 5.",
+  "acceptance": [
+    "scripts/export-review-attempt.mjs and docs/features/review-attempt-retention.md comply with Greg's 2026-11-30 no-file-hashing ban (replacing disk SHA-256 hashing with non-hashing custody or recording Greg's explicit exception), and .claude/commands/review-changes.md Step 5 is updated to match."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "evidence-retention",
+    "review"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

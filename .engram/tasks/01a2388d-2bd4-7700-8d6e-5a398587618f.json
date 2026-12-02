@@ -1,0 +1,27 @@
+{
+  "id": "01a2388d-2bd4-7700-8d6e-5a398587618f",
+  "external_ref": null,
+  "title": "Shut down DeterministicHttpServer listener on Drop in session-role HTTP tests",
+  "outcome": "Session-role HTTP test fixture DeterministicHttpServer shuts down and joins its listener worker on Drop so early returns or panics do not leak a blocked listener thread.",
+  "acceptance": [
+    "DeterministicHttpServer implements Drop to signal shutdown, wake accept(), and join its listener worker thread on early return or panic, while finish() keeps asserting the expected request count."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "session-metadata",
+    "test-cleanup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

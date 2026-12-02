@@ -1,0 +1,28 @@
+{
+  "id": "01a2380e-e209-7593-aa8e-1a6595ae6ffb",
+  "external_ref": null,
+  "title": "Assert exact surviving cancelled observation row and Unknown state in ACP regression test",
+  "outcome": "The cancelled ACP command regression test explicitly verifies that the positive-control observation row survives with an end timestamp, Unknown state, and no exit code.",
+  "acceptance": [
+    "In `src/tests/engram_verification_unassociated.rs::a_first_frame_terminal_acp_tool_call_cannot_open_a_retroactive_measured_check`, after cancelling the named-root positive-control `in_progress` `cargo test` call, assert that `inner.test_run_observations.len() == 1` and the surviving row has `summary.ended_at.is_some()`, `summary.state == TestRunState::Unknown`, and no recorded exit code (instead of `.values().all(...)` which passes vacuously on an empty map)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "acp",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

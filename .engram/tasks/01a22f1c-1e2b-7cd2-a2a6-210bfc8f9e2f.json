@@ -1,0 +1,31 @@
+{
+  "id": "01a22f1c-1e2b-7cd2-a2a6-210bfc8f9e2f",
+  "external_ref": null,
+  "title": "Join the launched fixture worker after a mismatched CLI PID",
+  "outcome": "A wrong PID in STARTED fails promptly and the independently identified fixture worker is joined before its services close, without waiting on an unrelated peer.",
+  "acceptance": [
+    "A wrong PID in STARTED fails promptly and the independently identified fixture worker is joined before its services close, without waiting on an unrelated peer."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "no-timeouts",
+    "source-identity",
+    "test-launcher",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e9d-d3d5-7c11-9bbe-0748a27ecba6",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

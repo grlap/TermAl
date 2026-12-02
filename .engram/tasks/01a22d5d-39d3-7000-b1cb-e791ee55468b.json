@@ -1,0 +1,28 @@
+{
+  "id": "01a22d5d-39d3-7000-b1cb-e791ee55468b",
+  "external_ref": null,
+  "title": "Extract multi-runtime EOCheckedTurn fixture helpers out of engram_turn_checks.rs and align overlap tests",
+  "outcome": "Extract multi-runtime EOCheckedTurn fixture plumbing out of src/tests/engram_turn_checks.rs and align begin() dispatch and engram_overlap_cause fixtures with runtime identity.",
+  "acceptance": [
+    "Multi-runtime EOCheckedTurn fixture helpers (per-agent runtime attachment, begin dispatch keyed by runtime, and runtime-to-provenance mapping) live in a dedicated test support module and src/tests/engram_turn_checks.rs shrinks accordingly.",
+    "Remaining carried-check overlap tests in src/tests/engram_overlap_cause.rs open under their target agent via ordinary_carried_turn_for instead of mutating session.agent mid-turn, and affected focused tests pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

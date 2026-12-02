@@ -1,0 +1,29 @@
+{
+  "id": "01a22f20-32d8-7ef0-9cc1-3eae3890b377",
+  "external_ref": null,
+  "title": "Exercise a recorded-source success and actual final source deadline in the acceptance fixture",
+  "outcome": "One request judging a recorded SOURCE_ID spawns an evaluator on success. A second reaches the production final-source expiry check under an injected clock after complete preflight and spawns none.",
+  "acceptance": [
+    "One request judging a recorded SOURCE_ID spawns an evaluator on success. A second reaches the production final-source expiry check under an injected clock after complete preflight and spawns none."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

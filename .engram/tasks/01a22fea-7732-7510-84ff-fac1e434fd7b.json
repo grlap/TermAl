@@ -1,0 +1,32 @@
+{
+  "id": "01a22fea-7732-7510-84ff-fac1e434fd7b",
+  "external_ref": null,
+  "title": "Scale scripts/test-rust.sh default RUST_TEST_THREADS to bounded host concurrency",
+  "outcome": "Raise scripts/test-rust.sh default RUST_TEST_THREADS from hardcoded 4 to a bounded CPU-scaled default (4..=12) on Windows/Linux and high-FD hosts so full rust-tests utilizes multi-core machines without risking unbounded high-core overload or macOS 256-FD exhaustion.",
+  "acceptance": [
+    "When neither TERMAL_TEST_THREADS nor RUST_TEST_THREADS is set, scripts/test-rust.sh keeps 4 threads on macOS with a low/unknown FD soft limit (< 1024) and otherwise selects a bounded default derived from logical CPU count (clamped between 4 and 12, i.e. clamp(cpus/2, 4, 12)), preserving exact TERMAL_TEST_THREADS > RUST_TEST_THREADS precedence, positive-integer validation, POSIX sh compatibility, and LF line endings.",
+    "Deterministic wrapper tests verify default scaling, cap/floor bounds, macOS low-FD fallback, explicit TERMAL_TEST_THREADS and RUST_TEST_THREADS overrides, and invalid-value exit-2 refusal without touching overlapping files in pending test-speedup candidates.",
+    "Same-host comparable before/after timing comparison on a representative Rust test subset at TERMAL_TEST_THREADS=4 vs the new default demonstrates a clear wall-clock speedup with zero failures, and committed-input focused verification passes on the clean candidate commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

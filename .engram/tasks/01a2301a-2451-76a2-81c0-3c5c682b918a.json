@@ -1,0 +1,29 @@
+{
+  "id": "01a2301a-2451-76a2-81c0-3c5c682b918a",
+  "external_ref": null,
+  "title": "Eliminate all Rust compiler warnings in termal bin and test targets",
+  "outcome": "Eliminate all 12 bin and 27 test Rust compiler warnings across termal so cargo check and cargo test compile cleanly with zero warnings.",
+  "acceptance": [
+    "cargo check --bin termal completes with 0 compiler warnings on Windows (down from 12 dead_code warnings in src/).",
+    "cargo test --no-run --bin termal completes with 0 compiler warnings on Windows (down from 12 bin + 27 test warnings) without adding blanket #![allow(...)] suppressions or removing live behavior/coverage.",
+    "Committed-input focused verification (cargo check + affected Rust tests) passes cleanly on the clean candidate commit with double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "rust-warnings"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

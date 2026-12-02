@@ -1,0 +1,27 @@
+{
+  "id": "01a22f80-c44d-7930-a7cf-6c9bc16ed51c",
+  "external_ref": null,
+  "title": "Remove timeout from isolated home fixture child completion test",
+  "outcome": "Test isolated home fixture completion deterministically without a wall-clock verdict while preserving evidence and cleanup behavior.",
+  "acceptance": [
+    "The fixture child test detects true completion and retains unknown artifacts as appropriate, using deterministic events rather than test timeouts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a234aa-624a-7800-9228-ddbbd79c8e2b",
+  "external_ref": null,
+  "title": "Clarify bounded event wait scope under Greg's 2026-11-30 wall-clock test ban",
+  "outcome": "Clarify with Greg whether bounded event hang-guard waits (e.g., RTL waitFor/findBy default timeouts and Rust recv_timeout hang-guards on an asserted event) are exempt from the 2026-11-30 wall-clock test ban, and align coder-test-execution/SKILL.md, termal-checks.md, and .claude/reviewers/testing.md accordingly.",
+  "acceptance": [
+    "Obtain Greg's explicit clarification on whether bounded hang-guard waits on an asserted event (such as RTL waitFor/findBy default timeouts or Rust recv_timeout hang-guards around an asserted event) are exempt from his 2026-11-30 no-wall-clock-timer test ban.",
+    "Align .agents/skills/coder-test-execution/SKILL.md, .agents/skills/coder-test-execution/references/termal-checks.md, and .claude/reviewers/testing.md with Greg's recorded ruling so reviewers and coders share an unambiguous boundary."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

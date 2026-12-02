@@ -1,0 +1,39 @@
+{
+  "id": "01a23503-151c-7480-add5-3c0a3d49f766",
+  "external_ref": null,
+  "title": "Parallelize >60s multi-fixture matrix loops in off_disables_gated_control and engram_root_authority",
+  "outcome": "Eliminate 3 confirmed >60s multi-fixture serial matrix stragglers in src/tests/off_disables_gated_control.rs (60 serial AppState fixtures across 3 tests) and 5 multi-fixture serial EOCheckedTurn loops in src/tests/engram_root_authority.rs (25 serial fixtures across 5 tests) by splitting them into concurrent #[test] functions with zero coverage loss, zero production changes, and zero overlap with pending speedup packages.",
+  "acceptance": [
+    "The 3 >60s multi-fixture serial matrix tests in src/tests/off_disables_gated_control.rs (off_boundary_ordinary_characterization_matrix, ordinary_deferred_inventory_restores_normalized_pause_and_respects_new_epoch, off_boundary_global_final_handoff_fence_in_plain_and_on_sessions) are split into concurrent per-profile/per-owner/per-(profile,agent) #[test] functions preserving every assertion and test case verbatim.",
+    "The multi-fixture serial loops in src/tests/engram_root_authority.rs (source_root_authority_read_separates_root_owner_from_current_service_ownership, source_root_authority_read_withholds_auxiliary_failures_unknown_and_legacy_history, source_root_authority_read_distinguishes_prepared_and_candidate_durability_failure, source_root_authority_invalid_held_association_cannot_poison_a_later_name, source_root_authority_fixture_setup_ack_deadline_distinguishes_expiry_from_owner_change) are split into concurrent per-case #[test] functions preserving every assertion, mode, and case verbatim.",
+    "Single clean test-only commit on origin/master touches only src/tests/off_disables_gated_control.rs and src/tests/engram_root_authority.rs (0 production changes, 0 overlap with pending w-12446b5a89b4 candidates, 0 added sleeps/timeouts), passes committed-input cargo check --bin termal and focused cargo test across off_disables_gated_control:: and authority:: with 0 failures and 0 compiler warnings, and passes double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed 39096b88f5fb5403e5ac5bc11918fc807df8bece on origin/master; FULL passed and acceptance 3/3.",
+    "completed_at": "2026-12-02T21:05:24.984588300Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

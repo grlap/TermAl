@@ -1,0 +1,29 @@
+{
+  "id": "01a22f39-4634-7363-a7e8-72b5171be159",
+  "external_ref": null,
+  "title": "Correct the source-identity guide for the single source-owner subprocess",
+  "outcome": "Describe how the source envelope supplies sourceVersion. Distinguish the source process budget and warning from the aggregate metadata and HTTP budgets in docs/features/source-identity.md.",
+  "acceptance": [
+    "The phase description matches the shipped source-owner invocation and the actual metadata and HTTP allowances."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

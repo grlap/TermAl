@@ -1,0 +1,29 @@
+{
+  "id": "01a235af-2584-7bc2-8c2c-1a7d69fb4c5a",
+  "external_ref": null,
+  "title": "Preserve Engram interference fencing for watcher events through .tmp symlinks/junctions",
+  "outcome": "Watcher events delivered through a symlink or junction under root-level .tmp/ into tracked source still fence open Engram checks without re-introducing .tmp/ UI notifications or metadata storms.",
+  "acceptance": [
+    "Aliased .tmp/<link>/source edits fence open Engram checks through production ingress and drain.",
+    "Plain unowned .tmp/ churn stays dropped from UI publication, git check-ignore, and idle ingress."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "disk",
+    "file-changes",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

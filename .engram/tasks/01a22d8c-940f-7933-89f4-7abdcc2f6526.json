@@ -1,0 +1,27 @@
+{
+  "id": "01a22d8c-940f-7933-89f4-7abdcc2f6526",
+  "external_ref": null,
+  "title": "Clarify the raw results API response when results.json disappears after inspection",
+  "outcome": "Align the documented GET results contract, the deletion comment and the returned status for disappearance between inspection and open. On c672424ad the route reports 409 in that window and 404 on initial absence.",
+  "acceptance": [
+    "A deterministic route test covers initial absence and deletion at open and checks the agreed HTTP status and named refusal for each."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

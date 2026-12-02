@@ -1,0 +1,29 @@
+{
+  "id": "01a23623-a931-7850-9db4-45ea24a8b8a9",
+  "external_ref": null,
+  "title": "Verify child test execution in isolated SQLite cache-reuse test and document shared pcache1 LRU caveat",
+  "outcome": "The isolated SQLite cache-reuse test fails loudly if its exact filter ever selects zero tests, and the cache_size constant comments note bundled SQLite's shared page-cache LRU behavior.",
+  "acceptance": [
+    "sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads fails if its isolated child invocation executes zero tests (e.g., verifies explicit child completion marker or `1 passed` output)",
+    "SQLITE_STATE_CACHE_SIZE_KIB comment notes that bundled SQLite with SQLITE_ENABLE_MEMORY_MANAGEMENT shares pcache1.grp.lru across connections in the process"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-finding",
+    "sqlite",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

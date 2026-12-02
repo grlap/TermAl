@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "diagnostics-and-tools",
+    "revision_id": "13267506cdbe4236a40a36a1964153d8",
+    "previous": "dd481515daf54694aae4b7f45b62e4b1",
+    "body_sha256": "d12eedad0ddbfa8a7cd34cad4bb0389f653ff743c7f4084bea21c54f37131e8d",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.1-terra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-30T18:20:35.159932800Z"
+    }
+  },
+  "body": "Use existing run results, logs and ordinary workload to diagnose performance. Do not generate synthetic CPU load on a shared machine. The authorized manual Windows xperf/WPA profile is one 30-second capture of normal work, using installed tools and existing privileges. Resolve the exact listener PID and lifetime. Use PROC_THREAD+LOADER+PROFILE with stackwalk Profile, match symbols, preserve unknown frames and leave other traces alone. Keep raw artifacts under .evidence/profiles/<capture-id>. Report actual interval, coverage, loss and conclusion. No polling, recurring capture, automatic retry, installation, registry changes or restart.\n\nUse TERMAL_CLI for coordination. Use the default shell for read-only reviewers. On Windows use native Git or rg output when exact Unicode matters. git apply --check is the dry run; --3way may touch the index. Fence nested repositories with explicit Git paths or GIT_CEILING_DIRECTORIES. Preserve line endings during carry and inspect with git ls-files --eol. Never add a second source fingerprint."
+}

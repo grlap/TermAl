@@ -1,0 +1,31 @@
+{
+  "id": "01a234b2-4145-78f2-8373-0e2bec0ec194",
+  "external_ref": null,
+  "title": "Harden empty_git_repo_seed integrity test for Unix paths, object isolation, and hash format",
+  "outcome": "Follow up on the 3 Low findings from independent dual Round 1 reviews of w-87138b88cf0d (Codex delegation-6fb79eaa review-result-51efc099: native Unix path decoding + object-store isolation check; Claude delegation-81dd2269 review-result-2e1540da: avoid hardcoding SHA-1 40-char length).",
+  "acceptance": [
+    "In empty_git_repo_seed_matches_live_git_init_and_isolates_instances (src/tests/test_run_registration.rs): decode Unix rev-parse path output as native OsStr bytes before canonicalizing, assert the second repository cannot resolve first_head via rev-parse --verify <first_head>^{commit} (object-store isolation), and avoid hardcoding SHA-1 length 40 (verify hex OID matching rev-parse --show-object-format or pin --object-format=sha1)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

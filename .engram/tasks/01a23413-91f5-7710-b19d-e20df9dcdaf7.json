@@ -1,0 +1,32 @@
+{
+  "id": "01a23413-91f5-7710-b19d-e20df9dcdaf7",
+  "external_ref": null,
+  "title": "Polish engram_all_harness_ordinary_turns scoped thread diagnostics and seed isolation probe",
+  "outcome": "Address the 3 unfixed Round 1 Low findings from w-466b8bf182a2 (named scoped threads + panic payload preservation, in-place hard-link detection on .git/config, and Unix-only newline stripping in git_rev_parse_path) in src/tests/engram_all_harness_ordinary_turns.rs.",
+  "acceptance": [
+    "In src/tests/engram_all_harness_ordinary_turns.rs, spawn the 6 per-harness scoped threads with std::thread::Builder::new().name(...) and preserve harness name and panic payload on join failure (resume_unwind or formatted payload).",
+    "In all_harness_repo_seed_materializes_valid_isolated_repositories, add an in-place .git/config edit check (detecting hard-linked config files) alongside the existing exit-code-1 git config probe, and strip only trailing '\\n' on Unix in git_rev_parse_path (handling CRLF only on Windows)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

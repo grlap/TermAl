@@ -1,0 +1,28 @@
+{
+  "id": "01a22ff0-fb70-7bf0-8882-a67f4e675b02",
+  "external_ref": null,
+  "title": "Remove DEADLOCK_GUARD wall-clock timeouts from shared federation_control_fixture handshake and first heartbeat",
+  "outcome": "Shared federation control test fixture (`qualified_pair` / `src/tests/federation_control_fixture.rs`) drives mutual attestation and first-heartbeat readiness by observable completion without wall-clock `DEADLOCK_GUARD` timeouts.",
+  "acceptance": [
+    "`src/tests/federation_control_fixture.rs` completes mutual attestation and the initial authenticated heartbeat (currently wrapped in `tokio::time::timeout(phase_sync::DEADLOCK_GUARD, ...)` at lines 143 and 158) via observable completion without wall-clock timeout guards, while keeping production attestation expiry semantics unchanged and tested.",
+    "Affected federation tests using `qualified_pair()` / `federation_control_fixture` pass cleanly with no wall-clock timeouts introduced."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "federation",
+    "test-defect"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

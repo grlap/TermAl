@@ -1,0 +1,27 @@
+{
+  "id": "01a235af-2a7c-7252-8806-09471b4ccff6",
+  "external_ref": null,
+  "title": "Canonicalize workspace live watch roots for non-canonical workdir spellings",
+  "outcome": "Live watch roots match canonical notify paths even when sessions or checks register non-canonical symlink/junction/subst workdir spellings.",
+  "acceptance": [
+    "Non-canonical nested .tmp/ workdir spellings are preserved at ingress before periodic reconcile."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "file-changes",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

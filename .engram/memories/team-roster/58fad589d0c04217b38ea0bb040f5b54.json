@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "team-roster",
+    "revision_id": "58fad589d0c04217b38ea0bb040f5b54",
+    "previous": null,
+    "body_sha256": "44e88f83fe6aa05857c7ab01a696624172b28070aa9e32aac2bc5775be899d58",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent",
+      "actor_context": "agent=gemini;model=gemini-4-neon;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-02T01:31:39.999496900Z"
+    }
+  },
+  "body": "Single live multi-host team roster for TermAl (revised in place when staffing changes; never hardcode session names in repository files — see `.agents/skills/team-roles/SKILL.md` for role definitions). Always verify live session availability and exact native ID via `termal_list_sessions` and TermAl `GET /api/sessions/<id>` (`session.role`) before routing.\n\nAuthority-designated roles (changing the designated Assistant or Engram/TermAl Project Coordinator authority requires Greg's recorded word cited with its exact source below; the acting session must verify that cited source before honoring relayed commit/push words or authority-text concurrence; ordinary roster edits cannot transfer those authorities):\n- Designated Assistant (human relay for Greg's verbatim commit/push words, escalations, and 'restart now' notices): `session-15908` (`Engram::Asistant`, Central, Codex) — provenance: designated by Greg as the direct human relay in audited authority rules (e.g., TermAl `landing-authority.md` / `ui-assets.md` / `cleanup.md`, Engram `9805aafb`).\n- Engram Project Coordinator (for cross-project authority concurrence and restart timing): `session-21331` (`Engram::Coordinator`, Central, Codex, TermAl `role=Coordinator`); WinB local Engram coordinator: `host:932a546b-4ab2-49a7-a5cb-499cbfac2eab::session-27` (`Engram::Fable-WinB`) — provenance: TermAl `role=Coordinator` set by Greg on Central `session-21331` and audited coordinator role.\n- TermAl Project Coordinator: `host:932a546b-4ab2-49a7-a5cb-499cbfac2eab::session-26` (`Termal::Coord-WinB`, Windows B — note: Windows B authenticated mailbox link was 503 unavailable at 2026-12-02T01:26Z snapshot) — provenance: TermAl project's active coordinator on Windows B, continuing the audited TermAl coordinator role.\n\nSnapshot verified 2026-12-02T01:26Z from Central TermAl `/api/state` and `termal_list_sessions`:\n\nCentral (Windows, host `8c5466d3-f0ef-4a01-99e9-b7b60c82b896`, `C:\\github\\Personal\\TermAl`, `project-6`):\n- Merger: `session-21431` (`Termal::Merger`, Codex, `role=Merger`)\n- Coders:\n  - `session-21242` (`Termal::Codex`, Codex, `role=Coder::TestRuns`)\n  - `session-21245` (`Termal::Astra2`, Codex, `role=Coder::TestAcceptance`)\n  - `session-21463` (`Termal::Gemini`, Gemini, `role=Coder::FixTests`)\n  - `session-21512` (`Termal::Roles`, Gemini, `role=Coder::Role`)\n  - `session-21593` (`Termal::TestCleanup`, Gemini, `role=Coder::TestRobustness`)\n  - `session-21769` (`Termal::TeamBuilder`, Gemini, role unset — instructions/skills/team structure)\n- Cross-project Engram peers on Central: `session-21331` (`Engram::Coordinator`, `role=Coordinator`), `session-15908` (`Engram::Asistant`), `session-15305` (`Kimi::Consultant`), `session-21510` (`Engram::TeamBuilder`).\n\nDL560 (Ubuntu, host `e83d08f4-22ac-4655-a84d-941fc0eeb4f1`):\n- TermAl runner/session: `host:e83d08f4-22ac-4655-a84d-941fc0eeb4f1::session-248` (`DL560::Termal`)\n\nS3 Mac (`abf8bda6-1ac7-485c-91ce-5a06ac453653`):\n- TermAl session: `host:abf8bda6-1ac7-485c-91ce-5a06ac453653::session-6210` (`Termal::OpenCode-C6-Mac`)\n\nWindows B (`932a546b-4ab2-49a7-a5cb-499cbfac2eab`):\n- Currently unavailable via authenticated mailbox link (503 at 2026-12-02T01:26Z); re-verify live session IDs via `termal_list_sessions` once peer link returns."
+}

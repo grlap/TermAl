@@ -1,0 +1,29 @@
+{
+  "id": "01a2391b-1629-7ae3-8bbb-0ac625013bfe",
+  "external_ref": null,
+  "title": "Bound is_windows_83_tilde_name stem by native UTF-16 length (<= 8)",
+  "outcome": "Bound Windows 8.3 tilde short-name detection by native UTF-16 stem length so long tilde-suffixed external leaves do not escalate to GlobalLoss.",
+  "acceptance": [
+    "is_windows_83_tilde_name bounds the stem by native Windows UTF-16 code-unit length (<= 8) while still failing closed for non-ASCII 8.3 short aliases such as RÉSUMÉ~1.RS.",
+    "A regression test covers both a missing long tilde-suffixed external leaf (dropped without GlobalLoss) and a missing non-ASCII 8.3 short leaf (fails closed)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "disk",
+    "file-changes",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

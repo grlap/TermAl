@@ -1,0 +1,27 @@
+{
+  "id": "01a22f80-c3ac-7c33-abe6-8c720fbaff10",
+  "external_ref": null,
+  "title": "Diagnose concurrent first mailbox sends producing no membership",
+  "outcome": "Make simultaneous first sends create the expected mailbox and memberships without losing either side.",
+  "acceptance": [
+    "The concurrent first-send scenario deterministically establishes one mailbox with both expected memberships and preserves both sends."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

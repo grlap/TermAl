@@ -1,0 +1,27 @@
+{
+  "id": "01a22eb8-94d4-7991-b0c1-383025faad40",
+  "external_ref": null,
+  "title": "Verify late source completion through restored closing worker and durable delivery",
+  "outcome": "Drive a restored closing job through a late completed source measurement and its subsequent work-session lookup using deterministic clocks. Verify the promised completion window, durable report installation and exactly one delivery, and fix loss of a valid measurement if reproduced.",
+  "acceptance": [
+    "Verify late source completion through restored closing worker and durable delivery is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "recovery",
+    "source-id"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

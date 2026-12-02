@@ -1,0 +1,33 @@
+{
+  "id": "01a23510-9bb1-7303-92a0-8dd413aeb1b9",
+  "external_ref": null,
+  "title": "termal-test-runs rescans all 1,500+ .git/worktrees and ~5,000 historical/compacted test-run dirs every 2 s (37k-64k metadata ops/s, 2h+ kernel CPU, ~500-1086 ms state-lock holds)",
+  "outcome": "The termal-test-runs background scanner avoids O(total worktrees + compacted runs) directory enumeration and file-stat storms every 2 seconds while preserving accurate run discovery, conflict/unavailability detection, and wait settlement.",
+  "acceptance": [
+    "When a repository has many historical linked worktrees (.git/worktrees/*) and compacted test runs (testRunCompacted), steady-state 2-second ticks of termal-test-runs do not re-enumerate every unchanged worktree's review-runs directory or re-stat every historical/compacted run's request.json and results.json on every tick.",
+    "Active/running test runs, newly created run directories, artifact loss/conflict detection for compacted runs, and wait settlement remain accurate and timely, covered by deterministic tests including large worktree/compacted-run counts.",
+    "Steady-state filesystem metadata operations and StateInner lock hold duration during test-run rescans stay bounded rather than scaling linearly with total historical worktree and compacted-run count."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "disk",
+    "greg-reported",
+    "performance",
+    "read-amplification",
+    "state-lock",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

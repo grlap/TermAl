@@ -1,0 +1,27 @@
+{
+  "id": "01a22f87-ed5f-73e2-9d6f-2bd66284c5c4",
+  "external_ref": null,
+  "title": "Investigate federation mailbox wake-authority fixture durability failure",
+  "outcome": "Determine and fix the observed durability admission failure in the routing-only and native-mail wake authority scenario.",
+  "acceptance": [
+    "The routing-only and native-mail wake authority scenario completes deterministically and preserves separate delivery permissions; failures expose their actual cause."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

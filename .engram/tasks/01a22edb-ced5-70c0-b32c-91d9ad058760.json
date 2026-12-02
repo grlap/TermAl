@@ -1,0 +1,31 @@
+{
+  "id": "01a22edb-ced5-70c0-b32c-91d9ad058760",
+  "external_ref": null,
+  "title": "Exercise legacy four-field registration replay after restoring a running host",
+  "outcome": "Exercise legacy four-field registration replay after restoring a running host",
+  "acceptance": [
+    "A host opened from the fixture database replays the original legacy request without changing registration identity, preserves the historical fields across a write, and rejects a modified request."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "review-follow-up",
+    "source-id",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

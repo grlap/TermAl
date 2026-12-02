@@ -1,0 +1,32 @@
+{
+  "id": "01a23363-b3e9-7a33-b7fc-7a606f197c22",
+  "external_ref": null,
+  "title": "Add Git metadata isolation assertions and deduplicate start_declared_turn wrapper",
+  "outcome": "Close the two remaining Low maintainability/test-coverage follow-ups from w-74f1993d756f Round 2 (local git config metadata isolation checks and thin-wrapper refactoring of start_declared_turn once w-efd19be5286c lands).",
+  "acceptance": [
+    "Extend declared_turn_seed_matches_uncached_declared_repo_and_stays_isolated (src/tests/engram_declared_checks.rs) and native_fixture_seed_materializes_clean_isolated_git_repository (src/tests/engram_verification_declared.rs) to perform an in-place local git config edit on one seeded fixture and verify the value is visible through Git only in the edited fixture.",
+    "After w-efd19be5286c lands on master, parameterize EOCheckedTurn::prepare_with_clock_and_agent with a repository-preparation hook and convert start_declared_turn (src/tests/engram_declared_checks.rs) into a thin wrapper so it cannot drift from EOCheckedTurn::start."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "cleanup",
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

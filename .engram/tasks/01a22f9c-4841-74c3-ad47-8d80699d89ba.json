@@ -1,0 +1,28 @@
+{
+  "id": "01a22f9c-4841-74c3-ad47-8d80699d89ba",
+  "external_ref": null,
+  "title": "Downgrade unnormalizable session roles to unset/non-authoritative in federation mailbox admission and local joins",
+  "outcome": "Display-only session role normalization failures never reject federation mailbox admission or central-local joins.",
+  "acceptance": [
+    "Invalid or unnormalizable session roles in federation automatic root admission and central-local mailbox joins downgrade only the role metadata to unset/non-authoritative instead of rejecting the participant admission or join.",
+    "Regression tests verify that a peer catalog or persisted local session with an unnormalizable role still completes mailbox admission/join with role=None and role_authoritative=None."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

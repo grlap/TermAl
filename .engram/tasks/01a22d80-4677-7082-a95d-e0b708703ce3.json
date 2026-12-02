@@ -1,0 +1,27 @@
+{
+  "id": "01a22d80-4677-7082-a95d-e0b708703ce3",
+  "external_ref": null,
+  "title": "Report missing configured test temporary parent before running a full gate",
+  "outcome": "A full gate configured with a nonexistent TERMAL_TEST_USER_TEMP should stop promptly with one actionable preflight diagnostic identifying the missing parent, instead of running stages and producing hundreds of fixture ENOENT failures.",
+  "acceptance": [
+    "A missing configured TERMAL_TEST_USER_TEMP parent produces one clear actionable refusal before gate stages run; a valid existing repository-local temporary parent still allows the gate to proceed."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "gate-failure",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

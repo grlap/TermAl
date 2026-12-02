@@ -1,0 +1,32 @@
+{
+  "id": "01a2348f-835e-7c31-acd6-87138b88cf0d",
+  "external_ref": null,
+  "title": "Reuse GitRepoSeed to eliminate per-test git init spawns across test_run_* test files",
+  "outcome": "Eliminate repeated per-test `git init --quiet` subprocess spawns across 12 untouched `test_run_*.rs` test files (100+ tests) by reusing `GitRepoSeed` (`src/tests/mod.rs`) through a shared `materialize_empty_git_repo` helper in `src/tests/test_run_registration.rs` with zero edits to `src/tests/mod.rs`, `src/tests/test_runs.rs`, or production code.",
+  "acceptance": [
+    "A shared pub(in crate::tests) materialize_empty_git_repo helper in src/tests/test_run_registration.rs reuses GitRepoSeed from src/tests/mod.rs (zero edits to src/tests/mod.rs or src/tests/test_runs.rs) to replace repeated per-test run_git_test_command(..., &[\"init\", \"--quiet\"]) spawns across the untouched test_run_*.rs test files (test_run_registration.rs, test_run_cards.rs, test_run_causal_completion_fixture.rs, test_run_wait_ownership.rs, test_run_phase_trace.rs, test_run_observation_publication.rs, test_run_registration_fence.rs, test_run_registration_history.rs, test_run_registration_history_clock.rs, test_run_registration_latency.rs, test_run_selected_provider.rs, test_run_registration_ack.rs).",
+    "A pure-Git verification test proves materialize_empty_git_repo produces a valid isolated empty Git repository (rev-parse --show-toplevel, rev-parse --git-dir, status --porcelain -z clean, independent commits across two instances) without modifying src/tests/mod.rs or any production files.",
+    "Committed-input cargo check --bin termal and focused cargo test across all modified test_run_* modules pass in the named worktree with 0 failures, 0 compiler warnings, zero added sleeps/timeouts, and double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

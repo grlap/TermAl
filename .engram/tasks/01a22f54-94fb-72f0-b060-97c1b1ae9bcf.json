@@ -1,0 +1,27 @@
+{
+  "id": "01a22f54-94fb-72f0-b060-97c1b1ae9bcf",
+  "external_ref": null,
+  "title": "Clear stale launcher interruption status when exact detail loses terminal evidence",
+  "outcome": "When exact test-run detail can no longer corroborate a recovered run's terminal results, the response and panel cease displaying the cached interrupted flag.",
+  "acceptance": [
+    "A recovered run continues to show interrupted while its current terminal result records it. If its results disappear or become nonterminal before the list rescan, exact detail shows Unknown without the old interruption flag."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "recovery",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

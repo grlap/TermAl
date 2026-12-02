@@ -1,0 +1,40 @@
+{
+  "id": "01a234c4-1a67-7ef3-a238-c10663850386",
+  "external_ref": null,
+  "title": "Gemini turns fail with PersistFence Deadline during 15-59 s termal-persist stalls (unnecessary unchanged-row fence, full state_metadata_units scans in ack, and Windows CreateFileW redirection checks)",
+  "outcome": "Eliminate Gemini PersistFence Deadline turn failures on already-durable unchanged rows and eliminate the 15-59 s termal-persist ack/open/post_commit stalls on Central.",
+  "acceptance": [
+    "save_gemini_conversation fast-paths unchanged Gemini conversation rows whose exact (external_session_id, gemini_conversation) state is already proven durable with no intervening unpersisted mutation (ABA-safe), returning without sending PersistRequest::Fence onto persist_tx; unpersisted writes and ABA transitions still fence for durability.",
+    "PersistFenceTarget metadata readback eliminates full state_metadata_units table scans on WHERE item_key='' (using a primary-key loose index scan for whole-store root inventory validation), avoids re-reading delta-present collections during post-delta checks (reading only omitted companion collections under one deferred snapshot), and converts TestRunRegistration, TestRunRegistrationReadback, RetiredCheckDisposition, TestRunObservation, DeclaredRunReservation, and TestRunCompaction readbacks to primary-key single-entry lookups via read_persisted_metadata_object_entry (validating schema version, root inventory, object descriptor kind/non-zero count, and the decoded entry's embedded identifier without scanning sibling entries; pre-existing TypedTestRunRegistration keeps its existing typed_registration_pair_is_durable path).",
+    "On Windows, state-path redirection checks in persist open/post_commit inspect FILE_ATTRIBUTE_REPARSE_POINT via GetFileAttributesW without opening/closing file handles (CreateFileW/CloseHandle) on standard (< 248 UTF-16 code units) and verbatim (\\\\?\\) paths to the SQLite database and sidecars on every tick (retaining fs::symlink_metadata fallback only for non-verbatim paths >= 248 UTF-16 code units), while rejecting symlinks, junctions, and mount points identically.",
+    "Focused behavioral tests cover the Gemini unchanged already-durable fast-path (including ABA transition safety and blocked persist_tx), bounded metadata fence readback work, and Windows redirection checks; independent review pair and exact-input gate pass on the landing candidate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "gemini",
+    "greg-directed",
+    "greg-reported",
+    "host-persistence",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed on origin/master at 9aaa2257fe84cfd6d5f5c59ed28a81f4dc3f7773 (tree d56bd31ee7c375543e7f78d9ae421363ffa69718) and running live on Central (`C:\\github\\Personal\\TermAl\\target\\release\\termal.exe`, built 2026-12-02 07:01:56 PST). Eliminated unchanged-row Gemini PersistFence waits (ABA-safe durable witness), full state_metadata_units scans on WHERE item_key='' (primary-key loose index scan + keyed single-entry readback + delta-present skip), and Windows per-tick CreateFileW/CloseHandle redirection checks (GetFileAttributesW). Verified by dual independent review (Codex + Claude attempt 11: 0 findings), full gate test-4b6ffb53-8791-4619-96fd-df6cd0f98f50, committed-input focused verification test-b73a3f6f-29a7-4c26-8870-bdcdde979930 (cf3396e6b3d147b9a261d699753b30f0), independent acceptance evaluation 20b14eaaffa6423cbca3d066f816138b (4/4 pass), and live Central persistence diagnostics (open/postCommit 0.1-0.3 ms, ack 0 ms, steady ticks <= 321 ms).",
+    "completed_at": "2026-12-02T15:57:26.422615200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
+}

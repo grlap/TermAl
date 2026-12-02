@@ -1,0 +1,31 @@
+{
+  "id": "01a22f10-dcaa-78f3-90d5-7ef451f292d9",
+  "external_ref": null,
+  "title": "Name the passing test in the Windows shared-fixture retention diagnostic",
+  "outcome": "Name the passing test in the Windows shared-fixture retention diagnostic",
+  "acceptance": [
+    "A passing test whose fixture remains after a Windows sharing error reports the test name, filesystem error and retained path without elapsed-time retry."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "no-timeouts",
+    "source-identity",
+    "test-launcher",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e9d-d3d5-7c11-9bbe-0748a27ecba6",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

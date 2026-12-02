@@ -1,0 +1,29 @@
+{
+  "id": "01a22f39-486c-7902-8142-7c6c90135076",
+  "external_ref": null,
+  "title": "Notify active worktree owners about the two-field source-owner response at rollout",
+  "outcome": "Coordinate the rollout notice with the Merger and restart owner: older launchers require a four-field sourceOwner and their committed-input runs can refuse after the host update. Include the compatible launcher revision or procedure for active worktrees.",
+  "acceptance": [
+    "The rollout owner receives the compatibility note and the affected worktree owners receive update guidance before relying on committed-input runs against the restarted host."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

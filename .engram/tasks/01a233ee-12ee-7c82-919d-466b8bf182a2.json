@@ -1,0 +1,32 @@
+{
+  "id": "01a233ee-12ee-7c82-919d-466b8bf182a2",
+  "external_ref": null,
+  "title": "Seed Git fixture and parallelize multi-harness loops in engram_all_harness_ordinary_turns",
+  "outcome": "Eliminate ~200+ repeated per-test git.exe subprocess spawns (5 git spawns per HarnessTurn::start_with_claim across 40+ callers) and eliminate two >60s 6-harness serial straggler loops (plus a 4-harness ACP loop) in src/tests/engram_all_harness_ordinary_turns.rs with zero production changes and zero overlap with any pending speedup candidate.",
+  "acceptance": [
+    "HarnessTurn::start_with_claim in src/tests/engram_all_harness_ordinary_turns.rs (~40+ callers) materializes its baseline Git repository (README.md \"ordinary\\n\" committed with user.email/user.name) directly into each test's brand-new empty directory from an immutable OnceLock byte-snapshot seed (2-arg native-Path collector, TestTempRootDirectoryScope::repository_local() seed creation, ErrorKind::NotFound on .git, empty dirs preserved, refusing links/reparse points/locks/alternates/worktree/include), eliminating ~200+ repeated per-test git.exe spawns.",
+    "Parallelize the three serial multi-harness loops in src/tests/engram_all_harness_ordinary_turns.rs: run the 6 harnesses concurrently via std::thread::scope in every_harness_reports_its_ordinary_turn_in_one_shared_shape (preserving exact cross-harness shape comparison), split 6-harness unclaimed_ordinary_chats_settle_without_retry_custody_or_transcript_errors into 6 concurrent #[test] functions, and split 4-harness replaced_acp_readers_and_old_turns_cannot_write_successor_observations into 4 concurrent #[test] functions, preserving original test-name prefixes and 100% of assertions.",
+    "A dedicated pure-Git integrity and Git-metadata isolation regression (zero timed waits, positive common-dir check on both roots, strict exit-code-1 git config isolation probe, raw rev-parse path assertions) passes alongside committed-input cargo check --bin termal and cargo test --bin termal -- all_harness_ordinary_turns:: with 0 failures, 0 compiler/clippy warnings, and double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

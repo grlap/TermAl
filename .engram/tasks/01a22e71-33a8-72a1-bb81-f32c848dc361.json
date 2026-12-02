@@ -1,0 +1,40 @@
+{
+  "id": "01a22e71-33a8-72a1-bb81-f32c848dc361",
+  "external_ref": null,
+  "title": "Disable test-only SQLite fsyncs, share exited runtime child handles, and batch EOCheckedTurn setup commits",
+  "outcome": "Eliminate ~100k per-commit Windows NTFS SQLite fsyncs (via test-only PRAGMA synchronous = OFF), thousands of per-runtime cmd.exe/sh spawns (via shared exited Arc<SharedChild>), and redundant EOCheckedTurn SQLite commits across the Rust test suite without losing coverage or changing production behavior.",
+  "acceptance": [
+    "Under #[cfg(test)], SQLite state connections configure PRAGMA synchronous = OFF (while keeping production builds unchanged at PRAGMA synchronous = NORMAL) with zero weakened persistence assertions.",
+    "Runtime-handle test fixtures (test_shared_codex_runtime, test_codex_runtime_handle, test_claude_runtime_handle, test_acp_runtime_handle) reuse a shared OnceLock<Arc<SharedChild>> exited handle instead of spawning cmd.exe/sh per call, while tests that force kill_child_process failure by Arc pointer identity use dedicated fresh handles and assert they never pass the shared handle.",
+    "EOCheckedTurn::prepare_with_clock_and_agent batches project creation, session creation, and Engram enablement into a single SQLite commit instead of three separate commits, with unchanged runtime/state assertions.",
+    "Focused Windows committed-input verification across persist, session_stop, session_lifecycle, engram_host_adapter, engram_ordinary_admission_regressions, engram_post_receipt, engram_project_containment_boundaries, orchestrator, and engram_turn_checks passes with 0 failures."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed b274b65394bc0c5c67246b219cd74b221a257d56 on origin/master; focused acceptance and Vitest passed, FULL failed only on known w-1131 cleanup.",
+    "completed_at": "2026-12-02T02:57:42.786882200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

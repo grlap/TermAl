@@ -1,0 +1,30 @@
+{
+  "id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "external_ref": null,
+  "title": "Verify test-launcher input using only Engram SOURCE_ID",
+  "outcome": "The test launcher uses the complete Engram SOURCE_ID as the sole source identity for registered run admission and verification. An installed Engram update with the same valid SOURCE_ID leaves the original stage result intact. Remove environment and executable identity checks from that verification path while retaining real source-capture failure reporting and the producer contract.",
+  "acceptance": [
+    "For launcher source verification, the declared, opening and closing complete Engram SOURCE_ID determine input equality. Replacing the configured Engram executable with one that returns the same valid SOURCE_ID during a registered run does not invalidate a passing result.",
+    "A changed SOURCE_ID or an unavailable or invalid source observation is reported with its actual verification outcome. The launcher and host neither hash the installed Engram executable nor use an environment or executable fingerprint as a source-verification requirement."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,35 @@
+{
+  "id": "01a235af-26d0-7d01-92a3-9eabb3aa4352",
+  "external_ref": null,
+  "title": "Compute Gemini conversation PersistFence deadline before acquiring StateInner",
+  "outcome": "save_gemini_conversation computes its absolute fence deadline before locking StateInner so lock contention does not extend caller refresh budgets.",
+  "acceptance": [
+    "Fence deadline is captured before StateInner lock acquisition."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "gemini",
+    "persistence",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed on origin/master at 9aaa2257fe84cfd6d5f5c59ed28a81f4dc3f7773 (save_gemini_conversation computes fence_deadline before acquiring StateInner); verified by dual review (Codex + Claude attempt 11: 0 findings), full gate test-4b6ffb53-8791-4619-96fd-df6cd0f98f50, and independent acceptance evaluation delegation-84318c19-06b2-4e40-87e4-3c1fabeb1c47 (1/1 passed).",
+    "completed_at": "2026-12-02T15:20:04.925023800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
+}

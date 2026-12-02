@@ -1,0 +1,29 @@
+{
+  "id": "01a235af-2631-7131-aa6b-2dcb4eeb6bc6",
+  "external_ref": null,
+  "title": "Force and periodically bypass TestRunDirCache on wait-forced and backstop scans",
+  "outcome": "Forced test-run scans and periodic backstop sweeps re-enumerate worktrees and review-runs even when directory mtime is unchanged across a membership change.",
+  "acceptance": [
+    "wait-forced and periodic backstop scans bypass mtime-cached directory listings.",
+    "Regression test proves mtime-preserving directory membership changes are discovered on wait-forced."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "disk",
+    "review-finding",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

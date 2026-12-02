@@ -1,0 +1,33 @@
+{
+  "id": "01a23510-988d-7c80-9839-426123a2eb60",
+  "external_ref": null,
+  "title": "SQLite state and coordination connections stay at default 2 MiB PRAGMA cache_size, amplifying 4 KB NVMe reads across 15 GB termal.sqlite and 1.8 GB coordination.sqlite",
+  "outcome": "SQLite state and coordination connections use an explicit bounded PRAGMA cache_size larger than the 2 MiB default, reducing 4 KB OS/NVMe page read amplification across large termal.sqlite and coordination.sqlite stores.",
+  "acceptance": [
+    "Long-lived SQLite connections for termal.sqlite and coordination.sqlite configure an explicit bounded PRAGMA cache_size (substantially larger than SQLite's 2 MB default) in src/persist.rs and src/coordination_persist.rs without weakening WAL, foreign_keys, synchronous, or fail-closed startup schema validation.",
+    "Focused tests verify the configured PRAGMA cache_size on opened state and coordination connections and confirm no regression in startup validation or persistence behavior.",
+    "Repeated reads/writes against a multi-megabyte SQLite fixture reuse SQLite's connection page cache instead of thrashing 4 KB OS file reads at the 2 MB default boundary."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "disk",
+    "greg-reported",
+    "performance",
+    "persistence",
+    "read-amplification",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

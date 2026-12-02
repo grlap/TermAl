@@ -1,0 +1,33 @@
+{
+  "id": "01a23510-945e-7111-83a9-33b1dcf667fe",
+  "external_ref": null,
+  "title": "Mailbox relay lookups and pending-intent capacity checks full-scan mailbox_relay_intents (~34 MB / 8,400 4 KB reads per call)",
+  "outcome": "Native mailbox relay listing, message reads, and relay send capacity checks avoid full-table scans of mailbox_relay_intents so routine mailbox operations do bounded indexed reads independent of settled relay history.",
+  "acceptance": [
+    "EXPLAIN QUERY PLAN and automated tests show that mailbox_relay_conversations and the pending-intent capacity check (receipt_json IS NULL) in src/mailbox_relay_store.rs use indexed lookups instead of full-table SCAN mailbox_relay_intents.",
+    "With thousands of settled historical rows in mailbox_relay_intents, listing native relay conversations, reading a relay message, and admitting a new relay intent execute in bounded page reads and latency independent of settled history size, preserving exact membership, deduplication, and pending-capacity (1024) semantics.",
+    "Coordination SQLite schema upgrade/migration preserves existing stores and fail-closed schema validation, with focused coordination and mailbox-relay tests passing."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "disk",
+    "greg-reported",
+    "mailbox",
+    "performance",
+    "read-amplification",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

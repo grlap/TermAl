@@ -1,0 +1,29 @@
+{
+  "id": "01a22f20-35ad-74a0-8059-02c57f3f2075",
+  "external_ref": null,
+  "title": "Accept the documented Windows sharing outcome in the fixture cleanup integration test",
+  "outcome": "Passed-fixture cleanup on Windows either removes the directory or reports a matching sharing refusal and retained path; continue checking real removal with an injected remover.",
+  "acceptance": [
+    "Passed-fixture cleanup on Windows either removes the directory or reports a matching sharing refusal and retained path; continue checking real removal with an injected remover."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

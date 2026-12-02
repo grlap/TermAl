@@ -1,0 +1,32 @@
+{
+  "id": "01a2338d-e03f-7c51-a6cd-c50aa1904445",
+  "external_ref": null,
+  "title": "Seed linked worktree fixture in engram_source_roots",
+  "outcome": "Eliminate ~119 repeated per-test git.exe subprocess spawns (including 17 git worktree add calls) in src/tests/engram_source_roots.rs by materializing project(&mut cleanup) into brand-new empty directories from an immutable OnceLock linked-worktree byte-snapshot seed with zero production changes and zero overlap with pending speedup candidates.",
+  "acceptance": [
+    "project(&mut cleanup) in src/tests/engram_source_roots.rs (17 callers) materializes its baseline Git repository and linked .worktrees/wt worktree directly into a brand-new empty directory from an immutable OnceLock byte-snapshot seed (requiring ErrorKind::NotFound on .git, preserving empty Git dirs, refusing links/reparse points/locks/alternates/worktree/include, rewriting only the two linked worktree gitdir pointers with Windows-only separator normalization), eliminating ~119 per-test git.exe spawns (including 17 git worktree add calls) without weakening assertions or touching production code.",
+    "A dedicated integrity and Git-metadata isolation regression verifies live git worktree list, show-toplevel, git-common-dir, status, and local git config metadata isolation across materialized fixtures.",
+    "Single clean test-only commit on master touches only src/tests/engram_source_roots.rs (0 production changes, 0 overlap with pending w-12446b5a89b4 candidates), passes committed-input focused verification across engram_source_roots:: with 0 failures and 0 compiler/clippy warnings in the modified file, and passes double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

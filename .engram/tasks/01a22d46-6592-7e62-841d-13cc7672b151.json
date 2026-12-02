@@ -1,0 +1,27 @@
+{
+  "id": "01a22d46-6592-7e62-841d-13cc7672b151",
+  "external_ref": null,
+  "title": "Exercise early worker receipt recovery across host restart and mismatched runtime, grant or worktree",
+  "outcome": "Cover the remaining Low test gap from the 1st submission of the Claude review of d5a7ebb2b (review-result-0b77f73ddef9ab0b5ea07539c262909463e3ec131a4e38912337624e71dbc7c9). The existing restart-named test clears an in-memory map. The in-scope fix now tests supersession, attachment replacement, changed request and expiry before proof.",
+  "acceptance": [
+    "Through a host reopen and distinct runtime, grant or worktree cases, a previously held receipt is released when its original launch can no longer be proved, with zero evidence links to the other launch."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

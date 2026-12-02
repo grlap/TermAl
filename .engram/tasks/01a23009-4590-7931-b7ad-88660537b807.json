@@ -1,0 +1,30 @@
+{
+  "id": "01a23009-4590-7931-b7ad-88660537b807",
+  "external_ref": null,
+  "title": "Bound scripts/test-rust.sh default threads by cross-platform FD budget and cgroup CPU quota",
+  "outcome": "Extend scripts/test-rust.sh default thread-count selection to bound concurrency by effective FD budget on every POSIX platform and respect Linux cgroup CPU quotas.",
+  "acceptance": [
+    "On all POSIX platforms, scripts/test-rust.sh bounds its default RUST_TEST_THREADS by the post-raise descriptor limit (for example min(cpus/2, fd_limit/256) clamped to 4..=12) rather than applying only a Darwin < 1024 cutoff.",
+    "On Linux containers with a cgroup v2 cpu.max or v1 quota lower than host nproc, scripts/test-rust.sh respects the effective container CPU quota when computing its default thread count, with deterministic tests in scripts/test-temp-root.test.mjs."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "launcher",
+    "performance",
+    "review-followup",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

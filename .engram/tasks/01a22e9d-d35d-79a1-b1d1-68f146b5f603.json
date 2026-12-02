@@ -1,0 +1,31 @@
+{
+  "id": "01a22e9d-d35d-79a1-b1d1-68f146b5f603",
+  "external_ref": null,
+  "title": "Replace inherited timed fixture synchronization in live Engram and recovery tests",
+  "outcome": "Tests in the pre-existing live recovery, evaluation and reporting fixtures finish from observable worker completion, failure, release or channel close. Production expiry is driven explicitly.",
+  "acceptance": [
+    "Replace inherited timed fixture synchronization in live Engram and recovery tests is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "no-timeouts",
+    "source-identity",
+    "test-launcher",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,32 @@
+{
+  "id": "01a232b2-c85f-74d2-9976-7facabf5a729",
+  "external_ref": null,
+  "title": "Seed delegation-worker, worktree-location, and pinned-git-read Rust test Git fixtures",
+  "outcome": "Eliminate ~300+ repeated per-test git.exe subprocess spawns in delegation_worker.rs (used by delegation_worker, delegation_worker_handoff, delegation_worktree_owner), delegation_worktree_location.rs, and pinned_git_read.rs by materializing baseline Git repositories from immutable OnceLock byte-snapshot seeds with cached SHAs and zero production source changes.",
+  "acceptance": [
+    "WorkerFixture::new (src/tests/delegation_worker.rs), WorktreeRepo::with_repo_path (src/tests/delegation_worktree_location.rs), and git_read_fixture / init_git_document_test_repo (src/tests/pinned_git_read.rs) materialize baseline Git repositories from immutable byte-snapshot seeds (fresh writable regular files, no symlinks/alternates/locks) with cached baseline SHAs, eliminating ~300+ per-test git.exe spawns without weakening assertions or touching production code.",
+    "Every seeded test repository stays strictly isolated inside its own TestTempRoot with independent writable files and passes committed-input focused verification across delegation_worker, delegation_worker_handoff, delegation_worktree_owner, delegation_worktree_location, and pinned_git_read with 0 failures.",
+    "Zero file overlap with pending w-12446b5a89b4 speedup candidates (w-f32c848dc361, w-efd19be5286c, w-97b8be01ad86, w-3eec0e05bffe, w-94ff8ac90246) and double-CLEAN independent Codex + Claude reviews on the final committed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

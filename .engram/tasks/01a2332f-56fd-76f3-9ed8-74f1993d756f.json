@@ -1,0 +1,32 @@
+{
+  "id": "01a2332f-56fd-76f3-9ed8-74f1993d756f",
+  "external_ref": null,
+  "title": "Seed declared-check and verification-declared Git test fixtures",
+  "outcome": "Eliminate ~240+ repeated per-test git.exe subprocess spawns in src/tests/engram_declared_checks.rs, src/tests/test_run_registration_declared.rs (via pure fresh-directory start_declared_turn), and src/tests/engram_verification_declared.rs (native_fixture) using immutable OnceLock byte-snapshot Git seeds with zero in-place .git replacement, zero production changes, and zero overlap with pending speedup candidates.",
+  "acceptance": [
+    "Standard declared-test turn setup in src/tests/engram_declared_checks.rs (start_declared_turn used by standard DECLARED_TEST / DECLARED_ARTIFACT callers in engram_declared_checks.rs and test_run_registration_declared.rs) and native_fixture in src/tests/engram_verification_declared.rs materialize into brand-new empty directories from immutable OnceLock byte-snapshot seeds (fresh writable regular files and preserved empty Git dirs, ambient TestTempRoot placement, no symlinks/reparse points/alternates/locks/includes, zero in-place .git replacement or set_readonly), eliminating ~240+ per-test git.exe subprocess spawns without weakening assertions or touching production code.",
+    "Committed-input focused verification across engram_declared_checks (including child modules) and engram_verification_declared passes with 0 failures and 0 compiler/clippy warnings in the modified files on Windows, including dedicated equivalence and isolation regressions.",
+    "Zero file overlap with pending w-12446b5a89b4 speedup candidates and double-CLEAN independent Codex + Claude reviews on the final committed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

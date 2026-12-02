@@ -1,0 +1,32 @@
+{
+  "id": "01a23471-4a7a-7722-bdeb-05f54b603b19",
+  "external_ref": null,
+  "title": "Seed linked retained-root worktree overlay in engram_named_root_reclamation root_fixture",
+  "outcome": "Eliminate repeated per-test `git worktree add` subprocess spawns in `root_fixture` (`src/tests/engram_named_root_reclamation.rs`, 40 call sites across 14 test files) by materializing a validated process-local linked-worktree overlay seed with zero overlap with pending speedup packages.",
+  "acceptance": [
+    "root_fixture in src/tests/engram_named_root_reclamation.rs materializes its linked retained-root Git worktree from a process-local OnceLock worktree-overlay seed instead of spawning git worktree add on every call, with zero changes to engram_turn_checks.rs and zero production changes.",
+    "A pure-Git verification test proves the materialized retained-root worktree is a valid linked Git worktree (git worktree list --porcelain, rev-parse --git-dir, rev-parse --git-common-dir, rev-parse HEAD, symbolic-ref --short HEAD, status --porcelain -z clean) and that mutating/committing in one fixture instance does not affect another instance.",
+    "Committed-input cargo check --bin termal and focused cargo test across engram_named_root_reclamation:: and all callers of root_fixture pass in the named worktree with 0 failures, 0 compiler warnings, zero added sleeps/timeouts, and double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

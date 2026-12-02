@@ -1,0 +1,28 @@
+{
+  "id": "01a2307d-a55a-7b62-918c-468db112eb69",
+  "external_ref": null,
+  "title": "Allow older-Git fallback in Windows linked-worktree common-dir test",
+  "outcome": "Allow the Windows linked-worktree common-dir equivalence test in src/git.rs to pass cleanly when older Git (< 2.31) takes the intentional fallback path.",
+  "acceptance": [
+    "resolve_git_repo_root_and_common_dir_matches_separate_queries_for_linked_worktree verifies repository root equivalence unconditionally and validates the returned common directory when combined --path-format=absolute output is supported without panicking on older Git versions that take the fallback path."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "git",
+    "rust-tests",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

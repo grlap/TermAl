@@ -1,0 +1,32 @@
+{
+  "id": "01a23404-d8bc-7303-a718-f9d54471de9b",
+  "external_ref": null,
+  "title": "Parallelize multi-case causal-scan and pending-metadata serial loops in federation_native_binding_proof",
+  "outcome": "Eliminate the confirmed >60s malformed_pending_metadata_keeps_healthy_plans_and_later_original_settlement full-suite straggler and 4 adjacent multi-fixture serial loops (22 full Fixture::production_shape + SQLite history runs total) across src/tests/federation_native_binding_proof/causal_test_admission/scan*.rs by splitting them into 22 concurrent #[tokio::test] functions with zero production changes and zero overlap with any pending speedup candidate.",
+  "acceptance": [
+    "The confirmed >60s 5-case serial loop malformed_pending_metadata_keeps_healthy_plans_and_later_original_settlement in src/tests/federation_native_binding_proof/causal_test_admission/scan/pending_metadata.rs and the 5-case serial loop damaged_pending_prefix_and_retry_order_types_do_not_starve_healthy_originals in src/tests/federation_native_binding_proof/causal_test_admission/scan/pending_metadata_edges.rs are split into 10 concurrent #[tokio::test] functions preserving original test-name prefixes and 100% of assertions.",
+    "The three serial exercise_history loops in src/tests/federation_native_binding_proof/causal_test_admission/scan.rs (causal_scan_bad_message_keeps_same_page_plan_and_later_admission [3 cases], causal_scan_bad_intent_keeps_same_page_plan_and_later_admission [6 cases], and causal_scan_validation_refusals_and_bounded_diagnostics_preserve_recovery [3 cases]) are split into 12 concurrent #[tokio::test] functions preserving original test-name prefixes and 100% of assertions.",
+    "Committed-input cargo check --bin termal and cargo test --bin termal -- federation_native_binding_proof::causal_test_admission::scan:: pass in the named worktree with 0 failures, 0 compiler/clippy warnings, 0 >60s warnings, zero production changes, zero added sleeps/timeouts, and double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,32 @@
+{
+  "id": "01a23346-acf2-79c1-bffd-fb635e9ff71a",
+  "external_ref": null,
+  "title": "Seed linked worktree in acceptance_evaluation_sighting and Git repo in WaitFixture",
+  "outcome": "Eliminate ~480 repeated per-test git.exe subprocess spawns (including 64 git worktree add calls) across acceptance_evaluation_sighting.rs (named_root_parent, 64 callers) and test_run_waits.rs (WaitFixture::new, 98 callers) using pure fresh-directory immutable OnceLock byte-snapshot seeds with zero in-place replacement guard, zero production changes, and zero overlap with pending speedup candidates.",
+  "acceptance": [
+    "named_root_parent in src/tests/acceptance_evaluation_sighting.rs (64 callers) materializes both its baseline Git repo and linked .worktrees/wt worktree from an immutable OnceLock byte-snapshot seed (rewriting only the two linked worktree gitdir pointers with fresh writable regular files, ambient TestTempRoot placement, no symlinks/reparse points/alternates/locks/includes), verified by a dedicated integrity test checking live git worktree list, show-toplevel, git-common-dir, and clean git status.",
+    "WaitFixture::new in src/tests/test_run_waits.rs (98 callers across test_run_waits and its 7 child modules) materializes its baseline Git repository from an immutable OnceLock byte-snapshot seed (fresh writable regular files, ambient TestTempRoot placement, no symlinks/reparse points/alternates/locks/includes), verified by a dedicated isolation test.",
+    "Single clean test-only commit on master touches only src/tests/acceptance_evaluation_sighting.rs and src/tests/test_run_waits.rs (0 production changes, 0 overlap with pending w-12446b5a89b4 candidates), passes committed-input focused verification across acceptance_evaluation::sighting:: and test_run_waits:: with 0 failures and 0 compiler warnings, and passes double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

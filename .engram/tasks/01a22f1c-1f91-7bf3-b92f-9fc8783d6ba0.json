@@ -1,0 +1,31 @@
+{
+  "id": "01a22f1c-1f91-7bf3-b92f-9fc8783d6ba0",
+  "external_ref": null,
+  "title": "Distinguish a pending cancellation read from an explicit refusal in the detached fixture",
+  "outcome": "An explicitly deferred read can be retried on a controlled event and an invalid request is demonstrably consumed before a valid request is posted.",
+  "acceptance": [
+    "An explicitly deferred read can be retried on a controlled event and an invalid request is demonstrably consumed before a valid request is posted."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "no-timeouts",
+    "source-identity",
+    "test-launcher",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e9d-d3d5-7c11-9bbe-0748a27ecba6",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

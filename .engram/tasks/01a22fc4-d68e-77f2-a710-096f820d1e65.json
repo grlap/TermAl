@@ -1,0 +1,28 @@
+{
+  "id": "01a22fc4-d68e-77f2-a710-096f820d1e65",
+  "external_ref": null,
+  "title": "Rebase session-role notice and acknowledgement on fresh Codex thread recovery",
+  "outcome": "Definitive Codex resume-failure recovery rebases the parked prompt's session-role notice and acknowledgement onto fresh-thread state instead of reusing old-conversation notice text.",
+  "acceptance": [
+    "When definitive Codex resume failure switches to a fresh replacement thread in `src/codex_thread_recovery.rs`, the recovered prompt's session-role notice is rebased on fresh-thread state (no stale `Session role cleared (was: ...)` from the lost thread, and fresh-thread role notice + acknowledgement stay consistent so the next turn does not spuriously duplicate the notice).",
+    "Deterministic unit/regression test covers both cleared-role and active-role Codex resume-failure fallback to a fresh thread."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

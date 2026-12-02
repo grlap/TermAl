@@ -1,0 +1,27 @@
+{
+  "id": "01a22f49-0cb8-75d0-91a6-992145f3b988",
+  "external_ref": null,
+  "title": "Session role restart test leaves temporary SQLite fixture after successful Rust tests",
+  "outcome": "Ensure the session role restart test releases and cleans its temporary SQLite fixture after use so successful Rust test runs complete without leftover fixture artifacts.",
+  "acceptance": [
+    "The session role restart test retains its behavior assertions and cleans its run-owned fixture after completion, including on Windows."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "rust-tests",
+    "test-cleanup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a22f4a-9978-7dc0-b8ff-1131621b317c",
+  "disposal_reason": "Duplicate report of the same session-role restart fixture cleanup failure, same FULL test-f6ef010d; w-1131621b317c has detailed diagnosis and owner coordination.",
+  "completion": null
+}

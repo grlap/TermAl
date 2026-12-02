@@ -1,0 +1,27 @@
+{
+  "id": "01a22d5c-56f2-78a0-84cc-2f0b960f9345",
+  "external_ref": null,
+  "title": "Test early worker receipts with reader-thread turn proof and an unanswered turn/start RPC",
+  "outcome": "Cover the two unexercised exit paths from Claude's independent review of 7d208dfde. The prior RPC-refusal case exercises a different exit from a timeout.",
+  "acceptance": [
+    "A native-ID turn/started delivered while the RPC is pending links the original receipt once and retains the worker's Failed outcome. Expiry of an unanswered turn/start RPC releases the same held receipt as Unassociated without an evidence link."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

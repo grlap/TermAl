@@ -4,14 +4,13 @@
   "title": "Host re-examines received-but-unsettled verification records whose run directory was removed, logging \"state not written (os error 3)\" on every look",
   "outcome": "Host re-examines received-but-unsettled verification records whose run directory was removed, logging \"state not written (os error 3)\" on every look",
   "acceptance": [
-    "Host re-examines received-but-unsettled verification records whose run directory was removed, logging \"state not written (os error 3)\" on every look is done"
+    "Jeżeli cały katalog runu z otrzymanym potwierdzeniem Engrama przestał istnieć, TermAl zachowuje to potwierdzenie i kończy ponawianie weryfikacji tego runu, również po restarcie."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
   "priority": 2,
   "labels": [
-    "acceptance-needed",
     "greg-reported",
     "verification-record"
   ],

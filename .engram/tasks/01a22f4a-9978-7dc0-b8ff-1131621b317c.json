@@ -1,0 +1,30 @@
+{
+  "id": "01a22f4a-9978-7dc0-b8ff-1131621b317c",
+  "external_ref": null,
+  "title": "Windows FULL fails to clean the session-role restart test fixture",
+  "outcome": "The session-role persistence test retires its owned persistence work and releases its SQLite resources before the test root is removed, so a green Rust run can pass the existing temp-root guard.",
+  "acceptance": [
+    "On Windows, the session-role restart test still verifies role set, edit, clear, and legacy load. Its final fixture teardown observes deterministic release of owned SQLite resources and removes its directory and owner marker.",
+    "The existing temp-root guard keeps failing and retaining unrelated residual entries. This correction adds no cleanup retries or wall-clock waits."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "full-gate",
+    "sqlite",
+    "test-fixture",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

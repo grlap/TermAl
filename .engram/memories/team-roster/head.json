@@ -1,0 +1,12 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "team-roster",
+  "head": {
+    "state": "active",
+    "chain": [
+      "58fad589d0c04217b38ea0bb040f5b54",
+      "1a889c87fe674f64941371222e4c53c3"
+    ]
+  }
+}

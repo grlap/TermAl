@@ -1,0 +1,37 @@
+{
+  "id": "01a22edb-ed31-7960-893a-0ed1eddc7cd3",
+  "external_ref": null,
+  "title": "Expose session role in local/federated discovery and inject own role into agent sessions",
+  "outcome": "Agents can discover session roles across local and federated remote hosts via termal_list_sessions / CLI / directory API, and each session automatically knows its own role at startup and when edited live on its next turn.",
+  "acceptance": [
+    "MCP termal_list_sessions, CLI termal sessions list, and the federation mailbox directory API expose session role for both local and remote-host sessions (with remote proxy metadata preserved via mirrored mailboxParticipantId and backward-compatible mixed-version federation wire opt-in so older hosts stay compatible).",
+    "A session's own role is injected at runtime startup via TERMAL_SESSION_ROLE (omitted/cleared when unset) and via a concise host context line on the session's first turn when a role is set, without adding role text when no role is set; when a Claude session receives a pure-control slash command (e.g. /cost with zero model turns) or a raw-API ReadOnlyAutoApprove local root receives a literal NativeSlash command while disableAllHooks: true is preserved for read-only safety, the role notice is deferred to the next eligible turn.",
+    "Live edits to session role via UI/API (POST /api/sessions/{id}/settings) deliver an updated concise role notice on the live session's next turn for set, update, and clear transitions without restarting the runtime, while keeping role as an optional free-form string; pure-control slash commands (zero model turns) and literal NativeSlash turns on raw-API ReadOnlyAutoApprove Claude roots (where disableAllHooks: true stays preserved for read-only safety) defer the pending role update notice until the next eligible turn."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "greg-reported",
+    "session-metadata"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed and verified origin/master at d147f0a6448b5ca190444ce5ae3cb566a1ab08dd; full gate PASS and independent acceptance 3/3. Host check remains unassociated, as recorded.",
+    "completed_at": "2026-12-02T22:34:16.479595Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

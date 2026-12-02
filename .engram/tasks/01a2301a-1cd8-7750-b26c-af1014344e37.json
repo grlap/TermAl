@@ -1,0 +1,32 @@
+{
+  "id": "01a2301a-1cd8-7750-b26c-af1014344e37",
+  "external_ref": null,
+  "title": "Consolidate redundant production Git subprocess spawns in source, artifact, and status checks",
+  "outcome": "Consolidate redundant per-operation git.exe subprocess spawns in TermAl production code (analogous to Engram's DataWorktree::observe_within) so both runtime operations and Rust tests execute substantially faster on Windows without changing security or behavioral contracts.",
+  "acceptance": [
+    "Production Git subprocess spawns in hot TermAl paths (including engram_artifact_ignored, declared_run_source_with_owner / PinnedGitRead where applicable, and/or git status/diff helpers) are consolidated so equivalent work runs in measurably fewer git.exe processes without weakening filter/containment/security refusals or changing observable semantics.",
+    "Deterministic unit/integration tests verify unchanged refusal and success behavior for every consolidated path (including tracked, untracked-unignored, ignored, symlink/outside-root, and configured-filter cases where applicable).",
+    "Same-host comparable before/after timing on the affected test suites (e.g. engram_declared_native, pinned_git_read, git) demonstrates a concrete speedup with zero failures, and committed-input focused verification passes on the clean candidate commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

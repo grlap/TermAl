@@ -1,0 +1,29 @@
+{
+  "id": "01a22e70-2026-7f01-805b-8de839ef41f7",
+  "external_ref": null,
+  "title": "Preserve native mailbox wake order after an earlier send or capability probe fails",
+  "outcome": "An earlier home wake still awaiting delivery after a transient probe or Wake failure prevents a later typed wake for that same mailbox and target from overtaking it across home sweep cursors. Independent mailboxes retain progress.",
+  "acceptance": [
+    "On an authenticated home-to-target link with an ordinary wake followed by a typed wake for the same mailbox, a transient failure of the first capability probe keeps the typed wake behind it across actual worker cursors. When the probe recovers, both are admitted in mailbox order.",
+    "A blocked mailbox does not prevent wakes for other mailboxes from making progress."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "mailbox",
+    "ordering"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

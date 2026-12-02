@@ -1,0 +1,28 @@
+{
+  "id": "01a2380e-debc-78a1-ae0c-5f995f60e659",
+  "external_ref": null,
+  "title": "Preserve existing command card label on sparse ACP cancellation updates",
+  "outcome": "Sparse ACP cancellation/completion updates preserve the command card's previously recorded display label instead of replacing it with the generic `\"Tool call\"` fallback.",
+  "acceptance": [
+    "When an ACP `tool_call_update` with terminal status (`cancelled`/`canceled`, `completed`, `failed`, `error`) omits both `title` and `rawInput.command` for an existing tool call, the transcript command card retains its previously recorded display label instead of overwriting it with `\"Tool call\"`, while keeping `reported_command` optional for check evidence.",
+    "A focused behavioral test starts an ACP command with a recognizable title/command, sends a status-only cancellation update omitting `title` and `rawInput`, and asserts that the resulting `Message::Command` card keeps its original display label with `CommandStatus::Error`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "acp",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

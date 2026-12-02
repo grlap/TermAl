@@ -1,0 +1,35 @@
+{
+  "id": "01a235af-2946-7351-90a2-6ee72bbee388",
+  "external_ref": null,
+  "title": "Drive scripted-clock Gemini persistence tests through event-driven turn settlement",
+  "outcome": "Scripted-clock Gemini ABA and committed-session tests settle via condvar event without a 5-second wall-clock timeout.",
+  "acceptance": [
+    "Both new Gemini persistence tests settle without wall-clock timeouts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "gemini",
+    "review-finding",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed on origin/master at 9aaa2257fe84cfd6d5f5c59ed28a81f4dc3f7773 (event-driven condvar settlement in src/tests/acp_gemini.rs without wall-clock timeout); verified by dual review (Codex + Claude attempt 11: 0 findings), full gate test-4b6ffb53-8791-4619-96fd-df6cd0f98f50, and independent acceptance evaluation delegation-795f6e65-8863-4df0-96e1-f3763dbb6da5 (1/1 passed).",
+    "completed_at": "2026-12-02T15:16:35.997369700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
+}

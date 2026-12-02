@@ -1,0 +1,33 @@
+{
+  "id": "01a23790-b12e-7963-a6f6-11e2f27ffb00",
+  "external_ref": null,
+  "title": "Leaked ACP unclassified_commands entries keep verification records stuck at 'received, not yet settled', leaving testRunWaits open and idle UI stuck on 'Agent is working'",
+  "outcome": "Registered test runs whose verification receipt cannot associate to a launch row settle promptly to Unassociated once no live command in the session can report launcher output, clearing testRunWaits and preventing idle sessions from showing 'Agent is working' indefinitely.",
+  "acceptance": [
+    "ACP tool calls whose command is absent on start (entering inner.test_runs.unclassified_commands) no longer leak permanently across finished turns or on one-shot terminal/cancelled ACP tool frames (src/acp.rs, src/test_run_observations.rs, src/engram_verification_record.rs).",
+    "When a registered test run's verification record is Received by Engram with no matching launch observation row and no live command can still report launcher output for that run's session/worktree, engram_verification_record_unassociable_locked transitions the run out of Received to Unassociated without requiring a TermAl server restart.",
+    "A TestRunWaitRecord waiting in record_follow_up for such a run completes and clears from state.testRunWaits once the run reaches Unassociated, so the idle session no longer stays stuck displaying 'Agent is working' in the UI or blocking worktree cleanup with 'verification: received, not yet settled'.",
+    "Focused behavioral tests reproduce the leaked ACP unclassified_commands scenario (including one-shot terminal tool_call, cancelled tool_call_update, and finished-turn orphan) and verify Received -> Unassociated settlement and test-run wait completion while preserving existing Codex and Claude background launcher output semantics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acp",
+    "gemini",
+    "greg-reported",
+    "host-recording",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

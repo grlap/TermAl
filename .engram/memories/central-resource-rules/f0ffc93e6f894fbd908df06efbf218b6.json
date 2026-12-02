@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "central-resource-rules",
+    "revision_id": "f0ffc93e6f894fbd908df06efbf218b6",
+    "previous": "e0d17e83cd154db385f35daaea7baac0",
+    "body_sha256": "2eccf2a2f538f1c47f77f14b5ffcabbdc8c426441d60894dce11534900547ddd",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-02T21:58:53.128641200Z"
+    }
+  },
+  "body": "On Central start authorized, independent TermAl builds, tests and reviews directly; do not create scheduling waits or synchronization based on memory availability. Owners run required targeted tests directly without synchronization. Coordinate only full integration gates. Avoid process censuses and synthetic load.\n\nOnly Opus2 may close chrome.exe on Central under the standing grant, once per actual need, when a required memory floor fails and closing Chrome covers the gap. Notify Fable2 first so Greg is informed; record reason, time and before/after memory on the item. Use supported stops for owned runs and respect existing runs. The Chrome grant covers no other application, host or setting."
+}

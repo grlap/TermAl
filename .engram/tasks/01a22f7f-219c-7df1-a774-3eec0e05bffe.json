@@ -1,0 +1,32 @@
+{
+  "id": "01a22f7f-219c-7df1-a774-3eec0e05bffe",
+  "external_ref": null,
+  "title": "Cache canonical SQLite coordination schemas and fast-path empty coordination DB opens",
+  "outcome": "Eliminate 14 redundant in-memory SQLite schema compilations (~106 DDL batches) on every fresh coordination.sqlite open and repeated in-memory schema compilation on every reopen by caching canonical CoordinationSchemaObject inventories per version with OnceLock and fast-pathing empty databases in ensure_sqlite_coordination_schema.",
+  "acceptance": [
+    "expected_coordination_schema_objects_for_version caches canonical CoordinationSchemaObject inventories per version via OnceLock so each schema version is compiled in-memory at most once per process while preserving identical schema inventories and unknown-version errors.",
+    "ensure_sqlite_coordination_schema fast-paths empty databases straight to current-schema initialization without building or scanning historical schema inventories, while preserving all existing historical-upgrade, current-reopen, and corruption-rejection behavior.",
+    "Regression tests in coordination_schema_work_tests confirm fresh empty coordination opens perform zero historical canonical builds and repeated opens/reopens reuse cached canonical inventories, and focused committed-input verification across coordination_persist, coordination_schema_work_tests, mailboxes_store_tests, coordination_board_tests, and mailbox_relay_schema passes with 0 failures."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

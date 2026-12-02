@@ -1,0 +1,29 @@
+{
+  "id": "01a2380e-e48b-7371-a4b6-05115d96bec6",
+  "external_ref": null,
+  "title": "Cover Approval/Stopping receipt-hold guard and queued-dispatch turn-start pruning in ACP tests",
+  "outcome": "Behavioral tests independently cover the Approval/Stopping live-status allowlist in engram_verification_record_unassociable_locked and real queued-dispatch turn-start pruning of unclassified_commands.",
+  "acceptance": [
+    "Add a behavioral test verifying that a live-turn ACP `unclassified_commands` placeholder keeps a `Received` verification receipt held (`NoLaunchRow`) while the session status is `SessionStatus::Approval` (and `SessionStatus::Stopping`) rather than settling prematurely to `Unassociated`.",
+    "Add a behavioral test verifying that dispatching a real queued follow-up turn prunes any leftover earlier-generation `unclassified_commands` placeholder through the production turn-dispatch -> `engram_note_turn_started` path."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "acp",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

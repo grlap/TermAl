@@ -1,0 +1,32 @@
+{
+  "id": "01a22faa-1907-7ed1-8788-35956164e716",
+  "external_ref": null,
+  "title": "Parallelize multi-case Codex delta tests and seed linked worktree in registered launcher closure tests",
+  "outcome": "Eliminate the >60s detached_focused_codex_delta_is_bound_to_the_original_command straggler and 140+ repeated git config / git worktree add spawns in src/tests/engram_registered_launcher_closures.rs by splitting the multi-case serial loops into individual parallel #[test] functions and materializing the linked .worktrees/wt fixture from an immutable byte-snapshot seed.",
+  "acceptance": [
+    "The 51-case detached_focused_codex_delta_is_bound_to_the_original_command, 11-case a_codex_delta_locator_keeps_native_identity_and_output_boundaries, and 7-case a_companion_root_reminder_keeps_placement_with_a_historical_receipt serial loops in src/tests/engram_registered_launcher_closures.rs are split into individual #[test] functions so libtest runs them concurrently with zero weakened or dropped cases/assertions.",
+    "RegisteredLauncherTurn::committed_turn seeds its linked .worktrees/wt worktree and core.autocrlf=false config from an immutable byte-snapshot seed (rewriting only the two linked worktree gitdir pointers with fresh writable regular files and reparse/link guards), verified by a dedicated integrity test checking live git worktree list, show-toplevel, git-common-dir, and clean git status.",
+    "Single clean test-only commit on master touches only src/tests/engram_registered_launcher_closures.rs (zero production edits, zero overlap with pending candidates) and passes committed-input focused Rust verification across tests::engram_host_adapter::turn_checks::registered_launcher_closures:: with 0 failures."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

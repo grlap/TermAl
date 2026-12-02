@@ -1,0 +1,28 @@
+{
+  "id": "01a235af-2ac9-7282-aaeb-ca9c73c1eef4",
+  "external_ref": null,
+  "title": "Evaluate stat-only cold review-runs checks or document active-tick discovery latency",
+  "outcome": "Either stat quiescent review-runs dirs on active ticks while skipping read_dir, or document the up-to-10s cold-worktree discovery latency trade-off.",
+  "acceptance": [
+    "Cold-worktree discovery latency during active test runs is either reduced to ~2s or explicitly documented."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "review-finding",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

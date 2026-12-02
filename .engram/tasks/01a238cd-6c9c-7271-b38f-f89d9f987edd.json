@@ -1,0 +1,32 @@
+{
+  "id": "01a238cd-6c9c-7271-b38f-f89d9f987edd",
+  "external_ref": null,
+  "title": "Define Merger FULL integration gate queue and autonomous Coder targeted-test rules",
+  "outcome": "TermAl skills and landing-authority policy clearly specify autonomous Coder targeted tests, Merger-owned FULL gate queueing with settled FULL PASS handoff to the Coder, Coder fast-forward refspec push to origin/master after passing required tests (with Merger retaining shared master checkout ff-update, task-data sync, and binary/UI install), and post-merge acceptance evaluation.",
+  "acceptance": [
+    ".agents/skills/termal-integration/SKILL.md defines the canonical FULL integration gate queue rule owned by the Merger (READY mailbox intake where ACK is neither start nor PASS; priority then arrival-order queueing without preempting an active FULL gate absent an explicit directive; one standalone final FULL gate at a time for linear master preserving the current-parent condition; pre-start master check and clean carry/bounce; event-driven completion and concrete failure/UNKNOWN diagnostics without blind retry; delivering the settled FULL PASS result and exact candidate identity to the Coder under passed_awaiting_push without creating a separate permission gate, holding the FULL slot until landed and recovering passed_awaiting_push, intake-note gaps, and pre-source interrupted launches from existing READY handoffs, Engram records, coordinator mail, and host test-run state without a custom Coordination Board schema or global 2-slot cap; and preserving normal exact-input and committed-input check-doc-links.mjs rules for Markdown-only changes without taking a FULL gate slot while deferring origin/master push until any in-flight master-targeted FULL gate finishes).",
+    ".agents/skills/termal-integration/references/landing-authority.md reflects Greg's 2026-12-02 directives (\"Coder robi merge. Po przejsciu testów.\" and \"Merge ma isc przed ewaluacja.\"): the Coder executes the fast-forward-only refspec push (`git push origin <exact-gated-commit>:refs/heads/master`) from its own clean worktree after required gate PASS and pre-push checks without mutating the shared master checkout, notifies the Merger for shared master checkout fast-forward, MAIN/.engram-data/ task-data sync, and applicable binary/UI install, and runs independent acceptance evaluation post-merge before done.",
+    ".agents/skills/termal-coordination/references/waits.md, .agents/skills/coder-test-execution/SKILL.md, and .agents/skills/coder-test-execution/references/termal-checks.md state in short cross-referencing sentences that Coders run targeted/focused checks autonomously in their own worktree under active holds, conflict/resource, and remote-runner rules without Merger queueing, slot/GO requests, or checking other sessions' unrelated work, align waits.md's Landing row with Coder push after gate PASS, and point to .agents/skills/termal-integration/SKILL.md for the FULL integration gate queue rule.",
+    "All relative Markdown links and anchors across the edited files resolve cleanly, the committed-input Markdown link gate passes on the clean candidate commit, independent Codex+Claude /review-code passes with zero open in-scope Medium+ findings, and authority-text exact-wording concurrence, Greg notice/widening authorization, and final-diff audit pass before landing."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "agent-instructions",
+    "authority-text",
+    "coordination",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

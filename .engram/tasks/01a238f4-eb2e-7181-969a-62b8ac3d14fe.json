@@ -1,0 +1,31 @@
+{
+  "id": "01a238f4-eb2e-7181-969a-62b8ac3d14fe",
+  "external_ref": null,
+  "title": "Windows race: late_effort_change_cleans_up_the_attached_claude_job_before_launch fails try_wait() after tree.is_confirmed()",
+  "outcome": "`late_effort_change_cleans_up_the_attached_claude_job_before_launch` no longer flakes on Windows due to `kill_child_process` / `RuntimeProcessTree::terminate` confirming cleanup before the root `SharedChild` handle is signaled.",
+  "acceptance": [
+    "`RuntimeProcessTree::terminate` / `kill_child_process` on Windows (or `tests::engram_claude_resume::late_effort_change_cleans_up_the_attached_claude_job_before_launch`) does not report `RuntimeCleanupPhase::Confirmed` while `child.process.try_wait()` can still return `Ok(None)` under heavy CPU load.",
+    "`tests::engram_claude_resume::late_effort_change_cleans_up_the_attached_claude_job_before_launch` passes deterministically on Windows without racing OS process-handle signaling after `TerminateJobObject` / `TerminateProcess`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "claude",
+    "found-by-gate",
+    "gate-failure",
+    "test-determinism",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

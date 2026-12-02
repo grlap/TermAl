@@ -1,0 +1,32 @@
+{
+  "id": "01a232fe-5045-7bf3-aa95-e561f348ccb1",
+  "external_ref": null,
+  "title": "Adopt staged Engram readiness seam across non-readiness host-adapter tests",
+  "outcome": "Eliminate dozens of slow per-test PowerShell/shell engram-control-fixture readiness subprocess spawns across non-readiness-subject tests in src/tests/engram_host_adapter.rs (and eligible sibling test files) by adopting the existing stage_test_engram_readiness_without_launch test seam without losing coverage or changing production code.",
+  "acceptance": [
+    "Non-readiness-subject tests in src/tests/engram_host_adapter.rs (and eligible sibling test files whose setup only enables fixture-ready Engram settings without testing readiness subprocess execution) hold stage_test_engram_readiness_without_launch(&[&home]) across fixture-ready readiness setup, eliminating dozens of per-test powershell.exe/sh readiness spawns while still running the full production declaration-reading, receipt-parsing, and store-identity derivation path.",
+    "Tests whose subject is real readiness subprocess execution, launch validation, or non-fixture-ready error paths (including project_engram_verification_*, ordinary_readiness_*, readiness_validation_failure_*, engram_readiness.rs, engram_fixture_contracts.rs, engram_child_temp.rs, engram_control_transport.rs, and windows_launch.rs) continue launching the real control fixture unchanged, with zero weakened assertions and zero production code changes.",
+    "Single clean test-only commit on master passes committed-input focused verification across engram_host_adapter (and every modified test module) with 0 failures and 0 compiler warnings, zero file overlap with pending w-12446b5a89b4 speedup candidates, and double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed Windows native relay notification, caller recheck, and target admission; landed on origin/master 28a287c3. Focused 179 pass; full Rust 8662 pass, separate Vitest passed. Full run FAIL from known pre-existing cleanup w-1131621b317c, retained; Greg directed known bugs do not block merge.",
+    "completed_at": "2026-12-01T02:09:47.444940500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

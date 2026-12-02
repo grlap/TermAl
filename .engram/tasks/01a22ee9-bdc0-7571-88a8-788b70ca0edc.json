@@ -1,0 +1,36 @@
+{
+  "id": "01a22ee9-bdc0-7571-88a8-788b70ca0edc",
+  "external_ref": null,
+  "title": "Recognize permanently unreadable launcher results after power loss without endless transient retry",
+  "outcome": "Make TermAl surface and handle a permanently unreadable launcher result after an interrupted run without inventing a verdict or treating it indefinitely as a transient replacement.",
+  "acceptance": [
+    "A persistently unreadable run result after confirmed worker termination (request-bound `execution.lock` worker identity or foreground creator) is reported distinctly from an in-progress replacement with an actionable recovery state (`resultsUnreadableAfterExit`, unknown verdict); when worker exit cannot be confirmed (such as legacy detached runs with an empty lock marker), detail reads stay 409 with distinct preservation guidance; original evidence is preserved and no result is fabricated.",
+    "A genuinely transient replacement remains retryable, and a recovered or incomplete run does not report a pass without evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "power-loss",
+    "recovery",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Surface persistently unreadable launcher results after confirmed request-bound worker exit as resultsUnreadableAfterExit with an unknown verdict (and distinct preservation-guidance 409 when legacy detached exit is unconfirmed) without fabricating a verdict or breaking transient retries; landed on origin/master at 547f8af2678c7a0212e9311020ea1741470829c8 and passed independent evaluation cb4cd6d94a7149e1ab363196bdb7d258.",
+    "completed_at": "2026-12-01T04:23:57.031778800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
+}

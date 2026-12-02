@@ -1,0 +1,28 @@
+{
+  "id": "01a22efe-dcd9-7980-8cef-3a30f6e592e3",
+  "external_ref": null,
+  "title": "Exercise a retained relay wake through the direct-prompt coordination upgrade",
+  "outcome": "The multi-step direct-prompt predecessor migration fixture contains a valid pending relay wake and proves that every old value survives with the Legacy format.",
+  "acceptance": [
+    "A disposable direct-prompt predecessor store contains a valid pending relay wake before upgrading. Its row survives the upgrade with the same old values, delivered remains false, and its home wake format is Legacy."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "sqlite",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

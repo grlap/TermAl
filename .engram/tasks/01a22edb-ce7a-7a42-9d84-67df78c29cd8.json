@@ -1,0 +1,31 @@
+{
+  "id": "01a22edb-ce7a-7a42-9d84-67df78c29cd8",
+  "external_ref": null,
+  "title": "Use canonical producer paths in SOURCE_ID launcher test fixtures",
+  "outcome": "Use canonical producer paths in SOURCE_ID launcher test fixtures",
+  "acceptance": [
+    "The stub and registered producer fixtures pass the host-equivalent canonical path even when their fixture directory is reached through a directory alias. Coverage preserves refusal of an actually redirected pin."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "review-follow-up",
+    "source-id",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

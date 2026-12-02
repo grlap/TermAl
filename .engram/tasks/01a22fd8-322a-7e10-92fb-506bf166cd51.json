@@ -1,0 +1,33 @@
+{
+  "id": "01a22fd8-322a-7e10-92fb-506bf166cd51",
+  "external_ref": null,
+  "title": "Enable bounded parallel Vitest workers for unit and component projects and Node-only unit setup",
+  "outcome": "Slash full Vitest wall-clock duration by enabling bounded parallel workers on isolated unit and component projects and skipping jest-dom setup for pure Node unit tests, while keeping heavy and app strictly serialized and group-ordered and disabling per-test/per-hook timeouts (testTimeout: 0, hookTimeout: 0) with unchanged coverage",
+  "acceptance": [
+    "ui/test-categories.ts declares explicit serialized flags (false for unit and component, true for heavy and app) and ui/vite.config.ts runs unit and component with bounded thread-pool parallelism (capped at min(4, CPUs), lowered by CLI --maxWorkers / --no-file-parallelism, and refusing VITEST_MAX_WORKERS) while keeping heavy and app strictly serialized at maxWorkers: 1 in distinct groupOrder lanes 1..4 with per-test and per-hook timeouts disabled (testTimeout: 0, hookTimeout: 0) and no added timeouts or retries",
+    "unit tests run with a lightweight Node-only setup file without importing @testing-library/jest-dom while DOM projects keep the full test-setup.ts behavior unchanged",
+    "scripts/test-categories-plan.mjs validates serialized flags, rejects duplicate project names, protects heavy and app against serialized: false, enforces zero file overlap for serialized projects (including manifests omitting serialized), allows concurrent files within serialized: false projects while preserving strict cross-group groupOrder enforcement, and scripts/test-categories-plan.test.mjs and docs/test.md reflect the contract",
+    "Committed-input Vitest, tsc --noEmit, and scripts/test-categories-plan.test.mjs + scripts/test-launcher.test.mjs pass with zero failures, unchanged test population, and double-CLEAN independent Codex + Claude reviews on the final commit"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "test-durations",
+    "vitest"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

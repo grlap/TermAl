@@ -1,0 +1,27 @@
+{
+  "id": "01a22d9d-866d-73d1-97d4-ea70ad0c3841",
+  "external_ref": null,
+  "title": "Exercise the gap between the first JSON size observation and any second lookup",
+  "outcome": "Protect the early receipt against reintroducing the split-inspection ordering in c672424ad. The existing classification fixture also passes on that parent.",
+  "acceptance": [
+    "A deterministic behavioral test distinguishes the two-lookups implementation from the single inspection when the file changes after its first successful observation. Show the affected observable outcome without source-text assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22ac6-4522-7f22-93cc-610c8661ad55",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

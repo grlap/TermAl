@@ -1,0 +1,29 @@
+{
+  "id": "01a22f20-30da-7c31-beba-42f8784ca65e",
+  "external_ref": null,
+  "title": "Exercise bounded capture receive completion and disconnection under deterministic test control",
+  "outcome": "Test success and worker disconnection on the production receive path using explicit completion events; installing a frozen source clock alone must not decide which receive behavior is covered.",
+  "acceptance": [
+    "Test success and worker disconnection on the production receive path using explicit completion events; installing a frozen source clock alone must not decide which receive behavior is covered."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "critical",
+    "greg-directed",
+    "source-identity",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

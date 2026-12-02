@@ -1,0 +1,32 @@
+{
+  "id": "01a233d8-1db7-7480-8e2b-dfaf6c635897",
+  "external_ref": null,
+  "title": "Parallelize >60s multi-case serial straggler tests across naming, closing-baseline, and unadmitted-reporting suites",
+  "outcome": "Eliminate four confirmed >60s full-suite Rust test stragglers by splitting their serial multi-case fixture loops (12-case naming_learning_rechecks_each_context_under_its_returned_lock, 8-case incomplete_or_changed_registered_check_scope_keeps_the_assumption, 4-case unadmitted_review_declared_artifact_not_shell_success_decides_result, and 4-case retryable_remote_responses_replay_the_same_request_instead_of_refusing_it, plus sibling heavy serial loops in those same 4 files) into concurrent #[test] functions sharing parameterized helpers with zero production changes and zero overlap with pending speedup candidates.",
+  "acceptance": [
+    "Split the four confirmed >60s serial multi-case straggler tests (and any sibling heavy serial loops in those same four files) across src/tests/engram_named_root_naming_supersede_rejections.rs, src/tests/engram_registered_closing_baseline.rs, src/tests/engram_unadmitted_reporting_repairs.rs, and src/tests/engram_unadmitted_runtime_reporting.rs into individual #[test] functions sharing parameterized helpers so cargo test runs every case concurrently under --test-threads.",
+    "Every split test preserves the original test function name as a prefix so existing cargo test filters still execute every case, preserves 100% of assertions and fixture setup unchanged, adds zero sleeps/timeouts, and touches zero production code or overlapping pending w-12446b5a89b4 files.",
+    "Single clean test-only commit on master passes rustfmt --edition 2024 --check, committed-input cargo check --bin termal and focused cargo test across all four affected test modules with 0 failures and 0 compiler/clippy warnings, and passes double-CLEAN independent Codex + Claude reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

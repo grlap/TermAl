@@ -1,0 +1,29 @@
+{
+  "id": "01a23018-72d4-79e3-b5f0-390449225e40",
+  "external_ref": null,
+  "title": "Clear OMP_NUM_THREADS and OMP_THREAD_LIMIT in scripts/test-rust.sh nproc probes",
+  "outcome": "Prevent inherited OMP_NUM_THREADS and OMP_THREAD_LIMIT from distorting GNU nproc CPU detection in scripts/test-rust.sh.",
+  "acceptance": [
+    "Both nproc probes in scripts/test-rust.sh run with OMP_NUM_THREADS and OMP_THREAD_LIMIT unset in the probe subshell so OpenMP environment variables cannot alter default Rust test thread selection.",
+    "Deterministic wrapper tests in scripts/test-temp-root.test.mjs verify OMP_NUM_THREADS and OMP_THREAD_LIMIT do not affect the nproc-derived default thread count."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "launcher",
+    "review-low",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,33 @@
+{
+  "id": "01a22eb8-096e-7f02-b87e-94ff8ac90246",
+  "external_ref": null,
+  "title": "Parallelize Node helper test suites and seed Git fixtures in commit-input tests",
+  "outcome": "Slash node-helper-tests full-gate wall-clock time (currently 19-28 minutes due to serial execution of ~160 tests in test-launcher.test.mjs and repeated Git repo initialization in test-launcher-commit-input.test.mjs) by parallelizing independent test suites/cases safely and seeding Git fixtures, without weakening any assertions or changing production behavior.",
+  "acceptance": [
+    "scripts/test-launcher-commit-input.test.mjs seeds its baseline Git repositories from an immutable byte-copy fixture (preserving fresh writable files and custom-option fallbacks) and runs independent tests concurrently.",
+    "Independent Node helper test suites (including test-launcher-registration, test-launcher-lifecycle, test-launcher-commit-input, test-launcher-request-message, test-ui-bootstrap, test-launcher-git-path, and non-mocking test-launcher tests) run concurrently across files/tests while isolating process-global mocks (fs/child_process/console/timers) so zero mock bleed or flakiness occurs.",
+    "scripts/test-launcher-helper-plan.json and any helper-file inventory assertions stay consistent with the test-launcher contract, with zero weakened assertions and zero changes to production launcher semantics.",
+    "Committed-input focused verification of the full node-helper-tests suite via scripts/test-launcher.mjs passes with 0 failures and dramatically reduced wall-clock time."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "node-helper-tests",
+    "performance",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

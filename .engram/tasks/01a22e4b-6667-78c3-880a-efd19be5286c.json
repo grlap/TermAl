@@ -1,0 +1,32 @@
+{
+  "id": "01a22e4b-6667-78c3-880a-efd19be5286c",
+  "external_ref": null,
+  "title": "Eliminate repeated per-test Git and SQLite fixture setup across the Rust test suite",
+  "outcome": "Eliminate thousands of repeated per-test Git process spawns and SQLite schema initializations across the Rust test suite using immutable byte-snapshot seeds, and reuse shared setup across the 17 cases of the_newest_terminal_result_at_the_checked_commit_decides.",
+  "acceptance": [
+    "Immutable byte-snapshot seeds are used by default for prepare_eo_repository, init_git_document_test_repo, make_workdir_a_worktree_ignoring (standard patterns), and test_app_state SQLite schema initialization, with every test still receiving fresh writable regular files and unchanged isolation.",
+    "the_newest_terminal_result_at_the_checked_commit_decides reuses one shared named-root host, commit, and baseline settled registration across all 17 cases with per-case reset and unchanged assertions.",
+    "Focused Windows committed-input verification across the affected test families (git, acceptance_evaluation, persist, engram_turn_checks) passes with 0 failures and no production source changes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
