@@ -11,337 +11,390 @@ mod naming_supersede;
 #[path = "engram_named_root_naming_supersede_bounds.rs"]
 mod naming_supersede_bounds;
 
-#[test]
-fn source_root_authority_read_separates_root_owner_from_current_service_ownership() {
-    for mode in [
-        "root-owner",
-        "historical-routing",
-        "claim",
-        "historical-queue",
-        "turn",
-        "runtime",
-        "store",
-        "connection",
-    ] {
-        let label = format!("ordinary-owner-{mode}");
-        let claimed = EOCheckedTurn::start(&label, true);
-        let store = naming_store(&claimed);
-        let binding = claimed.record_mut(|record| record.engram.work_binding.clone().unwrap());
-        let host = claimed.state.clone();
-        let session = claimed.session_id.clone();
-        let owner_store = store.clone();
-        let owner_binding = binding.clone();
-        TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move || {
-                if mode == "root-owner" {
-                    host.prepare_engram_authority(&owner_store, &owner_binding, DEADLOCK_GUARD)
-                        .unwrap();
-                } else if mode == "store" {
-                    change_engram_settings(&host, |settings| {
-                        settings
-                            .authority_store_key
-                            .as_mut()
-                            .unwrap()
-                            .project_id
-                            .push_str("-successor")
-                    });
-                } else if mode == "connection" {
-                    change_engram_settings(&host, |settings| {
-                        settings.binary_path = Some("successor-engram.exe".into())
-                    });
-                }
-                let mut inner = host.inner.lock().unwrap();
-                let index = inner.find_session_index(&session).unwrap();
-                let record = &mut inner.sessions[index];
-                record.engram.named_root = Some(EngramNamedRootState::Bound {
-                    workspace_id: "successor-source".into(),
-                    generation: 99,
-                    named_at: "2026-10-02T00:00:00Z".into(),
-                });
-                match mode {
-                    "historical-routing" => {
-                        record
-                            .engram
-                            .historical_control
-                            .insert("engramRoutingToken".into(), json!("successor-token"));
-                    }
-                    "historical-queue" => {
-                        record
-                            .engram
-                            .historical_control
-                            .insert("engramDispatchGeneration".into(), json!(99));
-                    }
-                    "claim" => record
-                        .engram
-                        .work_binding
+fn assert_source_root_authority_read_separates_root_owner(mode: &'static str) {
+    let label = format!("ordinary-owner-{mode}");
+    let claimed = EOCheckedTurn::start(&label, true);
+    let store = naming_store(&claimed);
+    let binding = claimed.record_mut(|record| record.engram.work_binding.clone().unwrap());
+    let host = claimed.state.clone();
+    let session = claimed.session_id.clone();
+    let owner_store = store.clone();
+    let owner_binding = binding.clone();
+    TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            if mode == "root-owner" {
+                host.prepare_engram_authority(&owner_store, &owner_binding, DEADLOCK_GUARD)
+                    .unwrap();
+            } else if mode == "store" {
+                change_engram_settings(&host, |settings| {
+                    settings
+                        .authority_store_key
                         .as_mut()
                         .unwrap()
-                        .claim_id
-                        .push_str("-successor"),
-                    "turn" => record.active_turn_generation += 1,
-                    "runtime" => record.runtime = SessionRuntime::None,
-                    _ => {}
+                        .project_id
+                        .push_str("-successor")
+                });
+            } else if mode == "connection" {
+                change_engram_settings(&host, |settings| {
+                    settings.binary_path = Some("successor-engram.exe".into())
+                });
+            }
+            let mut inner = host.inner.lock().unwrap();
+            let index = inner.find_session_index(&session).unwrap();
+            let record = &mut inner.sessions[index];
+            record.engram.named_root = Some(EngramNamedRootState::Bound {
+                workspace_id: "successor-source".into(),
+                generation: 99,
+                named_at: "2026-10-02T00:00:00Z".into(),
+            });
+            match mode {
+                "historical-routing" => {
+                    record
+                        .engram
+                        .historical_control
+                        .insert("engramRoutingToken".into(), json!("successor-token"));
                 }
-            }))
-        });
-        let (target, mut fence) = {
-            let inner = claimed.state.inner.lock().unwrap();
-            (
-                AppState::engram_source_root_target_locked(&inner, &claimed.session_id)
+                "historical-queue" => {
+                    record
+                        .engram
+                        .historical_control
+                        .insert("engramDispatchGeneration".into(), json!(99));
+                }
+                "claim" => record
+                    .engram
+                    .work_binding
+                    .as_mut()
                     .unwrap()
-                    .unwrap(),
-                EngramRootReadFence::capture(&inner),
-            )
-        };
-        assert!(
-            target.runtime_snapshot.is_some(),
-            "the stale-runtime case needs a real runtime to replace"
-        );
-        fence.generation = u64::MAX;
-        let result = claimed
-            .state
-            .reconcile_engram_named_root_route_classified_until(
-                &claimed.session_id,
-                Some(&binding),
-                Some(EngramNamedRootState::None),
-                &fence,
-                Some(&target.connection),
-                claimed.state.engram_budget_clock().now() + Duration::from_secs(2),
-                None,
-                Some(&target.runtime_snapshot),
-            );
-        let result_kind = match &result {
-            Ok(EngramRootReconcileOutcome::Confirmed) => "confirmed",
-            Ok(EngramRootReconcileOutcome::NoClaim) => "no claim",
-            Ok(EngramRootReconcileOutcome::EvidenceWithheld { .. }) => "evidence withheld",
-            Err(EngramRootReconcileFailure::AdmissionInvalid(_)) => "admission invalid",
-            Err(EngramRootReconcileFailure::Infrastructure(_)) => "infrastructure failure",
-            Err(EngramRootReconcileFailure::EvidenceWithheld(_)) => "evidence failure",
-        };
-        match mode {
-            "root-owner" => assert!(
-                matches!(&result,
-                Ok(EngramRootReconcileOutcome::EvidenceWithheld {
-                    guard: Some(_), reason: EngramRootEvidenceUncertainty::CanonicalHistory(error),
-                }) if error.message == "named-root response belongs to a superseded work owner"),
-                "{mode}: the stale root owner must withhold canonical history: {result_kind}"
-            ),
-            "claim" | "runtime" => assert!(
-                matches!(&result,
-                Err(EngramRootReconcileFailure::AdmissionInvalid(error))
-                    if error.code.as_deref() == Some("control_binding_unavailable")
-                        && error.message == "canonical source reply belongs to invalid admission authority"),
-                "{mode}: stale runtime or claim must reject the reply: {result_kind}"
-            ),
-            "store" | "connection" => assert!(
-                matches!(&result,
-                Err(EngramRootReconcileFailure::AdmissionInvalid(error))
-                    if error.code.as_deref() == Some("control_binding_unavailable")
-                        && error.message == "named-root canonical read belongs to an earlier authority connection"),
-                "{mode}: stale service authority must reject the read: {result_kind}"
-            ),
-            "historical-routing" | "historical-queue" | "turn" => assert!(
-                matches!(result, Ok(EngramRootReconcileOutcome::Confirmed)),
-                "{mode}: current authority must still publish: {result_kind}"
-            ),
-            _ => unreachable!(),
-        }
-        if !matches!(mode, "historical-routing" | "historical-queue" | "turn") {
-            assert!(
-                matches!(claimed.record_mut(|record| record.engram.named_root.clone()),
-                Some(EngramNamedRootState::Bound { workspace_id, .. }) if workspace_id == "successor-source"),
-                "{mode}: stale reply cannot overwrite its successor"
-            );
-        }
-        let restored = load_state(claimed.state.persistence_path.as_path())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            engram_authority_work_unresolved(&restored, &store, &binding.work_id),
-            !matches!(mode, "historical-routing" | "historical-queue" | "turn"),
-            "{mode}"
-        );
-        assert_ordinary_turn_has_no_native_requests(&claimed);
-    }
-}
-
-#[test]
-fn source_root_authority_read_withholds_auxiliary_failures_unknown_and_legacy_history() {
-    for mode in [
-        "credentials",
-        "unsupported",
-        "malformed",
-        "legacy",
-        "unknown",
-        "recovered-read",
-    ] {
-        let label = format!("ordinary-withheld-{mode}");
-        let claimed = EOCheckedTurn::idle(&label, true);
-        let store = naming_store(&claimed);
-        let binding = claimed.record_mut(|record| record.engram.work_binding.clone().unwrap());
-        if mode == "legacy" {
-            engram_record_naming_history(
-                &mut claimed.state.inner.lock().unwrap(),
-                &store,
-                &binding.work_id,
-                8,
-            );
-        } else if matches!(mode, "credentials" | "unsupported" | "malformed") {
-            *claimed.transport.named_roots.lock().unwrap() = None;
-            let reply = match mode {
-                "credentials" => Err(EngramTransportError::remote(EngramControlErrorBody {
-                    code: "control_session_token_mismatch".into(),
-                    message: "auxiliary source read unavailable".into(),
-                })),
-                "unsupported" => Err(EngramTransportError::remote(EngramControlErrorBody {
-                    code: "unknown_control_operation".into(),
-                    message: "source reader unsupported".into(),
-                })),
-                _ => Ok(json!({"result":{"unexpected":true}})),
-            };
-            claimed
-                .transport
-                .responses
-                .lock()
+                    .claim_id
+                    .push_str("-successor"),
+                "turn" => record.active_turn_generation += 1,
+                "runtime" => record.runtime = SessionRuntime::None,
+                _ => {}
+            }
+        }))
+    });
+    let (target, mut fence) = {
+        let inner = claimed.state.inner.lock().unwrap();
+        (
+            AppState::engram_source_root_target_locked(&inner, &claimed.session_id)
                 .unwrap()
-                .push_back(ScriptedEngramControlResponse::Reply(reply));
-        } else if mode == "recovered-read" {
-            claimed
-                .transport
-                .named_roots
-                .lock()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .root_read_failures
-                .insert(binding.claim_id.clone());
-            assert!(
-                current_authority_read(
-                    &claimed.state,
-                    &claimed.session_id,
-                    Some(&binding),
-                    None,
-                    u64::MAX,
-                    claimed.state.engram_budget_clock().now() + Duration::from_secs(2)
-                )
-                .is_err()
-            );
-            claimed
-                .transport
-                .named_roots
-                .lock()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .root_read_failures
-                .remove(&binding.claim_id);
-        }
-        let result = current_authority_read(
-            &claimed.state,
+                .unwrap(),
+            EngramRootReadFence::capture(&inner),
+        )
+    };
+    assert!(
+        target.runtime_snapshot.is_some(),
+        "the stale-runtime case needs a real runtime to replace"
+    );
+    fence.generation = u64::MAX;
+    let result = claimed
+        .state
+        .reconcile_engram_named_root_route_classified_until(
             &claimed.session_id,
             Some(&binding),
-            (mode == "unknown").then_some(EngramNamedRootState::Unknown),
-            u64::MAX,
+            Some(EngramNamedRootState::None),
+            &fence,
+            Some(&target.connection),
             claimed.state.engram_budget_clock().now() + Duration::from_secs(2),
+            None,
+            Some(&target.runtime_snapshot),
         );
-        assert_eq!(
-            result.is_ok(),
-            matches!(mode, "unknown" | "recovered-read"),
-            "{mode}: {result:?}"
-        );
-        let withheld = mode != "recovered-read";
-        assert_eq!(
-            claimed.state.engram_root_capture(&claimed.session_id)
-                == EngramRootCapture::Unconfirmed,
-            withheld
-        );
-        let restored = load_state(claimed.state.persistence_path.as_path())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            engram_authority_work_unresolved(&restored, &store, &binding.work_id),
-            withheld,
-            "{mode}"
-        );
-        assert_ordinary_turn_has_no_native_requests(&claimed);
+    let result_kind = match &result {
+        Ok(EngramRootReconcileOutcome::Confirmed) => "confirmed",
+        Ok(EngramRootReconcileOutcome::NoClaim) => "no claim",
+        Ok(EngramRootReconcileOutcome::EvidenceWithheld { .. }) => "evidence withheld",
+        Err(EngramRootReconcileFailure::AdmissionInvalid(_)) => "admission invalid",
+        Err(EngramRootReconcileFailure::Infrastructure(_)) => "infrastructure failure",
+        Err(EngramRootReconcileFailure::EvidenceWithheld(_)) => "evidence failure",
+    };
+    match mode {
+        "root-owner" => assert!(
+            matches!(&result,
+            Ok(EngramRootReconcileOutcome::EvidenceWithheld {
+                guard: Some(_), reason: EngramRootEvidenceUncertainty::CanonicalHistory(error),
+            }) if error.message == "named-root response belongs to a superseded work owner"),
+            "{mode}: the stale root owner must withhold canonical history: {result_kind}"
+        ),
+        "claim" | "runtime" => assert!(
+            matches!(&result,
+            Err(EngramRootReconcileFailure::AdmissionInvalid(error))
+                if error.code.as_deref() == Some("control_binding_unavailable")
+                    && error.message == "canonical source reply belongs to invalid admission authority"),
+            "{mode}: stale runtime or claim must reject the reply: {result_kind}"
+        ),
+        "store" | "connection" => assert!(
+            matches!(&result,
+            Err(EngramRootReconcileFailure::AdmissionInvalid(error))
+                if error.code.as_deref() == Some("control_binding_unavailable")
+                    && error.message == "named-root canonical read belongs to an earlier authority connection"),
+            "{mode}: stale service authority must reject the read: {result_kind}"
+        ),
+        "historical-routing" | "historical-queue" | "turn" => assert!(
+            matches!(result, Ok(EngramRootReconcileOutcome::Confirmed)),
+            "{mode}: current authority must still publish: {result_kind}"
+        ),
+        _ => unreachable!(),
     }
+    if !matches!(mode, "historical-routing" | "historical-queue" | "turn") {
+        assert!(
+            matches!(claimed.record_mut(|record| record.engram.named_root.clone()),
+            Some(EngramNamedRootState::Bound { workspace_id, .. }) if workspace_id == "successor-source"),
+            "{mode}: stale reply cannot overwrite its successor"
+        );
+    }
+    let restored = load_state(claimed.state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        engram_authority_work_unresolved(&restored, &store, &binding.work_id),
+        !matches!(mode, "historical-routing" | "historical-queue" | "turn"),
+        "{mode}"
+    );
+    assert_ordinary_turn_has_no_native_requests(&claimed);
 }
 
 #[test]
-fn source_root_authority_read_distinguishes_prepared_and_candidate_durability_failure() {
-    for mode in [
-        EngramAuthorityPhase::Prepared,
-        EngramAuthorityPhase::Candidate,
-    ] {
-        let claimed = EOCheckedTurn::idle("ordinary-authority-writer-failure", true);
-        let store = naming_store(&claimed);
-        let binding = claimed.record_mut(|record| record.engram.work_binding.clone().unwrap());
-        let mut state = claimed.state.clone();
-        let (tx, rx) = mpsc::channel();
-        state.persist_tx = tx;
-        let worker = state.clone();
-        let session = claimed.session_id.clone();
-        let worker_binding = binding.clone();
-        let task = std::thread::spawn(move || {
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_root_owner() {
+    assert_source_root_authority_read_separates_root_owner("root-owner");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_historical_routing()
+ {
+    assert_source_root_authority_read_separates_root_owner("historical-routing");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_claim() {
+    assert_source_root_authority_read_separates_root_owner("claim");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_historical_queue()
+{
+    assert_source_root_authority_read_separates_root_owner("historical-queue");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_turn() {
+    assert_source_root_authority_read_separates_root_owner("turn");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_runtime() {
+    assert_source_root_authority_read_separates_root_owner("runtime");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_store() {
+    assert_source_root_authority_read_separates_root_owner("store");
+}
+
+#[test]
+fn source_root_authority_read_separates_root_owner_from_current_service_ownership_connection() {
+    assert_source_root_authority_read_separates_root_owner("connection");
+}
+
+fn assert_source_root_authority_read_withholds(mode: &str) {
+    let label = format!("ordinary-withheld-{mode}");
+    let claimed = EOCheckedTurn::idle(&label, true);
+    let store = naming_store(&claimed);
+    let binding = claimed.record_mut(|record| record.engram.work_binding.clone().unwrap());
+    if mode == "legacy" {
+        engram_record_naming_history(
+            &mut claimed.state.inner.lock().unwrap(),
+            &store,
+            &binding.work_id,
+            8,
+        );
+    } else if matches!(mode, "credentials" | "unsupported" | "malformed") {
+        *claimed.transport.named_roots.lock().unwrap() = None;
+        let reply = match mode {
+            "credentials" => Err(EngramTransportError::remote(EngramControlErrorBody {
+                code: "control_session_token_mismatch".into(),
+                message: "auxiliary source read unavailable".into(),
+            })),
+            "unsupported" => Err(EngramTransportError::remote(EngramControlErrorBody {
+                code: "unknown_control_operation".into(),
+                message: "source reader unsupported".into(),
+            })),
+            _ => Ok(json!({"result":{"unexpected":true}})),
+        };
+        claimed
+            .transport
+            .responses
+            .lock()
+            .unwrap()
+            .push_back(ScriptedEngramControlResponse::Reply(reply));
+    } else if mode == "recovered-read" {
+        claimed
+            .transport
+            .named_roots
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .root_read_failures
+            .insert(binding.claim_id.clone());
+        assert!(
             current_authority_read(
-                &worker,
-                &session,
-                Some(&worker_binding),
+                &claimed.state,
+                &claimed.session_id,
+                Some(&binding),
                 None,
                 u64::MAX,
-                worker.engram_budget_clock().now() + Duration::from_secs(2),
+                claimed.state.engram_budget_clock().now() + Duration::from_secs(2)
             )
-        });
-        let mut batch = PersistFenceBatch::default();
-        let mut cache = SqlitePersistConnectionCache::new();
-        receive_naming_authority_fence(&rx, &mut batch, &task);
-        if mode == EngramAuthorityPhase::Candidate {
-            let prepared = collect_persist_delta_from_shared_state(&state.inner, 0);
-            persist_delta_with_fences(
-                &mut cache,
-                state.persistence_path.as_path(),
-                &prepared,
-                &mut batch,
-            )
-            .unwrap();
-            receive_naming_authority_fence(&rx, &mut batch, &task);
-        }
-        assert_eq!(
-            state.inner.lock().unwrap().engram_work_naming_history[0]
-                .transition
-                .as_ref()
-                .unwrap()
-                .phase,
-            mode
+            .is_err()
         );
-        assert!(
-            state.inner.inner.try_lock().is_ok(),
-            "acknowledgement waits off StateInner"
-        );
-        batch.fail(PersistFenceError::WriteFailed(
-            "controlled authority boundary failure".into(),
-        ));
-        assert!(task.join().unwrap().is_err());
-        assert_eq!(
-            claimed
-                .transport
-                .requests()
-                .iter()
-                .filter(|request| request.request["operation"] == "named_root_read")
-                .count(),
-            usize::from(mode == EngramAuthorityPhase::Candidate)
-        );
-        assert!(engram_authority_work_unresolved(
-            &state.inner.lock().unwrap(),
-            &store,
-            &binding.work_id
-        ));
-        assert_eq!(
-            claimed.state.engram_root_capture(&claimed.session_id),
-            EngramRootCapture::Unconfirmed
-        );
-        assert_ordinary_turn_has_no_native_requests(&claimed);
+        claimed
+            .transport
+            .named_roots
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .root_read_failures
+            .remove(&binding.claim_id);
     }
+    let result = current_authority_read(
+        &claimed.state,
+        &claimed.session_id,
+        Some(&binding),
+        (mode == "unknown").then_some(EngramNamedRootState::Unknown),
+        u64::MAX,
+        claimed.state.engram_budget_clock().now() + Duration::from_secs(2),
+    );
+    assert_eq!(
+        result.is_ok(),
+        matches!(mode, "unknown" | "recovered-read"),
+        "{mode}: {result:?}"
+    );
+    let withheld = mode != "recovered-read";
+    assert_eq!(
+        claimed.state.engram_root_capture(&claimed.session_id) == EngramRootCapture::Unconfirmed,
+        withheld
+    );
+    let restored = load_state(claimed.state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        engram_authority_work_unresolved(&restored, &store, &binding.work_id),
+        withheld,
+        "{mode}"
+    );
+    assert_ordinary_turn_has_no_native_requests(&claimed);
+}
+
+#[test]
+fn source_root_authority_read_withholds_auxiliary_credentials_failure() {
+    assert_source_root_authority_read_withholds("credentials");
+}
+
+#[test]
+fn source_root_authority_read_withholds_auxiliary_unsupported_failure() {
+    assert_source_root_authority_read_withholds("unsupported");
+}
+
+#[test]
+fn source_root_authority_read_withholds_auxiliary_malformed_failure() {
+    assert_source_root_authority_read_withholds("malformed");
+}
+
+#[test]
+fn source_root_authority_read_withholds_legacy_history() {
+    assert_source_root_authority_read_withholds("legacy");
+}
+
+#[test]
+fn source_root_authority_read_withholds_unknown_state() {
+    assert_source_root_authority_read_withholds("unknown");
+}
+
+#[test]
+fn source_root_authority_read_recovers_after_failed_read() {
+    assert_source_root_authority_read_withholds("recovered-read");
+}
+
+fn assert_source_root_authority_read_durability_failure(mode: EngramAuthorityPhase) {
+    let claimed = EOCheckedTurn::idle("ordinary-authority-writer-failure", true);
+    let store = naming_store(&claimed);
+    let binding = claimed.record_mut(|record| record.engram.work_binding.clone().unwrap());
+    let mut state = claimed.state.clone();
+    let (tx, rx) = mpsc::channel();
+    state.persist_tx = tx;
+    let worker = state.clone();
+    let session = claimed.session_id.clone();
+    let worker_binding = binding.clone();
+    let task = std::thread::spawn(move || {
+        current_authority_read(
+            &worker,
+            &session,
+            Some(&worker_binding),
+            None,
+            u64::MAX,
+            worker.engram_budget_clock().now() + Duration::from_secs(2),
+        )
+    });
+    let mut batch = PersistFenceBatch::default();
+    let mut cache = SqlitePersistConnectionCache::new();
+    receive_naming_authority_fence(&rx, &mut batch, &task);
+    if mode == EngramAuthorityPhase::Candidate {
+        let prepared = collect_persist_delta_from_shared_state(&state.inner, 0);
+        persist_delta_with_fences(
+            &mut cache,
+            state.persistence_path.as_path(),
+            &prepared,
+            &mut batch,
+        )
+        .unwrap();
+        receive_naming_authority_fence(&rx, &mut batch, &task);
+    }
+    assert_eq!(
+        state.inner.lock().unwrap().engram_work_naming_history[0]
+            .transition
+            .as_ref()
+            .unwrap()
+            .phase,
+        mode
+    );
+    assert!(
+        state.inner.inner.try_lock().is_ok(),
+        "acknowledgement waits off StateInner"
+    );
+    batch.fail(PersistFenceError::WriteFailed(
+        "controlled authority boundary failure".into(),
+    ));
+    assert!(task.join().unwrap().is_err());
+    assert_eq!(
+        claimed
+            .transport
+            .requests()
+            .iter()
+            .filter(|request| request.request["operation"] == "named_root_read")
+            .count(),
+        usize::from(mode == EngramAuthorityPhase::Candidate)
+    );
+    assert!(engram_authority_work_unresolved(
+        &state.inner.lock().unwrap(),
+        &store,
+        &binding.work_id
+    ));
+    assert_eq!(
+        claimed.state.engram_root_capture(&claimed.session_id),
+        EngramRootCapture::Unconfirmed
+    );
+    assert_ordinary_turn_has_no_native_requests(&claimed);
+}
+
+#[test]
+fn source_root_authority_read_distinguishes_prepared_durability_failure() {
+    assert_source_root_authority_read_durability_failure(EngramAuthorityPhase::Prepared);
+}
+
+#[test]
+fn source_root_authority_read_distinguishes_candidate_durability_failure() {
+    assert_source_root_authority_read_durability_failure(EngramAuthorityPhase::Candidate);
 }
 
 #[test]
@@ -431,84 +484,111 @@ fn current_authority_read(
         )
         .map_err(EngramRootReconcileFailure::into_transport)
 }
-#[test]
-fn source_root_authority_invalid_held_association_cannot_poison_a_later_name() {
-    for case in ["missing", "work", "claim", "fence", "run", "execution"] {
-        let label = format!("invalid-association-{case}");
-        let claimed = EOCheckedTurn::idle(&label, true);
-        let worktree = naming_worktree(&claimed.root);
-        naming_store(&claimed);
-        let before = claimed
-            .state
-            .inner
-            .lock()
+fn assert_invalid_held_association_cannot_poison_later_name(case: &str) {
+    let label = format!("invalid-association-{case}");
+    let claimed = EOCheckedTurn::idle(&label, true);
+    let worktree = naming_worktree(&claimed.root);
+    naming_store(&claimed);
+    let before = claimed
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .engram_source_root_generation;
+    let mut invalid = naming_claim(&label);
+    match case {
+        "missing" => invalid.items[0].control_binding = None,
+        "work" => invalid.items[0]
+            .control_binding
+            .as_mut()
             .unwrap()
-            .engram_source_root_generation;
-        let mut invalid = naming_claim(&label);
-        match case {
-            "missing" => invalid.items[0].control_binding = None,
-            "work" => invalid.items[0]
+            .work_id
+            .push_str("-other"),
+        "claim" => invalid.items[0]
+            .control_binding
+            .as_mut()
+            .unwrap()
+            .claim_id
+            .push_str("-other"),
+        "fence" => {
+            invalid.items[0]
                 .control_binding
                 .as_mut()
                 .unwrap()
-                .work_id
-                .push_str("-other"),
-            "claim" => invalid.items[0]
-                .control_binding
-                .as_mut()
-                .unwrap()
-                .claim_id
-                .push_str("-other"),
-            "fence" => {
-                invalid.items[0]
-                    .control_binding
-                    .as_mut()
-                    .unwrap()
-                    .claim_fence += 1
-            }
-            "run" => invalid.items[0]
-                .control_binding
-                .as_mut()
-                .unwrap()
-                .run_id
-                .clear(),
-            "execution" => invalid.items[0]
-                .control_binding
-                .as_mut()
-                .unwrap()
-                .root_execution_id
-                .clear(),
-            _ => unreachable!(),
+                .claim_fence += 1
         }
-        let rejected = request_naming(&claimed, &label, Some(&worktree), vec![invalid]);
-        let (generation, journals) = {
-            let inner = claimed.state.inner.lock().unwrap();
-            (
-                inner.engram_source_root_generation,
-                inner.engram_named_root_journal.clone(),
-            )
-        };
-        assert!(
-            rejected.is_err(),
-            "{case}: invalid held association must refuse"
-        );
-        assert_eq!(
-            generation, before,
-            "{case}: refusal must not allocate a generation"
-        );
-        assert!(
-            journals.is_empty(),
-            "{case}: refusal must not retain an unsendable intent: {journals:?}"
-        );
-        let valid = request_naming(
-            &claimed,
-            &label,
-            Some(&worktree),
-            vec![naming_claim(&label)],
-        )
-        .expect("a rejected fresh request cannot poison a later valid name");
-        assert_eq!(valid.generation, before + 1);
+        "run" => invalid.items[0]
+            .control_binding
+            .as_mut()
+            .unwrap()
+            .run_id
+            .clear(),
+        "execution" => invalid.items[0]
+            .control_binding
+            .as_mut()
+            .unwrap()
+            .root_execution_id
+            .clear(),
+        _ => unreachable!(),
     }
+    let rejected = request_naming(&claimed, &label, Some(&worktree), vec![invalid]);
+    let (generation, journals) = {
+        let inner = claimed.state.inner.lock().unwrap();
+        (
+            inner.engram_source_root_generation,
+            inner.engram_named_root_journal.clone(),
+        )
+    };
+    assert!(
+        rejected.is_err(),
+        "{case}: invalid held association must refuse"
+    );
+    assert_eq!(
+        generation, before,
+        "{case}: refusal must not allocate a generation"
+    );
+    assert!(
+        journals.is_empty(),
+        "{case}: refusal must not retain an unsendable intent: {journals:?}"
+    );
+    let valid = request_naming(
+        &claimed,
+        &label,
+        Some(&worktree),
+        vec![naming_claim(&label)],
+    )
+    .expect("a rejected fresh request cannot poison a later valid name");
+    assert_eq!(valid.generation, before + 1);
+}
+
+#[test]
+fn source_root_authority_invalid_held_association_missing_cannot_poison_a_later_name() {
+    assert_invalid_held_association_cannot_poison_later_name("missing");
+}
+
+#[test]
+fn source_root_authority_invalid_held_association_work_cannot_poison_a_later_name() {
+    assert_invalid_held_association_cannot_poison_later_name("work");
+}
+
+#[test]
+fn source_root_authority_invalid_held_association_claim_cannot_poison_a_later_name() {
+    assert_invalid_held_association_cannot_poison_later_name("claim");
+}
+
+#[test]
+fn source_root_authority_invalid_held_association_fence_cannot_poison_a_later_name() {
+    assert_invalid_held_association_cannot_poison_later_name("fence");
+}
+
+#[test]
+fn source_root_authority_invalid_held_association_run_cannot_poison_a_later_name() {
+    assert_invalid_held_association_cannot_poison_later_name("run");
+}
+
+#[test]
+fn source_root_authority_invalid_held_association_execution_cannot_poison_a_later_name() {
+    assert_invalid_held_association_cannot_poison_later_name("execution");
 }
 
 #[test]
@@ -586,187 +666,199 @@ fn source_root_authority_shared_staging_and_cleanup_require_retained_association
     );
 }
 
-#[test]
-fn source_root_authority_fixture_setup_ack_deadline_distinguishes_expiry_from_owner_change() {
-    for mode in ["standalone-expiry", "setup-success", "setup-expiry"] {
-        let label = format!("authority-{mode}");
-        // The persist fence orders the waiter before logical expiry.
-        let claimed = EOCheckedTurn::idle(&label, true);
-        let clock = claimed.state.engram_budget_clock();
-        let store = naming_store(&claimed);
-        let recorder = Arc::new(AuthorityTimeoutRecorder {
-            control: claimed.transport.clone(),
-            calls: Mutex::new(Vec::new()),
-        });
-        claimed
-            .state
-            .install_test_engram_transport(recorder.clone());
-        let target = AppState::engram_source_root_target_locked(
-            &claimed.state.inner.lock().unwrap(),
-            &claimed.session_id,
-        )
-        .unwrap()
+fn assert_fixture_setup_ack_deadline(mode: &'static str) {
+    let label = format!("authority-{mode}");
+    // The persist fence orders the waiter before logical expiry.
+    let claimed = EOCheckedTurn::idle(&label, true);
+    let clock = claimed.state.engram_budget_clock();
+    let store = naming_store(&claimed);
+    let recorder = Arc::new(AuthorityTimeoutRecorder {
+        control: claimed.transport.clone(),
+        calls: Mutex::new(Vec::new()),
+    });
+    claimed
+        .state
+        .install_test_engram_transport(recorder.clone());
+    let target = AppState::engram_source_root_target_locked(
+        &claimed.state.inner.lock().unwrap(),
+        &claimed.session_id,
+    )
+    .unwrap()
+    .unwrap();
+    let rpc = target.settings.call_timeout();
+    assert!(rpc >= ENGRAM_MIN_CALL_TIMEOUT);
+    assert!(target.test_root_setup_deadline.is_none());
+    let mut state = claimed.state.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.persist_tx = tx;
+    let worker = state.clone();
+    let success = mode == "setup-success";
+    let task = std::thread::spawn(move || {
+        let mut target = target;
+        if mode != "standalone-expiry" {
+            target.test_root_setup_deadline =
+                Some(worker.engram_budget_clock().now() + if success { rpc * 2 } else { rpc });
+        }
+        let deadline = target.root_operation_deadline(worker.engram_budget_clock().now());
+        let binding = target.work_binding.as_ref().unwrap();
+        let store = target.settings.authority_store_key.as_ref().unwrap();
+        let owner = worker.prepare_engram_authority_until(store, binding, deadline)?;
+        let proof = worker.read_engram_authority_fact_until(&target, binding, deadline)?;
+        AppState::learn_engram_authority_locked(
+            &mut worker.inner.lock().unwrap(),
+            store,
+            &owner,
+            &proof,
+        )?;
+        worker.publish_engram_authority_until(store, &owner, deadline)
+    });
+    let mut batch = PersistFenceBatch::default();
+    let mut cache = SqlitePersistConnectionCache::new();
+    receive_naming_authority_fence(&rx, &mut batch, &task);
+    let before = state.inner.lock().unwrap().engram_work_naming_history[0]
+        .transition
+        .clone()
         .unwrap();
-        let rpc = target.settings.call_timeout();
-        assert!(rpc >= ENGRAM_MIN_CALL_TIMEOUT);
-        assert!(target.test_root_setup_deadline.is_none());
-        let mut state = claimed.state.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        state.persist_tx = tx;
-        let worker = state.clone();
-        let success = mode == "setup-success";
-        let task = std::thread::spawn(move || {
-            let mut target = target;
-            if mode != "standalone-expiry" {
-                target.test_root_setup_deadline =
-                    Some(worker.engram_budget_clock().now() + if success { rpc * 2 } else { rpc });
-            }
-            let deadline = target.root_operation_deadline(worker.engram_budget_clock().now());
-            let binding = target.work_binding.as_ref().unwrap();
-            let store = target.settings.authority_store_key.as_ref().unwrap();
-            let owner = worker.prepare_engram_authority_until(store, binding, deadline)?;
-            let proof = worker.read_engram_authority_fact_until(&target, binding, deadline)?;
-            AppState::learn_engram_authority_locked(
-                &mut worker.inner.lock().unwrap(),
-                store,
-                &owner,
-                &proof,
-            )?;
-            worker.publish_engram_authority_until(store, &owner, deadline)
-        });
-        let mut batch = PersistFenceBatch::default();
-        let mut cache = SqlitePersistConnectionCache::new();
+    let mut expected_owner = before.clone();
+    assert_eq!(before.phase, EngramAuthorityPhase::Prepared);
+    assert!(
+        state.inner.inner.try_lock().is_ok(),
+        "ACK wait stays off StateInner"
+    );
+    if success {
+        // The correct first ACK arrives after the unchanged RPC interval,
+        // while the single explicit setup total is still funded.
+        clock.wait_for_scripted_waiter();
+        clock.advance(rpc + Duration::from_millis(25));
+        let guard = collect_persist_delta_from_shared_state(&state.inner, 0);
+        persist_delta_with_fences(
+            &mut cache,
+            state.persistence_path.as_path(),
+            &guard,
+            &mut batch,
+        )
+        .unwrap();
         receive_naming_authority_fence(&rx, &mut batch, &task);
-        let before = state.inner.lock().unwrap().engram_work_naming_history[0]
+        expected_owner = state.inner.lock().unwrap().engram_work_naming_history[0]
             .transition
             .clone()
             .unwrap();
-        let mut expected_owner = before.clone();
-        assert_eq!(before.phase, EngramAuthorityPhase::Prepared);
-        assert!(
-            state.inner.inner.try_lock().is_ok(),
-            "ACK wait stays off StateInner"
+        assert_eq!(expected_owner.phase, EngramAuthorityPhase::Candidate);
+        assert_eq!(
+            expected_owner.id, before.id,
+            "publication reuses the acknowledged pre-read owner"
         );
-        if success {
-            // The correct first ACK arrives after the unchanged RPC interval,
-            // while the single explicit setup total is still funded.
-            clock.wait_for_scripted_waiter();
-            clock.advance(rpc + Duration::from_millis(25));
-            let guard = collect_persist_delta_from_shared_state(&state.inner, 0);
-            persist_delta_with_fences(
-                &mut cache,
-                state.persistence_path.as_path(),
-                &guard,
-                &mut batch,
-            )
-            .unwrap();
-            receive_naming_authority_fence(&rx, &mut batch, &task);
-            expected_owner = state.inner.lock().unwrap().engram_work_naming_history[0]
-                .transition
-                .clone()
-                .unwrap();
-            assert_eq!(expected_owner.phase, EngramAuthorityPhase::Candidate);
-            assert_eq!(
-                expected_owner.id, before.id,
-                "publication reuses the acknowledged pre-read owner"
-            );
-            assert_eq!(expected_owner.version, before.version);
-            assert_eq!(expected_owner.binding, before.binding);
-            let current = state.inner.lock().unwrap().engram_work_naming_history[0]
-                .transition
-                .clone()
-                .unwrap();
-            assert_eq!(current.id, expected_owner.id);
-            assert_eq!(current.version, expected_owner.version);
-            assert_eq!(current.phase, EngramAuthorityPhase::Candidate);
-            let candidate = collect_persist_delta_from_shared_state(&state.inner, 0);
-            persist_delta_with_fences(
-                &mut cache,
-                state.persistence_path.as_path(),
-                &candidate,
-                &mut batch,
-            )
-            .unwrap();
-            task.join().unwrap().unwrap();
-        } else {
-            // Withhold the exact Prepared ACK until the total expires. This
-            // distinguishes deadline failure from supersession or wrong content.
-            clock.wait_for_scripted_waiter();
-            clock.advance(rpc + Duration::from_millis(25));
-            let error = task
-                .join()
-                .unwrap()
-                .expect_err("no ACK before this operation's deadline");
-            assert!(error.message.contains("(Deadline)"), "{mode}: {error:?}");
-            assert!(
-                !recorder
-                    .calls
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|(op, _)| op == "named_root_read")
-            );
-            assert!(
-                !rx.try_iter()
-                    .any(|request| matches!(request, PersistRequest::Fence(_)))
-            );
-            let late = collect_persist_delta_from_shared_state(&state.inner, 0);
-            persist_delta_with_fences(
-                &mut cache,
-                state.persistence_path.as_path(),
-                &late,
-                &mut batch,
-            )
-            .unwrap();
-        }
-        let inner = state.inner.lock().unwrap();
-        let after = inner.engram_work_naming_history[0]
+        assert_eq!(expected_owner.version, before.version);
+        assert_eq!(expected_owner.binding, before.binding);
+        let current = state.inner.lock().unwrap().engram_work_naming_history[0]
             .transition
-            .as_ref()
+            .clone()
             .unwrap();
-        assert_eq!(
-            after.id, expected_owner.id,
-            "ACK belongs to the prepared owner"
-        );
-        assert_eq!(after.version, expected_owner.version);
-        assert_eq!(after.binding, expected_owner.binding);
-        assert_eq!(
-            after.phase,
-            if success {
-                EngramAuthorityPhase::Published
-            } else {
-                EngramAuthorityPhase::Prepared
-            }
-        );
-        assert_eq!(
-            engram_authority_work_unresolved(&inner, &store, &before.binding.work_id),
-            !success
-        );
-        let calls = recorder.calls.lock().unwrap();
+        assert_eq!(current.id, expected_owner.id);
+        assert_eq!(current.version, expected_owner.version);
+        assert_eq!(current.phase, EngramAuthorityPhase::Candidate);
+        let candidate = collect_persist_delta_from_shared_state(&state.inner, 0);
+        persist_delta_with_fences(
+            &mut cache,
+            state.persistence_path.as_path(),
+            &candidate,
+            &mut batch,
+        )
+        .unwrap();
+        task.join().unwrap().unwrap();
+    } else {
+        // Withhold the exact Prepared ACK until the total expires. This
+        // distinguishes deadline failure from supersession or wrong content.
+        clock.wait_for_scripted_waiter();
+        clock.advance(rpc + Duration::from_millis(25));
+        let error = task
+            .join()
+            .unwrap()
+            .expect_err("no ACK before this operation's deadline");
+        assert!(error.message.contains("(Deadline)"), "{mode}: {error:?}");
         assert!(
-            calls
+            !recorder
+                .calls
+                .lock()
+                .unwrap()
                 .iter()
-                .filter(|(op, _)| mode != "standalone-expiry" || op != "work_binding_read")
-                .all(|(_, timeout)| !timeout.is_zero() && *timeout <= rpc),
-            "{mode}: {calls:?}"
-        );
-        assert_eq!(
-            calls.iter().filter(|(op, _)| op == "session_bind").count(),
-            0
-        );
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|(op, _)| op == "named_root_read")
-                .count(),
-            usize::from(success)
+                .any(|(op, _)| op == "named_root_read")
         );
         assert!(
-            !calls
-                .iter()
-                .any(|(op, _)| op == "named_root_bind" || op == "turn_begin")
+            !rx.try_iter()
+                .any(|request| matches!(request, PersistRequest::Fence(_)))
         );
+        let late = collect_persist_delta_from_shared_state(&state.inner, 0);
+        persist_delta_with_fences(
+            &mut cache,
+            state.persistence_path.as_path(),
+            &late,
+            &mut batch,
+        )
+        .unwrap();
     }
+    let inner = state.inner.lock().unwrap();
+    let after = inner.engram_work_naming_history[0]
+        .transition
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        after.id, expected_owner.id,
+        "ACK belongs to the prepared owner"
+    );
+    assert_eq!(after.version, expected_owner.version);
+    assert_eq!(after.binding, expected_owner.binding);
+    assert_eq!(
+        after.phase,
+        if success {
+            EngramAuthorityPhase::Published
+        } else {
+            EngramAuthorityPhase::Prepared
+        }
+    );
+    assert_eq!(
+        engram_authority_work_unresolved(&inner, &store, &before.binding.work_id),
+        !success
+    );
+    let calls = recorder.calls.lock().unwrap();
+    assert!(
+        calls
+            .iter()
+            .filter(|(op, _)| mode != "standalone-expiry" || op != "work_binding_read")
+            .all(|(_, timeout)| !timeout.is_zero() && *timeout <= rpc),
+        "{mode}: {calls:?}"
+    );
+    assert_eq!(
+        calls.iter().filter(|(op, _)| op == "session_bind").count(),
+        0
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(op, _)| op == "named_root_read")
+            .count(),
+        usize::from(success)
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|(op, _)| op == "named_root_bind" || op == "turn_begin")
+    );
+}
+
+#[test]
+fn source_root_authority_fixture_setup_ack_deadline_standalone_expiry() {
+    assert_fixture_setup_ack_deadline("standalone-expiry");
+}
+
+#[test]
+fn source_root_authority_fixture_setup_ack_deadline_setup_success() {
+    assert_fixture_setup_ack_deadline("setup-success");
+}
+
+#[test]
+fn source_root_authority_fixture_setup_ack_deadline_setup_expiry() {
+    assert_fixture_setup_ack_deadline("setup-expiry");
 }
 
 #[test]

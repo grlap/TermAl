@@ -134,162 +134,179 @@ fn off_boundary_global_runtime_exit_preserves_only_a_real_operator_pause() {
     }
 }
 
-#[test]
-fn off_boundary_ordinary_characterization_matrix() {
+fn assert_off_boundary_ordinary_characterization_profile(profile: &str) {
     let mut observations = Vec::new();
-    for profile in ["plain", "on", "base-off", "disabled"] {
-        for action in [
-            "send",
-            "human-stop",
-            "human-priority",
-            "resume",
-            "pause",
-            "manual-recovery",
-        ] {
-            let (state, session, receiver, _transport) = boundary_session(profile);
-            if matches!(action, "human-stop" | "human-priority") {
-                let runtime = {
-                    let mut inner = state.inner.lock().unwrap();
-                    let record = inner.session_mut(&session).unwrap();
-                    record.session.status = SessionStatus::Active;
-                    std::mem::replace(&mut record.runtime, SessionRuntime::None)
-                };
-                state.stop_session(&session).unwrap();
-                state
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .session_mut(&session)
-                    .unwrap()
-                    .runtime = runtime;
-            }
-            if matches!(action, "human-priority" | "manual-recovery" | "pause") {
-                queue_test_engram_prompt(
-                    &state,
-                    &session,
-                    "automatic queued work",
-                    QueuedPromptSource::Orchestrator,
-                    None,
-                );
-            } else if action == "resume" {
-                queue_test_engram_prompt(
-                    &state,
-                    &session,
-                    "explicit boundary work",
-                    QueuedPromptSource::User,
-                    None,
-                );
-            }
-            if matches!(action, "resume" | "pause" | "manual-recovery") {
-                state
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .session_mut(&session)
-                    .unwrap()
-                    .set_auto_dispatch_blocked(true);
-            }
-            let result = if action == "resume" {
-                state.resume_session_queue(&session).map(|_| ())
-            } else if action == "pause" {
-                let result = state.dispatch_next_queued_turn(&session, false);
-                observations.push((
-                    profile,
-                    action,
-                    result.is_ok_and(|dispatch| dispatch.is_none()) && receiver.try_recv().is_err(),
-                ));
-                continue;
-            } else {
-                let request = SendMessageRequest {
-                    text: "explicit boundary work".into(),
-                    expanded_text: None,
-                    attachments: Vec::new(),
-                    source_session_id: None,
-                    source_mailbox: None,
-                };
-                let result = if action.starts_with("human") {
-                    state.dispatch_human_turn(&session, request)
-                } else {
-                    state.dispatch_turn(&session, request)
-                };
-                result.and_then(|result| match result {
-                    DispatchTurnResult::Dispatched(dispatch)
-                    | DispatchTurnResult::DispatchedAfterQueue(dispatch) => {
-                        deliver_turn_dispatch(&state, dispatch).into_public_result()
-                    }
-                    DispatchTurnResult::Queued => Err(ApiError::conflict("explicit work was held")),
-                })
+    for action in [
+        "send",
+        "human-stop",
+        "human-priority",
+        "resume",
+        "pause",
+        "manual-recovery",
+    ] {
+        let (state, session, receiver, _transport) = boundary_session(profile);
+        if matches!(action, "human-stop" | "human-priority") {
+            let runtime = {
+                let mut inner = state.inner.lock().unwrap();
+                let record = inner.session_mut(&session).unwrap();
+                record.session.status = SessionStatus::Active;
+                std::mem::replace(&mut record.runtime, SessionRuntime::None)
             };
-            let delivered = matches!(receiver.try_recv(), Ok(CodexRuntimeCommand::Prompt { command, .. })
-                if command.prompt.contains("explicit boundary work") && !command.prompt.contains("automatic queued work"));
+            state.stop_session(&session).unwrap();
+            state
+                .inner
+                .lock()
+                .unwrap()
+                .session_mut(&session)
+                .unwrap()
+                .runtime = runtime;
+        }
+        if matches!(action, "human-priority" | "manual-recovery" | "pause") {
+            queue_test_engram_prompt(
+                &state,
+                &session,
+                "automatic queued work",
+                QueuedPromptSource::Orchestrator,
+                None,
+            );
+        } else if action == "resume" {
+            queue_test_engram_prompt(
+                &state,
+                &session,
+                "explicit boundary work",
+                QueuedPromptSource::User,
+                None,
+            );
+        }
+        if matches!(action, "resume" | "pause" | "manual-recovery") {
+            state
+                .inner
+                .lock()
+                .unwrap()
+                .session_mut(&session)
+                .unwrap()
+                .set_auto_dispatch_blocked(true);
+        }
+        let result = if action == "resume" {
+            state.resume_session_queue(&session).map(|_| ())
+        } else if action == "pause" {
+            let result = state.dispatch_next_queued_turn(&session, false);
             observations.push((
                 profile,
                 action,
-                result.is_ok() && delivered && receiver.try_recv().is_err(),
+                result.is_ok_and(|dispatch| dispatch.is_none()) && receiver.try_recv().is_err(),
             ));
-        }
-        let (state, sender, target) = crate::tests::mailboxes::mailbox_test_state();
-        if profile != "plain" {
-            let root = state
-                .test_temp_root
-                .as_ref()
-                .unwrap()
-                .path()
-                .join("boundary-mailbox-project");
-            fs::create_dir_all(&root).unwrap();
-            let project = create_test_project(&state, &root, "Boundary mailbox");
-            enable_test_project_engram(&state, &project, &root);
-            let mut inner = state.inner.lock().unwrap();
-            for id in [&sender, &target] {
-                inner.session_mut(id).unwrap().session.project_id = Some(project.clone());
-            }
-            let settings = inner
-                .projects
-                .iter_mut()
-                .find(|p| p.id == project)
-                .unwrap()
-                .engram
-                .as_mut()
-                .unwrap();
-            settings.execution_observability = profile == "on";
-            settings.enabled = profile != "disabled";
-        }
-        state.install_control_test_transport(ScriptedEngramControlTransport::new([]));
-        for sequence in 1..=2 {
-            if sequence == 2 {
-                let mut inner = state.inner.lock().unwrap();
-                let record = inner.session_mut(&target).unwrap();
-                record.session.status = SessionStatus::Idle;
-                record.set_auto_dispatch_blocked(true);
-            }
-            state
-                .append_mailbox_message_and_notify(
-                    &sender,
-                    SendMailboxMessageRequest {
-                        target_session_id: target.clone(),
-                        message: format!("body {sequence}"),
-                        idempotency_key: format!("boundary-{sequence}"),
-                        topic: None,
-                        state_stamp: None,
-                        class: None,
-                    },
-                )
-                .unwrap();
-        }
-        let inner = state.inner.lock().unwrap();
+            continue;
+        } else {
+            let request = SendMessageRequest {
+                text: "explicit boundary work".into(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source_session_id: None,
+                source_mailbox: None,
+            };
+            let result = if action.starts_with("human") {
+                state.dispatch_human_turn(&session, request)
+            } else {
+                state.dispatch_turn(&session, request)
+            };
+            result.and_then(|result| match result {
+                DispatchTurnResult::Dispatched(dispatch)
+                | DispatchTurnResult::DispatchedAfterQueue(dispatch) => {
+                    deliver_turn_dispatch(&state, dispatch).into_public_result()
+                }
+                DispatchTurnResult::Queued => Err(ApiError::conflict("explicit work was held")),
+            })
+        };
+        let delivered = matches!(receiver.try_recv(), Ok(CodexRuntimeCommand::Prompt { command, .. })
+            if command.prompt.contains("explicit boundary work") && !command.prompt.contains("automatic queued work"));
         observations.push((
             profile,
-            "coalescing",
-            inner.sessions[inner.find_session_index(&target).unwrap()]
-                .queued_prompts
-                .len()
-                == 1,
+            action,
+            result.is_ok() && delivered && receiver.try_recv().is_err(),
         ));
     }
+    let (state, sender, target) = crate::tests::mailboxes::mailbox_test_state();
+    if profile != "plain" {
+        let root = state
+            .test_temp_root
+            .as_ref()
+            .unwrap()
+            .path()
+            .join("boundary-mailbox-project");
+        fs::create_dir_all(&root).unwrap();
+        let project = create_test_project(&state, &root, "Boundary mailbox");
+        enable_test_project_engram(&state, &project, &root);
+        let mut inner = state.inner.lock().unwrap();
+        for id in [&sender, &target] {
+            inner.session_mut(id).unwrap().session.project_id = Some(project.clone());
+        }
+        let settings = inner
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project)
+            .unwrap()
+            .engram
+            .as_mut()
+            .unwrap();
+        settings.execution_observability = profile == "on";
+        settings.enabled = profile != "disabled";
+    }
+    state.install_control_test_transport(ScriptedEngramControlTransport::new([]));
+    for sequence in 1..=2 {
+        if sequence == 2 {
+            let mut inner = state.inner.lock().unwrap();
+            let record = inner.session_mut(&target).unwrap();
+            record.session.status = SessionStatus::Idle;
+            record.set_auto_dispatch_blocked(true);
+        }
+        state
+            .append_mailbox_message_and_notify(
+                &sender,
+                SendMailboxMessageRequest {
+                    target_session_id: target.clone(),
+                    message: format!("body {sequence}"),
+                    idempotency_key: format!("boundary-{sequence}"),
+                    topic: None,
+                    state_stamp: None,
+                    class: None,
+                },
+            )
+            .unwrap();
+    }
+    let inner = state.inner.lock().unwrap();
+    observations.push((
+        profile,
+        "coalescing",
+        inner.sessions[inner.find_session_index(&target).unwrap()]
+            .queued_prompts
+            .len()
+            == 1,
+    ));
     assert!(
         observations.iter().all(|(_, _, passed)| *passed),
-        "master behavior matrix: {observations:?}"
+        "master behavior matrix ({profile}): {observations:?}"
     );
+}
+
+#[test]
+fn off_boundary_ordinary_characterization_matrix_plain() {
+    assert_off_boundary_ordinary_characterization_profile("plain");
+}
+
+#[test]
+fn off_boundary_ordinary_characterization_matrix_on() {
+    assert_off_boundary_ordinary_characterization_profile("on");
+}
+
+#[test]
+fn off_boundary_ordinary_characterization_matrix_base_off() {
+    assert_off_boundary_ordinary_characterization_profile("base-off");
+}
+
+#[test]
+fn off_boundary_ordinary_characterization_matrix_disabled() {
+    assert_off_boundary_ordinary_characterization_profile("disabled");
 }
 
 #[test]
@@ -972,98 +989,115 @@ fn off_startup_reload_preserves_unknown_head_and_wakes_ordinary_fifo_without_con
     restarted.state.shutdown_persist_blocking();
 }
 
-#[test]
-fn ordinary_deferred_inventory_restores_normalized_pause_and_respects_new_epoch() {
-    for owner in ["retired", "operator", "failed-mailbox", "unresolved-codex"] {
-        let original_pause = owner != "retired";
-        for successor in [None, Some(false), Some(true)] {
-            let f = if owner == "failed-mailbox" {
-                failed_mailbox_pause_fixture()
-            } else {
-                fixture()
-            };
-            if owner != "failed-mailbox" {
-                queue_retained(&f, "unknown provider attempt during startup", false);
+fn assert_ordinary_deferred_inventory_restores_normalized_pause_for_owner(owner: &str) {
+    let original_pause = owner != "retired";
+    for successor in [None, Some(false), Some(true)] {
+        let f = if owner == "failed-mailbox" {
+            failed_mailbox_pause_fixture()
+        } else {
+            fixture()
+        };
+        if owner != "failed-mailbox" {
+            queue_retained(&f, "unknown provider attempt during startup", false);
+        }
+        {
+            let mut inner = f.state.inner.lock().unwrap();
+            let record = inner.session_mut(&f.session).unwrap();
+            record.engram.operator_paused = owner == "operator";
+            if owner == "unresolved-codex" {
+                record.session.status = SessionStatus::Active;
+                record.external_session_id = Some("unresolved-ordinary-codex-thread".into());
+                record.session.external_session_id = record.external_session_id.clone();
+                // A persisted external Codex thread requires its native
+                // state; keep the same quarantine validation on reload.
+                set_record_codex_thread_state(record, CodexThreadState::Active);
+                record.session.preview =
+                    "Ordinary provider connection interrupted; inspect before retry.".into();
+            } else if owner != "failed-mailbox" {
+                record.session.status = SessionStatus::Idle;
+                record.session.preview="Engram recovered authorization retained. Resume to recover the exact queued prompt.".into();
             }
-            {
-                let mut inner = f.state.inner.lock().unwrap();
-                let record = inner.session_mut(&f.session).unwrap();
-                record.engram.operator_paused = owner == "operator";
-                if owner == "unresolved-codex" {
-                    record.session.status = SessionStatus::Active;
-                    record.external_session_id = Some("unresolved-ordinary-codex-thread".into());
-                    record.session.external_session_id = record.external_session_id.clone();
-                    // A persisted external Codex thread requires its native
-                    // state; keep the same quarantine validation on reload.
-                    set_record_codex_thread_state(record, CodexThreadState::Active);
-                    record.session.preview =
-                        "Ordinary provider connection interrupted; inspect before retry.".into();
-                } else if owner != "failed-mailbox" {
-                    record.session.status = SessionStatus::Idle;
-                    record.session.preview="Engram recovered authorization retained. Resume to recover the exact queued prompt.".into();
+            record.set_auto_dispatch_blocked(true);
+            f.state.commit_locked(&mut inner).unwrap();
+        }
+        f.state.shutdown_persist_blocking();
+        let workdir = f
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .find_project(&f.target.project_id)
+            .unwrap()
+            .root_path
+            .clone();
+        let state = boot_on_test_temp_root(f.state.test_temp_root.as_ref().unwrap(), || {
+            AppState::new_before_listen_with_paths(
+                workdir,
+                f.state.persistence_path.as_ref().clone(),
+                f.state.orchestrator_templates_path.as_ref().clone(),
+            )
+        })
+        .unwrap();
+        let reached = AtomicBool::new(false);
+        state
+            .load_delegation_inventory_observed(|phase| {
+                if phase == "before_publish" {
+                    reached.store(true, Ordering::SeqCst);
+                    if let Some(paused) = successor {
+                        let mut inner = state.inner.lock().unwrap();
+                        let record = inner.session_mut(&f.session).unwrap();
+                        record.set_auto_dispatch_blocked(paused);
+                        record.engram.operator_paused = paused;
+                    }
                 }
-                record.set_auto_dispatch_blocked(true);
-                f.state.commit_locked(&mut inner).unwrap();
-            }
-            f.state.shutdown_persist_blocking();
-            let workdir = f
-                .state
-                .inner
-                .lock()
-                .unwrap()
-                .find_project(&f.target.project_id)
-                .unwrap()
-                .root_path
-                .clone();
-            let state = boot_on_test_temp_root(f.state.test_temp_root.as_ref().unwrap(), || {
-                AppState::new_before_listen_with_paths(
-                    workdir,
-                    f.state.persistence_path.as_ref().clone(),
-                    f.state.orchestrator_templates_path.as_ref().clone(),
-                )
             })
             .unwrap();
-            let reached = AtomicBool::new(false);
-            state
-                .load_delegation_inventory_observed(|phase| {
-                    if phase == "before_publish" {
-                        reached.store(true, Ordering::SeqCst);
-                        if let Some(paused) = successor {
-                            let mut inner = state.inner.lock().unwrap();
-                            let record = inner.session_mut(&f.session).unwrap();
-                            record.set_auto_dispatch_blocked(paused);
-                            record.engram.operator_paused = paused;
-                        }
-                    }
-                })
-                .unwrap();
-            assert!(reached.load(Ordering::SeqCst));
-            let inner = state.inner.lock().unwrap();
-            assert!(inner.delegation_inventory_complete());
-            let record = &inner.sessions[inner.find_session_index(&f.session).unwrap()];
-            assert_eq!(
-                record.orchestrator_auto_dispatch_blocked,
-                successor.unwrap_or(original_pause),
-                "owner={owner}, successor={successor:?}"
-            );
-            assert_eq!(
-                record.session.queue_paused,
-                successor.unwrap_or(original_pause)
-            );
-            assert!(
-                record
-                    .queued_prompts
-                    .iter()
-                    .any(|queued| queued.engram_ordinary_handoff)
-            );
-            assert_eq!(
-                serde_json::to_value(&record.engram.historical_control).unwrap(),
-                f.debt
-            );
-            drop(inner);
-            state.shutdown_persist_blocking();
-        }
+        assert!(reached.load(Ordering::SeqCst));
+        let inner = state.inner.lock().unwrap();
+        assert!(inner.delegation_inventory_complete());
+        let record = &inner.sessions[inner.find_session_index(&f.session).unwrap()];
+        assert_eq!(
+            record.orchestrator_auto_dispatch_blocked,
+            successor.unwrap_or(original_pause),
+            "owner={owner}, successor={successor:?}"
+        );
+        assert_eq!(
+            record.session.queue_paused,
+            successor.unwrap_or(original_pause)
+        );
+        assert!(
+            record
+                .queued_prompts
+                .iter()
+                .any(|queued| queued.engram_ordinary_handoff)
+        );
+        assert_eq!(
+            serde_json::to_value(&record.engram.historical_control).unwrap(),
+            f.debt
+        );
+        drop(inner);
+        state.shutdown_persist_blocking();
     }
+}
+
+#[test]
+fn ordinary_deferred_inventory_restores_normalized_pause_and_respects_new_epoch_retired() {
+    assert_ordinary_deferred_inventory_restores_normalized_pause_for_owner("retired");
+}
+
+#[test]
+fn ordinary_deferred_inventory_restores_normalized_pause_and_respects_new_epoch_operator() {
+    assert_ordinary_deferred_inventory_restores_normalized_pause_for_owner("operator");
+}
+
+#[test]
+fn ordinary_deferred_inventory_restores_normalized_pause_and_respects_new_epoch_failed_mailbox() {
+    assert_ordinary_deferred_inventory_restores_normalized_pause_for_owner("failed-mailbox");
+}
+
+#[test]
+fn ordinary_deferred_inventory_restores_normalized_pause_and_respects_new_epoch_unresolved_codex() {
+    assert_ordinary_deferred_inventory_restores_normalized_pause_for_owner("unresolved-codex");
 }
 
 #[test]
@@ -1745,12 +1779,23 @@ fn off_review_plain_acp_handoff_keeps_the_final_state_fence() {
 }
 
 #[test]
-fn off_boundary_global_final_handoff_fence_in_plain_and_on_sessions() {
-    for profile in ["plain", "on"] {
-        for agent in [Agent::Claude, Agent::Cursor] {
-            plain_handoff_keeps_the_final_state_fence(agent, profile);
-        }
-    }
+fn off_boundary_global_final_handoff_fence_plain_claude() {
+    plain_handoff_keeps_the_final_state_fence(Agent::Claude, "plain");
+}
+
+#[test]
+fn off_boundary_global_final_handoff_fence_plain_cursor() {
+    plain_handoff_keeps_the_final_state_fence(Agent::Cursor, "plain");
+}
+
+#[test]
+fn off_boundary_global_final_handoff_fence_on_claude() {
+    plain_handoff_keeps_the_final_state_fence(Agent::Claude, "on");
+}
+
+#[test]
+fn off_boundary_global_final_handoff_fence_on_cursor() {
+    plain_handoff_keeps_the_final_state_fence(Agent::Cursor, "on");
 }
 
 fn plain_handoff_keeps_the_final_state_fence(agent: Agent, profile: &str) {
