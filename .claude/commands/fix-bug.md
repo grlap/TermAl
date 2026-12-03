@@ -46,7 +46,7 @@ If the user chooses to close without fixing:
 
 ## Step 3: Fix the bug
 
-Implement the fix:
+Implement the fix (for valid no-code/no-landing outcomes that satisfy their acceptance criteria without repository edits, skip code edits and proceed to Step 4's no-code path):
 
 1. Read the referenced files and any surrounding code needed for context
 2. Follow existing project patterns — check nearby code for conventions:
@@ -60,7 +60,7 @@ Implement the fix:
 
 ## Step 4: Verify the fix
 
-Run these checks sequentially:
+For fixes that change repository files, run these checks sequentially (for no-code/no-landing outcomes that satisfy their acceptance criteria without repository edits, run only the observations or registered checks required by the item's acceptance criteria/policy and proceed directly to Step 6 item 2):
 
 1. `cargo check` — if errors appear, fix them and re-run
 2. `cd ui && npx tsc --noEmit` — if TypeScript errors appear, fix them and re-run
@@ -71,20 +71,20 @@ All checks must pass before proceeding.
 
 ## Step 5: Review via /review-changes
 
-Invoke `/review-changes` directly in the active parent session to run validation and get independent `/review-code` sign-off from two reviewers of different vendors (Codex and Claude; Kimi stands in for an unavailable Codex or Claude, never for both) on the changes.
+- **For fixes that land a change:** Invoke `/review-changes` directly in the active parent session to run validation and get independent `/review-code` sign-off from two reviewers of different vendors (Codex and Claude; Kimi stands in for an unavailable Codex or Claude, never for both) on the changes. During `/review-changes` (before its Step 7 `READY` handoff):
+  - **Critical, High or Medium in-scope findings** → fix them, re-run Step 4, and re-review before `READY`
+  - **Low or Note findings** → decide before `/review-changes` Step 7 `READY` either to leave them unfixed (filing each unfixed Low as its own independent root in `/review-changes` Step 6; an unfixed Low or Note does not block landing) or to fix them, re-run Step 4, and re-review; never replace an unlanded candidate after `READY` is sent unless you observe either a verified Merger `returned` disposition for that exact prior candidate (once the run and any push state have settled) or, for an active handoff, the Merger's recorded `withdrawn` disposition for that exact prior candidate after withdrawing it (never merely a mailbox transport ACK); if that prior candidate already landed, reconcile its actual landing disposition and recovery outcome under Step 6 and route any remaining source defect through a fresh follow-up candidate from current `master`
+  - **Clean round (and all chosen Low dispositions complete)** → let `/review-changes` Step 7 record and send `READY`, then proceed to Step 6
+- **For no-code / no-landing outcomes:** Skip `/review-changes` and `READY` (since there is no candidate diff to review or merge) and proceed directly to Step 6 item 2 once the required evidence or registered checks settle (retaining a named root and registered host-credited checks whenever a criterion or active policy requires them).
 
-After the review completes:
-- **Critical, High or Medium findings** → fix them, re-run Step 4, and re-review
-- **Low or Note findings** → leave them unfixed and file each Low as its own item, or fix them, re-run Step 4, and re-review; an unfixed Low or Note does not block the landing (the commit rule's review condition)
-- **No findings** → proceed
+## Step 6: Land and complete the bug in Engram
 
-## Step 6: Complete the bug in Engram
+Follow [Close against the evidence](../../.agents/skills/evidence-based-delivery/SKILL.md#close-against-the-evidence) (never synthesize an automatic PASS verdict):
 
-Once the fix is verified, reviewed, and landed on `master` (or once required non-code evidence is settled for a no-landing item):
-
-1. For a landed change, align the clean named source root with the landed commit (and rerun any bound checks on the landed commit when required); for a no-landing item, keep the item's current named source (when bound criteria require one) without switching commits or roots. When the project's active Engram policy requires evaluation (independent evaluation on Central), request the item's acceptance evaluation (`termal_evaluate_acceptance`) in the turn after its checks, then complete it with the `engram` `done` tool, which consumes that evaluation (under an `Off` policy, complete directly with `done`)
-2. Present a final summary:
+1. **For fixes that land a change:** Continue from the compact `READY` handoff recorded and sent by `/review-changes` in Step 5 (do not record or send a duplicate `READY`). After the Merger lands the change and records verbatim landing metadata on the item (waiting for the Merger's installation completion or superseded-install wake when criteria depend on post-push install or UI rebuild, keeping installation-dependent criteria open on supersession), align the clean named root to `landed_source_id`, ensure any bound criteria have settled host-minted verification records on that landed commit (obtaining the narrowest qualifying registered check where required), run the post-landing acceptance evaluation required by the project's active Engram policy (independent evaluation via `termal_evaluate_acceptance` on Central in a later turn after verification settles; under an `Off` policy `allowed_modes=[]`, proceed directly to `done` against settled evidence for every criterion), and complete with the `engram` `done` tool, copying only the structured landing fields (`commit`, `remote`, `branch`, `pushed_at`; omit `landing.installed_build` for TermAl binary/UI installs and whenever no actual existing 64-lowercase-hex Engram `build_fingerprint` for an installed Engram binary in scope is already available — never `build.source_revision` and never adding new file hashing — following [Close against the evidence](../../.agents/skills/evidence-based-delivery/SKILL.md#close-against-the-evidence) if lost-push recovery recorded `pushed_at: unknown`).
+2. **For no-landing items:** Keep the item's current named source (when bound criteria require one) without switching commits or roots, ensure required evidence for every criterion and any bound host-minted verification records are settled, and complete acceptance per the project's active Engram policy before closing with `done` (independent evaluation on Central; direct `done` against settled evidence for every criterion under an `Off` policy — ordinary notes and `done --link` are provenance only, while bound criteria require settled host-minted verification and missing proof or a failed evaluation keeps the item open).
+3. Present a final summary:
    - Work reference and title
    - What was changed (files modified)
-   - How it was verified (checks, tests, review)
+   - How it was verified (checks, tests, review, and landing metadata)
    - Any related bugs the user may want to address next

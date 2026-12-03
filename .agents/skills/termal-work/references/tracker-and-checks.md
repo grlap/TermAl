@@ -17,7 +17,7 @@ Beads itself was removed from the repository on 2026-10-03.
   criteria (label `acceptance-needed`) needs them before it can complete:
   the agent that will complete it may propose them, but someone other than
   that agent — the item's owner, the project's coordinator, or a reviewer
-  — concurs on the exact wording before `done` (and before requesting
+  — concurs on the exact wording before `done` (and before requesting an
   acceptance evaluation when the active policy requires one), in their own
   note or, for a read-only reviewer, in its own review result quoting that
   wording, which the holder cites by delegation id; the holder records the
@@ -87,17 +87,41 @@ Beads itself was removed from the repository on 2026-10-03.
   the prior turn. Make the exact declared command the first tool action of a
   fresh turn. Run it directly, then read mailbox and tracker state. The
   complete source identity before the prompt and after the run must match.
-  Acceptance admission also requires a settled PASS and an exact match to
-  the owner's current clean committed source. Use the native verification
-  reference for the supported host, binding and artifact requirements.
+  Acceptance admission and satisfying a bound criterion also require a
+  settled PASS and an exact match to the owner's current clean committed
+  source. Use the native verification reference for the supported host,
+  binding and artifact requirements.
 - Do not commit or push without explicit authority from the user or the
   current [Commit and push policy](../../termal-integration/references/landing-authority.md).
 - Acceptance is evaluated per the project's active Engram policy (independent
   evaluation on Central): when the active policy requires evaluation, request
-  `termal_evaluate_acceptance` in the turn after the check, never in the same
-  turn; `done` consumes that evaluation (under an `Off` policy, complete
-  directly with `done`). A criterion bound to a test passes only on a
-  registered verification record with a passed result at the judged revision.
+  `termal_evaluate_acceptance` in a later turn after required verification
+  records settle (never in the same turn, and never synthesize an automatic
+  PASS verdict), and `engram work done` consumes a fresh passing evaluation;
+  under an `Off` policy (`allowed_modes=[]`, with `obligation_rules`
+  preserved), complete directly with `engram work done` against settled
+  evidence for every criterion:
+  - **For items that land a change:** after the Merger records verbatim
+    landing metadata on the item — waiting for the Merger's installation
+    completion or superseded-install wake when criteria depend on post-push
+    install or UI rebuild, keeping installation-dependent criteria open on
+    supersession — align the clean named root to `landed_source_id`, ensure
+    any bound criteria have settled host-minted verification records on that
+    landed commit (obtaining the narrowest qualifying registered check where
+    required regardless of carry status), and complete acceptance per the
+    active policy before `engram work done`.
+  - **For no-landing items:** keep the item's current named source (when bound
+    criteria require one) without switching commits or roots, ensure required
+    evidence for every criterion and any bound host-minted verification
+    records are settled, and complete acceptance per the active policy before
+    `engram work done`.
+  Ordinary notes, gate notes, and `done --link` are provenance only, never
+  verification: bound criteria (`--bind`) pass only on settled host-minted
+  verification records at the judged clean named source (under `Off`, `done`
+  still mechanically checks bound criteria while unbound free-text criteria
+  seal as `self_asserted`). Missing proof or a failed evaluation keeps the
+  item open, and historical evaluation records and acceptance criteria stay
+  preserved read-only.
 - Never put Engram or Beads ids in source comments, identifiers or
   user-facing text; ids belong in the tracker and in commit messages.
 - Problems with Engram itself go to the Engram project's agents by mailbox;

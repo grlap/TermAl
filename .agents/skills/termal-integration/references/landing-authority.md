@@ -1,283 +1,79 @@
 # Commit and push
 
-- `git add`, `git diff`, `git status`, `git log`, `git show`, and
-  `git stash` in the owned-path form below — all fine to run freely,
-  within the session's write policy.
-  The stash list is shared by all worktrees of this repository, including
-  dedicated worktrees. In every worktree, stash only owned paths with
-  `git stash push -u -m <unique-tag> -- <owned-paths>`. Resolve the saved
-  object id by its unique tag in `git stash list --format='%H %gs'`, never
-  assume `stash@{0}` is yours. Restore with `git stash apply <object-id>`
-  after checking those paths. After verifying the restore, drop the entry
-  only with coordinated exclusive access to the shared stash list granted
-  by the task coordinator (as of 2026-09-27: Termal::Fable2) by mailbox for
-  a named entry: match its tag and object id to its current stash reference
-  before dropping it.
-  Otherwise retain it for coordinated cleanup. Never use bare `git stash`
-  or `git stash pop`, or capture, restore or drop another session's work.
+## Authority and Git
 
-Greg's standing rule for both Engram and TermAl (2026-09-27, 19:15Z,
-in Engram::Advisor's session, recorded verbatim):
+Read-only Git inspection (`git diff`, `git status`, `git log`, `git show`) is always allowed. Within a writable session's policy, `git add` (explicit paths only; never `git add -A` or `git add -u`) and owned-path stashing are allowed. The stash list is shared across all worktrees of this repository: stash only owned paths with `git stash push -u -m <unique-tag> -- <owned-paths>`, resolve the saved object ID by its unique tag in `git stash list --format='%H %gs'` (never assume `stash@{0}`), verify the stash's paths stay within your owned paths before applying, restore with `git stash apply <object-id>`, verify restoration succeeded before dropping, and drop an entry only with exclusive access granted by the TermAl task coordinator by mailbox for that named entry (verifying tag and object ID match before dropping; never use bare `git stash` or `git stash pop`, or capture, restore, or drop another session's work).
 
-> regula jest taka sama dla Engram i Termal
->
-> jezeli review nie ma uwag i testy sa green,
->
-> taski maja evidence ze mozna je zamknac
->
-> to robimy commit
+Never commit, push, rebase, or force-push without explicit user permission or one of the narrow rules below (standing approval, candidate commits, [remote test refs](test-refs.md), or task-sync data branch). None covers rebase, force-push, history rewrite, deployment, TermAl restart, or global configuration changes — those always need Greg's explicit word.
 
-- Fast-forward master to the gated clean candidate commit without a
-  further permission round trip only when all three conditions hold for
-  that commit:
-  1. The review pair (`/review-changes`: two independent read-only
-     `/review-code` children of different vendors, one Codex and one
-     Claude, `writePolicy: readOnly`; while Codex or Claude is unavailable —
-     a usage limit or outage met in this round, recorded on the item with
-     the refusal text — Kimi stands in for the unavailable reviewer, and
-     Kimi never stands in for both reviewers of the same round, under
-     Greg's word to Termal::Opus2 of
-     2026-09-28, 21:20Z, 'let's go with 3. we could try how the new model
-     is working' (option 3 being Kimi as the
-     second reviewer while Codex is out), and to Engram::Opus of
-     2026-09-29, 'if clean you have a go', 'you should just check-in, that
-     should be the rule', and, for an unavailable Claude, his word in the
-     acting Engram::Advisor session of 2026-10-14/15 (Pacific), relayed
-     verbatim by Engram::Advisor in TermAl mailbox b9d13887 #805, line
-     breaks shown as ' / ': 'claude will soon run of tokens / we need to
-     use Kimi as replacement / and focus on simple cleanup / we have
-     enormous backlog') has no outstanding in-scope finding of Medium or
-     higher on the reviewed clean candidate commit (for a candidate
-     committed afresh with an identical contribution, the input whose review
-     pair it adopts under the candidate-commits bullet below), and every
-     in-scope finding of
-     Medium or
-     higher from earlier rounds was fixed and reviewed again; a Low or a
-     Note need not be fixed before the landing, and a Low left unfixed is
-     filed as its own item (Greg, 2026-09-30, in Engram::Opus's session:
-     'ignore Notes and trivial lows, that can be handled later. if they choose to fix low, fine, but
-     that is not must have', 'anything including Medium must be fixed').
-     Pre-existing defects outside
-     the change's scope, filed as their own items with provenance, do not
-     block. Engram's amendment of the same rule is its commit fc3c3aa; the
-     two coordinators decided on 2026-09-29 to narrow both projects' rule
-     to an unavailable Codex, and Greg's word of 2026-10-15 above widened
-     it to an unavailable Codex or Claude.
-  2. The full gate passes on the exact clean candidate commit being landed,
-     with `node scripts/test-launcher.mjs full --input commit`. The launcher's
-     `request.sourceId`, `results.sourceIdBefore` and `results.sourceIdAfter`
-     must all equal the recorded complete `source_id`. Keep the input
-     unchanged after the gate. A changeset touching only `.md` files
-     instead passes the link check on that clean candidate commit, run as
-     `node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs`,
-     with the same input checks. Both reviewers still review it, and the
-     landing still installs as described below. Any other changed path
-     needs the full gate. Wherever this section requires the full gate on
-     a candidate or a replacement candidate, a Markdown-only changeset
-     runs this link check instead, on that clean candidate commit. No full
-     run replaces the Markdown link check.
-  3. The tasks carry their acceptance criteria (non-zero criteria, none known
-     to be disputed, `needs_human`, or impossible to meet), required focused
-     check results, clean review dispositions (condition 1), and any
-     authority-text exact-package verification required before pushing. Under
-     Greg's 2026-12-02 directive ('Merge ma isc przed ewaluacja.', TermAl
-     mailbox 79513298 #13) and 2026-12-03 (UTC) clarifications (session-21968
-     message-2913169, relayed in TermAl mailbox 79513298 #63: 'NIE, kazalem
-     ci wylaczyc dodatkowy audyt, ktory zapewniales mnie jest inna procedura
-     niz evaluation acceptance criteria'; and acting session-21769,
-     2026-12-03 05:09Z, line breaks shown as ' / ': '- evaluacja acceptance
-     criteria ma byc wlaczona, uzwamy jest do zamkniecia taskow / - dodatkowy
-     audyt ma zostac usuniety'), acceptance-criteria evaluation remains
-     enabled under the project's active Engram policy to close tasks, while
-     only the separate Step 7 authority-text audit is removed in favor of
-     deterministic `source_id`/Git exact-package verification (TermAl mailbox
-     79513298 #41: 'Paczka ma sie po prostu zgadzac ze nie zostala
-     zmieniona.'). Landing precedes acceptance evaluation: no pre-landing
-     acceptance evaluation gates the merge. After
-     the integration owner lands the exact gated commit on `origin/master`—and,
-     for an item whose acceptance criteria depend on post-landing binary
-     installation or UI asset rebuild, after the integration owner records and
-     sends a completion wake with the exact installation evidence (or reports
-     that a newer `master` tip superseded the exact-tree install, leaving
-     installation-dependent criteria open for recovery or follow-up)—the
-     item's owner aligns its clean named source root with the landed commit
-     (including when carried by the integration owner), uses the applicable
-     settled verification or recovery route (rerunning bound checks with
-     `--input commit` on the landed commit in its named root when a carried
-     landing has no eligible host verification record for that landed
-     `source_id`; see
-     [Engram work tracker](../../termal-work/references/tracker-and-checks.md)
-     and [docs/test.md](../../../../docs/test.md)), runs the post-landing
-     acceptance evaluation required by the project's active Engram policy,
-     and completes the item with `done` (items whose criteria are already
-     evidenced proceed after the landing). If post-landing evaluation fails,
-     the item stays open and is resolved by attaching missing evidence and
-     re-evaluating or by landing a follow-up candidate commit—never by
-     reverting or force-pushing `master`.
-- Greg's earlier wording of the same rule (2026-09-12, to Termal::Fable):
-  "jak review jest czyste mozna commit push sync"; and on 2026-09-25, to
-  Termal::Opus: "git commit means also push and dolt push". A commit under
-  this rule is a landing: `git push origin master` follows it, subject to
-  the integration and migration restrictions below.
-- Candidate commits (Greg, 2026-10-31: 'zatwierdzam opcje B', 'idzmy na
-  prostsa opcja B / zatwierdzam'). So that focused checks, reviews and the
-  full gate run on a clean commit, a writable session may commit its change
-  on its own feature branch or detached worktree, never on master. A
-  candidate may be pushed only under [Author test refs or Integration test refs](test-refs.md). A candidate commit is not a landing and
-  grants no other push, install or restart.
-  The final full gate runs on a clean checkout of a single
-  candidate commit whose parent is the current master. The integration
-  owner lands it only by fast-forwarding master to exactly that gated
-  commit, when the standing rule's three conditions above hold. If master has
-  moved, the change is committed afresh as a new candidate whose parent is
-  the current master, and gated again. If its contribution, its diff
-  against its parent, is byte-identical to the contribution of a candidate
-  already reviewed with no outstanding Medium-or-higher finding (both
-  change the same paths, and every changed path has equal pre-image and
-  post-image blob ids, status and mode, compared without rename
-  detection), the new candidate is frozen and gated as its own input and
-  adopts that review pair, which serves as its review evidence. Record the
-  original review, the unchanged contribution proof and the new candidate's
-  complete `source_id` with the adoption. Any change to the contribution
-  needs a new review. The full gate, and for a change
-  that conditions (a), (b) and (c) below cover deterministic exact-package
-  verification, still run on the new candidate, and the integration owner still assesses its
-  dependencies and conflicts (Greg, 2026-11-06, relayed by Engram::Asistant
-  in TermAl mailbox 588693a8 #626: 'Tak. Upraszczamy.', answering the
-  wording sent to him in #625: 'Jeśli master się przesunął, a wkład
-  kandydata (jego diff względem rodzica) jest identyczny bajt w bajt z
-  wkładem kandydata już zrecenzowanego bez otwartych uwag Medium lub
-  wyższych, nowy kandydat jest zamrażany i bramkowany jako własne wejście
-  i przejmuje tamtą recenzję. Każda zmiana wkładu wymaga nowej recenzji.').
-  A candidate that fails is superseded
-  by a new candidate commit, never amended, rebased or force-pushed. Each
-  new candidate is committed on a new branch or a detached HEAD at the
-  current master, and the earlier candidate is left as it is. Staged inputs
-  remain available for focused correction checks only.
-- Task-sync data branch. An agent session may commit task and memory exports in the project's dedicated data worktree (MAIN/.engram-data/) to the orphan branch engram-data and push that branch to origin as a routine sync step. Only that branch, fast-forward only (fetch, agent merge, commit, push); never force-push, rebase or history rewrite, never master or another branch, never code, docs or tests. The origin repository may be public, so every pushed export is visible to anyone: before each push the pusher confirms the export carries no secret, credential or private personal data. This grants no other commit, push, install or restart. Teams run this sync whenever they judge it useful, without asking each time, and every code push is followed by this sync; this grants no code push.
-  On Central, the assigned integration owner is the sole executor in the
-  shared `MAIN/.engram-data/` worktree. After a code push by another session,
-  that session reports sync due to the integration owner. Use the
-  [Central task-data sync procedure](task-data-sync.md) for the import,
-  ordinary export and confirm-import steps before pushing.
+### Standing approval (applies to Engram and TermAl)
 
-- A commit in a feature branch or detached worktree is not yet on `master`.
-  Hand its hash and exact-input gate, review and task evidence to the
-  integration owner; do not run `git push origin master` from that worktree.
-- Before fast-forwarding master, check for an active
-  [restart hold](../../termal-coordination/references/restart.md).
-  It suspends the fast-forward, push and installation until release.
-- Apart from author test refs and task-sync data-branch pushes, only the
-  integration owner performs pushes under this rule. Every other
-  committing session sends the candidate commit and its exact-input gate,
-  review and task evidence to that owner by TermAl mailbox.
-- Before every push of master under this rule, the integration owner must
-  verify that master's tip is the exact gated candidate commit, that
-  `origin/master` still matches the candidate's recorded base, and that
-  the push is a fast-forward. For a candidate that adopts a review pair,
-  verify the adoption on its own gated input under the candidate-commits
-  bullet. For a change that conditions (a), (b) and (c) below cover, the
-  integration owner also verifies that deterministic exact-package
-  verification recorded on the item confirmed the concurred and reviewed
-  package is unchanged in that exact gated input (naming its complete Engram
-  `source_id`, and for a candidate that adopts a review pair, the
-  unchanged-contribution proof and the new candidate's complete `source_id`).
-  If any
-  check fails, do not push: coordinate integration and validate and review
-  the resulting input before publishing. Push from the master checkout,
-  then verify that the remote contains that commit. Never rebase or
-  force-push to bypass these checks.
-- The integration owner is the session assigned to own the
-  [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) and
-  integrate the change onto master. Send the handoff to that session by TermAl
-  mailbox. If no owner has been assigned, request the assignment from the task
-  coordinator before integration.
-- The tracker is Engram; agents run no bd command. Beads was retired on
-  2026-09-28 after a verified import and removed from the repository on
-  2026-10-03 on Greg's word ('Nie jest potrzebny. Możemy Usunąc beads
-  completnie.'); its history is kept in the imported Engram items.
+Greg's standing rule for both Engram and TermAl (2026-09-27, 19:15Z, recorded verbatim; line breaks shown as ` / `):
+> regula jest taka sama dla Engram i Termal / jezeli review nie ma uwag i testy sa green, / taski maja evidence ze mozna je zamknac / to robimy commit
+
+Fast-forward `master` to the gated clean candidate commit, push (`git push origin master`), install per `landing_surface`, sync `engram-data`, and report to Greg without asking when **all three** hold:
+
+1. **Independent review pair:** The latest review round on that clean candidate commit (or an unchanged carried contribution adopted under [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry)) from two independent read-only `/review-code` leaves of different vendors — one Codex and one Claude (`writePolicy: { kind: "readOnly" }`; at most one Kimi stand-in replacing an unavailable Codex or Claude on recorded outage/usage-limit refusal, never both, per Greg 2026-09-28 21:20Z in `Termal::Opus2`, 2026-09-29 in `Engram::Opus`, and 2026-10-15 in TermAl mailbox `b9d13887` #805; or a recorded module family split per [review special cases](review-special-cases.md#module-family-split-and-optional-third-review)) — has **zero outstanding in-scope Medium+ findings** (earlier in-scope Medium+ fixed and re-reviewed; unfixed Low filed as its own independent root; Note needs no action, per Greg 2026-09-30 in `Engram::Opus`), and every confirmed pre-existing out-of-scope finding has been filed as its own independent root with base-commit evidence and provenance before landing.
+   - **In-scope vs pre-existing out-of-scope:** *In-scope* = a defect introduced or worsened by the changeset, an existing defect in the specific code or behavior the change modifies or relies on, or a defect directly breaking one of its items' acceptance criteria. A *pre-existing out-of-scope* defect = one evidenced against the base commit as already existing in an adjacent path, mode, or recovery flow outside the behavior changed or relied on by the patch, not worsened by it, and not directly breaking its acceptance criteria. Filing every confirmed pre-existing out-of-scope finding as an independent root with base-commit evidence and provenance — confirmed out-of-scope by the reviewer or project coordinator (never solely self-classified without evidence) — is a landing precondition; once filed and confirmed, it **does not block landing and needs no exception from Greg**. Any unfiled out-of-scope finding, unfixed *in-scope* Medium+ finding (even if rejected on evidence), or unresolved scope dispute escalates to Greg.
+2. **Required landing gate / link check:** Determined by the same `landing_surface` classification in condition 3 below. The required gate passes on the exact clean candidate commit being landed, with `request.sourceId`, `results.sourceIdBefore`, and `results.sourceIdAfter` all equal to the recorded complete `source_id`, and no input has changed since the run:
+   - **`landing_surface: md_only`:** `node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs` (both reviewers still review it; no full run replaces the Markdown link check).
+   - **Every other `landing_surface` (`no_install`, `ui_only`, `binary`, `binary_and_ui`):** `node scripts/test-launcher.mjs full --input commit`.
+3. **Readiness, scope, and landing surface:** Checked mechanically by the Merger from the recorded `READY` manifest and live state:
+   - Every item in the candidate has **non-zero acceptance criteria**, no criterion known to be `needs_human`, disputed, or `cannot be met`, and all required Coder focused checks recorded in `READY` passed (no unresolved required focused failure).
+   - The candidate's changed paths (`git diff --no-renames --name-only BASE CANDIDATE`) match the `READY` manifest's reviewer-attested `--no-renames` path list — or, for a multi-package integration tree under [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry), equal the exact disjoint union of the participating `READY` manifests' attested path lists while retaining each package's original attestation and scripted unchanged-contribution proof against its own paths.
+   - The reviewer-attested `landing_surface` is valid and follows TermAl's first-match precedence rules below (missing/unrecognized returns to the Coder; `operator_required` stops for Greg; when uncertain whether a path is a build input, choose the stronger class; multi-package carries determine the combined class per [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry)):
+     1. `operator_required`: any change requiring operator migration, deployment, restart-before-use cutover, or global configuration change (**stops for Greg** — checked first so it always wins even for Markdown-only changes).
+     2. `md_only`: every changed path is a `.md` file **and** no changed `.md` file is embedded or imported as a compiled Rust/UI build input (regardless of directory, including `ui/README.md` or `docs/`): runs the focused doc-link gate; no binary install or `ui/dist` rebuild.
+     3. Otherwise (at least one non-`.md` path or embedded/imported `.md` build input — all run `full --input commit`), classify by affected build artifacts (ignoring non-embedded `.md` files):
+        - `binary_and_ui`: touches both compiled Rust/binary inputs (`src/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, or embedded binary inputs) **and** frontend `ui/` build/asset inputs (full gate; install `target/release/termal.exe` and rebuild/verify `ui/dist` per [landed UI assets](ui-assets.md)).
+        - `binary`: touches compiled Rust/binary inputs (`src/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, or embedded binary inputs) without `ui/` build/asset inputs (full gate; build and install `target/release/termal.exe` from the exact gated tree).
+        - `ui_only`: touches frontend `ui/` build/asset inputs without compiled Rust/binary inputs (full gate; rebuild and verify `ui/dist` per [landed UI assets](ui-assets.md), no binary install).
+        - `no_install`: touches neither compiled Rust/binary inputs nor `ui/` build/asset inputs, such as `scripts/` or non-compiled test/config fixtures (full gate; no binary install or `ui/dist` rebuild).
+   - Each `READY` manifest declares reviewer-attested `authority_text: none | <authority paths>`, and whenever the candidate (or any participating package in a multi-package integration tree) declares `authority_text` other than `none`, deterministic [authority-text exact-package verification](review-special-cases.md#authority-text-exact-package-verification) citing the exact gated candidate's complete `source_id` is recorded on the item (missing/unattested `authority_text` returns to the Coder; missing exact-package verification for that exact `source_id` blocks landing and pushing).
+   - No active [restart hold](../../termal-coordination/references/restart.md) suspends `master` fast-forward, push, or installation.
+
+**Post-landing acceptance evaluation, deterministic exact-package verification, and purely mechanical Merger** (Greg's standing-rule amendments: 2026-12-01 in `Engram::TeamBuilder` `session-21510`, TermAl mailbox `db03805d` #1; 2026-12-02 in TermAl mailbox `79513298` #13 `'Merge ma isc przed ewaluacja.'`, #20 `'1. Nie, to merger robi commit i push. Tak?'`, and #21 `'Engram moze odrzucac robimy check-in.'`; 2026-12-03 (UTC) in TermAl mailbox `79513298` #41–#42 `'Paczka ma sie po prostu zgadzac ze nie zostala zmieniona. / Zadnych ewaluacji przez llmy.'` and `'Usunąć z Termal i Engram. / Natychmiast.'`; and Greg's 2026-12-03 (UTC) clarifications in `session-21968` `message-2913169`, relayed in TermAl mailbox `79513298` #63, `'NIE, kazalem ci wylaczyc dodatkowy audyt, ktory zapewniales mnie jest inna procedura niz evaluation acceptance criteria'` and acting `session-21769`, 2026-12-03 05:09Z, `'- evaluacja acceptance criteria ma byc wlaczona, uzwamy jest do zamkniecia taskow / - dodatkowy audyt ma zostac usuniety'`, which limit #41–#42's removal strictly to the separate Step 7 authority-text audit while keeping acceptance-criteria evaluation enabled):
+- **Purely mechanical Merger:** The Merger owns the [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) and acts mechanically on the Coder's recorded compact `READY` manifest, scripted equal pre/post blob carry proof ([section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry)), and required landing gate — never semantically inspecting product code/diffs, never opening delegation review transcripts (`termal_get_session_result`) to re-audit reviewers, and never performing semantic dependency analysis or code edits.
+- **Policy-driven post-landing acceptance evaluation (separate from the removed Step 7 audit):** Acceptance-criteria evaluation remains enabled under the project's active Engram policy to close tasks (independent evaluation via `termal_evaluate_acceptance` on Central), while only the separate subjective Step 7 authority-text audit is removed in favor of deterministic `source_id`/Git exact-package verification. Landing precedes acceptance evaluation: no pre-landing acceptance evaluation gates the merge. Never synthesize an automatic PASS verdict. When the active policy requires evaluation, request `termal_evaluate_acceptance` in a later turn after required verification records settle and complete with `engram work done` on a fresh pass; under an `Off` store policy (`allowed_modes=[]`, with `obligation_rules` preserved), complete directly with `engram work done` against settled evidence for every criterion. Ordinary notes, gate notes, and `done --link` are provenance only, never verification: bound criteria (`--bind`) pass only on settled host-minted verification records at the judged clean named source (under `Off`, `done` still mechanically checks bound criteria while unbound free-text criteria seal as `self_asserted`). Historical evaluation records and acceptance criteria stay preserved read-only.
+  - **For items that land a change:** after fast-forward, push, `engram-data` sync, and any applicable exact-gated-input binary/UI install (or recording a superseded-install outcome per the [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) when live `origin/master` advanced before an outstanding install ran), the Merger copies exact landing values verbatim from command output into a note on the item — `commit`, `remote`/`branch`, `pushed_at` (plus `confirmed_at` when a lost push acknowledgement is confirmed via live remote observation), exact installation evidence (`landed_source_id`, actual installation or UI readback result, and receipt locator, with any existing producer-reported build identity as supplemental evidence only and `none` for `md_only`/`no_install` — without hashing executables on disk), `landed_source_id` (from `engram source --root <clean landed checkout> --json` after push, matching the required landing gate's after-execution/completion `source_id`), and the gate run's recorded locator — and notifies the Coder (sending the installation completion wake or superseded-install wake whenever acceptance criteria depend on post-push install or UI rebuild, keeping installation-dependent criteria open on supersession). The Coder aligns its clean named source root with the landed commit at `landed_source_id`, checks for eligible registered evidence at `landed_source_id` regardless of carry status (rerunning bound checks with `--input commit` on the landed commit in its named root when a carried landing has no eligible host verification record for that `landed_source_id`; see [Engram work tracker](../../termal-work/references/tracker-and-checks.md) and [docs/test.md](../../../../docs/test.md)), runs the post-landing acceptance evaluation required by the project's active Engram policy (or proceeds directly to `done` against settled evidence for every criterion under an `Off` policy), and closes the item with `done`, copying only the structured landing fields verbatim into `done`'s `landing` payload (`commit`, `remote`, `branch`, `pushed_at`; omit `landing.installed_build` for TermAl binary/UI installs — keeping TermAl binary/UI identity, `landed_source_id`, and install evidence in the note and omitting note-only fields such as `landed_source_id`, gate locator, `confirmed_at`, or an `installed_build: none` sentinel — and populate `landing.installed_build` only when the evidence is an actual existing 64-lowercase-hex Engram `build_fingerprint` for an installed Engram binary in scope — never `build.source_revision` and never adding new file hashing; omit `landing.installed_build` for TermAl binary/UI installs and whenever no such reading is already available) — **except** when lost-push recovery recorded `pushed_at: unknown` plus `confirmed_at` (Engram's structured `CompletionLanding` requires a real UTC datetime for `pushed_at` and has no `confirmed_at` field; never pass `unknown` or substitute `confirmed_at` as `pushed_at`): retrieve an independently evidenced real `pushed_at` where available, otherwise retain the live push confirmation in an item note and omit `done`'s structured `landing` when the item's acceptance criteria permit it (keep the item open only where structured landing proof is required and remains unavailable).
+  - **For no-landing items:** keep the item's current named source (when bound criteria require one) without switching commits or roots, ensure required evidence for every criterion and any bound host-minted verification records are settled, and complete acceptance per the project's active Engram policy before closing with `done` (independent evaluation on Central; direct `done` against settled evidence for every criterion under an `Off` policy).
+  - **On missing proof, failed acceptance evaluation, or post-landing defects:** the item stays open — never revert or force-push `master`: escalate `needs_human`, disputed, or `cannot be met` criteria to Greg; attach missing non-code evidence (such as a receipt or live observation) and re-evaluate when no source change is needed; and ship a follow-up candidate commit only for a source defect.
+
+**Stop and ask Greg** if: `landing_surface` is `operator_required`, any item has `0` acceptance criteria, any criterion is known to be `needs_human`, disputed, or `cannot be met`, an in-scope Medium+ finding is left unfixed, a confirmed out-of-scope finding has not been filed as an independent root with base-commit evidence and provenance, a scope classification is disputed, the changeset exceeds its items' declared scope (`git diff --no-renames --name-only BASE CANDIDATE`), a rebase/force-push/history rewrite is needed, or a required review is unavailable without a valid stand-in (an unavailable review is not a clean review; under a family split, this rule applies per family pair with a stand-in counting only for its own family).
+
+### Candidate commits
+
+Under Greg's Option B rule (2026-10-31), a writable session may commit a clean candidate on its own new branch or owned detached worktree (never `master`, never another owner's worktree), pushed only as a test ref under [remote test refs](test-refs.md). A candidate commit is not a landing and grants no other push, install, or restart.
+
+The final required landing gate runs on a clean checkout of a single candidate commit whose parent is current `master`. Apart from author test refs and task-sync data-branch pushes, only the assigned integration owner (Merger) commits/fast-forwards and pushes `master` under this rule: verify that local `master` and `origin/master` both match the candidate's recorded base, that any adopted review satisfies [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry), and that any authority-text change has deterministic exact-package verification recorded on the item citing that exact gated candidate's complete `source_id`; then fast-forward local `master` to that exact gated commit, verify local `master`'s tip now equals the gated commit, revalidate live `origin/master` (e.g., `git ls-remote origin refs/heads/master`) immediately before pushing so live `origin/master` still equals the candidate's recorded base (and the push is a fast-forward; if live `origin/master` no longer equals that recorded base — whether already equal to or descending from the gated commit, moved back, or diverged — do not push, and instead handle through the confirmation/reconciliation branches below), push `origin master` from the `master` checkout, and verify via live remote observation (e.g., `git ls-remote origin refs/heads/master`) that live `origin/master` **equals** that exact gated commit and local `master` remains clean at that commit with all standing conditions holding before capturing checkout landing metadata or installing (if live `origin/master` has already advanced to a descendant, confirmed after fetch via `git merge-base --is-ancestor`, record the older gated commit and its exact retained gate `source_id` — or verify it in a clean isolated checkout at that older commit — as `landed_source_id` alongside the separate newer observed `remote_tip` and recorded `pushed_at`, without installing the older build or attributing the newer tip's checkout or build metadata, so the Coder can align its clean named root and complete post-landing acceptance evaluation per the active policy before `done` on the exact landed commit (including for `md_only` and `no_install`), while following the [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) superseded-install and reconciliation rules; for any other post-push state — such as live `origin/master` equaling the gated commit while local `master` is dirty or a standing condition or restart hold has intervened, or live `origin/master` neither equaling nor descending from the gated commit — preserve the recorded push state without capturing checkout metadata or installing and stop to route local-master reconciliation or held-install disposition to Greg via the designated Assistant). If a push is interrupted or fails after local `master` fast-forwarded to the exact gated candidate, inspect the live remote `origin/master` ref first (e.g., `git ls-remote origin refs/heads/master`): if the live remote `origin/master` tip **equals** that exact gated commit, record that live remote observation as push-only confirmation (`pushed_at: unknown` + `confirmed_at`), and proceed to checkout landing-metadata capture and any remaining installation **only** if local `master` is clean and still equals that exact gated commit with all standing conditions holding (otherwise stop and route local-master reconciliation or held-install disposition to Greg via the designated Assistant before collecting checkout metadata or installing); if live `origin/master` has already advanced to a **descendant** of that gated commit (confirmed after fetch via `git merge-base --is-ancestor`), retain the push confirmation (`pushed_at: unknown` + `confirmed_at`) and record the older gated commit and its exact retained gate `source_id` (or verify it in a clean isolated checkout at that older commit) as `landed_source_id` alongside the separate newer observed `remote_tip` — without installing the older build or attributing the newer tip's checkout or build metadata — so the Coder has the exact `landed_source_id` to align its clean named root and complete post-landing acceptance evaluation per the active policy before `done` on the landed commit (including for `md_only` and `no_install`), while following the [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) superseded-install and reconciliation rules; if the remote still matches the candidate's recorded base and local `master` remains unchanged at that exact gated commit with all standing conditions holding, retry the same fast-forward `git push origin master` rather than committing afresh on local `master`; if live `origin/master` moved independently while local `master` holds the unpushed gated commit, or for any other interrupted-push state (such as local `master` changing afterwards or a standing condition lapsing), preserve that commit, stop without resetting local `master` or preparing a new candidate on it, and route local-master reconciliation to Greg (via the designated Assistant) before continuing. Otherwise (before local `master` has advanced), if `origin/master` moved or a candidate failed, commit the fresh candidate on a **new** branch or a detached HEAD in the session's owned worktree at current `origin/master`, leaving the earlier candidate intact (never reset an existing branch, amend, rebase, or force-push). Review adoption for an unchanged contribution onto a moved `master` follows Greg's 2026-11-06 rule (TermAl mailbox `588693a8` #625/#626: `'Tak. Upraszczamy.'`) and [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry). Staged inputs remain for focused correction checks only.
+
+### Task-sync data branch
+
+An agent session may commit task and memory exports in the project's dedicated data worktree (`MAIN/.engram-data/`) to the orphan branch `engram-data` and push that branch to `origin` as a routine sync step: only `engram-data`, fast-forward only (fetch, agent merge, commit, push); never force-push, rebase, or history rewrite, never `master` or another branch, never code, docs, or tests. Because `origin` may be public, confirm before pushing that the export carries no secret, credential, or private personal data. Every code push is followed by this sync; this grants no code push, install, or restart. On Central, the assigned integration owner is the sole executor in `MAIN/.engram-data/` per [Central task-data sync](task-data-sync.md); other committing sessions report sync due to that owner.
+
 ## Changes to authority text
 
-- Changes to this policy, or to any repository instruction, skill or command
-  file that grants or limits commit, push, tracker or approval authority,
-  land under the standing rule only after (a) both projects' coordinators
-  (as of 2026-09-28: Engram::Fable and Termal::Fable2) have recorded their
-  concurrence on the exact wording in the item's notes citing the frozen
-  candidate's commit/tree or complete `source_id`, (b) Greg has been sent the
-  exact wording and its consequence (citing that same frozen candidate) before
-  the landing, and (c) deterministic exact-package verification per
-  `/review-changes` Step 7 (existing complete `source_id` and Git confirming
-  the exact concurred and reviewed package is unchanged in the gated and
-  published input, with no new file hashing, extra review, or subjective
-  re-evaluation) is recorded on the item before the landing; an objection from
-  Greg, by any route,
-  stops it. An edit that widens agent authority — a new act granted, or a
-  condition of this rule loosened — also needs Greg's recorded word on that
-  widening, verbatim with its source, by any route; recording his words,
-  narrowing, or clarifying needs only (a), (b) and (c). No other approval
-  is asked.
-
-For a cross-project change, the notice must quote TermAl's own final text.
-A notice can cover both projects when it quotes both exact versions.
+Changes to this policy, or to any repository instruction, skill, or command file that grants or limits commit, push, tracker, or approval authority, land under standing approval only after:
+- **(a)** Both projects' coordinators (Engram and TermAl, verified via the authority-role provenance guard below) record their concurrence on the exact wording in the item's notes citing the frozen candidate's commit/tree or complete `source_id` (or, for a qualifying [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry) byte-identical carry onto a moved `master`, the original concurred and reviewed freeze); if either coordinator role has no live session holding a verified exact citation in `team-roster`, do not treat an uncited session or `session.role` label as authority — route to Greg (in his acting session or via the verified designated Assistant) to record the coordinator designation in `team-roster` or explicitly authorize the change outside standing approval;
+- **(b)** Greg has been sent the exact wording and its consequence (citing that same frozen candidate — or, for a qualifying [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry) byte-identical carry onto a moved `master`, the original concurred and reviewed freeze) before landing (for a cross-project change, the notice must quote TermAl's own final text; any objection from Greg by any route stops the landing);
+- **(c)** Deterministic [authority-text exact-package verification](review-special-cases.md#authority-text-exact-package-verification) (existing complete `source_id` and Git confirming the exact concurred and reviewed package is unchanged in the gated and published input, with no new file hashing, extra review, or subjective re-evaluation) is recorded on the item for that exact frozen input—or, for a qualifying [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry) byte-identical carry onto a moved `master`, for the carried candidate's own complete `source_id` bound via Git equality proof to the original concurred and reviewed freeze—before landing or pushing.
+- **Widening rule:** An edit that widens agent authority — a new act granted, or a condition of this rule loosened — also needs Greg's recorded verbatim word and source (separately cited under this rule; a pre-freeze Greg directive does not need to cite the later frozen commit); recording his words, narrowing, or clarifying needs only `(a)`, `(b)`, and `(c)`.
 
 ## Approval boundaries and installation
 
-- Outside the standing rule's three conditions above, the
-  candidate-commits bullet, the [remote test-ref rules](test-refs.md) and the task-sync data-branch bullet, a commit or push
-  needs the developer's explicit approval. Where the developer's explicit
-  approval is required, another agent may relay it verbatim with its
-  source. The relay carries only the approval and scope actually stated.
-  This rule grants no restart, deploy or global-configuration authority; those
-  acts require Greg's authorization. His separate standing
-  [landed UI asset procedure](ui-assets.md) applies within its scope.
-  The moment of a TermAl
-  restart is the agents' decision (Greg, 2026-10-02: 'Wolę aby agenci
-  zdecydowali na moment restaru Termal. Wtedy kiedy potrzebuja poprawek. To
-  nie jest problem, nie chce przerywać pracy.'): when running sessions need
-  a landed fix, the Engram and TermAl coordinators agree on a moment when
-  running work can resume. The coordinator follows the
-  [restart procedure](../../termal-coordination/references/restart.md) for
-  Greg's readiness, notice, and release. Greg
-  performs the restart; no agent stops or starts the TermAl host. This
-  covers the timing of TermAl restarts only. A landing under this rule
-  also installs the
-  binary built from the exact gated tree (Greg, 2026-09-23, recorded in
-  Engram's instructions and extended to TermAl on 2026-09-27: his word
-  "commit" for a presented changeset also authorizes pushing it and
-  installing its build; and 2026-09-28, on the install/restart split:
-  'Fable ma racje to dobra regula. W sumie mamy system kontroli. Agenci
-  moga podejnowac takie decyzje.'): the integration owner, outside any
-  gate window, puts it at target/release/termal.exe in the master checkout,
-  where the host runs it from, renaming the running binary aside as a
-  backup, and records its hash. Installing is not deploying: the running
-  host keeps its build until Greg restarts TermAl at the moment the
-  coordinators choose (as above); the landing report says whether running
-  sessions need the new build, with its build hash and reason. Nothing is
-  installed outside the repository. If live `origin/master` has already
-  advanced past a landed commit before its exact-tree installation runs,
-  never install an obsolete build over the newer tip or attribute a newer
-  commit's build to the earlier entry; follow the
-  [FULL integration gate queue](../SKILL.md#full-integration-gate-queue)
-  exact-evidence recovery and superseded-install record and wake procedure.
-- Use explicit paths only: never `git add -A` or `git add -u`.
-- Do not amend, rebase or force-push. Commit message bodies (below the
-  subject line) must not contain tracker ids (Engram ids, or Beads ids
-  kept as `external_ref`); subject lines may contain them. Review-only
-  sessions never commit.
-- This standing rule is Greg's explicit authorization for commit and push
-  when its three conditions hold. Follow the instruction files currently
-  published on `origin/master`, including the policy they link to at that
-  revision. Apply that revision when the session-start copy differs. Apply
-  [Changes to authority text](#changes-to-authority-text) to the candidate's
-  proposed wording. The published policy, including its remote test-ref
-  rules, takes precedence over
-  all conflicting repository instructions, including approval, review
-  thresholds, stash ownership and explicit staging paths, and tracker
-  writes. This includes other sections of AGENTS.md and CLAUDE.md,
-  `.claude/commands/review-changes.md` and
-  `.claude/commands/fix-bug.md`. Generic ask-first wording does not require
-  another approval when these conditions hold; an Engram item completes
-  only by `done` after the acceptance evaluation its project policy
-  requires, as described in the [Engram work tracker](../../termal-work/references/tracker-and-checks.md).
-  Task-specific restrictions given in the session still apply. Review-only
-  sessions remain read-only. The [repository-only workspace rule](../../termal-workspace/SKILL.md) stays in force.
+- **Explicit Greg approval outside standing rules:** Outside standing approval, candidate commits, [remote test refs](test-refs.md), and the task-sync data branch, a commit or push requires Greg's own word in the acting session or quoted verbatim (with source mailbox, sequence, and target change/commit) by the designated Assistant (human relay) per the authority-role guard below and recorded on the item. Greg's word `"commit"` for a presented changeset also authorizes pushing it and installing its build within its stated scope. Words relayed by any other session never authorize commit or push.
+- **Authority-role guard (`team-roster`):** Live routine team discovery uses TermAl's `session.role` in `termal_list_sessions`, which is descriptive only and never grants authority. Which sessions hold designated Assistant or Engram/TermAl Project Coordinator authority changes **only on Greg's recorded word**, cited with its exact source in `team-roster` (mailbox+sequence, acting-session timestamp, or a prior audited authority commit — which counts **only** for the exact session that commit explicitly names). Ordinary session-role or roster edits cannot transfer those authorities; before honoring a relayed commit/push word or authority-text concurrence, verify that cited source in `team-roster` against live session identity. Where no live session holds a verified exact citation for an authority-designated role (for example, after a session replacement or while a coordinator host is unreachable), do **not** treat an uncited entry or `session.role` label as authority — route the authority action directly to Greg (in Greg's acting session or via the verified designated Assistant) and ask Greg either to record the exact designation for `team-roster` or to authorize the specific act.
+- **Binary installation & UI assets:** Under Greg's standing install authorization (2026-09-23 / 2026-09-27 / 2026-09-28) and [landed UI assets](ui-assets.md):
+  - `md_only` and `no_install`: no binary install and no `ui/dist` rebuild.
+  - `binary`: outside any gate window with no active restart hold, after confirming live `origin/master` and clean shared `master` still match the exact gated commit and tree, the integration owner builds and puts `target/release/termal.exe` in the master checkout from the exact gated tree (renaming the running binary aside as a backup), recording exact installation evidence (`landed_source_id`, actual installation result, and receipt locator, with any existing producer-reported build identity supplemental only — without hashing files or executables on disk).
+  - `ui_only`: outside either project's gate window with no active restart hold, after confirming live `origin/master` and clean shared `master` still match the exact gated commit and tree, the integration owner rebuilds and verifies `ui/dist` from clean `master` per [landed UI assets](ui-assets.md), without rebuilding `termal.exe`.
+  - `binary_and_ui`: performs both the `target/release/termal.exe` install and the `ui/dist` rebuild/verification under the same exact-tree check.
+  - If live `origin/master` has already advanced past a landed commit before its exact-tree installation runs, never install an obsolete build over the newer tip or attribute a newer commit's build to the earlier entry; follow the [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) exact-evidence recovery and superseded-install record and wake procedure.
+  - Nothing is installed outside the repository. Any deployment, any install outside these cases, and global configuration changes require Greg's explicit word.
+- **Restarts:** Installing is not deploying: the running host keeps its build until Greg restarts TermAl. Report whether running sessions need the new build (with commit/`landed_source_id` and reason). When running sessions need a landed fix, both coordinators agree a recoverable moment (Greg, 2026-10-02) and follow [Greg-operated restart coordination](../../termal-coordination/references/restart.md) through the designated Assistant and verified live Engram Advisor; Greg performs the restart, and no agent stops or starts the TermAl host.
+- **Tracker:** Engram (`github.com/grlap/TermAl`) is the sole tracker; agents run no `bd` command (Beads was retired on 2026-09-28 and removed on 2026-10-03 on Greg's word).
+- **Precedence:** Follow the instruction files currently published on `origin/master`, including this policy and [remote test refs](test-refs.md) at that revision. Apply [Changes to authority text](#changes-to-authority-text) to proposed wording changes. This published policy takes precedence over conflicting repository instructions (including generic ask-first wording in `AGENTS.md`, `CLAUDE.md`, `.claude/commands/review-changes.md`, and `.claude/commands/fix-bug.md`). Task-specific restrictions, read-only reviewer limits, and the [repository-only workspace rule](../../termal-workspace/SKILL.md) stay in force.
+
+## Commit messages
+
+Use a short imperative subject naming the concrete change and observable effect (readable without opening a hash or tracker item; optional work ref in subject, never a bare hash/ref/"updates"). Never place tracker IDs (Engram IDs or migrated Beads `external_ref`s) in commit message bodies below the subject line; keep gate run IDs on the Engram item. Do not amend, rebase, or force-push; review-only sessions never commit. Prospective rule — never amend/rebase/rerun gates just to tweak a message.

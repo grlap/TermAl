@@ -45,6 +45,7 @@ Focus: Test coverage for changes, test quality, Vitest patterns.
      the last: 'Poprawic reviewers aby nigdy to nie wróciło.'; the rule and
      the other three quotes are in [TermAl test checks](../../.agents/skills/coder-test-execution/references/termal-checks.md))
    - Report a test that asserts on implementation text or shape instead of runtime behavior; do not request such a guard (`source_id` is exempt).
+   - **No wall-clock timer or deadline tests:** Report as Medium, for rewrite or deletion, any test that uses a real-time timer, sleep, or wall-clock completion deadline (for example, expecting an operation, child process, or check to finish within N seconds such as 60s, or asserting real-clock elapsed time). Never ask for a wall-clock timer test and never fix a test by extending its timeout. Test timeouts, expirations, and retries deterministically with an injected/controlled clock or explicit expiry delivery; test concurrency with explicit synchronization (barriers, channels, locks); test performance by counting observable operations (Greg, 2026-11-30).
 
 4. **React component tests** (Vitest + React Testing Library):
    - Test user interactions, not implementation details

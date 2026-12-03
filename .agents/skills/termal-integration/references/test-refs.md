@@ -19,7 +19,15 @@ The [Commit and push policy](landing-authority.md) controls these routes.
   merge. The push only creates that ref: the pusher first confirms it is absent
   on origin and never updates an existing ref. The candidate's parent must
   already be on origin, so that the push publishes no other commit. No review
-  is needed first. The repository is public and a pushed ref is visible to
+  is needed first. Authority-text restriction: an author test ref must not
+  publish unverified changes covered by
+  [Changes to authority text](landing-authority.md#changes-to-authority-text)
+  (never push authority-text changes before required
+  [authority-text exact-package verification](review-special-cases.md#authority-text-exact-package-verification)
+  is recorded on that exact `source_id`; if an authority-text package also includes
+  code or tests needing remote focused checks before review, split the
+  non-authority code/test changes into a separate non-authority candidate or
+  run focused checks locally without pushing). The repository is public and a pushed ref is visible to
   anyone, so before pushing, the pusher confirms the whole candidate is safe to
   publish and carries no secret. The runner fetches the ref into its own clone,
   checks the commit out in a fresh worktree whose index and tracked files equal
@@ -37,11 +45,11 @@ Use the local exact committed-input link gate for new Markdown-only
 candidates. Already authorized integration refs keep their publication,
 preflight and deterministic exact-package verification requirements. On a
 supported host, an acknowledged passing Lint-only record on the current clean
-named commit can admit evaluation under the
+named commit can admit evaluation or satisfy a bound Lint criterion under the
 [Lint verification contract](../../../../docs/test.md#which-stages-count-as-tests).
-Admission requires the original binding, source, body/digest and host-observed
-receipt. Lint gives no Test or Build credit, remote-ref preflight or publication
-authority. Follow the published authority for a push and the required compile
+Admission or satisfaction requires the original binding, source, body/digest
+and host-observed receipt. Lint gives no Test or Build credit, remote-ref
+preflight or publication authority. Follow the published authority for a push and the required compile
 and Test checks for preflight.
 
 - Test refs for remote runs. The assigned integration owner may
@@ -57,9 +65,9 @@ and Test checks for preflight.
   - Before pushing, the integration owner records the commit's complete
     `source_id` on the item. It is the only identity of the input. It must
     equal the reviewed candidate's recorded `source_id`, or, for a candidate
-    committed afresh on a newer master that adopts that review under the
-    candidate-commits bullet, that candidate's `source_id` recorded with the
-    adoption.
+    committed afresh on a newer master that adopts that review under
+    [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry),
+    that candidate's `source_id` recorded with the adoption.
   - Push only that commit, only with the refspec
     `<commit>:refs/heads/test/<item>-<commit8>`; never master, another branch
     or remote, a force-push, rebase or merge.
@@ -77,8 +85,8 @@ and Test checks for preflight.
     not count. A change to Windows-only code or tests also needs a Windows
     gate.
   - A failed gate returns the input to its owner. Landing follows the
-    standing approval, including installing the binary built from that
-    commit.
+    standing approval, including installing per `landing_surface` under
+    [landing authority](landing-authority.md#approval-boundaries-and-installation).
   - Delete the ref once its evidence is recorded, and at the latest when the
     item closes. Record the push and the deletion (commit id, `source_id`,
     times) on the item. This grants no other commit, push, install or

@@ -25,12 +25,14 @@ diff, including added and deleted files, as described in
 ```bash
 git rev-parse HEAD
 git status --porcelain --untracked-files=all
-git diff BASE COMMIT --
+git diff --no-renames --name-only BASE COMMIT --           # or -- <family paths> under a family split
+git diff BASE COMMIT --                                    # or -- <family paths> under a family split
 ```
 
 At the start and end, confirm that HEAD equals the record's commit and the
 checkout is clean. Require successful commands. Report the root, diff
-scope and both boundary checks.
+scope and both boundary checks, citing both the parent's complete `source_id`
+value and its record locator. When the parent brief supplies a proposed `landing_surface`, declared `--no-renames` in-scope path list, and proposed `authority_text: none | <authority paths>` (for the whole candidate, or for the assigned family subset under a module family split, where cross-family files may be read on demand for seam context), verify all three against the scoped diff and state explicit agreement with all three in TermAl's structured result `notes` array as well as in `Coverage` (or file a finding if any is wrong).
 A known intervening edit invalidates the affected result. If the parent
 record, candidate or diff cannot be read, report the coverage gap. If the
 selected committed diff is empty, report that and stop. Where correctness
@@ -42,8 +44,7 @@ Windows read-only Codex inspection: use the default shell; do not request bash o
 
 ## Step 2: Discover reviewers
 
-Run `find .claude/reviewers -name "*.md" 2>/dev/null` via Bash to find all available reviewer lens files.
-(Do NOT use the Glob tool here — it silently fails on Windows paths.)
+Discover all available reviewer lens files from the frozen candidate commit using a shell-neutral read-only Git command — for example, `git --no-pager ls-tree -r --name-only COMMIT -- .claude/reviewers` (do NOT use the Glob tool here — it silently fails on Windows paths — and do NOT request Bash in a Windows read-only Codex session).
 Read each file to get:
 - The reviewer name (from the filename, e.g., `rust.md` → "Rust")
 - The review instructions (the file content)
@@ -134,6 +135,10 @@ read-only Git checks at both boundaries.
 
 ## Changes Reviewed
 - [list of changed files]
+
+## Coverage
+- How the diff was seen (Git commands run), parent `source_id` record locator, root, diff scope, and start/end read-only Git boundary checks.
+- Explicit agreement with the parent's proposed `landing_surface`, declared `--no-renames` in-scope path list, and `authority_text: none | <authority paths>` (also stated in TermAl's structured result `notes` array), or any discrepancy filed as a finding.
 
 ## Actionable
 [Findings that require code changes, grouped by severity: Critical → High → Medium → Low]

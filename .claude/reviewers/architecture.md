@@ -71,6 +71,10 @@ For a new mechanism or a significant behavior change, the item states the goal, 
    - Suggested fixes should name the likely extraction boundary, not just say "split the file"
    - Do not require a refactor just because a file is already large; flag only meaningful new growth, new coupling, or missed low-risk extraction points introduced by the reviewed change
 
+10. **Absolute ban on file hashing and executable stamping**:
+    - **File/executable hashing (`source_id` only):** Report as High/Medium, for removal or rewrite, any code or design that hashes source/build/workspace inputs, executables (such as reading `std::env::current_exe()`), or ordinary files on disk to compute SHA-256 or similar digests. Only `source_id` is allowed for source/build/input identity; default answer is no — escalate to Greg for any exception (Greg, 2026-11-30).
+    - **Executable stamping:** Report as High/Medium, for removal or rewrite, any compile-time `build.rs` stamping, post-build binary patching, or runtime executable stamping (commit hash, dirty state, branch, or repo metadata, regardless of whether Cargo caching is affected). Default answer is no — escalate to Greg for any exception (Greg, 2026-11-30).
+
 ## What NOT to flag
 
 - The fact that `main.rs` is a long list of module declarations and glob imports, which lets backend code name shared types without a path (this is a known intentional tradeoff)

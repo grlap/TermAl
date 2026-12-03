@@ -49,6 +49,10 @@ Focus: Error handling, concurrency, async safety, idiomatic Rust patterns.
    - Flag `Send`/`Sync` bound violations
    - Flag shared mutable state without synchronization
 
+8. **Absolute ban on file hashing and executable stamping**:
+   - **File/executable hashing (`source_id` only):** Report as High/Medium, for removal or rewrite, any Rust code that hashes source/build/workspace inputs, executables (for example, hashing `std::env::current_exe()`), or ordinary files on disk. Only `source_id` is allowed; default answer is no — escalate to Greg for any exception (Greg, 2026-11-30).
+   - **Executable stamping:** Report as High/Medium, for removal or rewrite, any compile-time `build.rs` stamping, post-build binary patching, or runtime executable stamping (commit hash, dirty state, branch, or repo metadata, regardless of whether Cargo caching is affected). Default answer is no — escalate to Greg for any exception (Greg, 2026-11-30).
+
 ## What NOT to flag
 
 - Using `std::thread` for agent runtime threads (intentional — these do blocking stdio)

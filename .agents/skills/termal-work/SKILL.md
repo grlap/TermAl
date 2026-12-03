@@ -16,9 +16,14 @@ Use search for additional lookup after the listing.
 
 Keep status, queue orders, holds, handoffs, and one-off decisions and evidence
 on the relevant Engram item. Preserve important attributed decisions there
-with their exact words, source, and scope. Put reusable procedures in the
-relevant repository skill. Keep project memories for durable recovery facts
-whose value extends beyond one item. Cross-project coordination belongs on
+with their exact words, source, and scope. Put reusable procedures and role
+definitions in the relevant repository skill. Keep project memories for durable
+recovery facts whose value extends beyond one item; discover routine active
+sessions and `session.role` live from TermAl `termal_list_sessions`, and keep
+only the authority-designated role provenance guard (and host capacity notes)
+in the single `team-roster` project memory (revised in place via `--revise`,
+never duplicated or hardcoded in repository files — see
+[team roles](../team-roles/SKILL.md)). Cross-project coordination belongs on
 the work it concerns.
 
 Aim for roughly 10–20 useful active memories in this project. Before adding
