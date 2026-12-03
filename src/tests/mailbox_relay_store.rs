@@ -596,7 +596,7 @@ fn mailbox_relay_pin_allows_only_connection_accounting_to_advance_not_enrollment
 
 #[test]
 fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_settled_history() {
-    let (_root, _path, store) = store();
+    let (_root, path, store) = store();
     let (base_relay, peer) = envelope(&store);
     let store_id = mailbox_relay_store_id(&store.connection().unwrap()).unwrap();
 
@@ -657,7 +657,73 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
             seed_receipt = Some(receipt);
         }
     }
-    let seed_receipt_json = serde_json::to_string(&seed_receipt.unwrap()).unwrap();
+    let seed_receipt = seed_receipt.unwrap();
+    let seed_receipt_json = serde_json::to_string(&seed_receipt).unwrap();
+    // Seed two adjacent ordinary inbound messages targeting `base_relay.sender`
+    // (which lives on THIS store) and admit real target-side wake notifications
+    // for both sequences so `read_message_op` exercises populated home AND
+    // target progress lookups (`mailbox_relay_association`,
+    // `mailbox_relay_notification`, and multi-sequence recursive expansion in
+    // `MailboxRelayWakeSegment::read`) against the same 200 -> 4,000-row store.
+    let mut inbound_first = base_relay.clone();
+    inbound_first.sender = base_relay.target.clone();
+    inbound_first.target = base_relay.sender.clone();
+    inbound_first.idempotency_key = "seed-inbound-target-progress-1".into();
+    let inbound_first_receipt = store
+        .append_mailbox_relay(&inbound_first, &peer, || Ok(()), |_| Ok(()))
+        .unwrap();
+    let inbound_first_seq = inbound_first_receipt.sequence;
+    let inbound_first_wake = MailboxRelayWake {
+        version: MAILBOX_RELAY_VERSION,
+        conversation: base_relay.conversation.clone(),
+        sender: inbound_first.sender.clone(),
+        target: inbound_first.target.clone(),
+        mailbox_id: inbound_first_receipt.mailbox_id.clone(),
+        message_id: inbound_first_receipt.message_id.clone(),
+        sequence: inbound_first_seq,
+        unread_count: 1,
+        sender_name: "Mac root".into(),
+        topic: Some("Build".into()),
+    };
+    store
+        .receive_mailbox_relay_notification(&inbound_first_wake, &peer, false, || Ok(()))
+        .unwrap();
+
+    let mut inbound_relay = inbound_first.clone();
+    inbound_relay.idempotency_key = "seed-inbound-target-progress-2".into();
+    let inbound_receipt = store
+        .append_mailbox_relay(&inbound_relay, &peer, || Ok(()), |_| Ok(()))
+        .unwrap();
+    let inbound_message_id = inbound_receipt.message_id.clone();
+    let inbound_wake = MailboxRelayWake {
+        version: MAILBOX_RELAY_VERSION,
+        conversation: base_relay.conversation.clone(),
+        sender: inbound_relay.sender.clone(),
+        target: inbound_relay.target.clone(),
+        mailbox_id: inbound_receipt.mailbox_id.clone(),
+        message_id: inbound_receipt.message_id.clone(),
+        sequence: inbound_receipt.sequence,
+        unread_count: 2,
+        sender_name: "Mac root".into(),
+        topic: Some("Build".into()),
+    };
+    store
+        .receive_mailbox_relay_notification(&inbound_wake, &peer, false, || Ok(()))
+        .unwrap();
+    assert_eq!(inbound_receipt.sequence, inbound_first_seq + 1);
+    store
+        .connection()
+        .unwrap()
+        .execute(
+            "UPDATE mailbox_relay_notifications SET queued=1 WHERE mailbox_id=?1 AND target_key=?2 AND through_sequence IN (?3, ?4)",
+            rusqlite::params![
+                inbound_receipt.mailbox_id,
+                base_relay.sender.participant_key(),
+                inbound_first_seq,
+                inbound_receipt.sequence
+            ],
+        )
+        .unwrap();
     // Pin one unsettled conversation that has no association row yet.
     assert!(
         store
@@ -741,29 +807,269 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         }
     };
 
-    // Baseline with 200 settled rows, then grow settled history 12.5x to 2,500 rows.
+    let measure_cold_page_reads = |run_op: &dyn Fn(&MailboxStore)| -> (i32, Duration) {
+        let cold_store = MailboxStore::open(&path).expect("reopen cold mailbox store");
+        let flush_and_reset_misses = |store: &MailboxStore, flush_cache: bool| -> i32 {
+            let connection = store.connection().expect("cold connection");
+            if flush_cache {
+                connection
+                    .execute_batch("PRAGMA shrink_memory;")
+                    .expect("flush sqlite page cache before cold measurement");
+            }
+            let mut miss = 0;
+            let mut hiwtr = 0;
+            // SAFETY: `connection.handle()` is exclusively borrowed under the mutex guard.
+            unsafe {
+                assert_eq!(
+                    rusqlite::ffi::sqlite3_db_status(
+                        connection.handle(),
+                        rusqlite::ffi::SQLITE_DBSTATUS_CACHE_MISS,
+                        &mut miss,
+                        &mut hiwtr,
+                        1,
+                    ),
+                    rusqlite::ffi::SQLITE_OK
+                );
+            }
+            miss
+        };
+        let _ = flush_and_reset_misses(&cold_store, true);
+        let started = std::time::Instant::now();
+        run_op(&cold_store);
+        let elapsed = started.elapsed();
+        let page_reads = flush_and_reset_misses(&cold_store, false);
+        (page_reads, elapsed)
+    };
+    let list_op = |target_store: &MailboxStore| {
+        let listed = target_store
+            .mailbox_relay_conversations(&base_relay.sender)
+            .unwrap();
+        assert_eq!(listed.len(), 3);
+        let summaries = {
+            let connection = target_store.connection().unwrap();
+            mailbox_summaries_for_session_with_empty(
+                &connection,
+                &base_relay.sender.participant_key(),
+                true,
+            )
+            .unwrap()
+        };
+        assert_eq!(summaries.len(), 2);
+        let names = [
+            base_relay.sender.native_session_id.clone(),
+            base_relay.target.native_session_id.clone(),
+        ];
+        for summary in &summaries {
+            let conversation = target_store
+                .mailbox_relay_association(&base_relay.sender, &summary.id)
+                .unwrap()
+                .expect("association present for listed relay mailbox");
+            // Match production `list_native_mailbox_relays` (`src/mailbox_relay_routes.rs:670`),
+            // which persists/refreshes the association via `remember_mailbox_relay` per row.
+            target_store
+                .remember_mailbox_relay(&conversation, &summary.id, &names, || Ok(()))
+                .unwrap();
+        }
+    };
+    let read_message_op = |target_store: &MailboxStore| {
+        let listed = target_store
+            .mailbox_relay_conversations(&base_relay.sender)
+            .unwrap();
+        assert!(
+            listed
+                .iter()
+                .any(|conv| conv.home == base_relay.conversation.home)
+        );
+        let mut message = target_store
+            .read_message(&base_relay.sender.participant_key(), &inbound_message_id)
+            .unwrap();
+        assert_eq!(message.id, inbound_message_id);
+        let associated = target_store
+            .mailbox_relay_association(&base_relay.sender, &message.mailbox_id)
+            .unwrap()
+            .expect("association present for seeded message");
+        assert_eq!(associated.home, base_relay.conversation.home);
+        target_store
+            .attach_mailbox_relay_home_progress(&mut message)
+            .unwrap();
+        // Match production `attach_native_mailbox_relay_progress` ->
+        // `observe_native_mailbox_relay_target` (`src/mailbox_relay_progress.rs:120-156`)
+        // on the populated recipient (`base_relay.sender`) and assert the
+        // decoded notification and computed wake segment.
+        let target_associated = target_store
+            .mailbox_relay_association(&base_relay.sender, &message.mailbox_id)
+            .unwrap()
+            .expect("target association present for seeded inbound message");
+        assert_eq!(target_associated, base_relay.conversation);
+        let notification = target_store
+            .mailbox_relay_notification(&base_relay.sender, &message.mailbox_id, message.sequence)
+            .unwrap()
+            .expect("populated recipient notification present");
+        assert_eq!(notification.wake.message_id, inbound_message_id);
+        assert_eq!(notification.wake.sequence, message.sequence);
+        assert!(notification.queued);
+        let segment = {
+            let connection = target_store.connection().unwrap();
+            MailboxRelayWakeSegment::read(
+                &connection,
+                &base_relay.sender,
+                &message.mailbox_id,
+                message.sequence,
+            )
+            .unwrap()
+        };
+        assert!(
+            segment.contains(inbound_first_seq) && segment.contains(message.sequence),
+            "computed wake segment must expand from the anchor across adjacent ordinary notifications ({inbound_first_seq} and {})",
+            message.sequence
+        );
+        assert!(
+            !segment.contains(0),
+            "computed wake segment must remain bounded above zero"
+        );
+    };
+    let admit_op = |key: &str| {
+        let mut admit_relay = base_relay.clone();
+        admit_relay.idempotency_key = key.to_owned();
+        let peer_clone = peer.clone();
+        let sender_session = base_relay.sender.native_session_id.clone();
+        let key_owned = key.to_owned();
+        move |target_store: &MailboxStore| {
+            // Match production native send admission (`src/mailbox_relay_routes.rs:349`),
+            // which checks retained intent lookup before `pin_mailbox_relay`.
+            assert!(
+                target_store
+                    .mailbox_relay_intent(&sender_session, &key_owned)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                target_store
+                    .pin_mailbox_relay(&admit_relay, &peer_clone, || Ok(()))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    };
+    let measure_repeated_cold = |runs: usize, run_op: &dyn Fn(&MailboxStore)| -> (i32, Duration) {
+        let mut max_pages = 0;
+        let mut durations = Vec::with_capacity(runs);
+        for _ in 0..runs {
+            let (pages, dur) = measure_cold_page_reads(run_op);
+            max_pages = max_pages.max(pages);
+            durations.push(dur);
+        }
+        durations.sort();
+        (max_pages, durations[durations.len() / 2])
+    };
+    let measure_repeated_admit = |prefix: &str, runs: usize| -> (i32, Duration) {
+        let mut max_pages = 0;
+        let mut durations = Vec::with_capacity(runs);
+        for idx in 0..runs {
+            let key = format!("{prefix}-{idx}");
+            let op = admit_op(&key);
+            let (pages, dur) = measure_cold_page_reads(&op);
+            max_pages = max_pages.max(pages);
+            durations.push(dur);
+            // Settle each benchmarked admission so pending count stays at 1.
+            let mut admit_relay = base_relay.clone();
+            admit_relay.idempotency_key = key;
+            let receipt = store
+                .append_mailbox_relay(&admit_relay, &peer, || Ok(()), |_| Ok(()))
+                .unwrap();
+            store
+                .settle_mailbox_relay(&admit_relay, &receipt, || Ok(()))
+                .unwrap();
+        }
+        durations.sort();
+        (max_pages, durations[durations.len() / 2])
+    };
+
+    // Baseline with 200 settled rows, then grow settled history 20x to 4,000 rows.
     insert_settled_history(0, 200);
     let (cap_steps_200, cap_scans_200) =
         measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
     let (conv_steps_200, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+    let (list_pages_200, list_dur_200) = measure_repeated_cold(5, &list_op);
+    let (read_pages_200, read_dur_200) = measure_repeated_cold(5, &read_message_op);
+    let (admit_pages_200, admit_dur_200) = measure_repeated_admit("admit-bench-200", 5);
 
-    insert_settled_history(200, 2_500);
-    let (cap_steps_2500, cap_scans_2500) =
+    insert_settled_history(200, 4_000);
+    let (cap_steps_4000, cap_scans_4000) =
         measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
-    let (conv_steps_2500, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+    let (conv_steps_4000, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+    let (full_table_scan_pages_4000, _) =
+        measure_cold_page_reads(&|target_store: &MailboxStore| {
+            let count: i64 = target_store
+                .connection()
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM mailbox_relay_intents WHERE length(receipt_json) >= 0",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(count >= 4_000, "expected >= 4000 settled rows, got {count}");
+        });
+    let (list_pages_4000, list_dur_4000) = measure_repeated_cold(5, &list_op);
+    let (read_pages_4000, read_dur_4000) = measure_repeated_cold(5, &read_message_op);
+    let (admit_pages_4000, admit_dur_4000) = measure_repeated_admit("admit-bench-4000", 5);
 
     assert_eq!(
-        cap_steps_200, cap_steps_2500,
+        cap_steps_200, cap_steps_4000,
         "pending capacity check VM steps must be independent of settled history size"
     );
     assert_eq!(
-        cap_scans_200, cap_scans_2500,
+        cap_scans_200, cap_scans_4000,
         "pending capacity check index steps must be independent of settled history size"
     );
     assert_eq!(
-        conv_steps_200, conv_steps_2500,
+        conv_steps_200, conv_steps_4000,
         "conversation discovery VM steps must be independent of settled history size"
     );
+    assert!(
+        full_table_scan_pages_4000 >= 400,
+        "4,000 settled relay rows should span >= 400 SQLite pages on a full table scan, got {full_table_scan_pages_4000}"
+    );
+    for (op_name, pages_200, pages_4000, dur_200, dur_4000) in [
+        (
+            "list",
+            list_pages_200,
+            list_pages_4000,
+            list_dur_200,
+            list_dur_4000,
+        ),
+        (
+            "read_message",
+            read_pages_200,
+            read_pages_4000,
+            read_dur_200,
+            read_dur_4000,
+        ),
+        (
+            "admit_intent",
+            admit_pages_200,
+            admit_pages_4000,
+            admit_dur_200,
+            admit_dur_4000,
+        ),
+    ] {
+        assert!(
+            pages_4000 <= 64,
+            "{op_name} cold page reads at 4,000 settled rows must stay bounded (<= 64 pages vs {full_table_scan_pages_4000} full-table pages), got {pages_4000} (baseline@200={pages_200})"
+        );
+        assert!(
+            pages_4000 <= pages_200 + 16,
+            "{op_name} cold page reads must not scale linearly with 20x settled history growth: 200 rows={pages_200}, 4,000 rows={pages_4000} (full scan={full_table_scan_pages_4000})"
+        );
+        // Compare repeated median latency at 4,000 rows against 200 rows
+        // (with a modest 50ms noise floor for loaded CI hosts).
+        let latency_ceiling = (dur_200 * 5).max(Duration::from_millis(50));
+        assert!(
+            dur_4000 <= latency_ceiling,
+            "{op_name} median latency at 4,000 settled rows ({dur_4000:?}) must stay bounded relative to 200 rows ({dur_200:?}, ceiling={latency_ceiling:?})"
+        );
+    }
 
     // Membership and deduplication remain exact across settled associations + pending intents.
     let conversations = store

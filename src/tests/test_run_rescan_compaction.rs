@@ -541,9 +541,22 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     let stamp = test_run_dir_stamp(&review_dir);
     let now = std::time::SystemTime::now();
 
+    let no_uninstalled = HashSet::new();
+
     // First scan while directory is freshly modified (< 2s settle window).
     TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::from_secs(60))));
-    let first = test_runs_directories_cached(&common, &mut cache, now, None, false);
+    let first = test_runs_directories_cached(
+        &common,
+        &mut cache,
+        now,
+        None,
+        true,
+        false,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert_eq!(first.runs.len(), 1);
     assert!(
         !cache.review_dirs[&review_dir].settled_when_enumerated,
@@ -561,7 +574,18 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
     TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
     let settled_now = std::time::SystemTime::now() + Duration::from_secs(5);
-    let second = test_runs_directories_cached(&common, &mut cache, settled_now, None, false);
+    let second = test_runs_directories_cached(
+        &common,
+        &mut cache,
+        settled_now,
+        None,
+        true,
+        false,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert_eq!(second.runs.len(), 2, "must discover same-bucket addition");
     assert!(
         cache.review_dirs[&review_dir].settled_when_enumerated,
@@ -571,7 +595,18 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
 
     // Next scan with unchanged stamp reuses the settled listing with 0 read_dirs.
     TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
-    let third = test_runs_directories_cached(&common, &mut cache, settled_now, None, false);
+    let third = test_runs_directories_cached(
+        &common,
+        &mut cache,
+        settled_now,
+        None,
+        true,
+        false,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert_eq!(third.runs.len(), 2);
     assert_eq!(TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()), 0);
     let _ = stamp;
@@ -583,10 +618,32 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     let preserved_stamp = test_run_dir_stamp(&review_dir);
     cache.review_dirs.get_mut(&review_dir).unwrap().stamp = preserved_stamp;
     TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
-    let cached_only = test_runs_directories_cached(&common, &mut cache, settled_now, None, false);
+    let cached_only = test_runs_directories_cached(
+        &common,
+        &mut cache,
+        settled_now,
+        None,
+        true,
+        false,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert_eq!(cached_only.runs.len(), 2);
     assert_eq!(TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()), 0);
-    let forced_enum = test_runs_directories_cached(&common, &mut cache, settled_now, None, true);
+    let forced_enum = test_runs_directories_cached(
+        &common,
+        &mut cache,
+        settled_now,
+        None,
+        true,
+        true,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert_eq!(
         forced_enum.runs.len(),
         3,
@@ -598,14 +655,36 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     // 2. Transient read_dir failure must never be cached as authoritative or empty.
     let mut err_cache = TestRunDirCache::default();
     TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = Some(review_dir.clone()));
-    let failed = test_runs_directories_cached(&common, &mut err_cache, settled_now, None, false);
+    let failed = test_runs_directories_cached(
+        &common,
+        &mut err_cache,
+        settled_now,
+        None,
+        true,
+        false,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert!(failed.runs.is_empty());
     assert!(
         !err_cache.review_dirs.contains_key(&review_dir),
         "failed read_dir must not be cached as an authoritative empty listing"
     );
     TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
-    let recovered = test_runs_directories_cached(&common, &mut err_cache, settled_now, None, false);
+    let recovered = test_runs_directories_cached(
+        &common,
+        &mut err_cache,
+        settled_now,
+        None,
+        true,
+        false,
+        None,
+        false,
+        None,
+        &no_uninstalled,
+    );
     assert_eq!(
         recovered.runs.len(),
         2,
@@ -866,4 +945,765 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
             .any(|run| run.run_id == cold_new_id),
         "due periodic audit on active tick must bypass cache and sweep cold worktrees"
     );
+
+    // 7. Real `wait-forced` scan discovers mtime-preserving directory membership
+    // changes in both cached `review-runs` AND cached `.git/worktrees` even
+    // when stamps are unchanged and recent scans just ran.
+    let wf_run_id = "test-wait-forced-preserved-mtime";
+    let mut wf_pass = passed_results();
+    wf_pass["runId"] = json!(wf_run_id);
+    write_run(
+        &cold_dir,
+        wf_run_id,
+        full_request(repo_b.path(), &test_run_timestamp()),
+        Some(wf_pass),
+    );
+    let wf_wt_review = repo_b.join(".git/worktrees/wt-wait-forced-same-mtime/review-runs");
+    fs::create_dir_all(&wf_wt_review).unwrap();
+    let wf_wt_run_id = "test-wait-forced-new-wt-preserved-mtime";
+    let mut wf_wt_pass = passed_results();
+    wf_wt_pass["runId"] = json!(wf_wt_run_id);
+    write_run(
+        &wf_wt_review,
+        wf_wt_run_id,
+        full_request(repo_b.path(), &test_run_timestamp()),
+        Some(wf_wt_pass),
+    );
+    let preserved_wf_review_stamp = test_run_dir_stamp(&cold_canonical);
+    let repo_b_worktrees_canonical =
+        normalize_user_facing_path(&fs::canonicalize(repo_b.join(".git/worktrees")).unwrap());
+    let preserved_wf_worktrees_stamp = test_run_dir_stamp(&repo_b_worktrees_canonical);
+    {
+        let mut inner = fixture_a.state.inner.lock().unwrap();
+        let cached_review = inner
+            .test_runs
+            .dir_cache
+            .review_dirs
+            .get_mut(&cold_canonical)
+            .expect("cold review-runs cached before wait-forced");
+        cached_review.stamp = preserved_wf_review_stamp;
+        cached_review.settled_when_enumerated = true;
+        let cached_wt = inner
+            .test_runs
+            .dir_cache
+            .worktrees
+            .get_mut(&repo_b_worktrees_canonical)
+            .expect("repo B worktrees cached before wait-forced");
+        cached_wt.stamp = preserved_wf_worktrees_stamp;
+        cached_wt.settled_when_enumerated = true;
+        let now = std::time::Instant::now();
+        inner.test_runs.last_full_dir_scan = Some(now);
+        inner.test_runs.last_compacted_audit = Some(now);
+    }
+    // Fast active tick reuses the settled cache and does NOT see either new run.
+    let _ = fixture_a.state.refresh_test_runs_from("active");
+    assert!(
+        !fixture_a
+            .summaries()
+            .iter()
+            .any(|run| run.run_id == wf_run_id || run.run_id == wf_wt_run_id),
+        "fast active tick should not re-enumerate settled dirs with unchanged mtime"
+    );
+    // Calling the real `wait-forced` entrypoint bypasses the dir cache and
+    // discovers both mtime-preserving directory membership changes immediately.
+    let _ = fixture_a.state.refresh_test_runs_from("wait-forced");
+    let wf_ids: HashSet<String> = fixture_a
+        .summaries()
+        .into_iter()
+        .map(|run| run.run_id)
+        .collect();
+    assert!(
+        wf_ids.contains(wf_run_id),
+        "wait-forced must discover mtime-preserving new run inside cached review-runs"
+    );
+    assert!(
+        wf_ids.contains(wf_wt_run_id),
+        "wait-forced must discover mtime-preserving new worktree under cached .git/worktrees"
+    );
+}
+
+#[test]
+fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
+    struct ResetOverrides;
+    impl Drop for ResetOverrides {
+        fn drop(&mut self) {
+            TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+            TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+        }
+    }
+    let _reset = ResetOverrides;
+
+    let measure_at_scale = |worktree_count: usize, compacted_count: usize| {
+        let fixture = RunFixture::new(&format!("scale-bound-{worktree_count}-{compacted_count}"));
+        let worktrees_root = fixture.root.join(".git/worktrees");
+        for idx in 0..worktree_count {
+            let wt_review = worktrees_root.join(format!("wt-{idx:04}/review-runs"));
+            fs::create_dir_all(&wt_review).unwrap();
+            if idx < compacted_count {
+                let run_id = format!("test-scale-compacted-{idx:04}");
+                let mut results = passed_results();
+                results["runId"] = json!(run_id);
+                let run_dir = write_run(
+                    &wt_review,
+                    &run_id,
+                    full_request(&fixture.root, "2026-10-01T00:00:00.000Z"),
+                    Some(results),
+                );
+                let disk = TestRunDisk::read(&run_dir, None).expect("compacted fixture run");
+                let mut inner = fixture.state.inner.lock().unwrap();
+                let scanned = TestRunScanned {
+                    disk: Arc::new(disk),
+                    state: TestRunState::Passed,
+                    unknown_reason: None,
+                    project_id: Some(fixture.project_id.clone()),
+                };
+                let summary = test_run_minimal_summary(test_run_summary(&inner, &scanned));
+                inner.test_run_compacted.insert(
+                    run_id.clone(),
+                    TestRunCompacted {
+                        compacted: true,
+                        request_identity: scanned.disk.request_identity.clone(),
+                        summary,
+                        registration: None,
+                        observations: Vec::new(),
+                        request_stamp: scanned.disk.request_stamp,
+                        results_stamp: scanned.disk.results_stamp,
+                        reason: "Compacted scale fixture.".to_owned(),
+                        artifact_conflict: false,
+                        artifact_unavailable: false,
+                    },
+                );
+                inner.test_runs.compactions_durable.insert(run_id);
+            }
+        }
+        // Add one active running run in main `.git/review-runs`.
+        let active_id = "test-scale-active";
+        let mut active_results = json!({
+            "runId": active_id,
+            "status": "running",
+            "currentStage": "tests",
+            "pid": std::process::id(),
+            "stages": []
+        });
+        active_results["updatedAt"] = json!(test_run_timestamp());
+        write_run(
+            &fixture.runs_dir(),
+            active_id,
+            full_request(&fixture.root, &test_run_timestamp()),
+            Some(active_results),
+        );
+
+        TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+        TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+        assert!(fixture.state.refresh_test_runs_from("initial"));
+
+        let reset_counters = || {
+            TEST_RUN_DIR_STATS.with(|c| c.set(0));
+            TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+            TEST_RUN_FILE_STATS.with(|c| c.set(0));
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+            TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.set(0));
+        };
+
+        // 1. Steady-state 2s active tick.
+        reset_counters();
+        assert!(fixture.state.refresh_test_runs_from("active"));
+        let active_metrics = (
+            TEST_RUN_DIR_STATS.with(|c| c.get()),
+            TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()),
+            TEST_RUN_FILE_STATS.with(|c| c.get()),
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
+            TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
+        );
+
+        // 2. Steady-state idle probe (`test_run_tracked_dirs_changed`).
+        reset_counters();
+        assert!(!fixture.state.test_run_tracked_dirs_changed());
+        let idle_probe_metrics = (
+            TEST_RUN_DIR_STATS.with(|c| c.get()),
+            TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
+        );
+
+        // 3. Steady-state periodic sweep tick (both 10s dir sweep and 60s compacted audit due).
+        {
+            let mut inner = fixture.state.inner.lock().unwrap();
+            let past = std::time::Instant::now()
+                - TEST_RUN_COMPACTED_AUDIT_INTERVAL
+                - Duration::from_secs(1);
+            inner.test_runs.last_full_dir_scan = Some(past);
+            inner.test_runs.last_compacted_audit = Some(past);
+        }
+        reset_counters();
+        assert!(fixture.state.refresh_test_runs_from("active"));
+        let periodic_metrics = (
+            TEST_RUN_DIR_STATS.with(|c| c.get()),
+            TEST_RUN_FILE_STATS.with(|c| c.get()),
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
+            TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
+        );
+
+        (active_metrics, idle_probe_metrics, periodic_metrics)
+    };
+
+    let (active_60, probe_60, periodic_60) = measure_at_scale(60, 60);
+    let (active_300, probe_300, periodic_300) = measure_at_scale(300, 300);
+
+    // Active tick: identical O(1) bounds at 60 vs 300 (5x growth).
+    assert_eq!(
+        active_60, active_300,
+        "active tick work must not scale with historical N"
+    );
+    assert_eq!(
+        active_300.1, 0,
+        "steady active tick must do 0 directory enumerations"
+    );
+    assert_eq!(
+        active_300.3, 0,
+        "steady active tick must do 0 lock-held compacted scans"
+    );
+    assert!(
+        active_300.0 <= 6,
+        "steady active dir stats={}",
+        active_300.0
+    );
+    assert!(
+        active_300.2 <= 4,
+        "steady active file stats={}",
+        active_300.2
+    );
+    assert!(
+        active_300.4 <= 12,
+        "steady active lock tracked ops={}",
+        active_300.4
+    );
+
+    // Idle probe: identical O(1) bounds at 60 vs 300 (<= hot + TEST_RUN_IDLE_PROBE_COLD_BUDGET).
+    assert_eq!(
+        probe_60, probe_300,
+        "idle probe work must not scale with historical N"
+    );
+    assert!(
+        probe_300.0 <= TEST_RUN_IDLE_PROBE_COLD_BUDGET + 4,
+        "idle probe dir stats must stay O(1) bounded, got {}",
+        probe_300.0
+    );
+    assert!(
+        probe_300.1 <= TEST_RUN_IDLE_PROBE_COLD_BUDGET + 4,
+        "idle probe lock tracked ops must stay O(1) bounded, got {}",
+        probe_300.1
+    );
+
+    // Periodic sweep + compacted audit: bounded by constant batch caps at 300 (5x growth).
+    assert_eq!(
+        periodic_300.2, 0,
+        "steady periodic sweep must do 0 lock-held compacted scans"
+    );
+    assert!(
+        periodic_300.0 <= TEST_RUN_COLD_DIR_SWEEP_BATCH + 6,
+        "periodic sweep dir stats must stay bounded by batch cap, got {}",
+        periodic_300.0
+    );
+    assert!(
+        periodic_300.1 <= TEST_RUN_COMPACTED_AUDIT_BATCH * 2 + 6,
+        "periodic compacted audit file stats must stay bounded by batch cap, got {}",
+        periodic_300.1
+    );
+    assert!(
+        periodic_300.3 <= TEST_RUN_COLD_DIR_SWEEP_BATCH + 12,
+        "periodic sweep lock tracked ops must stay bounded by batch cap, got {}",
+        periodic_300.3
+    );
+    assert!(
+        periodic_300.0 <= periodic_60.0 + 4 && periodic_300.1 <= periodic_60.1 + 16,
+        "periodic sweep must not grow linearly from N=60 ({periodic_60:?}) to N=300 ({periodic_300:?})"
+    );
+
+    // 4. Deleting `results.json` inside an already-indexed terminal run without
+    // changing the parent `review-runs` listing/mtime must still be detected by
+    // the background `idle-backstop` scan (no indefinite fast-terminal reuse).
+    let backstop_fixture = RunFixture::new("idle-backstop-terminal-revalidation");
+    let term_id = "test-terminal-artifact-loss";
+    let mut term_results = passed_results();
+    term_results["runId"] = json!(term_id);
+    let term_dir = write_run(
+        &backstop_fixture.runs_dir(),
+        term_id,
+        full_request(&backstop_fixture.root, &test_run_timestamp()),
+        Some(term_results),
+    );
+    TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+    TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+    assert!(!backstop_fixture.state.refresh_test_runs_from("initial"));
+    assert_eq!(
+        backstop_fixture.summary(term_id).state,
+        TestRunState::Passed
+    );
+    fs::remove_file(term_dir.join("results.json")).unwrap();
+    // Two `idle-backstop` scans expire the 1-rescan transient read-error grace
+    // without touching the parent `review-runs` directory stamp.
+    let _ = backstop_fixture
+        .state
+        .refresh_test_runs_from("idle-backstop");
+    let _ = backstop_fixture
+        .state
+        .refresh_test_runs_from("idle-backstop");
+    assert_eq!(
+        backstop_fixture.summary(term_id).state,
+        TestRunState::Unknown,
+        "idle-backstop must re-stat indexed terminal runs and notice deleted results.json"
+    );
+
+    // 5. Multi-repository shared cold-sweep budget: 3 local repositories with
+    // 50 cold worktrees each (150 total) still share the single 32-dir cold
+    // budget per steady-state periodic tick instead of multiplying 3x.
+    let multi_fixture = RunFixture::new("multi-repo-shared-budget-0");
+    let mut extra_repos = Vec::new();
+    for repo_idx in 1..=2 {
+        let extra = TestTempRoot::create(&format!("multi-repo-shared-budget-{repo_idx}"));
+        run_git_test_command_output(extra.path(), &["init"]);
+        {
+            let mut inner = multi_fixture.state.inner.lock().unwrap();
+            inner.create_project(
+                Some(format!("Extra-{repo_idx}")),
+                extra.path().to_string_lossy().into_owned(),
+                LOCAL_REMOTE_ID.to_owned(),
+            );
+        }
+        extra_repos.push(extra);
+    }
+    let all_repo_roots: Vec<PathBuf> = std::iter::once(multi_fixture.root.clone())
+        .chain(extra_repos.iter().map(|r| r.path().to_path_buf()))
+        .collect();
+    for root in &all_repo_roots {
+        for idx in 0..50 {
+            fs::create_dir_all(root.join(format!(".git/worktrees/wt-{idx:03}/review-runs")))
+                .unwrap();
+        }
+    }
+    assert!(!multi_fixture.state.refresh_test_runs_from("initial"));
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    assert!(!multi_fixture.state.refresh_test_runs_from("idle-backstop"));
+    let multi_repo_dir_stats = TEST_RUN_DIR_STATS.with(|c| c.get());
+    assert!(
+        multi_repo_dir_stats <= TEST_RUN_COLD_DIR_SWEEP_BATCH + all_repo_roots.len() * 2 + 2,
+        "3 repos with 150 total worktrees must share the single {TEST_RUN_COLD_DIR_SWEEP_BATCH}-dir cold budget, got {multi_repo_dir_stats} dir stats"
+    );
+}
+
+#[test]
+fn periodic_sweep_prunes_removed_worktree_separates_audit_cursor_revalidates_workdir_cache_and_keeps_duplicate_run_id_deterministic()
+ {
+    struct ResetOverrides;
+    impl Drop for ResetOverrides {
+        fn drop(&mut self) {
+            TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+            TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+        }
+    }
+    let _reset = ResetOverrides;
+    TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+    TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+
+    // 1. Periodic `.git/worktrees` re-enumeration detecting a removed worktree
+    // while `.git/worktrees` mtime is unchanged (`worktrees_stamp_matches == true`)
+    // must prune the removed `review-runs` entry from `TestRunTrackedDirs::by_common`
+    // via the partial-scan removal path (not a full scan) so subsequent idle
+    // probes stay quiet.
+    let prune_fixture = RunFixture::new("periodic-prune-removed-worktree");
+    let wt_dir =
+        normalize_user_facing_path(&fs::canonicalize(prune_fixture.root.join(".git")).unwrap())
+            .join("worktrees");
+    let keep_dir = wt_dir.join("wt-keep/review-runs");
+    let gone_dir = wt_dir.join("wt-gone/review-runs");
+    fs::create_dir_all(&keep_dir).unwrap();
+    fs::create_dir_all(&gone_dir).unwrap();
+    assert!(!prune_fixture.state.refresh_test_runs_from("initial"));
+    let tracked_has_gone = |fixture: &RunFixture| {
+        let inner = fixture.state.inner.lock().unwrap();
+        inner
+            .test_runs
+            .tracked_dirs
+            .by_common
+            .values()
+            .any(|dirs| dirs.contains_key(&gone_dir))
+    };
+    assert!(
+        tracked_has_gone(&prune_fixture),
+        "initial scan must track wt-gone/review-runs"
+    );
+    fs::remove_dir_all(wt_dir.join("wt-gone")).unwrap();
+    // Deterministically force equal stamps between disk and cache on both
+    // Windows and Unix so `worktrees_stamp_matches == true` and only the
+    // partial `bypass_periodic_cache` path re-enumerates `.git/worktrees`.
+    let current_wt_stamp = test_run_dir_stamp(&wt_dir).expect("worktrees dir still exists");
+    {
+        let mut inner = prune_fixture.state.inner.lock().unwrap();
+        inner
+            .test_runs
+            .dir_cache
+            .worktrees
+            .get_mut(&wt_dir)
+            .expect("worktrees cached after initial scan")
+            .stamp = Some(current_wt_stamp);
+        inner
+            .test_runs
+            .tracked_dirs
+            .set_stamp_for_test(|dir| dir == &wt_dir, Some(current_wt_stamp));
+        inner.test_runs.last_compacted_audit =
+            Some(std::time::Instant::now() - Duration::from_secs(120));
+        inner.test_runs.last_full_dir_scan =
+            Some(std::time::Instant::now() - Duration::from_secs(120));
+    }
+    assert_eq!(
+        prune_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .worktrees
+            .get(&wt_dir)
+            .unwrap()
+            .stamp,
+        test_run_dir_stamp(&wt_dir),
+        "cached worktrees stamp must equal current disk stamp before partial audit"
+    );
+    let _ = prune_fixture.state.refresh_test_runs_from("idle-backstop");
+    assert!(
+        !tracked_has_gone(&prune_fixture),
+        "periodic worktrees re-enumeration with equal stamp must prune removed worktree from TestRunTrackedDirs::by_common"
+    );
+    assert!(
+        !prune_fixture.state.test_run_tracked_dirs_changed(),
+        "idle probe after pruning removed worktree must not repeatedly flag the deleted dir"
+    );
+
+    // 2. Separate 60 s audit cold cursor: with 192 (= 6 * 32) cold worktrees,
+    // interleaving 5 normal 10 s sweeps with each 60 s equal-stamp bypass sweep
+    // must advance the audit sweep across distinct slices instead of landing on
+    // the same slice [0..32) every time.
+    let audit_fixture = RunFixture::new("separate-audit-cold-cursor");
+    let common_dir =
+        normalize_user_facing_path(&fs::canonicalize(audit_fixture.root.join(".git")).unwrap());
+    let total_cold = TEST_RUN_COLD_DIR_SWEEP_BATCH * 6;
+    for idx in 0..total_cold {
+        fs::create_dir_all(common_dir.join(format!("worktrees/wt-{idx:03}/review-runs"))).unwrap();
+    }
+    let mut cache = TestRunDirCache::default();
+    let now = std::time::SystemTime::now();
+    let empty_hot = HashSet::new();
+    let empty_uninstalled = HashSet::new();
+    let _ = test_runs_directories_cached(
+        &common_dir,
+        &mut cache,
+        now,
+        Some(&empty_hot),
+        true,
+        true,
+        None,
+        false,
+        None,
+        &empty_uninstalled,
+    );
+    let audit_1 = test_runs_directories_cached(
+        &common_dir,
+        &mut cache,
+        now,
+        Some(&empty_hot),
+        false,
+        false,
+        Some(TEST_RUN_COLD_DIR_SWEEP_BATCH),
+        true,
+        None,
+        &empty_uninstalled,
+    );
+    for _ in 0..5 {
+        let _ = test_runs_directories_cached(
+            &common_dir,
+            &mut cache,
+            now,
+            Some(&empty_hot),
+            false,
+            false,
+            Some(TEST_RUN_COLD_DIR_SWEEP_BATCH),
+            false,
+            None,
+            &empty_uninstalled,
+        );
+    }
+    let audit_2 = test_runs_directories_cached(
+        &common_dir,
+        &mut cache,
+        now,
+        Some(&empty_hot),
+        false,
+        false,
+        Some(TEST_RUN_COLD_DIR_SWEEP_BATCH),
+        true,
+        None,
+        &empty_uninstalled,
+    );
+    let main_review_dir = common_dir.join("review-runs");
+    let cold_1: HashSet<_> = audit_1
+        .visited_review_dirs
+        .into_iter()
+        .filter(|dir| dir != &main_review_dir)
+        .collect();
+    let cold_2: HashSet<_> = audit_2
+        .visited_review_dirs
+        .into_iter()
+        .filter(|dir| dir != &main_review_dir)
+        .collect();
+    assert_eq!(cold_1.len(), TEST_RUN_COLD_DIR_SWEEP_BATCH);
+    assert_eq!(cold_2.len(), TEST_RUN_COLD_DIR_SWEEP_BATCH);
+    assert!(
+        cold_1.is_disjoint(&cold_2),
+        "consecutive 60 s audit sweeps must rotate across disjoint cold slices despite 5 interleaved 10 s sweeps"
+    );
+
+    // 3. `dir_cache.workdir_review_dirs` never caches `None`, re-resolves when
+    // `.git` changes to a recreated worktree, and prunes closed session workdirs.
+    let cache_fixture = RunFixture::new("workdir-review-dir-cache");
+    let session_wt = TestTempRoot::create("workdir-review-dir-session");
+    let wt_a_gitdir = cache_fixture.root.join(".git/worktrees/wt-alpha");
+    let wt_b_gitdir = cache_fixture
+        .root
+        .join(".git/worktrees/wt-beta-longer-name");
+    fs::create_dir_all(wt_a_gitdir.join("review-runs")).unwrap();
+    fs::create_dir_all(wt_b_gitdir.join("review-runs")).unwrap();
+    let (session_id, workdir_key) = {
+        let mut inner = cache_fixture.state.inner.lock().unwrap();
+        let created = inner.create_session(
+            Agent::Codex,
+            Some("Workdir-Cache".into()),
+            session_wt.path().to_string_lossy().into_owned(),
+            None,
+            None,
+        );
+        let id = created.session.id.clone();
+        let workdir = created.session.workdir.clone();
+        let idx = inner.find_session_index(&id).unwrap();
+        inner.sessions[idx].session.status = SessionStatus::Active;
+        (id, workdir)
+    };
+    // First scan while `.git` is missing: must NOT cache a negative entry.
+    let _ = cache_fixture.state.refresh_test_runs_from("initial");
+    assert!(
+        !cache_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .workdir_review_dirs
+            .contains_key(&workdir_key),
+        "missing .git must never be cached as None in workdir_review_dirs"
+    );
+    // Write `.git` pointing to wt-alpha -> must resolve and cache wt-alpha.
+    fs::write(
+        session_wt.path().join(".git"),
+        format!("gitdir: {}\n", wt_a_gitdir.display()),
+    )
+    .unwrap();
+    let _ = cache_fixture.state.refresh_test_runs_from("active");
+    let resolved_a = cache_fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .dir_cache
+        .workdir_review_dirs
+        .get(&workdir_key)
+        .map(|(_, path)| path.clone())
+        .expect("wt-alpha review-runs cached");
+    assert_eq!(
+        resolved_a,
+        normalize_user_facing_path(&fs::canonicalize(&wt_a_gitdir).unwrap()).join("review-runs")
+    );
+    // Rewrite `.git` pointing to wt-beta-longer-name (different length + mtime)
+    // -> must re-resolve to wt-beta.
+    fs::write(
+        session_wt.path().join(".git"),
+        format!("gitdir: {}\n", wt_b_gitdir.display()),
+    )
+    .unwrap();
+    let _ = cache_fixture.state.refresh_test_runs_from("active");
+    let resolved_b = cache_fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .dir_cache
+        .workdir_review_dirs
+        .get(&workdir_key)
+        .map(|(_, path)| path.clone())
+        .expect("wt-beta review-runs updated");
+    assert_eq!(
+        resolved_b,
+        normalize_user_facing_path(&fs::canonicalize(&wt_b_gitdir).unwrap()).join("review-runs")
+    );
+    // Test uncanonicalizable missing target: must NOT be cached until target exists.
+    let missing_gitdir = cache_fixture.root.join(".git/worktrees/wt-not-yet-created");
+    let dot_git_path = session_wt.path().join(".git");
+    fs::write(
+        &dot_git_path,
+        format!("gitdir: {}\n", missing_gitdir.display()),
+    )
+    .unwrap();
+    let _ = cache_fixture.state.refresh_test_runs_from("active");
+    assert!(
+        !cache_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .workdir_review_dirs
+            .contains_key(&workdir_key),
+        "uncanonicalizable gitdir target must not be cached in workdir_review_dirs"
+    );
+    // Test equal-length, equal-mtime `.git` replacement: periodic audit sweep
+    // (`audit_compacted_due`) must revalidate and update the cached path even
+    // when `(len, mtime)` matches identically.
+    let wt_eq_1 = cache_fixture.root.join(".git/worktrees/wt-eq-1");
+    let wt_eq_2 = cache_fixture.root.join(".git/worktrees/wt-eq-2");
+    fs::create_dir_all(wt_eq_1.join("review-runs")).unwrap();
+    fs::create_dir_all(wt_eq_2.join("review-runs")).unwrap();
+    let content_1 = format!("gitdir: {}\n", wt_eq_1.display());
+    let content_2 = format!("gitdir: {}\n", wt_eq_2.display());
+    assert_eq!(content_1.len(), content_2.len());
+    fs::write(&dot_git_path, &content_1).unwrap();
+    let orig_mtime = fs::metadata(&dot_git_path).unwrap().modified().unwrap();
+    let _ = cache_fixture.state.refresh_test_runs_from("active");
+    assert_eq!(
+        cache_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .workdir_review_dirs
+            .get(&workdir_key)
+            .map(|(_, path)| path.clone()),
+        Some(normalize_user_facing_path(&fs::canonicalize(&wt_eq_1).unwrap()).join("review-runs"))
+    );
+    // Replace `.git` with equal-length target and restore exact original mtime.
+    fs::write(&dot_git_path, &content_2).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&dot_git_path)
+        .unwrap()
+        .set_modified(orig_mtime)
+        .unwrap();
+    let meta_after = fs::metadata(&dot_git_path).unwrap();
+    assert_eq!(meta_after.len(), content_1.len() as u64);
+    assert_eq!(meta_after.modified().unwrap(), orig_mtime);
+    {
+        let mut inner = cache_fixture.state.inner.lock().unwrap();
+        inner.test_runs.last_compacted_audit =
+            Some(std::time::Instant::now() - Duration::from_secs(120));
+    }
+    let _ = cache_fixture.state.refresh_test_runs_from("idle-backstop");
+    assert_eq!(
+        cache_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .workdir_review_dirs
+            .get(&workdir_key)
+            .map(|(_, path)| path.clone()),
+        Some(normalize_user_facing_path(&fs::canonicalize(&wt_eq_2).unwrap()).join("review-runs")),
+        "periodic audit sweep must revalidate equal-length, equal-mtime .git pointers"
+    );
+    // Remove session -> must prune stale workdir entry from `workdir_review_dirs`.
+    {
+        let mut inner = cache_fixture.state.inner.lock().unwrap();
+        inner
+            .sessions
+            .retain(|record| record.session.id != session_id);
+    }
+    let _ = cache_fixture.state.refresh_test_runs_from("active");
+    assert!(
+        !cache_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .workdir_review_dirs
+            .contains_key(&workdir_key),
+        "closed session workdir must be pruned from workdir_review_dirs"
+    );
+
+    // 4. Deterministic duplicate `run_id` resolution across rotated multi-repo
+    // sweeps: rotating `repo_sweep_cursor` must never flip which repo wins.
+    let dup_fixture = RunFixture::new("dup-run-id-repo-a");
+    let repo_b = TestTempRoot::create("dup-run-id-repo-b");
+    run_git_test_command_output(repo_b.path(), &["init"]);
+    {
+        let mut inner = dup_fixture.state.inner.lock().unwrap();
+        inner.create_project(
+            Some("Dup-Repo-B".into()),
+            repo_b.path().to_string_lossy().into_owned(),
+            LOCAL_REMOTE_ID.to_owned(),
+        );
+    }
+    let dup_id = "test-dup-multi-repo-id";
+    let mut dup_results = passed_results();
+    dup_results["runId"] = json!(dup_id);
+    let _ = write_run(
+        &dup_fixture.runs_dir(),
+        dup_id,
+        full_request(&dup_fixture.root, &test_run_timestamp()),
+        Some(dup_results.clone()),
+    );
+    let _ = write_run(
+        &repo_b.path().join(".git/review-runs"),
+        dup_id,
+        full_request(repo_b.path(), &test_run_timestamp()),
+        Some(dup_results),
+    );
+    // Add cold worktrees in both repos so `repo_sweep_cursor` rotates across scans.
+    for idx in 0..40 {
+        fs::create_dir_all(
+            dup_fixture
+                .root
+                .join(format!(".git/worktrees/wt-{idx:02}/review-runs")),
+        )
+        .unwrap();
+        fs::create_dir_all(
+            repo_b
+                .path()
+                .join(format!(".git/worktrees/wt-{idx:02}/review-runs")),
+        )
+        .unwrap();
+    }
+    let _ = dup_fixture.state.refresh_test_runs_from("initial");
+    let winner_initial = dup_fixture.summary(dup_id).run_dir.clone();
+    for cursor in [0usize, 1, 0, 1] {
+        dup_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .repo_sweep_cursor = cursor;
+        let _ = dup_fixture.state.refresh_test_runs_from("idle-backstop");
+        assert_eq!(
+            dup_fixture.summary(dup_id).run_dir,
+            winner_initial,
+            "duplicate run_id winner must remain deterministic when repo_sweep_cursor={cursor}"
+        );
+    }
 }

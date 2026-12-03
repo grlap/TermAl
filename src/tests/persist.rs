@@ -5234,8 +5234,9 @@ fn sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads() {
         .expect("full scan should succeed")
     };
 
-    // 1. Long-lived state connection (64 MiB): second scan is 100% cache hits.
-    let state_conn = open_sqlite_state_connection(&db_path).expect("state reopen");
+    // 1. Long-lived state connection (64 MiB): repeat reads AND repeat writes
+    // reuse SQLite's connection page cache with zero cache misses.
+    let mut state_conn = open_sqlite_state_connection(&db_path).expect("state reopen");
     assert_eq!(full_scan(&state_conn), 1_600 * 3_800);
     let (_, warm_misses) = db_cache_stats(&state_conn, true);
     assert!(
@@ -5251,6 +5252,34 @@ fn sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads() {
     assert!(
         reuse_hits > 1_000,
         "expected >1000 cache hits, got {reuse_hits}"
+    );
+    let repeated_write_and_read = |conn: &mut rusqlite::Connection, byte: u8| {
+        let updated = vec![byte; 3_800];
+        let tx = conn.transaction().expect("begin repeated write tx");
+        {
+            let mut stmt = tx
+                .prepare("UPDATE payload_pages SET body = ?1 WHERE id % 2 = ?2")
+                .expect("prepare update");
+            stmt.execute(rusqlite::params![&updated, i64::from(byte % 2)])
+                .expect("execute update");
+        }
+        tx.commit().expect("commit repeated write tx");
+        assert_eq!(full_scan(conn), 1_600 * 3_800);
+    };
+    // Warm dirty/WAL write paths once, then verify repeated multi-MiB writes + reads
+    // hit zero cache misses on the 64 MiB connection.
+    repeated_write_and_read(&mut state_conn, 0x61);
+    let _ = db_cache_stats(&state_conn, true);
+    repeated_write_and_read(&mut state_conn, 0x62);
+    repeated_write_and_read(&mut state_conn, 0x63);
+    let (write_reuse_hits, write_reuse_misses) = db_cache_stats(&state_conn, true);
+    assert_eq!(
+        write_reuse_misses, 0,
+        "configured 64 MiB cache must reuse all pages across repeated multi-MiB writes and reads"
+    );
+    assert!(
+        write_reuse_hits > 2_000,
+        "expected >2000 cache hits across repeated writes and reads, got {write_reuse_hits}"
     );
     drop(state_conn);
 
@@ -5270,8 +5299,9 @@ fn sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads() {
     );
     drop(read_conn);
 
-    // 3. Control: default 2 MiB cache (-2000) thrashes on the exact same 6 MiB fixture.
-    let default_conn = rusqlite::Connection::open(&db_path).expect("default reopen");
+    // 3. Control: default 2 MiB cache (-2000) thrashes on both repeated reads
+    // and repeated writes against the exact same 6 MiB fixture.
+    let mut default_conn = rusqlite::Connection::open(&db_path).expect("default reopen");
     default_conn
         .execute_batch("PRAGMA cache_size = -2000;")
         .expect("set default 2 MiB cache");
@@ -5282,5 +5312,13 @@ fn sqlite_configured_cache_size_reuses_pages_across_multi_megabyte_reads() {
     assert!(
         default_misses > 1_000,
         "2 MiB default cache should thrash on repeat 6 MiB scan, got {default_misses} misses"
+    );
+    repeated_write_and_read(&mut default_conn, 0x64);
+    let _ = db_cache_stats(&default_conn, true);
+    repeated_write_and_read(&mut default_conn, 0x65);
+    let (_, default_write_misses) = db_cache_stats(&default_conn, true);
+    assert!(
+        default_write_misses > 1_000,
+        "2 MiB default cache should thrash on repeated multi-MiB writes/reads, got {default_write_misses} misses"
     );
 }

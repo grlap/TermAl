@@ -159,6 +159,10 @@ pub(crate) fn test_run_dir_stamp(dir: &FsPath) -> Option<std::time::SystemTime> 
     fs::metadata(dir).ok()?.modified().ok()
 }
 
+/// Maximum cold historical worktree `review-runs` directories probed per
+/// steady-state background sweep tick so metadata ops stay O(1) bounded.
+pub(crate) const TEST_RUN_COLD_DIR_SWEEP_BATCH: usize = 32;
+
 /// Cached directory entries keyed by modification time. A cached listing is
 /// only eligible for reuse if its stamp was ALREADY settled past the
 /// timestamp-granularity window when `fs::read_dir` completed without error,
@@ -169,6 +173,11 @@ pub(crate) struct TestRunCachedDirEntries {
     pub(crate) stamp: Option<std::time::SystemTime>,
     pub(crate) settled_when_enumerated: bool,
     pub(crate) entries: Vec<PathBuf>,
+    /// Set to `TestRunCompactedTargetsCache::membership_generation` when every
+    /// entry in this cached directory was confirmed installed-compacted during
+    /// a scan, allowing skipped cold directories to avoid cloning historical
+    /// compacted paths across status-only updates and live-run inserts.
+    pub(crate) compacted_only_at_gen: Option<u64>,
 }
 
 /// Cached directory listings keyed by modification time so quiescent worktrees
@@ -177,16 +186,39 @@ pub(crate) struct TestRunCachedDirEntries {
 pub(crate) struct TestRunDirCache {
     pub(crate) worktrees: HashMap<PathBuf, TestRunCachedDirEntries>,
     pub(crate) review_dirs: HashMap<PathBuf, TestRunCachedDirEntries>,
+    /// Round-robin cursor per `.git/worktrees` directory for bounded steady-state
+    /// cold worktree sweeps.
+    pub(crate) cold_sweep_cursors: HashMap<PathBuf, usize>,
+    /// Separate round-robin cursor per `.git/worktrees` directory for periodic
+    /// equal-stamp cache-bypass sweeps so normal sweeps cannot align with and
+    /// repeatedly select the same cold slice.
+    pub(crate) audit_cold_sweep_cursors: HashMap<PathBuf, usize>,
+    /// Round-robin repository cursor so the per-tick cold sweep budget
+    /// (`TEST_RUN_COLD_DIR_SWEEP_BATCH`) is shared across all local repositories.
+    pub(crate) repo_sweep_cursor: usize,
+    /// Separate round-robin repository cursor for periodic equal-stamp bypass sweeps.
+    pub(crate) audit_repo_sweep_cursor: usize,
+    /// Cached `workdir -> ((dot_git_len, dot_git_mtime), linked worktree review-runs dir)`
+    /// resolution so active rescans do not re-read `.git` and re-canonicalize on
+    /// every 2 s tick, while retrying misses, noticing recreated worktrees, and
+    /// pruning closed session workdirs.
+    pub(crate) workdir_review_dirs: HashMap<String, ((u64, std::time::SystemTime), PathBuf)>,
 }
 
 pub(crate) struct TestRunDirectoryScan {
     pub(crate) runs: Vec<PathBuf>,
     pub(crate) changed_review_dirs: HashSet<PathBuf>,
+    pub(crate) visited_review_dirs: HashSet<PathBuf>,
+    pub(crate) removed_review_dirs: Vec<PathBuf>,
+    pub(crate) cold_dirs_probed: usize,
     pub(crate) full_scan_performed: bool,
     pub(crate) active_partial_scan: bool,
     pub(crate) worktrees_dir: PathBuf,
     pub(crate) active_review_dirs: Vec<PathBuf>,
     pub(crate) tracked: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    /// Subset of `tracked` that should always be probed in `test_run_tracked_dirs_changed`
+    /// (the `.git/worktrees` dir, main `review-runs`, and hot worktree `review-runs`).
+    pub(crate) hot_tracked: Vec<(PathBuf, Option<std::time::SystemTime>)>,
 }
 
 fn test_run_dir_stamp_settled(
@@ -252,17 +284,24 @@ fn test_run_read_dir_complete(dir: &FsPath, filter_runs: bool) -> Option<Vec<Pat
 /// `hot_review_dirs` is supplied (fast active ticks while a run is running),
 /// avoids re-statting quiescent worktrees until the next full sweep or a
 /// `worktrees` dir change.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn test_runs_directories_cached(
     common_dir: &FsPath,
     cache: &mut TestRunDirCache,
     now: std::time::SystemTime,
     hot_review_dirs: Option<&HashSet<PathBuf>>,
+    full_scan_requested: bool,
     bypass_dir_cache: bool,
+    cold_sweep_budget: Option<usize>,
+    bypass_periodic_cache: bool,
+    compacted_only_gen: Option<u64>,
+    uninstalled_compacted_dirs: &HashSet<PathBuf>,
 ) -> TestRunDirectoryScan {
     let main_review_dir = common_dir.join("review-runs");
     let worktrees = common_dir.join("worktrees");
     let worktrees_stamp = test_run_dir_stamp(&worktrees);
     let mut tracked = vec![(worktrees.clone(), worktrees_stamp)];
+    let mut hot_tracked = vec![(worktrees.clone(), worktrees_stamp)];
 
     let mut changed_review_dirs = HashSet::new();
     let previous_worktrees = cache.worktrees.get(&worktrees).cloned();
@@ -270,12 +309,15 @@ pub(crate) fn test_runs_directories_cached(
         .as_ref()
         .is_some_and(|cached| cached.stamp == worktrees_stamp);
     let worktrees_reused = !bypass_dir_cache
+        && !bypass_periodic_cache
         && worktrees_stamp_matches
         && previous_worktrees
             .as_ref()
             .is_some_and(|cached| cached.settled_when_enumerated);
 
     let mut worktrees_read_failed = false;
+    let mut newly_discovered_worktree_dirs = HashSet::<PathBuf>::new();
+    let mut removed_review_dirs = Vec::<PathBuf>::new();
     let worktree_review_dirs = if worktrees_reused {
         previous_worktrees
             .as_ref()
@@ -284,6 +326,7 @@ pub(crate) fn test_runs_directories_cached(
     } else if worktrees_stamp.is_none() {
         if let Some(previous) = &previous_worktrees {
             for old_dir in &previous.entries {
+                removed_review_dirs.push(old_dir.clone());
                 if cache.review_dirs.remove(old_dir).is_some() {
                     changed_review_dirs.insert(old_dir.clone());
                 }
@@ -295,6 +338,7 @@ pub(crate) fn test_runs_directories_cached(
                 stamp: None,
                 settled_when_enumerated: true,
                 entries: Vec::new(),
+                compacted_only_at_gen: None,
             },
         );
         Vec::new()
@@ -304,11 +348,18 @@ pub(crate) fn test_runs_directories_cached(
             Some(discovered) => {
                 if let Some(previous) = &previous_worktrees {
                     let current_set: HashSet<&PathBuf> = discovered.iter().collect();
+                    let previous_set: HashSet<&PathBuf> = previous.entries.iter().collect();
                     for old_dir in &previous.entries {
-                        if !current_set.contains(old_dir)
-                            && cache.review_dirs.remove(old_dir).is_some()
-                        {
-                            changed_review_dirs.insert(old_dir.clone());
+                        if !current_set.contains(old_dir) {
+                            removed_review_dirs.push(old_dir.clone());
+                            if cache.review_dirs.remove(old_dir).is_some() {
+                                changed_review_dirs.insert(old_dir.clone());
+                            }
+                        }
+                    }
+                    for new_dir in &discovered {
+                        if !previous_set.contains(new_dir) {
+                            newly_discovered_worktree_dirs.insert(new_dir.clone());
                         }
                     }
                 }
@@ -318,6 +369,7 @@ pub(crate) fn test_runs_directories_cached(
                         stamp: worktrees_stamp,
                         settled_when_enumerated: settled_now,
                         entries: discovered.clone(),
+                        compacted_only_at_gen: None,
                     },
                 );
                 discovered
@@ -337,33 +389,90 @@ pub(crate) fn test_runs_directories_cached(
         }
     };
 
-    // If bypassing the directory cache, or the worktrees directory itself
-    // changed, failed enumeration, or was never cached, do a full review-dir
-    // check for this repo so cold worktrees and newly added or removed
-    // worktrees are discovered immediately even on an active tick.
-    let effective_hot = if bypass_dir_cache || !worktrees_stamp_matches || worktrees_read_failed {
-        None
-    } else {
-        hot_review_dirs
-    };
+    // If a full scan or cache bypass was requested, or the worktrees directory
+    // itself changed, failed enumeration, or was never cached, do a full
+    // review-dir check for this repo so newly added/removed worktrees are
+    // discovered immediately. A periodic worktrees re-enumeration whose
+    // listing is unchanged stays bounded to hot dirs + cold batch + any newly
+    // discovered worktree dirs.
+    let full_repo_scan = full_scan_requested
+        || bypass_dir_cache
+        || !worktrees_stamp_matches
+        || worktrees_read_failed
+        || cold_sweep_budget.is_none();
+
+    // Select a bounded round-robin slice of cold worktrees for steady-state
+    // periodic sweeps so filesystem stats stay O(1) bounded as total historical
+    // worktrees grow.
+    let mut cold_batch = HashSet::<PathBuf>::new();
+    let mut cold_dirs_probed = 0usize;
+    if !full_repo_scan {
+        cold_batch.extend(newly_discovered_worktree_dirs);
+        if let Some(budget) = cold_sweep_budget.filter(|budget| *budget > 0) {
+            let total = worktree_review_dirs.len();
+            if total > 0 {
+                let cursors = if bypass_periodic_cache {
+                    &mut cache.audit_cold_sweep_cursors
+                } else {
+                    &mut cache.cold_sweep_cursors
+                };
+                let cursor = cursors.entry(worktrees.clone()).or_insert(0);
+                if *cursor >= total {
+                    *cursor = 0;
+                }
+                let mut checked = 0usize;
+                let mut scanned_slots = 0usize;
+                while checked < budget && scanned_slots < total {
+                    let idx = (*cursor + scanned_slots) % total;
+                    scanned_slots += 1;
+                    let candidate = &worktree_review_dirs[idx];
+                    let is_hot = hot_review_dirs.is_some_and(|hot| hot.contains(candidate));
+                    if !is_hot && cold_batch.insert(candidate.clone()) {
+                        checked += 1;
+                    }
+                }
+                *cursor = (*cursor + scanned_slots) % total;
+                cold_dirs_probed = checked;
+            }
+        }
+    }
 
     let mut review_dirs = Vec::with_capacity(1 + worktree_review_dirs.len());
     review_dirs.push(main_review_dir.clone());
     review_dirs.extend(worktree_review_dirs);
 
     let mut runs = Vec::new();
+    let mut visited_review_dirs = HashSet::new();
+    let mut all_visited = !worktrees_read_failed;
     for review_dir in &review_dirs {
-        if let Some(hot) = effective_hot {
-            if review_dir != &main_review_dir && !hot.contains(review_dir) {
-                if let Some(cached) = cache.review_dirs.get(review_dir) {
-                    runs.extend(cached.entries.iter().cloned());
-                }
-                continue;
+        let is_main = review_dir == &main_review_dir;
+        let is_hot = is_main || hot_review_dirs.is_some_and(|hot| hot.contains(review_dir));
+        let in_cold_batch = !is_hot && cold_batch.contains(review_dir);
+        let dir_has_uninstalled_compacted = uninstalled_compacted_dirs.contains(review_dir);
+        if dir_has_uninstalled_compacted {
+            if let Some(cached) = cache.review_dirs.get_mut(review_dir) {
+                cached.compacted_only_at_gen = None;
             }
         }
+        if !full_repo_scan && !is_hot && !in_cold_batch {
+            all_visited = false;
+            if let Some(cached) = cache.review_dirs.get(review_dir) {
+                let skip_compacted_only = !dir_has_uninstalled_compacted
+                    && compacted_only_gen.is_some()
+                    && cached.compacted_only_at_gen == compacted_only_gen;
+                if !skip_compacted_only {
+                    runs.extend(cached.entries.iter().cloned());
+                }
+            }
+            continue;
+        }
 
+        visited_review_dirs.insert(review_dir.clone());
         let stamp = test_run_dir_stamp(review_dir);
         tracked.push((review_dir.clone(), stamp));
+        if is_hot {
+            hot_tracked.push((review_dir.clone(), stamp));
+        }
         if stamp.is_none() {
             if cache.review_dirs.remove(review_dir).is_some() {
                 changed_review_dirs.insert(review_dir.clone());
@@ -371,27 +480,35 @@ pub(crate) fn test_runs_directories_cached(
             continue;
         }
 
-        let cached_entry = cache.review_dirs.get(review_dir).cloned();
-        let stamp_matches = cached_entry
-            .as_ref()
-            .is_some_and(|cached| cached.stamp == stamp);
-        if !bypass_dir_cache
-            && stamp_matches
-            && cached_entry
-                .as_ref()
-                .is_some_and(|cached| cached.settled_when_enumerated)
-        {
-            if let Some(cached) = cached_entry {
-                runs.extend(cached.entries);
+        let bypass_this_dir = bypass_dir_cache || bypass_periodic_cache;
+        let (stamp_matches, cache_hit_entries_needed) = match cache.review_dirs.get(review_dir) {
+            Some(cached) => {
+                let matches = cached.stamp == stamp;
+                if !bypass_this_dir && matches && cached.settled_when_enumerated {
+                    let skip_compacted_only = !full_repo_scan
+                        && !dir_has_uninstalled_compacted
+                        && compacted_only_gen.is_some()
+                        && cached.compacted_only_at_gen == compacted_only_gen;
+                    if !skip_compacted_only {
+                        runs.extend(cached.entries.iter().cloned());
+                    }
+                    (true, true)
+                } else {
+                    (matches, false)
+                }
             }
+            None => (false, false),
+        };
+        if cache_hit_entries_needed {
             continue;
         }
 
         let settled_now = test_run_dir_stamp_settled(stamp, now);
         match test_run_read_dir_complete(review_dir, true) {
             Some(dir_runs) => {
-                let entries_changed = cached_entry
-                    .as_ref()
+                let entries_changed = cache
+                    .review_dirs
+                    .get(review_dir)
                     .is_none_or(|old| old.entries != dir_runs);
                 if !stamp_matches || entries_changed {
                     changed_review_dirs.insert(review_dir.clone());
@@ -403,6 +520,7 @@ pub(crate) fn test_runs_directories_cached(
                         stamp,
                         settled_when_enumerated: settled_now,
                         entries: dir_runs,
+                        compacted_only_at_gen: None,
                     },
                 );
             }
@@ -412,6 +530,7 @@ pub(crate) fn test_runs_directories_cached(
                 // on the next scan.
                 if let Some(cached) = cache.review_dirs.get_mut(review_dir) {
                     cached.settled_when_enumerated = false;
+                    cached.compacted_only_at_gen = None;
                     runs.extend(cached.entries.iter().cloned());
                 }
             }
@@ -422,11 +541,15 @@ pub(crate) fn test_runs_directories_cached(
     TestRunDirectoryScan {
         runs,
         changed_review_dirs,
-        full_scan_performed: effective_hot.is_none() && !worktrees_read_failed,
-        active_partial_scan: effective_hot.is_some(),
+        visited_review_dirs,
+        removed_review_dirs,
+        cold_dirs_probed,
+        full_scan_performed: full_repo_scan && !worktrees_read_failed && all_visited,
+        active_partial_scan: !full_repo_scan,
         worktrees_dir: worktrees,
         active_review_dirs: review_dirs,
         tracked,
+        hot_tracked,
     }
 }
 

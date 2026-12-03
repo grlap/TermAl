@@ -81,11 +81,33 @@ pub(crate) fn take_workspace_watch_diagnostics() -> Vec<String> {
     TEST_WORKSPACE_WATCH_DIAGNOSTICS.with(|lines| lines.borrow_mut().drain(..).collect())
 }
 
+struct ScratchInFlightDrainGuard<'a>(&'a Mutex<WorkspacePendingChanges>, u64);
+
+impl Drop for ScratchInFlightDrainGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.0.lock() {
+            pending.finish_in_flight_drain(self.1);
+        }
+    }
+}
+
 impl AppState {
+    #[cfg(test)]
     pub(crate) fn process_workspace_dirty_batch(
         &self,
         batch: Vec<(PathBuf, WorkspaceDirtyFact)>,
     ) -> Vec<WorkspaceFileChangeEvent> {
+        self.process_workspace_dirty_batch_with_retarget(batch, None, None)
+    }
+
+    pub(crate) fn process_workspace_dirty_batch_with_retarget(
+        &self,
+        batch: Vec<(PathBuf, WorkspaceDirtyFact)>,
+        live_pending: Option<&Mutex<WorkspacePendingChanges>>,
+        drain_id: Option<u64>,
+    ) -> Vec<WorkspaceFileChangeEvent> {
+        let _in_flight_guard =
+            drain_id.and_then(|id| live_pending.map(|p| ScratchInFlightDrainGuard(p, id)));
         if batch.is_empty() {
             return Vec::new();
         }
@@ -95,6 +117,7 @@ impl AppState {
             .collect::<Vec<_>>();
         let processed = engram_interference_tick();
         let started_at = std::time::Instant::now();
+        let mut metadata_cache = WorkspaceBatchMetadataCache::from_batch(&batch);
         let mut publication = Vec::new();
         // Aggregate scratch overflow diagnostics per root (or global budget)
         // per drain batch: `(collapsed_facts, min_first_order, max_last_order)`.
@@ -120,55 +143,127 @@ impl AppState {
             } else {
                 workspace_file_event_classification(&path, &roots, &[])
             };
-            if class == WorkspaceEventClass::Ignored {
+            if class == WorkspaceEventClass::Ignored && !fact.scratch_alias_only {
                 continue;
             }
             let scratch_only =
                 fact.scratch_alias_only || matches!(class, WorkspaceEventClass::RootScratch(_));
-            let mut forward_path = path.clone();
+            let mut forward_entries =
+                Vec::<(PathBuf, WorkspaceFileChangeKind, EngramWatcherArrival)>::new();
             if scratch_only {
                 let normalized = normalize_user_facing_path(&path);
-                let matched_root = match &class {
-                    WorkspaceEventClass::RootScratch(root) => Some(root),
-                    _ => roots
-                        .iter()
-                        .filter(|root| normalized.starts_with(root))
-                        .max_by_key(|root| root.components().count()),
+                let ingress_root = if fact.scratch_ingress_root_components > 0 {
+                    scratch_root_from_path(&normalized, fact.scratch_ingress_root_components)
+                } else {
+                    None
                 };
-                let Some(root) = matched_root else {
-                    if fact.scratch_collapsed {
-                        record_scratch_overflow(&mut scratch_overflows, None, fact);
-                    }
-                    continue;
+                let matched_root = match &class {
+                    WorkspaceEventClass::RootScratch(root) => Some(root.clone()),
+                    _ => ingress_root.clone().or_else(|| {
+                        roots
+                            .iter()
+                            .filter(|root| normalized.starts_with(root))
+                            .max_by_key(|root| root.components().count())
+                            .cloned()
+                    }),
                 };
                 if fact.scratch_collapsed {
-                    record_scratch_overflow(&mut scratch_overflows, Some(root.clone()), fact);
+                    record_scratch_overflow(&mut scratch_overflows, matched_root.clone(), fact);
                 }
-                if !workspace_scratch_path_may_alias(&normalized, root) {
+                if fact.covers_watched_root || fact.scratch_resolved_target {
+                    // Fail-closed root/global-covering overflow or already-resolved
+                    // aliased scratch target captured at delivery time: forward
+                    // to Engram while keeping UI SSE suppressed.
+                    forward_entries.push((path.clone(), fact.kind, fact.last));
+                } else if fact.scratch_plain_verified {
+                    // Already verified at delivery time to traverse no
+                    // symlink/reparse point; skip redundant drain
+                    // `symlink_metadata` calls and prevent a later plain-dir ->
+                    // junction replacement from retroactively routing earlier
+                    // plain scratch writes to the new target.
                     continue;
-                }
-                // If pure budget coalescing collapsed delivered descendant
-                // writes onto a stable symlink/junction node itself (with no
-                // direct namespace change on the link in this batch), resolve
-                // the link target so Engram routes the collapsed descendant
-                // writes to the aliased subtree instead of exempting the link's
-                // `.tmp` parent. If a namespace event (such as a rename
-                // retargeting the link from A to B) arrived on the link in the
-                // same batch, keep the un-canonicalized link path and rely on
-                // the `scratch_overflow` loss diagnostic rather than
-                // misattributing the earlier descendant writes to target B.
-                if fact.scratch_collapsed && !fact.scratch_namespace_event {
-                    if let Ok(resolved) = fs::canonicalize(&normalized) {
-                        forward_path = normalize_user_facing_path(&resolved);
+                } else if fact.scratch_missing_overflow_ancestor {
+                    // Check before `matched_root` lookup so a reappeared
+                    // overflowed missing ancestor fences every watched root
+                    // even if the lexical root was removed before drain.
+                    match workspace_watch_symlink_metadata(&normalized) {
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                            ) =>
+                        {
+                            continue;
+                        }
+                        _ => {
+                            if !fact.scratch_collapsed {
+                                record_scratch_overflow(&mut scratch_overflows, None, fact);
+                            }
+                            forward_entries.push((
+                                PathBuf::new(),
+                                WorkspaceFileChangeKind::Subtree,
+                                fact.last,
+                            ));
+                        }
+                    }
+                } else if fact.scratch_from_access_error && fact.scratch_ancestor_retargeted {
+                    if !fact.scratch_collapsed {
+                        record_scratch_overflow(&mut scratch_overflows, None, fact);
+                    }
+                    forward_entries.push((
+                        PathBuf::new(),
+                        WorkspaceFileChangeKind::Subtree,
+                        fact.last,
+                    ));
+                } else {
+                    let fallback_root = ingress_root
+                        .or(matched_root)
+                        .or_else(|| scratch_root_from_path(&normalized, 0));
+                    let Some(root) = fallback_root.as_deref() else {
+                        if fact.scratch_from_access_error {
+                            if !fact.scratch_collapsed {
+                                record_scratch_overflow(&mut scratch_overflows, None, fact);
+                            }
+                            forward_entries.push((
+                                PathBuf::new(),
+                                WorkspaceFileChangeKind::Subtree,
+                                fact.last,
+                            ));
+                        }
+                        continue;
+                    };
+                    match resolve_unverified_scratch_at_drain(
+                        &normalized,
+                        root,
+                        &fact,
+                        &roots,
+                        &mut metadata_cache,
+                        live_pending,
+                    ) {
+                        DrainScratchResolution::Drop => continue,
+                        DrainScratchResolution::Forward(entries) => {
+                            forward_entries.extend(entries);
+                        }
+                        DrainScratchResolution::GlobalLoss => {
+                            if !fact.scratch_collapsed {
+                                record_scratch_overflow(&mut scratch_overflows, None, fact);
+                            }
+                            forward_entries.push((
+                                PathBuf::new(),
+                                WorkspaceFileChangeKind::Subtree,
+                                fact.last,
+                            ));
+                        }
                     }
                 }
+            } else {
+                forward_entries.push((path.clone(), fact.kind, fact.last));
             }
             if !scratch_only
                 && fact.kind != WorkspaceFileChangeKind::Subtree
-                && fact
-                    .raw_kind
-                    .as_ref()
-                    .is_some_and(|kind| workspace_directory_metadata_hint(kind, &path))
+                && fact.raw_kind.as_ref().is_some_and(|kind| {
+                    workspace_directory_metadata_hint_cached(kind, &path, &mut metadata_cache)
+                })
             {
                 continue;
             }
@@ -185,14 +280,19 @@ impl AppState {
                 fact.last.order,
                 fact.kind == WorkspaceFileChangeKind::Subtree
             );
-            // No scope fan-out: consumers match the source path themselves.
-            let changes = workspace_file_changes_from_path(&forward_path, fact.kind, &[]);
-            // Keep each interval: a late arrival for a different path must not
-            // cancel a pre-launch exemption for this path.
-            self.engram_host()
-                .observed_workspace_files_changed(&changes, &facts, Some(fact.last));
-            if !scratch_only {
-                publication.extend(changes);
+            for (forward_path, forward_kind, forward_arrival) in forward_entries {
+                // No scope fan-out: consumers match the source path themselves.
+                let changes = workspace_file_changes_from_path(&forward_path, forward_kind, &[]);
+                // Keep each interval: a late arrival for a different path must not
+                // cancel a pre-launch exemption for this path.
+                self.engram_host().observed_workspace_files_changed(
+                    &changes,
+                    &facts,
+                    Some(forward_arrival),
+                );
+                if !scratch_only {
+                    publication.extend(changes);
+                }
             }
         }
         if !scratch_overflows.is_empty() {
@@ -266,12 +366,18 @@ impl AppState {
         };
         pending.live_watch_roots = Some(live_roots);
         pending.has_active_engram_checks = Some(has_active_checks);
-        pending.ingest_observed(
+        let pending = Mutex::new(pending);
+        let _ = ingest_workspace_notify_event_observed(
+            &pending,
             Ok(event.clone()),
             arrival,
             std::time::Instant::now(),
             Some(*observation),
         );
-        self.process_workspace_dirty_batch(pending.take())
+        let (batch, drain_id) = pending
+            .lock()
+            .expect("test pending mutex")
+            .take_at_for_drain(std::time::Instant::now());
+        self.process_workspace_dirty_batch_with_retarget(batch, Some(&pending), drain_id)
     }
 }

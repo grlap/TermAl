@@ -2602,7 +2602,7 @@ fn a_run_that_cannot_be_indexed_is_not_tracked() {
         .unwrap()
         .test_runs
         .tracked_dirs
-        .clone();
+        .snapshot_vec();
     let tracks = |name: &str| tracked.iter().any(|(dir, _)| dir.ends_with(name));
     assert!(!tracks("test-long-owner"), "{tracked:?}");
     assert!(!tracks("test-oversized-request"), "{tracked:?}");
@@ -2940,7 +2940,7 @@ fn a_rescan_tracks_the_directories_where_a_new_run_appears() {
             .unwrap()
             .test_runs
             .tracked_dirs
-            .clone()
+            .snapshot_vec()
     };
     // The index spells paths as it found them from the project root, so they
     // are matched by their trailing components.
@@ -2996,17 +2996,16 @@ fn a_rescan_tracks_the_directories_where_a_new_run_appears() {
     // A stamp older than the directory's reads as a change. (A real change
     // can land in the same modification-time tick as the stat; the 10 s full
     // rescan is the backstop for that.)
-    fixture
-        .state
-        .inner
-        .lock()
-        .unwrap()
-        .test_runs
-        .tracked_dirs
-        .iter_mut()
-        .find(|(dir, _)| is_pending(dir))
-        .unwrap()
-        .1 = Some(std::time::UNIX_EPOCH);
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .tracked_dirs
+            .set_stamp_for_test(is_pending, Some(std::time::UNIX_EPOCH))
+    );
     assert!(fixture.state.test_run_tracked_dirs_changed());
 
     // Once the request is there, the run is indexed and its directory is no
