@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Provisioned isolated repository-local test temporary storage automatically in the TermAl launcher (`scripts/test-temp-root.mjs`, `scripts/test-launcher.mjs`, `scripts/test-rust.sh`, `docs/test.md`, and regressions), landed on origin/master `ac9fe93ad69512efd928a747281636b0f8b4afff` after FULL PASS `test-4569c44f-ccab-4a9d-90f0-f276590bacf0` (no manual env or mkdir) and independent acceptance evaluation `41c31ba04ac3448393bd8926d6031684` (3/3 PASS).",
+    "completed_at": "2026-12-03T18:11:03.480360100Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

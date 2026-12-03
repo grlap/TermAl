@@ -17,12 +17,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a22e13-959a-7482-a413-2aff7ac0a0d3",
+  "disposal_reason": "Already fully delivered by completed w-2aff7ac0a0d3 (commit 0f10e90f5fbb7a8b3cc0ba26155ce25d343c0003, seal 3c99cceb146040aba6ea0969cb70a89c, FULL test-592d4233 PASS): scripts/test-launcher.mjs:2743 removes and rejects --engram-sha256 without executable hashing on disk, scripts/test-launcher.test.mjs:1514 tests that rejection, docs/test.md:978-981 documents --engram-binary and --engram-sha256 retirement, and .agents/skills/coder-test-execution/references/termal-checks.md:25 documents live --engram-binary with Engram source_id. Verified on live origin/master ac9fe93ad69512efd928a747281636b0f8b4afff.",
   "completion": null
 }

@@ -1,0 +1,29 @@
+{
+  "id": "01a23d3b-8e6e-7070-89fe-3f65b2ba34a9",
+  "external_ref": null,
+  "title": "Replace real setTimeout and default clock in Windows held-handle test in scripts/export-review-attempt.test.mjs",
+  "outcome": "scripts/export-review-attempt.test.mjs tests Windows held-handle rename recovery deterministically without real setTimeout or default wall-clock retry budgets.",
+  "acceptance": [
+    "The Windows held-handle rename test in scripts/export-review-attempt.test.mjs keeps its genuine file-handle release assertion without calling real setTimeout or relying on the default real-time clock for retry backoff/budget behavior.",
+    "node --test scripts/export-review-attempt.test.mjs passes deterministically on Windows and POSIX."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "review-followup",
+    "test-quality",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
