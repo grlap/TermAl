@@ -12,8 +12,8 @@ Before staging or using the repository's shared stash, read the [explicit-path a
 Keep shell commands, including `git -C`, out of another session's live
 worktree. For an inspection, use repository object IDs from your own root
 or the assigned read-only review route. Leave a carried check's root alone.
-An audit uses the specific access and consent rules in
-[review-changes](../../../.claude/commands/review-changes.md).
+Exact-package verification on a peer worktree uses the specific access and
+consent rules in [review-changes](../../../.claude/commands/review-changes.md).
 
 Diagnose live TermAl and Engram state through their supported APIs, tools, and
 logs. Direct database reads of their live stores, including read-only SQLite

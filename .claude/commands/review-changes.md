@@ -35,9 +35,9 @@ TermAl injects this result protocol into every reviewer-mode child; the
 repository's `/review-code` command does not need to contain the submission
 schema or an opt-in marker.
 
-When the reviewed change touches authority text, Step 7's final-diff audit
-follows the review pair, and the change is neither landed nor pushed
-before that audit is recorded on the item as passed.
+When the reviewed change touches authority text, Step 7's deterministic
+exact-package verification follows the review pair, and the change is neither
+landed nor pushed before that verification is recorded on the item.
 
 Required MCP tools:
 - `termal_spawn_session`
@@ -97,9 +97,9 @@ published adoption rule, with the new candidate's own recorded complete
 `source_id`. Return a missing package element, a conflict or a changed
 contribution to the Coder. The Merger runs the applicable final gate on the
 ready candidate. For an already authorized integration ref, the Merger
-verifies the required preflight and completes the applicable final-diff audit
-before publishing the ref, then obtains the remote gate on that pushed
-candidate. New Markdown-only candidates use the local exact link check below.
+verifies the required preflight and confirms the applicable deterministic
+exact-package verification is recorded on the item before publishing the ref,
+then obtains the remote gate on that pushed candidate. New Markdown-only candidates use the local exact link check below.
 
 Run the maintained launcher from the clean candidate checkout:
 
@@ -318,11 +318,15 @@ the tracker. Use only the deduplicated findings and follow-ups produced in Step 
      follow-ups).
    - `note`, or `update` with `revise` for a field change, when the
      consolidated finding is already tracked.
-   - `done` on a claim you hold, after its acceptance evaluation where it has
-     criteria, only when the reviewed changes demonstrably fixed the tracked
-     issue; for tracked work not done here (a false positive, a duplicate, or
-     one already fixed elsewhere), `update` with `cancel` and a reason naming
-     where it stands, or with `supersede` naming the replacement item.
+   - For issues fixed by the reviewed candidate, record the finding
+     disposition during review and defer `done` until the fix has landed on
+     `master` and any required bound verification has settled on the landed
+     named source (then close directly with `done` under the active Off
+     acceptance policy, with no LLM acceptance evaluation; for a no-landing
+     item whose evidence is already settled, close directly with `done`); for
+     tracked work not done here (a false positive, a duplicate, or one already
+     fixed elsewhere), `update` with `cancel` and a reason naming where it
+     stands, or with `supersede` naming the replacement item.
 4. Do not create tracker work for purely informational observations that need
    no action.
 
@@ -334,78 +338,73 @@ updates only through the `engram` tools. Delegated reviewer children remain
 inspection-only; the Step 2 exception never authorizes product-semantic
 changes.
 
-## Step 7: Audit the final diff before a landing of authority text
+## Step 7: Verify exact package match before a landing of authority text
 
 Authority text is the text covered by conditions (a), (b) and (c) in
-[Changes to authority text](../../.agents/skills/termal-integration/references/landing-authority.md#changes-to-authority-text). When the reviewed
-change touches it, the session that holds the final frozen input, the
-parent or, where integration changed the input, the integration owner,
-sends the final frozen change against its recorded base, the recorded
-complete `source_id` and the review and launcher results, and the list of
-recorded messages that word each changed passage of authority text to the
-auditing coordinator by TermAl mailbox.
-The change is neither landed nor pushed before the audit of that input
-is recorded on the item as passed.
-For an authority change with an already authorized
+[Changes to authority text](../../.agents/skills/termal-integration/references/landing-authority.md#changes-to-authority-text).
+Under Greg's 2026-12-03 (UTC) directive (`'Paczka ma sie po prostu zgadzac ze nie zostala zmieniona.'`),
+Step 7 is a **deterministic exact-package verification** — not a separate
+subjective review, passage re-judgment, or LLM evaluation stage. Its sole goal
+is to prove mechanically, using the existing complete `source_id` and Git
+(with no new file hashing, no extra review, and no subjective re-evaluation),
+that the exact concurred and reviewed package is unchanged in the gated and
+published input. The project's task coordinator records this mechanical check.
+If that coordinator authored the wording, the other project's coordinator
+records it. The change is neither landed nor pushed before this verification
+and conditions (a) and (b) are recorded on the item. For an authority change
+with an already authorized
 [integration test ref](../../.agents/skills/termal-integration/references/test-refs.md#integration-test-refs),
-complete the final-diff audit before pushing the ref. Use the exact
-preflight evidence required for that push. After the push, the remote
-landing gate must pass on the same candidate commit and complete source_id
-before master moves.
+complete this verification before pushing the ref using the exact preflight
+evidence required for that push; after the push, the remote landing gate must
+pass on that same candidate commit and complete `source_id` before master moves.
 
-The auditing coordinator is the project's task coordinator; where the task
-coordinator wrote the change, it is the other project's coordinator.
-For every audit, confirm that no check or gate is running in the candidate
-root and keep it free of writes, builds and tests throughout. For a peer's
-worktree, first obtain the holder's explicit consent and confirmation that
-the root is idle. From your own worktree use only the lock-free Git queries
-below for peer access.
-
-In your own checkout, use the recorded base and candidate object IDs to
-inspect the full committed contribution and derive the authority paths
-independently, including added, removed or relocated authority text. Use
-that path set for the scoped diff below.
-
-Check HEAD, tree and full porcelain before reading the complete committed
-authority diff against the recorded base. Check them again afterwards and
-compare both sets with the original `source_id` record: HEAD and tree must
-match and porcelain must be empty. Use the candidate root for both boundary
-checks, including when you own it. The diff must match the supplied diff,
-including each added authority file and its placement.
+Before running the lock-free Git check on a candidate root, confirm that no
+check or gate is running in that root and keep it free of writes, builds, and
+tests throughout. For a peer's worktree, first obtain the holder's explicit
+consent and confirmation that the root is idle, and use only the lock-free Git
+queries below from your own checkout:
 
 ```bash
 git --no-optional-locks -C <root> rev-parse HEAD
 git --no-optional-locks -C <root> show -s --format=%T HEAD
 git --no-optional-locks -C <root> status --porcelain --untracked-files=all
+git --no-optional-locks -C <root> diff --no-renames --name-only <base> HEAD --
 git --no-optional-locks -C <root> diff --no-renames <base> HEAD -- <authority paths>
 ```
 
-Record the base, root, source record locator and both boundary results with
-the audit. Investigate a missing or mismatched result before passing the
-audit. Boundary checks cannot exclude transient edits.
+Verify deterministically and record on the item:
+1. Start and end `HEAD`, tree, and empty porcelain match the original recorded
+   complete `source_id` (`commit`, `tree`, `dirty: false`) and the required
+   landing gate's `request.sourceId`, `results.sourceIdBefore`, and
+   `results.sourceIdAfter` (or, before the Merger's gate, the frozen reviewed
+   `source_id` which the Merger re-matches against its gate and carry proof).
+2. Condition (a) coordinator concurrences and condition (b) Greg notice
+   explicitly cite that same frozen commit/tree or complete `source_id` (and
+   exact `--no-renames` diff against `<base>`), making condition
+   (a)/(b)-to-package verification a deterministic `source_id`/Git equality
+   check rather than subjective prose comparison. Any required verbatim
+   widening approval from Greg is separately recorded and cited with its exact
+   source under [Changes to authority text](../../.agents/skills/termal-integration/references/landing-authority.md#changes-to-authority-text)
+   (a pre-freeze Greg directive does not need to cite the later frozen commit).
+3. For a candidate carried onto a moved `master` under the
+   [Commit and push policy](../../.agents/skills/termal-integration/references/landing-authority.md),
+   prove byte-identical contribution via Git (`--no-renames` paths, statuses,
+   modes, and pre-image/post-image blob IDs equal to the concurred and reviewed
+   candidate) and cite the carried candidate's own complete `source_id`, gate,
+   and prior concurrences/notice without re-judging wording or running an extra
+   review.
 
-A changed passage is each sentence or heading of authority text that the
-word-level diff of the change against its base commit adds, alters or
-removes. Text that differs only in whitespace is not a changed passage.
-The auditing coordinator reads the final frozen change line by line against the
-sentences whose concurrence is recorded on the item, runs a script that
-looks for each added or altered passage in those sentences, as an exact
-string after whitespace normalisation and with Markdown list and quote
-markers at line starts removed, and judges for each removed passage whether
-a recorded concurrence names it as removed. The auditing coordinator notes
-on the item the review `source_id`, which recorded message governs each
-changed passage, the script's result for each added or altered passage and
-the judgement for each removed one. The audit passes when the script finds
-every added or altered passage and every removed passage is named as
-removed, and fails otherwise. Other files in the frozen change are covered
-by the gate and the review pair, not by the audit.
-
-A passage of authority text that no recorded concurrence quotes whole is
-concurred, word for word, or taken out before the landing. A change of the
-input, such as taking a passage out, needs a new freeze, gate, review pair
-and audit. A candidate committed afresh with an identical contribution adopts
-the review pair under the [Commit and push policy](../../.agents/skills/termal-integration/references/landing-authority.md). Its own gate and audit
-cite that candidate's recorded complete `source_id`. A concurrence recorded after the freeze leaves the input
-unchanged: it needs no new freeze, gate or review pair, but the audit is
-repeated, and the conditions of the [Commit and push policy](../../.agents/skills/termal-integration/references/landing-authority.md) hold for that
-wording as for any other.
+Remediation rules:
+- **Missing concurrence or Greg notice on an unchanged package:** Obtain the
+  missing exact-wording concurrence and/or send the Greg notice citing that
+  exact frozen commit/tree or complete `source_id`; because the package did
+  not change, no new freeze, gate, or review pair is needed — record the
+  deterministic exact-package match once conditions (a) and (b) are complete.
+- **Changed contribution or reviewed/gated/published identity mismatch:**
+  Blocks landing and pushing until reconciled. Any change to the package or
+  contribution requires a fresh candidate commit with its own freeze, required
+  gate, independent review pair, conditions (a)/(b), and Step 7 verification
+  (subject only to the existing identical-contribution carry rule in
+  [Commit and push policy](../../.agents/skills/termal-integration/references/landing-authority.md),
+  which still requires its own gate and exact-package verification on the
+  carried `source_id`).

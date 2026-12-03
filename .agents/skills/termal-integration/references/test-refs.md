@@ -35,10 +35,11 @@ The [Commit and push policy](landing-authority.md) controls these routes.
 
 Use the local exact committed-input link gate for new Markdown-only
 candidates. Already authorized integration refs keep their publication,
-preflight and audit requirements. On a supported host, an acknowledged passing
-Lint-only record on the current clean named commit can admit evaluation under
-the [Lint verification contract](../../../../docs/test.md#which-stages-count-as-tests).
-Admission requires the original binding, source, body/digest and host-observed
+preflight and deterministic exact-package verification requirements. On a
+supported host, an acknowledged passing Lint-only record on the current clean
+named commit can satisfy a bound Lint criterion under the
+[Lint verification contract](../../../../docs/test.md#which-stages-count-as-tests).
+Satisfaction requires the original binding, source, body/digest and host-observed
 receipt. Lint gives no Test or Build credit, remote-ref preflight or publication
 authority. Follow the published authority for a push and the required compile
 and Test checks for preflight.

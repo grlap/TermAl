@@ -80,9 +80,9 @@ After the review completes:
 
 ## Step 6: Complete the bug in Engram
 
-Once the fix is verified and reviewed:
+Once the fix is verified, reviewed, and landed on `master` (or once required non-code evidence is settled for a no-landing item):
 
-1. Request the item's acceptance evaluation (`termal_evaluate_acceptance`) in the turn after its checks, then complete it with the `engram` `done` tool, which consumes that evaluation
+1. Do not request an LLM acceptance evaluation (never call `termal_evaluate_acceptance` or synthesize a PASS verdict). For a landed change, align the clean named source root with the landed commit; for a no-landing item, keep the item's current named source (when bound criteria require one) without switching commits or roots. Ensure any bound checks have settled host-minted verification records on that source, and complete directly with the `engram` `done` tool when the project's Engram acceptance policy is Off (`allowed_modes=[]`; ordinary notes and `done --link` are provenance only, while bound criteria remain mechanically checked by `done` and missing proof keeps the item open)
 2. Present a final summary:
    - Work reference and title
    - What was changed (files modified)
