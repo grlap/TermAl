@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "review-and-landing",
+    "revision_id": "d7a462ac95b54a7b94ebce87d1fb2c79",
+    "previous": "4bae204179b545c8aa78a15e9cfdb5fb",
+    "body_sha256": "8cf556504a0eb7373740a8bb433fb28b0a0ef111244590875e569b3fd4ad533a",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T05:07:19.745312Z"
+    }
+  },
+  "body": "Follow AGENTS.md and `.agents/skills/termal-integration/SKILL.md` / `references/landing-authority.md` on `origin/master` for approvals, reviewer substitutions, exact-input gates, staging, test refs, `FULL` gate queueing, and publication. An unfixed Low gets its own item; in-scope Medium or higher requires a fix and review. Give reviewers the complete `source_id` and its producer locator. Retrieve original results by delegation, submission attempt and result ID, including every page; compact summaries alone cannot clear findings. Record dispositions on the task. On a third Medium round with an expanding change, pause expensive review and gate work; the author gives the coordinator the outcome, minimal diff, extras and estimate for a scope decision.\n\nCoders run targeted/focused checks autonomously in their own worktree without Merger queueing. `READY` includes the item, scope, owner, root, base, exact input and state, review results and native test evidence; mailbox `ACK` is receipt only. The Merger owns the `FULL` integration gate queue (priority then arrival order, one standalone final `FULL` gate at a time for linear `master`; Markdown-only changesets use committed-input `check-doc-links.mjs` without taking a `FULL` slot), assesses dependencies, returns conflicts or changed contributions to the author, and lands the exact gated candidate under the published Commit and push policy. A clean carry may adopt prior reviews only under the documented identical-contribution rule; the final gate applies to the new input.\n\nBefore push, the Merger verifies that the two independent reviews and required landing gate apply to the final candidate using the recorded source_id and Git commit/tree. Use the documented identical-contribution rule for any review carry. With the standing pre-push conditions met, the Merger fast-forwards and pushes master and completes MAIN/.engram-data/ sync. When installation is due, follow the published policy and verify that live origin/master and clean shared master still match the exact gated commit/tree, or record that the installation was superseded. After landing and any required installation or superseded-install wake, the owner aligns its clean named root with the landed input and obtains the independent acceptance-criteria verdict required by the active Engram policy before `done`. Resolve any refusal or unmet criterion with its recorded evidence. This closure step is separate from the Merger's mechanical package-identity comparison. Greg performs restarts. Other deployments and global changes need specific authority."
+}

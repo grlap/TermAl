@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published narrow immediate P0 instructions update on origin/master (efb28d9f88e23adea1ef750146dd88467620a4a5, engram-data 2d1ac385e2acf3b31f2e4860df6bc80d1c8bacf0) removing LLM acceptance evaluations and replacing subjective Step 7 audit with deterministic exact-package verification across 11 Markdown files (md_only, 0/0/0/0 Codex+Claude review pass, settled committed-input check-doc-links gate PASS, both coordinator concurrences, Greg notice, and mechanical Step 7 PASS).",
+    "completed_at": "2026-12-03T02:47:08.363290200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

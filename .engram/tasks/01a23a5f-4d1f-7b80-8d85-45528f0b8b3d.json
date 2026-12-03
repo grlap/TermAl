@@ -1,0 +1,28 @@
+{
+  "id": "01a23a5f-4d1f-7b80-8d85-45528f0b8b3d",
+  "external_ref": null,
+  "title": "Clarify settled-evidence requirement for Off-policy direct done in tracker-and-checks.md",
+  "outcome": "tracker-and-checks.md explicitly preserves the settled-evidence requirement for direct Off-policy completion including unbound criteria and no-landing items.",
+  "acceptance": [
+    ".agents/skills/termal-work/references/tracker-and-checks.md explicitly states that direct `done` under an `Off` acceptance policy still requires settled evidence for every criterion (including unbound criteria and no-landing items) before closing.",
+    "Committed-input Markdown link check and independent Codex+Claude review pass with zero open in-scope Medium+ findings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a239e8-e56e-7532-a453-0284170b83bd",
+  "external_ref": null,
+  "title": "TermAl reads many gigabytes from disk after restart on Central",
+  "outcome": "Identify the source of the excessive reads after a TermAl restart and reduce their impact on startup and disk responsiveness.",
+  "acceptance": [
+    "Attribute post-restart reads to the responsible component with a bounded capture of a normal restart, distinguishing process-wide read totals from reads attributed to an individual file.",
+    "Demonstrate lower read volume or shorter disk saturation under comparable ordinary restart conditions, while preserving startup and session recovery behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "performance",
+    "restart",
+    "storage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

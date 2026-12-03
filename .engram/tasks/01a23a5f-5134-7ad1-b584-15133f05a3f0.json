@@ -1,0 +1,28 @@
+{
+  "id": "01a23a5f-5134-7ad1-b584-15133f05a3f0",
+  "external_ref": null,
+  "title": "Preserve complete #41 quote trail alongside 2026-12-03 clarifications in landing-authority.md",
+  "outcome": "landing-authority.md preserves the full audit trail of TermAl mailbox 79513298 #41 alongside Greg's 2026-12-03 clarifications.",
+  "acceptance": [
+    ".agents/skills/termal-integration/references/landing-authority.md quotes TermAl mailbox 79513298 #41 completely (or explicitly marks the omission) and notes that Greg's 2026-12-03 clarifications (#63 / 05:09Z) limit 'Zadnych ewaluacji przez llmy.' to the separate Step 7 authority-text audit.",
+    "Committed-input Markdown link check and independent Codex+Claude review pass with zero open in-scope Medium+ findings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

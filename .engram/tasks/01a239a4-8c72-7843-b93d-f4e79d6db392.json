@@ -21,12 +21,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Greg corrected scope via Termal::Coordinator mailbox-e80bbe36 sequence 56: preserve acceptance criteria evaluation, remove only separate audit. Task to remove evaluator is withdrawn; no landing or installation. Historical FULL test-9cff2784 failed with two recorded test failures and settled records; evidence retained.",
   "completion": null
 }

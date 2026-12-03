@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "verification-special-cases",
+    "revision_id": "9fe223bba6e14026bccb00aee33a0495",
+    "previous": "ef7f5543c02046d287f0cc4658a0fdfc",
+    "body_sha256": "5e1cfb434014a22d62533ca2f04a67190f61c303ea29c80fbe82feb4a205e819",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T05:07:19.780811500Z"
+    }
+  },
+  "body": "For remote and legacy verification follow AGENTS.md and docs/test.md. An unchanged qualifying landing FULL on the right tree counts once. For a landed item awaiting native remote credit, the holder records the exact run and tree; use the documented binding workaround only for an originally test-bound criterion with no prior evaluation, unchanged criterion text and coordinator concurrence. A prior bound failure requires the binding and a relevant registered test. If post-landing admission requires a recognized check, prefer a relevant cheap test. Where only admission is needed, identify it before the run and in the evaluation as admission only, and cite the identical-tree FULL for coverage. Never relabel a formatting check as a test.\n\nWhile runner source_id formats differ, measure the exact candidate in a separate fresh clean detached checkout with the runner’s verified pinned Engram. Record producer path/hash, host, time and exact output. Require equal Git commit/tree across formats and request=before=after equal to the recorded runner-format identity. For a recarry, earlier Windows author evidence may be used only for a byte-identical contribution when the base delta touches neither its paths, Windows-only code/tests nor modules its Windows tests call, and fresh Linux focused checks pass on the exact new commit. Record commits, trees, delta and decision. Run the required final gate.\n\nFor pinned live checks use the approved absolute executable path and its SHA256. Change the pin only for required behaviour or a replaced intermediate build. Retained backups have their own paths and hashes. For federation changes while the default-stack issue is open, include tests::federation_mailbox_participation::qualified_existing_roots_exchange_read_and_ack_without_join_or_activation at the default stack and its full module. Never raise the stack to mask a failure."
+}
