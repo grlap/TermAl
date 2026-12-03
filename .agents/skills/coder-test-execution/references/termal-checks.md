@@ -35,7 +35,7 @@ absolute `--engram-binary` and `--engram-sha256`; never substitute an unpinned
 binary. The launcher never installs, builds production UI, mutates `ui/dist`,
 restarts a host, or changes live-store policy.
 
-For concurrent runs, follow [Starting work](../../termal-coordination/references/waits.md#starting-work).
+For concurrent runs, follow [Starting work](../../termal-coordination/references/waits.md#starting-work). Subject to active holds, the conflict and resource checks there, and supported remote-runner handoffs, Coders run targeted and focused checks autonomously in their own worktree without Merger queueing, slot or GO requests, or checking other sessions' unrelated work; only `FULL` integration gates follow the [FULL integration gate queue](../../termal-integration/SKILL.md#full-integration-gate-queue).
 
 ### Failed gate investigation
 

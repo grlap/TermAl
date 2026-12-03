@@ -76,15 +76,31 @@ in Engram::Advisor's session, recorded verbatim):
      a candidate or a replacement candidate, a Markdown-only changeset
      runs this link check instead, on that clean candidate commit. No full
      run replaces the Markdown link check.
-  3. The tasks carry the evidence needed to close them. A criterion that
-     only the landing itself can satisfy, namely that the change is
-     committed, pushed, on master or installed, counts as carried when
-     conditions 1 and 2 hold and an independent acceptance evaluation of the
-     clean candidate commit found every other criterion, and every other
-     part of that criterion, met; a criterion that needs the build running, a restart, or
-     a live or remote observation is not one of these. The landing then
-     makes it true, and the item completes only after a post-landing
-     evaluation passes it.
+  3. The tasks carry their acceptance criteria (non-zero criteria, none known
+     to be disputed, `needs_human`, or impossible to meet), required focused
+     check results, clean review dispositions (condition 1), and any
+     authority-text audit required before pushing. Under Greg's 2026-12-02
+     directive ('Merge ma isc przed ewaluacja.', TermAl mailbox 79513298
+     #13), landing precedes acceptance evaluation: no pre-landing acceptance
+     evaluation gates the merge. After the integration owner lands the exact
+     gated commit on `origin/master`—and, for an item whose acceptance
+     criteria depend on post-landing binary installation or UI asset rebuild,
+     after the integration owner records and sends a completion wake with the
+     exact installation evidence (or reports that a newer `master` tip
+     superseded the exact-tree install, leaving installation-dependent
+     criteria open for recovery or follow-up)—the item's owner aligns its
+     clean named source root with the landed commit (including when carried by
+     the integration owner), uses the applicable settled verification or
+     recovery route (rerunning bound checks with `--input commit` on the
+     landed commit in its named root when a carried landing has no eligible
+     host verification record for that landed `source_id`; see
+     [Engram work tracker](../../termal-work/references/tracker-and-checks.md)
+     and [docs/test.md](../../../../docs/test.md)), runs the independent
+     post-landing acceptance evaluation, and completes the item with `done`
+     (items whose criteria are already evidenced proceed after the landing).
+     If post-landing evaluation fails, the item stays open and is resolved by
+     attaching missing evidence and re-evaluating or by landing a follow-up
+     candidate commit—never by reverting or force-pushing `master`.
 - Greg's earlier wording of the same rule (2026-09-12, to Termal::Fable):
   "jak review jest czyste mozna commit push sync"; and on 2026-09-25, to
   Termal::Opus: "git commit means also push and dolt push". A commit under
@@ -156,9 +172,10 @@ in Engram::Advisor's session, recorded verbatim):
   the resulting input before publishing. Push from the master checkout,
   then verify that the remote contains that commit. Never rebase or
   force-push to bypass these checks.
-- The integration owner is the session assigned to integrate the change
-  onto master. Send the handoff to that session by TermAl mailbox. If no
-  owner has been assigned, request the assignment from the task
+- The integration owner is the session assigned to own the
+  [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) and
+  integrate the change onto master. Send the handoff to that session by TermAl
+  mailbox. If no owner has been assigned, request the assignment from the task
   coordinator before integration.
 - The tracker is Engram; agents run no bd command. Beads was retired on
   2026-09-28 after a verified import and removed from the repository on
@@ -216,7 +233,12 @@ A notice can cover both projects when it quotes both exact versions.
   host keeps its build until Greg restarts TermAl at the moment the
   coordinators choose (as above); the landing report says whether running
   sessions need the new build, with its build hash and reason. Nothing is
-  installed outside the repository.
+  installed outside the repository. If live `origin/master` has already
+  advanced past a landed commit before its exact-tree installation runs,
+  never install an obsolete build over the newer tip or attribute a newer
+  commit's build to the earlier entry; follow the
+  [FULL integration gate queue](../SKILL.md#full-integration-gate-queue)
+  exact-evidence recovery and superseded-install record and wake procedure.
 - Use explicit paths only: never `git add -A` or `git add -u`.
 - Do not amend, rebase or force-push. Commit message bodies (below the
   subject line) must not contain tracker ids (Engram ids, or Beads ids
