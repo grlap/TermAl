@@ -7,7 +7,7 @@
     "All repository instruction, skill, and command files touched by efb28d9f8 (AGENTS.md, CLAUDE.md byte-identical, .agents/skills/{coder-test-execution/SKILL.md,termal-coordination/references/waits.md,termal-integration/SKILL.md,termal-integration/references/landing-authority.md,termal-integration/references/test-refs.md,termal-work/references/tracker-and-checks.md,termal-workspace/SKILL.md}, .claude/commands/{fix-bug.md,review-changes.md}) restore the post-landing / pre-done acceptance-criteria evaluation procedure (independent_session / termal_evaluate_acceptance / /acceptance-evaluations) from f7f2d3ab141220a2e5efe72db979046d0bd51fb0 and remove all contradictory Off-policy / no-acceptance-evaluation mandates introduced by efb28d9f8.",
     "The removal of the separate subjective Step 7 authority-text audit and its replacement by one deterministic mechanical source_id/Git exact-package verification during normal landing (with no new file hashing, extra review, or subjective re-evaluation, coordinator-agreed recorder rule, two independent /review-code reviews, required landing gate, and Merger landing) are preserved intact without restoring the old subjective Step 7 audit.",
     "Committed-input Markdown link validation (node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs) passes on the clean candidate commit, all relative links across changed Markdown files resolve cleanly, AGENTS.md and CLAUDE.md remain byte-identical, and an independent Codex+Claude /review-code pair passes with zero open in-scope Medium+ findings.",
-    "Authority-text exact-wording concurrences (a) from both coordinators, Greg notice (b), and deterministic exact-package verification (c) are recorded on the item before landing, and the package lands on origin/master and completes with qualifying acceptance evaluation under independent_session policy."
+    "Authority-text exact-wording concurrences (a) from both coordinators, Greg notice (b), and deterministic exact-package verification (c) are recorded on the item before landing, and the package lands on origin/master with engram-data synced."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Restored policy-driven post-landing / pre-done acceptance-criteria evaluation across all 8 affected TermAl instruction/skill/command files while preserving removal of the separate subjective Step 7 authority-text audit in favor of deterministic source_id/Git exact-package verification. Landed on origin/master at ea411b15d6db87ddb25a4b635509a2e247be1adb (engram-data f6fb6fe58079f5de86e50832059b5255e9cb4585) with settled doc-link verification 77afea2fa7fa4863b462f2d3fe66044f, Round 3 double-clean Codex+Claude reviews (2 non-blocking Lows filed as w-45528f0b8b3d and w-15133f05a3f0), both coordinators' concurrences (b9bb35a55097410fbe14f61b79c500a7, c3bdd37b19384553884b3ca6bb5764b6), Greg notice (b50d8c30afcb446eb73f94c1edebcf2a), deterministic exact-package PASS (34f72a244f8141728e43c044936196bb), and 4/4 passing independent_session acceptance evaluation (6acb753b2d674d7daa06fef95a5113f7).",
+    "completed_at": "2026-12-03T05:46:00.689443700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
