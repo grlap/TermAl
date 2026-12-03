@@ -1,6 +1,9 @@
 use super::*;
 
 pub(crate) const TERMAL_DELEGATION_MCP_SERVER_NAME: &str = "termal-delegation";
+pub(crate) const TERMAL_DELEGATION_MCP_COMPACT_TOOLS_FLAG: &str = "--compact-tools";
+const COMPACT_MCP_TOOL_DESCRIPTION_MAX_BYTES: usize = 260;
+const COMPACT_MCP_SCHEMA_DESCRIPTION_MAX_BYTES: usize = 96;
 pub(crate) const TERMAL_SESSION_ID_ENV: &str = "TERMAL_SESSION_ID";
 pub(crate) const TERMAL_BASE_URL_ENV: &str = "TERMAL_BASE_URL";
 pub(crate) const TERMAL_CLI_ENV: &str = "TERMAL_CLI";
@@ -151,6 +154,7 @@ pub(crate) fn delegation_control_plane_capability_for_codex_elicitation(
 pub(crate) fn parse_delegation_mcp_mode_args(args: impl Iterator<Item = String>) -> Result<Mode> {
     let mut parent_session_id: Option<String> = None;
     let mut base_url: Option<String> = None;
+    let mut compact_tools = false;
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -169,6 +173,9 @@ pub(crate) fn parse_delegation_mcp_mode_args(args: impl Iterator<Item = String>)
                     base_url = Some(value);
                 }
             }
+            TERMAL_DELEGATION_MCP_COMPACT_TOOLS_FLAG => {
+                compact_tools = true;
+            }
             "--help" | "-h" | "help" => {
                 return Ok(Mode::CoordinationCli(coordination_cli_help()));
             }
@@ -182,6 +189,7 @@ pub(crate) fn parse_delegation_mcp_mode_args(args: impl Iterator<Item = String>)
     Ok(Mode::DelegationMcp {
         parent_session_id,
         base_url,
+        compact_tools,
     })
 }
 
@@ -208,14 +216,22 @@ pub(crate) fn normalize_termal_http_base_url(base_url: impl AsRef<str>) -> Strin
     }
 }
 
-fn termal_delegation_mcp_args(parent_session_id: &str, base_url: &str) -> Vec<String> {
-    vec![
+fn termal_delegation_mcp_args_with_options(
+    parent_session_id: &str,
+    base_url: &str,
+    compact_tools: bool,
+) -> Vec<String> {
+    let mut args = vec![
         "delegation-mcp".to_owned(),
         "--parent-session-id".to_owned(),
         parent_session_id.to_owned(),
         "--base-url".to_owned(),
         normalize_termal_http_base_url(base_url),
-    ]
+    ];
+    if compact_tools {
+        args.push(TERMAL_DELEGATION_MCP_COMPACT_TOOLS_FLAG.to_owned());
+    }
+    args
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -244,9 +260,18 @@ fn termal_delegation_mcp_stdio_config_with_command(
     parent_session_id: &str,
     base_url: &str,
 ) -> TermalDelegationMcpStdioConfig {
+    termal_delegation_mcp_stdio_config_with_options(command, parent_session_id, base_url, false)
+}
+
+fn termal_delegation_mcp_stdio_config_with_options(
+    command: &str,
+    parent_session_id: &str,
+    base_url: &str,
+    compact_tools: bool,
+) -> TermalDelegationMcpStdioConfig {
     TermalDelegationMcpStdioConfig {
         command: command.to_owned(),
-        args: termal_delegation_mcp_args(parent_session_id, base_url),
+        args: termal_delegation_mcp_args_with_options(parent_session_id, base_url, compact_tools),
         env: BTreeMap::new(),
     }
 }
@@ -334,13 +359,27 @@ pub(crate) fn termal_delegation_mcp_claude_config_json_with_command(
     .to_string()
 }
 
+#[cfg(test)]
 pub(crate) fn termal_delegation_mcp_acp_servers_with_command(
     command: &str,
     parent_session_id: &str,
     base_url: &str,
 ) -> Value {
-    let server =
-        termal_delegation_mcp_stdio_config_with_command(command, parent_session_id, base_url);
+    termal_delegation_mcp_acp_servers_with_options(command, parent_session_id, base_url, false)
+}
+
+pub(crate) fn termal_delegation_mcp_acp_servers_with_options(
+    command: &str,
+    parent_session_id: &str,
+    base_url: &str,
+    compact_tools: bool,
+) -> Value {
+    let server = termal_delegation_mcp_stdio_config_with_options(
+        command,
+        parent_session_id,
+        base_url,
+        compact_tools,
+    );
     json!([termal_delegation_mcp_acp_server_from_stdio_config(&server)])
 }
 
@@ -533,16 +572,30 @@ impl AppState {
         self.termal_delegation_mcp_acp_servers_with_engram(parent_session_id, engram.cloned())
     }
 
+    fn session_uses_compact_mcp_tools(&self, session_id: &str) -> bool {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        inner
+            .find_session_index(session_id)
+            .is_some_and(|index| inner.sessions[index].session.agent == Agent::Gemini)
+    }
+
     fn termal_delegation_mcp_acp_servers_with_engram(
         &self,
         parent_session_id: &str,
         engram: Option<TermalDelegationMcpStdioConfig>,
     ) -> Result<Value> {
         let command = termal_delegation_mcp_current_exe()?;
-        let mut servers = termal_delegation_mcp_acp_servers_with_command(
+        // Antigravity CLI (`agy acp`) enforces a session-wide eager MCP tool
+        // schema budget across all attached servers and silently evicts the
+        // largest tools first when exceeded. Compacting TermAl prose
+        // descriptions for Gemini sessions keeps the full catalog within
+        // budget alongside Engram while preserving every schema constraint.
+        let compact_tools = self.session_uses_compact_mcp_tools(parent_session_id);
+        let mut servers = termal_delegation_mcp_acp_servers_with_options(
             &command,
             parent_session_id,
             &self.local_http_base_url(),
+            compact_tools,
         );
         let Some(engram) = engram else {
             return Ok(servers);
@@ -893,6 +946,10 @@ pub(crate) struct TermalDelegationMcpBridge {
     /// request (`termal_delegation_turn_delivery_budget`); tests may inject
     /// a smaller one so a withheld response does not hold them for it.
     pub(crate) turn_delivery_budget: Duration,
+    /// When enabled (Gemini ACP sessions), compacts verbose prose descriptions
+    /// in `tools/list` while keeping every tool name, role filter, and JSON
+    /// Schema structural constraint unchanged.
+    compact_tools: bool,
 }
 
 /// Root-versus-child classification of the session a bridge serves. The
@@ -986,7 +1043,13 @@ impl TermalDelegationMcpBridge {
             caller_allows_acceptance_evaluation: OnceLock::new(),
             safe_replay_retry_sleeper: std::thread::sleep,
             turn_delivery_budget: termal_delegation_turn_delivery_budget(),
+            compact_tools: false,
         })
+    }
+
+    pub(crate) fn with_compact_tools(mut self, compact_tools: bool) -> Self {
+        self.compact_tools = compact_tools;
+        self
     }
 
     /// Test-only injection point for the safe-replay sleep hook; keeps the
@@ -2283,6 +2346,9 @@ impl TermalDelegationMcpBridge {
                 }
             });
         }
+        if self.compact_tools {
+            compact_mcp_tools_list(&mut result);
+        }
         result
     }
 
@@ -2633,11 +2699,13 @@ impl std::fmt::Display for TermalDelegationApiError {
 
 impl std::error::Error for TermalDelegationApiError {}
 
-pub(crate) fn run_delegation_mcp_bridge(
+pub(crate) fn run_delegation_mcp_bridge_with_options(
     serving_session_id: String,
     base_url: String,
+    compact_tools: bool,
 ) -> Result<()> {
-    let bridge = TermalDelegationMcpBridge::new(serving_session_id, base_url)?;
+    let bridge = TermalDelegationMcpBridge::new(serving_session_id, base_url)?
+        .with_compact_tools(compact_tools);
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     for line in stdin.lock().lines() {
@@ -3194,6 +3262,154 @@ fn insert_mcp_tool_after(result: &mut Value, after_name: &str, tool: Value) {
         .position(|candidate| candidate["name"] == after_name)
         .expect("static MCP tool anchor");
     tools.insert(index + 1, tool);
+}
+
+fn compact_tool_summary(name: &str) -> Option<&'static str> {
+    match name {
+        "termal_send_to_session" => Some(
+            "Append a routine message to a peer root session mailbox and best-effort wake it. Pass sessionId (exact id or host:<UUID>::<native id>) and stable idempotencyKey (retry identical intent/key). Fire-and-forget; read status via termal_read_mailbox_message.",
+        ),
+        TERMAL_EVALUATE_ACCEPTANCE_TOOL_NAME => Some(
+            "Request Engram acceptance evaluation for workRef. Optional reuseDelegationId, agent (Claude/Codex), and model (requires agent). Wait via termal_resume_after_delegations if a delegationId is returned; otherwise follow the returned brief.",
+        ),
+        "termal_read_mailbox" => Some(
+            "Read a FIFO mailbox page without acknowledging; omit afterSequence to start at the durable cursor. Process bodies in order (own sends have bodyOmitted:true), then acknowledge the unchanged receipt via termal_acknowledge_mailbox.",
+        ),
+        "termal_acknowledge_mailbox" => Some(
+            "Acknowledge a processed mailbox page with mailboxId and its unchanged receipt (do not mix numeric fields). Optional noContinuation:true on standalone local receipt ACK declares all work through that boundary is handled.",
+        ),
+        "termal_list_sessions" => Some(
+            "List root-level sessions for termal_send_to_session (excludes delegation children). Use returned host:<host UUID>::<native session-id> for ordinary remote native mail, or bare local ids; role reports descriptive session role.",
+        ),
+        "termal_read_mailbox_message" => Some(
+            "Fetch one durable mailbox message by exact receipt messageId with its current home-observed delivery/wake status and recipient acknowledgement state. Does not issue a receipt, move cursors, or wake peers.",
+        ),
+        "termal_get_session_result" => Some(
+            "Get a parent-scoped delegation result, or an immutable retained reviewer result via submissionAttempt and resultId. Pass outputOffset/outputLimit (256-8192 bytes) to page untruncated child output.",
+        ),
+        "termal_spawn_session" => Some(
+            "Create a TermAl child delegation under this parent session. Mode defaults to reviewer (Claude/Codex/Kimi only); use explorer for Cursor/Gemini, or explorer/worker with isolatedWorktree for OpenCode.",
+        ),
+        "termal_name_source_root" => Some(
+            "Name the git worktree source root for an Engram work item you hold a live claim on (effective from next turn; omit path to clear). Name before first edit; evaluate while the worktree exists.",
+        ),
+        "termal_release_named_root" => Some(
+            "Release one of your own retained named source roots no longer bound by a live claim, specifying work, generation, and audit reason.",
+        ),
+        "termal_board_set" => Some(
+            "Create, update, or delete one coordination board key using CAS expectedRevision (0=create) and author-scoped idempotencyKey. Pass JSON value (<=4KiB) or delete:true. Never wakes peers.",
+        ),
+        "termal_board_list" => Some(
+            "List this project's coordination board entries (versioned JSON facts; writes never wake peers). Pass knownGeneration for unchanged short-circuit or snapshotGeneration with afterKey to paginate.",
+        ),
+        "termal_wait_delegations" => Some(
+            "Synchronously poll parent-scoped delegations until any/all are terminal or held, or timeout. Prefer termal_resume_after_delegations for long waits.",
+        ),
+        "termal_resume_after_test_runs" => Some(
+            "Schedule a durable backend resume wait for 1-16 test-launcher runIds (bare local or host:<UUID>::<runId> remote). End turn after registering; TermAl resumes once settled.",
+        ),
+        TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME => Some(
+            "Record this evaluator's acceptance verdicts in Engram (one per criterion by number). Pass must cite evidence from the brief; echo attemptKey when supplied.",
+        ),
+        TERMAL_SUBMIT_REVIEW_RESULT_TOOL_NAME => Some(
+            "Submit this reviewer delegation's structured review result with schemaVersion 1, status, summary, findings, commandsRun, filesInspected, notes, and suggestedTrackerUpdates.",
+        ),
+        _ => None,
+    }
+}
+
+fn compact_description_text(text: &str, max_bytes: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.len() <= max_bytes {
+        return normalized;
+    }
+    if max_bytes <= 3 {
+        let mut end = max_bytes.min(normalized.len());
+        while end > 0 && !normalized.is_char_boundary(end) {
+            end -= 1;
+        }
+        return normalized[..end].to_owned();
+    }
+    let mut sentence_cut = None;
+    for (idx, ch) in normalized.char_indices() {
+        let end = idx + ch.len_utf8();
+        if end > max_bytes {
+            break;
+        }
+        if matches!(ch, '.' | '!' | '?')
+            && normalized[end..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+        {
+            sentence_cut = Some(end);
+        }
+    }
+    if let Some(end) = sentence_cut {
+        if end * 2 >= max_bytes {
+            return normalized[..end].to_owned();
+        }
+    }
+    let limit = max_bytes - 3;
+    let mut end = limit.min(normalized.len());
+    while end > 0 && !normalized.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = &normalized[..end];
+    let cut = prefix
+        .rfind(char::is_whitespace)
+        .filter(|pos| *pos * 2 >= limit)
+        .unwrap_or(end);
+    format!("{}...", normalized[..cut].trim_end())
+}
+
+fn compact_schema_descriptions(schema: &mut Value, max_bytes: usize) {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::String(description)) = map.get_mut("description") {
+                *description = compact_description_text(description, max_bytes);
+            }
+            for (key, value) in map.iter_mut() {
+                if key == "properties" {
+                    if let Value::Object(properties) = value {
+                        for prop_schema in properties.values_mut() {
+                            compact_schema_descriptions(prop_schema, max_bytes);
+                        }
+                    }
+                } else if !matches!(
+                    key.as_str(),
+                    "description" | "default" | "const" | "enum" | "examples"
+                ) {
+                    compact_schema_descriptions(value, max_bytes);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                compact_schema_descriptions(item, max_bytes);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn compact_mcp_tools_list(result: &mut Value) {
+    let Some(tools) = result.get_mut("tools").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for tool in tools {
+        let name = tool.get("name").and_then(Value::as_str).map(str::to_owned);
+        if let Some(Value::String(description)) = tool.get_mut("description") {
+            let source = name
+                .as_deref()
+                .and_then(compact_tool_summary)
+                .unwrap_or(description.as_str());
+            *description = compact_description_text(source, COMPACT_MCP_TOOL_DESCRIPTION_MAX_BYTES);
+        }
+        if let Some(schema) = tool.get_mut("inputSchema") {
+            compact_schema_descriptions(schema, COMPACT_MCP_SCHEMA_DESCRIPTION_MAX_BYTES);
+        }
+    }
 }
 
 pub(crate) fn mcp_json_rpc_result(id: Value, result: Value) -> Value {

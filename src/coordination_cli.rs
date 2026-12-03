@@ -81,7 +81,7 @@ pub(crate) fn coordination_cli_usage() -> String {
   termal [--agent] <agent>                REPL shortcut.
     Agents: codex, cursor, gemini, opencode, kimi.
     Claude sessions run through the server UI, not the REPL.
-  termal delegation-mcp --parent-session-id <id> [--base-url <url>]
+  termal delegation-mcp --parent-session-id <id> [--base-url <url>] [--compact-tools]
                                          Run the parent-scoped stdio MCP bridge.
   termal --help | -h | help               Print help without starting the host.
     Help is also available after a subcommand.

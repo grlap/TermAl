@@ -1274,8 +1274,13 @@ The first implementation is a TermAl-owned local MCP bridge spawned for one
 parent agent session:
 
 ```text
-termal delegation-mcp --parent-session-id <session-id> --base-url <http-origin>
+termal delegation-mcp --parent-session-id <session-id> --base-url <http-origin> [--compact-tools]
 ```
+
+Gemini Antigravity ACP sessions pass `--compact-tools` so `tools/list` compacts
+verbose prose descriptions while keeping every tool name, role/child filter, and
+JSON Schema structural constraint identical; this keeps the combined TermAl and
+Engram tool catalog within Antigravity's session-wide eager MCP schema budget.
 
 The bridge is configured with the TermAl base URL and the current
 `parentSessionId`; tool calls do not accept an arbitrary parent id. This keeps

@@ -66,6 +66,7 @@ fn cli_help_preserves_consumed_bridge_values() {
     let Mode::DelegationMcp {
         parent_session_id,
         base_url,
+        compact_tools,
     } = Mode::parse(
         [
             "delegation-mcp",
@@ -84,6 +85,7 @@ fn cli_help_preserves_consumed_bridge_values() {
     };
     assert_eq!(parent_session_id, "help");
     assert_eq!(base_url.as_deref(), Some("help"));
+    assert!(!compact_tools);
     for spelling in ["-h", "--help"] {
         for prefix in [
             vec!["repl", "--agent"],

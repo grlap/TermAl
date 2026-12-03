@@ -9,7 +9,7 @@ CLI args
   -> run()
      -> server    -> run_server() -> app_router() -> AppState + HTTP/SSE handlers
      -> repl      -> run_turn_blocking() -> recorder callbacks -> stdout
-     -> delegation-mcp -> run_delegation_mcp_bridge() -> parent-scoped MCP tools
+     -> delegation-mcp -> run_delegation_mcp_bridge_with_options() -> parent-scoped MCP tools
      -> sessions / mailbox -> run_coordination_cli() -> loopback mailbox and session tools
 Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
@@ -142,10 +142,12 @@ async fn run() -> Result<()> {
         Mode::DelegationMcp {
             parent_session_id,
             base_url,
+            compact_tools,
         } => tokio::task::spawn_blocking(move || {
-            run_delegation_mcp_bridge(
+            run_delegation_mcp_bridge_with_options(
                 parent_session_id,
                 base_url.unwrap_or_else(default_termal_http_base_url),
+                compact_tools,
             )
         })
         .await
@@ -908,6 +910,7 @@ enum Mode {
     DelegationMcp {
         parent_session_id: String,
         base_url: Option<String>,
+        compact_tools: bool,
     },
     /// `sessions ...` / `mailbox ...`: the coordination CLI, a loopback HTTP
     /// client for agents whose MCP configuration is locked down.

@@ -28,6 +28,9 @@ mod test_request;
 #[path = "delegation_mcp_mailbox_name_tests.rs"]
 mod mailbox_names;
 
+#[path = "delegation_mcp_compact_tools_tests.rs"]
+mod compact_tools;
+
 const TEST_MCP_HTTP_ACCEPT_DEADLINE: Duration = Duration::from_secs(10);
 
 #[test]
