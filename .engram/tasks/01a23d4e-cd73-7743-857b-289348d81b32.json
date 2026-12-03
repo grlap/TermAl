@@ -1,0 +1,28 @@
+{
+  "id": "01a23d4e-cd73-7743-857b-289348d81b32",
+  "external_ref": null,
+  "title": "Align hard ban (2) wording in docs/skills/remote-team-builder/SKILL.md with clarified hang-guard and no-perf-unit-test rule",
+  "outcome": "The portable remote-team-builder skill mirrors TermAl's clarified hang-guard vs wall-clock/perf-unit-test rule in owner-generic wording.",
+  "acceptance": [
+    "docs/skills/remote-team-builder/SKILL.md line 48 hard ban (2) matches the clarified rule in termal-checks.md (allowing bounded hang-guard waits on an asserted event while banning wall-clock completion deadlines, sleep synchronization, and perf unit tests, without endorsing operation-count perf unit tests) in owner-generic wording."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "docs",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

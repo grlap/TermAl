@@ -1,0 +1,28 @@
+{
+  "id": "01a23d53-eff5-7842-a91f-7b4a9a9d9d89",
+  "external_ref": null,
+  "title": "Clarify tripped hang-guard investigation vs timeout-extension ban across test-execution docs",
+  "outcome": "Coder and testing-review procedures state one consistent rule for investigating a tripped hang-guard vs the timeout-extension ban.",
+  "acceptance": [
+    ".agents/skills/coder-test-execution/references/termal-checks.md, .agents/skills/coder-test-execution/SKILL.md, and .claude/reviewers/testing.md state one consistent rule for an allowed hang-guard that trips under load (sizing hang-guard bounds vs the timeout-extension ban and investigation under Failed gate investigation)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

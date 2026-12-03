@@ -1,0 +1,28 @@
+{
+  "id": "01a23d43-9e81-73a1-a8c2-56ee18b3d4f4",
+  "external_ref": null,
+  "title": "Pin --result-id in review-changes Step 5 local review-attempt export instructions",
+  "outcome": "Review Step 5 local-export instructions explicitly pin --result-id alongside --attempt so repaired versions cannot drift from the cited packet.",
+  "acceptance": [
+    ".claude/commands/review-changes.md Step 5 and the exporter example in docs/features/review-attempt-retention.md explicitly pass both --attempt and --result-id when exporting a selected retained packet into local custody."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "evidence-retention",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

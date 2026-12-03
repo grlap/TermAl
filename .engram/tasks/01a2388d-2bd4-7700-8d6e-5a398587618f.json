@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Added Drop shutdown to DeterministicHttpServer in src/tests/session_role_discovery_and_injection.rs to signal stop, wake accept() when the worker has not yet exited, and join the listener thread safely on early return or panic unwind while finish() continues asserting the expected request count, with deterministic regression coverage. Landed on origin/master (d26d61879de76c3cfbdcb3cc85d10c90dd081b97), passed FULL 6/6 and independent acceptance evaluation 18a321d9c2ef4617ae941aac42aa28ac.",
+    "completed_at": "2026-12-03T18:57:54.792589900Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

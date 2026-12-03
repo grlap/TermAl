@@ -1,0 +1,28 @@
+{
+  "id": "01a23d43-a1e6-7a70-ab1b-e2385ee079a7",
+  "external_ref": null,
+  "title": "Narrow TypeError catch in inspectExistingExport to fatal UTF-8 decode errors",
+  "outcome": "inspectExistingExport distinguishes fatal UTF-8 decoding failures from unexpected programming TypeErrors.",
+  "acceptance": [
+    "scripts/export-review-attempt.mjs inspectExistingExport treats only fatal UTF-8 decode errors (ERR_ENCODING_INVALID_ENCODED_DATA, or wrapped SyntaxError inside parseObject) as export mismatches rather than swallowing arbitrary programming TypeErrors.",
+    "node --test scripts/export-review-attempt.test.mjs passes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "evidence-retention",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

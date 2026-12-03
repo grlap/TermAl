@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "scope-and-design",
+    "revision_id": "dd34bfe87aa5485bb13d9f5b9a0486f1",
+    "previous": "1da867bb5e9147edb2322fba257054f4",
+    "body_sha256": "1ce8c09bb4182171db08368be894f55da2d20d9f56f8471f00fc47fdf4ffedc2",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent",
+      "actor_context": "agent=gemini;model=gemini-4-neon;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T19:09:29.991488600Z"
+    }
+  },
+  "body": "A requirement may block work only if it follows from the agreed scope, design or Greg’s decision. A review finding needs a concrete failure in current code, an observed run or a reproducible case. File unrelated findings separately. Widening requirements needs Greg’s decision. Fix correctness, recovery and technical debt before starting new product features. Get Greg’s input for new user-facing work. Small UI fixes may proceed within scope.\n\nExtend the component that owns the behaviour. Replace obsolete implementations and preserve stored data and authority. Avoid parallel session, authority and recovery mechanisms. For a ruling that changes a contract, have a second architect read it against source before implementation. Run its predicted failing test before changing product code. Reconsider the ruling if the failure does not reproduce.\n\nUse behaviour tests and keep throughput or duration measurement outside unit tests (never add perf unit tests). Do not add tests whose expected path waits for a long-running task or large batch to finish within N seconds (such as 5–10 or 60 s, however the wait is labeled), assert real-clock elapsed duration, or use sleeps for synchronization. Bounded hang-guard timeouts waiting on a small, explicitly driven asserted event (such as RTL waitFor with an explicit assertion callback, awaited RTL findBy* queries, or Rust recv_timeout hang-guards) are allowed solely to prevent hangs and are not flagged by reviewers unless the awaited work is a long-running task/large batch, elapsed time is a completion-speed criterion, or sleep is used for synchronization. Synchronize through explicitly driven events and completed work. Exercise production timeout, expiration, and retry handling deterministically with an injected/controlled clock or explicit expiry delivery. Never fix a test by extending its timeout. For a refusal, show the deciding check, observed reason and available remedy. Pending names the dependency and release condition. Unknown names the missing observation. Return remote reasons to the caller. Assign diagnosis when an expected result is neither recorded nor surfaced. Optimize the workflow against actual completed work, elapsed time, token use and human intervention. Prioritize completing work with its recorded evidence and keeping Engram exchange simple."
+}
