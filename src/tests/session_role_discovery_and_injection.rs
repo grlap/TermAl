@@ -111,19 +111,28 @@ struct DeterministicHttpServer {
     addr: SocketAddr,
     expected_requests: usize,
     stop: Arc<AtomicBool>,
-    handle: std::thread::JoinHandle<Vec<(String, String)>>,
+    exited: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<Vec<(String, String)>>>,
 }
 
 impl DeterministicHttpServer {
-    fn finish(self) -> Vec<(String, String)> {
+    fn shutdown_and_join(&mut self) -> Option<std::thread::Result<Vec<(String, String)>>> {
+        let handle = self.handle.take()?;
         self.stop.store(true, Ordering::Release);
         // Wake a blocked `accept()` deterministically with one loopback
-        // connection so a regression that sends fewer requests fails its count
-        // assertion instead of hanging.
-        let _ = std::net::TcpStream::connect(self.addr);
+        // connection so an early drop, unwind, or request-count regression
+        // exits without hanging. Skip the wake connect once the worker has
+        // already exited and released its port.
+        if !self.exited.load(Ordering::Acquire) {
+            let _ = std::net::TcpStream::connect(self.addr);
+        }
+        Some(handle.join())
+    }
+
+    fn finish(mut self) -> Vec<(String, String)> {
         let seen = self
-            .handle
-            .join()
+            .shutdown_and_join()
+            .expect("deterministic HTTP server handle should be present")
             .expect("deterministic HTTP server thread");
         assert_eq!(
             seen.len(),
@@ -134,9 +143,19 @@ impl DeterministicHttpServer {
     }
 }
 
+impl Drop for DeterministicHttpServer {
+    fn drop(&mut self) {
+        if let Some(join_result) = self.shutdown_and_join() {
+            if !std::thread::panicking() {
+                join_result.expect("deterministic HTTP server thread");
+            }
+        }
+    }
+}
+
 /// Deterministic zero-timeout loopback HTTP test server for bridge calls.
 /// Accepts up to `expected_requests` sequential connections with no read
-/// timeouts or watchdog threads, and unblocks cleanly on `finish()`.
+/// timeouts or watchdog threads, and unblocks cleanly on `finish()` or `Drop`.
 fn spawn_deterministic_http_server<F>(
     expected_requests: usize,
     handler: F,
@@ -144,13 +163,27 @@ fn spawn_deterministic_http_server<F>(
 where
     F: Fn(&str, &str) -> (u16, Value) + Send + 'static,
 {
+    struct ExitFlag(Arc<AtomicBool>);
+
+    impl Drop for ExitFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
     let listener =
         std::net::TcpListener::bind("127.0.0.1:0").expect("loopback listener should bind");
     let addr = listener.local_addr().expect("listener address");
     let base_url = format!("http://{addr}");
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
+    let exited = Arc::new(AtomicBool::new(false));
+    let exited_thread = exited.clone();
     let handle = std::thread::spawn(move || {
+        // Explicit binding order guarantees `_exit_flag` drops before
+        // `listener`, marking exit before the port is released.
+        let listener = listener;
+        let _exit_flag = ExitFlag(exited_thread);
         let mut seen = Vec::with_capacity(expected_requests);
         while !stop_thread.load(Ordering::Acquire) {
             let (mut stream, _) = listener.accept().expect("deterministic HTTP server accept");
@@ -222,7 +255,8 @@ where
             addr,
             expected_requests,
             stop,
-            handle,
+            exited,
+            handle: Some(handle),
         },
     )
 }
@@ -3375,4 +3409,63 @@ fn claude_role_hook_commits_before_write_so_queued_successor_sees_clear_and_canc
     state
         .finish_turn_ok_if_runtime_matches(&claude_id, &runtime_token)
         .unwrap();
+}
+
+#[test]
+fn deterministic_http_server_drop_shuts_down_and_joins_on_early_return_and_panic() {
+    // 1. Early drop after 1 of 2 expected requests wakes `accept()` and joins
+    // the listener without hanging.
+    let (_url, server) = spawn_deterministic_http_server(2, |_method, _path| (200, json!({})));
+    let addr = server.addr;
+    let stop = server.stop.clone();
+    let exited = server.exited.clone();
+    {
+        let mut client = std::net::TcpStream::connect(addr).expect("loopback client connect");
+        std::io::Write::write_all(
+            &mut client,
+            b"GET /probe HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .expect("write probe request");
+        let mut response = Vec::new();
+        std::io::Read::read_to_end(&mut client, &mut response).expect("read probe response");
+        assert!(
+            String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK"),
+            "unexpected probe response: {}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+    assert!(!exited.load(Ordering::Acquire));
+    drop(server);
+    assert!(stop.load(Ordering::Acquire));
+    assert!(exited.load(Ordering::Acquire));
+
+    // 2. Unwinding before `finish()` still shuts down and joins without aborting.
+    let (_url, server) = spawn_deterministic_http_server(1, |_method, _path| (200, json!({})));
+    let stop = server.stop.clone();
+    let exited = server.exited.clone();
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _held = server;
+        panic!("simulated bridge failure before finish");
+    }));
+    assert!(unwind.is_err());
+    assert!(stop.load(Ordering::Acquire));
+    assert!(exited.load(Ordering::Acquire));
+
+    // 3. Explicit `finish()` still enforces the expected request count.
+    let (_url, server) = spawn_deterministic_http_server(1, |_method, _path| (200, json!({})));
+    let exited = server.exited.clone();
+    let mismatch = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        server.finish();
+    }));
+    let err = mismatch.expect_err("finish() should assert expected request count");
+    let message = err
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| err.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    assert!(
+        message.contains("unexpected HTTP request count"),
+        "expected request-count assertion, got: {message}"
+    );
+    assert!(exited.load(Ordering::Acquire));
 }
