@@ -147,7 +147,7 @@ fn live_sighting(
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn live_sighting_preflight_follows_each_state_of_the_real_producer() {
     let fixture = completion_fixture();
     // Dropped before the fixture, so the reader no longer holds the store.

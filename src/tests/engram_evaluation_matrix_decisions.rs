@@ -5,7 +5,7 @@ use super::*;
 macro_rules! live_row {
     ($name:ident, $body:block) => {
         #[test]
-        #[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+        #[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
         fn $name() $body
     };
 }

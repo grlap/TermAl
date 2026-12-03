@@ -5,7 +5,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn a_pending_name_under_a_superseded_fence_is_refused_and_no_longer_blocks_naming() {
     pending_name_under_a_superseded_fence(false);
 }
@@ -13,7 +13,7 @@ fn a_pending_name_under_a_superseded_fence_is_refused_and_no_longer_blocks_namin
 /// With the work revised after the recovery, Engram has no record of that revision at
 /// the old fence, so its refusal carries another code. The way out is the same.
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn a_pending_name_refused_as_a_mismatch_after_a_revision_no_longer_blocks_naming() {
     pending_name_under_a_superseded_fence(true);
 }

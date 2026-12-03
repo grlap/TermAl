@@ -5,7 +5,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn registration_refreshes_after_revision_or_child_attachment_but_never_after_registration() {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let local_tmp =

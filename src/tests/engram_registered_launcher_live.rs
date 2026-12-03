@@ -255,7 +255,7 @@ fn run_check_in_lane(
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn current_source_id_launcher_record_is_received_and_settled_without_evaluation() {
     let fixture = completion_fixture();
     install_launcher(&fixture);
@@ -311,7 +311,7 @@ fn current_source_id_launcher_record_is_received_and_settled_without_evaluation(
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn a_real_edit_after_the_registered_launcher_check_is_still_refused() {
     let fixture = completion_fixture();
     install_launcher(&fixture);

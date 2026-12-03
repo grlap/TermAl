@@ -74,6 +74,7 @@ fn source_owner_native_headers_exclude_interpreter_scripts() {
 #[cfg(unix)]
 #[test]
 fn source_owner_unix_scripts_are_refused_before_probing_explicit_or_searched_paths() {
+    let _clock = SourceTestClock::frozen();
     use std::os::unix::fs::PermissionsExt;
     let root = TestTempRoot::create("source-owner-script");
     let project = root.join("project");
@@ -83,7 +84,7 @@ fn source_owner_unix_scripts_are_refused_before_probing_explicit_or_searched_pat
     let script = programs.join("engram");
     fs::write(&script, b"#!/usr/bin/env sh\nprintf 'engram fixture'\n").unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    let deadline = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let deadline = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let error =
         engram_source_owner_metadata_with(&script, &project, &root, deadline(), |_, _, _, _, _| {
             panic!("an interpreter script must not run")
@@ -103,46 +104,28 @@ fn source_owner_unix_scripts_are_refused_before_probing_explicit_or_searched_pat
 }
 
 #[test]
-fn source_owner_metadata_pins_bytes_and_actual_source_schema_without_claiming_a_verdict() {
+fn source_owner_metadata_selects_command_and_actual_source_schema_without_claiming_a_verdict() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-meta");
     let binary = source_owner_fixture_binary(&root);
-    let opened = std::time::Instant::now();
-    let deadline = opened + Duration::from_secs(2);
-    let mut admitted_deadline = None;
+    let deadline = engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let mut calls = 0;
     let pin = engram_source_owner_metadata_with(
         &binary,
         &root,
         &root,
         deadline,
-        |actual, cwd, args, until, limit| {
+        |actual, cwd, args, _, limit| {
             assert_eq!(actual, fs::canonicalize(&binary).unwrap());
             assert_eq!(cwd, root.as_ref());
-            assert!(
-                until >= opened + Duration::from_secs(60),
-                "a short caller cannot truncate the observation"
-            );
-            assert!(
-                until >= *admitted_deadline.get_or_insert(until),
-                "the source phase must retain the longer existing window"
-            );
-            assert_eq!(
-                limit,
-                if calls == 0 {
-                    4096
-                } else {
-                    ENGRAM_SOURCE_JSON_LIMIT + 1
-                }
-            );
+            assert_eq!(limit, ENGRAM_SOURCE_JSON_LIMIT + 1);
             calls += 1;
             Ok(source_owner_reply(args))
         },
     )
     .unwrap();
-    assert_eq!(calls, 2);
+    assert_eq!(calls, 1);
     assert_eq!(pin.source_version, 1);
-    assert!(pin.binary_version.contains("durable-store"));
-    assert_eq!(pin.sha256, sha256_hex(&fs::read(&binary).unwrap()));
     let value = serde_json::to_value(&pin).unwrap();
     let keys: Vec<_> = value
         .as_object()
@@ -150,18 +133,16 @@ fn source_owner_metadata_pins_bytes_and_actual_source_schema_without_claiming_a_
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(
-        keys,
-        ["binaryPath", "binaryVersion", "sha256", "sourceVersion"]
-    );
+    assert_eq!(keys, ["binaryPath", "sourceVersion"]);
     assert!(!value.to_string().contains("input_unavailable"));
 }
 
 #[test]
-fn source_owner_metadata_refuses_missing_relative_replaced_and_expired_programs() {
+fn source_owner_metadata_refuses_missing_relative_and_expired_programs() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-paths");
     let binary = source_owner_fixture_binary(&root);
-    let future = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let future = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     for path in [
         PathBuf::from("relative/engram"),
         root.join("missing.exe"),
@@ -179,22 +160,10 @@ fn source_owner_metadata_refuses_missing_relative_replaced_and_expired_programs(
             &binary,
             &root,
             &root,
-            std::time::Instant::now(),
+            engram_source_now(),
             |_, _, _, _, _| panic!("expired work must not launch")
         )
         .is_err()
-    );
-    let error =
-        engram_source_owner_metadata_with(&binary, &root, &root, future(), |_, _, args, _, _| {
-            if args[0] == "source" {
-                fs::write(&binary, b"changed program").unwrap();
-            }
-            Ok(source_owner_reply(args))
-        })
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("changed during probing"),
-        "{error:#}"
     );
 }
 
@@ -202,29 +171,30 @@ fn source_owner_metadata_refuses_missing_relative_replaced_and_expired_programs(
 fn source_owner_preserves_a_longer_observation_deadline() {
     let root = TestTempRoot::create("source-owner-long-window");
     let binary = source_owner_fixture_binary(&root);
-    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let _clock = SourceTestClock::frozen();
+    let deadline = engram_source_now() + Duration::from_secs(180);
     let mut calls = 0;
     engram_source_owner_metadata_with(&binary, &root, &root, deadline, |_, _, args, until, _| {
-        if args != ["--version"] {
-            assert_eq!(
-                until, deadline,
-                "a longer source window must not be shortened"
-            );
-        }
+        assert_eq!(
+            until, deadline,
+            "a longer source window must not be shortened"
+        );
         calls += 1;
         Ok(source_owner_reply(args))
     })
     .unwrap();
-    assert_eq!(calls, 2);
+    assert_eq!(calls, 1);
 }
 
 #[test]
-fn a_late_version_reply_leaves_the_source_its_full_default_window() {
-    let root = TestTempRoot::create("source-owner-late-version");
+fn an_admitted_source_call_gets_its_full_default_window() {
+    let _clock = SourceTestClock::frozen();
+    let root = TestTempRoot::create("source-owner-late-issue");
     let binary = source_owner_fixture_binary(&root);
-    let started = std::time::Instant::now();
+    let started = engram_source_now();
     let plan = EngramSourcePhasePlan::at(started + ENGRAM_SOURCE_COMMAND_BUDGET, started);
-    let clock = std::cell::Cell::new(started);
+    let issued = started + ENGRAM_SOURCE_COMMAND_BUDGET - Duration::from_secs(1);
+
     let envelope = super::engram_source_command::source_envelope(&root, "clean");
     let expected: EngramSourceId = serde_json::from_value(envelope["source_id"].clone()).unwrap();
     let mut calls = Vec::new();
@@ -235,28 +205,18 @@ fn a_late_version_reply_leaves_the_source_its_full_default_window() {
         plan,
         |_, _, args, until, _| {
             calls.push(args[0].clone());
-            if args == ["--version"] {
-                // Script a successful probe near the end of its admitted window.
-                clock.set(until - Duration::from_secs(1));
-                Ok(source_owner_reply(args))
-            } else {
-                assert_eq!(
-                    args.len(),
-                    4,
-                    "both old and new owners use their own default"
-                );
-                let finished = clock.get() + ENGRAM_MIN_CALL_TIMEOUT;
-                if finished >= until {
-                    bail!("the enclosing host deadline cut the source short");
-                }
-                clock.set(finished);
-                Ok(source_owner_output(
-                    0,
-                    serde_json::to_vec(&envelope).unwrap(),
-                ))
-            }
+            assert_eq!(
+                args.len(),
+                4,
+                "both old and new owners use their own default"
+            );
+            assert!(until >= issued + ENGRAM_SOURCE_PROCESS_BUDGET);
+            Ok(source_owner_output(
+                0,
+                serde_json::to_vec(&envelope).unwrap(),
+            ))
         },
-        || clock.get(),
+        || issued,
     )
     .unwrap();
     assert_eq!(
@@ -266,22 +226,15 @@ fn a_late_version_reply_leaves_the_source_its_full_default_window() {
         expected
     );
     assert_eq!(pin.source_version, 1);
-    assert_eq!(
-        calls,
-        ["--version", "source"],
-        "a slow success must not resend"
-    );
-    assert!(
-        clock.get() < plan.completion_deadline,
-        "the caller funds both phases"
-    );
+    assert_eq!(calls, ["source"], "a slow success must not resend");
 }
 
 #[test]
 fn a_spent_admitted_plan_is_not_refreshed_by_a_nested_owner() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-spent-plan");
     let binary = source_owner_fixture_binary(&root);
-    let admitted = std::time::Instant::now() - ENGRAM_SOURCE_METADATA_BUDGET;
+    let admitted = engram_source_now() - ENGRAM_SOURCE_METADATA_BUDGET;
     let plan = EngramSourcePhasePlan::at(admitted + ENGRAM_SOURCE_COMMAND_BUDGET, admitted);
     assert!(
         engram_source_owner_metadata_with(&binary, &root, &root, plan, |_, _, _, _, _| panic!(
@@ -293,6 +246,7 @@ fn a_spent_admitted_plan_is_not_refreshed_by_a_nested_owner() {
 
 #[test]
 fn source_owner_host_resolution_is_unique_native_and_never_uses_cwd_or_relative_path_entries() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-search");
     let project = root.join("project");
     let first = root.join("first");
@@ -306,7 +260,7 @@ fn source_owner_host_resolution_is_unique_native_and_never_uses_cwd_or_relative_
         "engram"
     };
     fs::write(project.join(name), source_owner_fixture_bytes()).unwrap();
-    let deadline = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let deadline = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let command = FsPath::new("engram");
     assert!(
         resolve_engram_source_program_in(
@@ -354,15 +308,11 @@ fn source_owner_host_resolution_is_unique_native_and_never_uses_cwd_or_relative_
 }
 
 #[test]
-fn source_owner_metadata_refuses_process_diagnostics_bad_versions_and_bad_source_contracts() {
+fn source_owner_metadata_refuses_process_diagnostics_and_bad_source_contracts() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-output");
     let binary = source_owner_fixture_binary(&root);
     for case in [
-        "version-exit",
-        "version-stderr",
-        "version-utf8",
-        "version-limit",
-        "version-text",
         "source-stderr",
         "source-exit",
         "source-version",
@@ -374,26 +324,17 @@ fn source_owner_metadata_refuses_process_diagnostics_bad_versions_and_bad_source
             &binary,
             &root,
             &root,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+            engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
             |_, _, args, _, _| {
                 if case == "timeout" {
                     return Err(io::Error::new(io::ErrorKind::TimedOut, "fixture deadline").into());
                 }
                 let mut output = source_owner_reply(args);
-                let version = args[0] == "--version";
-                match (version, case) {
-                    (true, "version-exit") => output.status = source_owner_output(1, vec![]).status,
-                    (true, "version-stderr") | (false, "source-stderr") => {
-                        output.stderr = b"warning".to_vec()
-                    }
-                    (true, "version-utf8") => output.stdout = vec![0xff],
-                    (true, "version-limit") => output.stdout = vec![b'x'; 4097],
-                    (true, "version-text") => output.stdout = b"some other program".to_vec(),
-                    (false, "source-exit") => output.status = source_owner_output(2, vec![]).status,
-                    (false, "source-limit") => {
-                        output.stdout = vec![b' '; ENGRAM_SOURCE_JSON_LIMIT + 2]
-                    }
-                    (false, "source-version") | (false, "source-root") => {
+                match case {
+                    "source-stderr" => output.stderr = b"warning".to_vec(),
+                    "source-exit" => output.status = source_owner_output(2, vec![]).status,
+                    "source-limit" => output.stdout = vec![b' '; ENGRAM_SOURCE_JSON_LIMIT + 2],
+                    "source-version" | "source-root" => {
                         let mut value: Value = serde_json::from_slice(&output.stdout).unwrap();
                         if case == "source-version" {
                             value["version"] = json!(2);
@@ -441,8 +382,9 @@ fn metadata_state() -> (AppState, PathBuf, String, String) {
 
 #[test]
 fn source_owner_metadata_rechecks_the_host_derived_project_after_off_lock_probes() {
+    let _clock = SourceTestClock::frozen();
     let (state, _, project, session) = metadata_state();
-    let deadline = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let deadline = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     assert!(
         state
             .source_owner_metadata_with(&session, deadline(), |_, _, args, _, _| {
@@ -494,10 +436,11 @@ fn source_owner_metadata_rechecks_the_host_derived_project_after_off_lock_probes
 
 #[test]
 fn source_owner_metadata_excludes_children_remote_proxies_and_unconfigured_projects() {
+    let _clock = SourceTestClock::frozen();
     let (state, _, project, session) = metadata_state();
     let (_, child) =
         super::delegation_support::install_required_review_delegation(&state, &session);
-    let until = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let until = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let error = state
         .source_owner_metadata_with(&child, until(), |_, _, _, _, _| {
             panic!("a child cannot discover an owner")

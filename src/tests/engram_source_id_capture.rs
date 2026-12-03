@@ -187,10 +187,11 @@ fn source_owner_transport_refuses_warning_stderr_overflow() {
 
 #[test]
 fn source_owner_warning_status_gate_refuses_an_otherwise_valid_unavailable_envelope() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-warning-status-gate");
     let (binary, pin) = pinned_fixture(&root);
     let value = source_envelope(&root, "unavailable");
-    let until = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let until = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let observed = engram_source_observation_with(&pin, &root, until(), |_, _, _, _, _| {
         Ok(source_owner_output(1, serde_json::to_vec(&value).unwrap()))
     })
@@ -198,9 +199,7 @@ fn source_owner_warning_status_gate_refuses_an_otherwise_valid_unavailable_envel
     assert_eq!(observed.status, EngramSourceStatus::Unavailable);
     for schema_probe in [false, true] {
         let mut run = |_: &FsPath, _: &FsPath, args: &[String], _: std::time::Instant, _: usize| {
-            if args == ["--version"] {
-                return Ok(source_owner_reply(args));
-            }
+            assert_eq!(args[0], "source");
             let mut output = source_owner_output(1, serde_json::to_vec(&value).unwrap());
             output.stderr = SOURCE_SLOW_WARNING.as_bytes().to_vec();
             Ok(output)
@@ -218,6 +217,7 @@ fn source_owner_warning_status_gate_refuses_an_otherwise_valid_unavailable_envel
 
 #[test]
 fn source_owner_capture_accepts_only_bounded_slow_warnings_without_changing_identity() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-slow-warning");
     let (_, pin) = pinned_fixture(&root);
     let at_bound = warning_stderr_at_bound();
@@ -238,7 +238,7 @@ fn source_owner_capture_accepts_only_bounded_slow_warnings_without_changing_iden
             let actual = engram_source_id_with(
                 &pin,
                 &root,
-                std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+                engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
                 |_, _, _, _, _| {
                     calls += 1;
                     let mut output = source_owner_output(0, serde_json::to_vec(&value).unwrap());
@@ -255,6 +255,7 @@ fn source_owner_capture_accepts_only_bounded_slow_warnings_without_changing_iden
 
 #[test]
 fn source_owner_capture_refuses_other_malformed_and_oversized_warning_stderr() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-bad-warning");
     let (_, pin) = pinned_fixture(&root);
     let invalid = [
@@ -291,7 +292,7 @@ fn source_owner_capture_refuses_other_malformed_and_oversized_warning_stderr() {
         let result = engram_source_id_with(
             &pin,
             &root,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+            engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
             |_, _, _, _, _| {
                 let mut output = source_owner_output(
                     0,
@@ -306,54 +307,44 @@ fn source_owner_capture_refuses_other_malformed_and_oversized_warning_stderr() {
 }
 
 #[test]
-fn source_owner_schema_source_probe_accepts_slow_warning_but_version_probe_stays_strict() {
+fn source_owner_schema_probe_accepts_slow_warning() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-probe-warning");
     let binary = source_owner_fixture_binary(&root);
     let value = source_envelope(&root, "clean");
     let expected: EngramSourceId = serde_json::from_value(value["source_id"].clone()).unwrap();
-    for warn_version in [true, false] {
-        let result = engram_source_owner_observe_with(
-            &binary,
-            &root,
-            &root,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
-            |_, _, args, _, _| {
-                let version = args == ["--version"];
-                let mut output = if version {
-                    source_owner_reply(args)
-                } else {
-                    source_owner_output(0, serde_json::to_vec(&value).unwrap())
-                };
-                if version == warn_version {
-                    output.stderr = SOURCE_SLOW_WARNING.as_bytes().to_vec();
-                }
-                Ok(output)
-            },
-        );
-        if warn_version {
-            assert!(result.is_err(), "version stderr remains a refusal");
-        } else {
-            let (pin, observed) = result.unwrap();
-            assert_eq!(pin.source_version, 1);
-            assert_eq!(
-                observed
-                    .into_source_id(std::time::Instant::now() + Duration::from_secs(1))
-                    .unwrap(),
-                expected,
-            );
-        }
-    }
+    let (owner, observed) = engram_source_owner_observe_with(
+        &binary,
+        &root,
+        &root,
+        engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+        |_, _, args, _, _| {
+            assert_eq!(args[0], "source");
+            let mut output = source_owner_output(0, serde_json::to_vec(&value).unwrap());
+            output.stderr = SOURCE_SLOW_WARNING.as_bytes().to_vec();
+            Ok(output)
+        },
+    )
+    .unwrap();
+    assert_eq!(owner.source_version, 1);
+    assert_eq!(
+        observed
+            .into_source_id(engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET)
+            .unwrap(),
+        expected
+    );
 }
 
 #[test]
 fn source_owner_warning_cannot_validate_an_inconsistent_source_envelope() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-owner-warning-envelope");
     let (_, pin) = pinned_fixture(&root);
     for case in ["json", "version", "identity", "root", "exit"] {
         let error = engram_source_id_with(
             &pin,
             &root,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+            engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
             |_, _, _, _, _| {
                 let mut value = source_envelope(&root, "clean");
                 if case == "version" {
@@ -383,6 +374,7 @@ fn source_owner_warning_cannot_validate_an_inconsistent_source_envelope() {
 
 #[test]
 fn source_owner_slow_warning_is_preserved_on_the_diagnostic_stream() {
+    let _clock = SourceTestClock::frozen();
     const CHILD: &str = "TERMAL_TEST_SOURCE_WARNING_DIAGNOSTIC";
     if std::env::var_os(CHILD).is_some() {
         let root = TestTempRoot::create("source-owner-warning-diagnostic");
@@ -392,7 +384,7 @@ fn source_owner_slow_warning_is_preserved_on_the_diagnostic_stream() {
         let actual = engram_source_id_with(
             &pin,
             &root,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+            engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
             |_, _, _, _, _| {
                 let mut output = source_owner_output(0, serde_json::to_vec(&value).unwrap());
                 output.stderr = SOURCE_SLOW_WARNING.as_bytes().to_vec();
@@ -426,44 +418,23 @@ fn source_owner_slow_warning_is_preserved_on_the_diagnostic_stream() {
 
 #[test]
 fn source_owner_first_observation_supplies_pin_and_identity_without_a_second_source_read() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-id-first");
     let binary = source_owner_fixture_binary(&root);
     let first = source_envelope(&root, "clean");
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let mut calls = Vec::new();
-    let mut operation_deadline = None;
-    let (pin, observation) = engram_source_owner_observe_with(
-        &binary,
-        &root,
-        &root,
-        deadline,
-        |_, _, args, until, _| {
-            assert!(
-                until > deadline,
-                "an admitted source operation keeps its minimum window"
-            );
-            if let Some(first_deadline) = operation_deadline {
-                assert!(
-                    until >= first_deadline,
-                    "the source retains the probe's existing longer window"
-                );
-            } else {
-                operation_deadline = Some(until);
-            }
+    let (pin, observation) =
+        engram_source_owner_observe_with(&binary, &root, &root, deadline, |_, _, args, _, _| {
             calls.push(args[0].clone());
-            Ok(if args[0] == "--version" {
-                source_owner_reply(args)
-            } else {
-                source_owner_output(0, serde_json::to_vec(&first).unwrap())
-            })
-        },
-    )
-    .unwrap();
+            Ok(source_owner_output(0, serde_json::to_vec(&first).unwrap()))
+        })
+        .unwrap();
     let expected: EngramSourceId = serde_json::from_value(first["source_id"].clone()).unwrap();
     assert_eq!(observation.into_source_id(deadline).unwrap(), expected);
     assert_eq!(
         calls,
-        ["--version", "source"],
+        ["source"],
         "the schema and identity use the same response"
     );
     assert_eq!(
@@ -475,15 +446,11 @@ fn source_owner_first_observation_supplies_pin_and_identity_without_a_second_sou
     let later_expected: EngramSourceId =
         serde_json::from_value(later["source_id"].clone()).unwrap();
     assert_ne!(later_expected, expected);
-    let later_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let later_deadline = engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let mut later_calls = 0;
-    let actual = engram_source_id_with(&pin, &root, later_deadline, |_, _, args, until, _| {
+    let actual = engram_source_id_with(&pin, &root, later_deadline, |_, _, args, _, _| {
         later_calls += 1;
         assert_eq!(args[0], "source");
-        assert!(
-            until > later_deadline,
-            "a later admitted capture gets its operation window"
-        );
         Ok(source_owner_output(0, serde_json::to_vec(&later).unwrap()))
     })
     .unwrap();
@@ -496,9 +463,10 @@ fn source_owner_first_observation_supplies_pin_and_identity_without_a_second_sou
 
 #[test]
 fn source_owner_first_unavailable_observation_proves_schema_without_inventing_an_identity() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-id-first-unavailable");
     let binary = source_owner_fixture_binary(&root);
-    let deadline = std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let deadline = engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
     let (pin, observation) =
         engram_source_owner_observe_with(&binary, &root, &root, deadline, |_, _, args, _, _| {
             Ok(source_owner_reply(args))
@@ -511,12 +479,13 @@ fn source_owner_first_unavailable_observation_proves_schema_without_inventing_an
 
 #[test]
 fn source_owner_capture_returns_complete_clean_and_dirty_objects_under_the_same_pin() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-id-capture");
     let (binary, pin) = pinned_fixture(&root);
     for status in ["clean", "not_clean"] {
         let value = source_envelope(&root, status);
         let expected: EngramSourceId = serde_json::from_value(value["source_id"].clone()).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let deadline = engram_source_now() + Duration::from_secs(2);
         let mut calls = 0;
         let actual =
             engram_source_id_with(&pin, &root, deadline, |program, cwd, args, until, limit| {
@@ -551,6 +520,7 @@ fn source_owner_capture_returns_complete_clean_and_dirty_objects_under_the_same_
 
 #[test]
 fn source_owner_capture_refuses_unknown_incomplete_or_failed_measurements_without_fallback() {
+    let _clock = SourceTestClock::frozen();
     let root = TestTempRoot::create("source-id-errors");
     let (_, pin) = pinned_fixture(&root);
     for case in [
@@ -568,7 +538,7 @@ fn source_owner_capture_refuses_unknown_incomplete_or_failed_measurements_withou
         let error = engram_source_id_with(
             &pin,
             &root,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+            engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
             |_, _, _, _, _| {
                 if case == "timeout" {
                     return Err(io::Error::new(
@@ -615,44 +585,52 @@ fn source_owner_capture_refuses_unknown_incomplete_or_failed_measurements_withou
 }
 
 #[test]
-fn source_owner_capture_refuses_missing_or_changed_executable_before_and_after_measurement() {
-    let root = TestTempRoot::create("source-id-pin");
+fn redirected_source_owner_is_refused_before_invocation() {
+    let _clock = SourceTestClock::frozen();
+    let root = TestTempRoot::create("source-owner-redirect");
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    let (binary, mut pin) = pinned_fixture(&target);
+    let alias = root.join("alias");
+    crate::tests::fixture_link_directory(&alias, &target);
+    pin.binary_path = alias
+        .join(binary.file_name().unwrap())
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let err = engram_source_id_with(
+        &pin,
+        &root,
+        engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+        |_, _, _, _, _| panic!("redirected producer must not be invoked"),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("redirected"), "{err:#}");
+}
+
+#[test]
+fn source_capture_survives_producer_replacement_and_reports_missing_program() {
+    let _clock = SourceTestClock::frozen();
+    let root = TestTempRoot::create("source-id-replace");
     let (binary, pin) = pinned_fixture(&root);
-    let until = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
-    let mut wrong = pin.clone();
-    wrong.sha256 = "0".repeat(64);
-    assert!(
-        engram_source_id_with(&wrong, &root, until(), |_, _, _, _, _| panic!(
-            "an untrusted executable must not run"
-        ))
-        .is_err()
-    );
-    wrong = pin.clone();
-    wrong.binary_path = root.join("missing.exe").to_str().unwrap().into();
-    assert!(
-        engram_source_id_with(&wrong, &root, until(), |_, _, _, _, _| panic!(
-            "a missing executable must not run"
-        ))
-        .is_err()
-    );
-    assert!(
-        engram_source_id_with(
-            &pin,
-            &root,
-            std::time::Instant::now(),
-            |_, _, _, _, _| panic!("an expired capture must not run")
-        )
-        .is_err()
-    );
-    let error = engram_source_id_with(&pin, &root, until(), |_, _, _, _, _| {
-        let mut bytes = fs::read(&binary).unwrap();
-        bytes.push(b'x');
-        fs::write(&binary, bytes).unwrap();
+    let until = || engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET;
+    let envelope = source_envelope(&root, "clean");
+    let expected: EngramSourceId = serde_json::from_value(envelope["source_id"].clone()).unwrap();
+    let actual = engram_source_id_with(&pin, &root, until(), |_, _, _, _, _| {
+        fs::write(&binary, b"updated producer").unwrap();
         Ok(source_owner_output(
             0,
-            serde_json::to_vec(&source_envelope(&root, "clean")).unwrap(),
+            serde_json::to_vec(&envelope).unwrap(),
         ))
     })
-    .unwrap_err();
-    assert!(error.to_string().contains("pin"), "{error:#}");
+    .unwrap();
+    assert_eq!(actual, expected);
+    fs::remove_file(binary).unwrap();
+    assert!(engram_source_id_until(&pin, &root, until()).is_err());
+    assert!(
+        engram_source_id_with(&pin, &root, engram_source_now(), |_, _, _, _, _| panic!(
+            "an expired capture must not run"
+        ))
+        .is_err()
+    );
 }

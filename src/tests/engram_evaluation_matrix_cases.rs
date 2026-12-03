@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn delayed_predecessor_three_turn_check_attribution() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     let turn_ref = || {
@@ -93,7 +93,7 @@ fn delayed_predecessor_three_turn_check_attribution() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn check_a_edit_commit_check_b_in_one_turn_accepts_last_input() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     matrix.begin("Run A, edit and commit, then run B without ending this turn.");
@@ -127,7 +127,7 @@ fn check_a_edit_commit_check_b_in_one_turn_accepts_last_input() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn check_a_edit_check_b_then_real_edit_stays_refused() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     matrix.begin("Run A and B, then keep a real edit after B.");
@@ -146,7 +146,7 @@ fn check_a_edit_check_b_then_real_edit_stays_refused() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn late_close_a_after_successor_edit_commit_check_b_accepts_b() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     matrix.begin("A checks its input and closes with its source sighting held at the RPC.");
@@ -172,7 +172,7 @@ fn late_close_a_after_successor_edit_commit_check_b_accepts_b() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn late_close_a_cannot_cover_real_edit_after_successor_check_b() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     matrix.begin("A checks and its closing sighting is delayed.");
@@ -199,7 +199,7 @@ fn late_close_a_cannot_cover_real_edit_after_successor_check_b() {
 // request. A producer-only judgment can be recorded while completion is still
 // pending; neither case may seal an input changed after the actual check.
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn note_citing_judgment_after_measured_change_cannot_seal() {
     let matrix = Matrix::new(Citation::UnboundNote, false);
     matrix.begin("Run an actual clean registered check.");
@@ -256,7 +256,7 @@ fn note_citing_judgment_after_measured_change_cannot_seal() {
 macro_rules! live_row {
     ($name:ident, $body:block) => {
         #[test]
-        #[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+        #[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
         fn $name() $body
     };
 }

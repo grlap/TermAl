@@ -18,10 +18,60 @@ pub(crate) const ENGRAM_SOURCE_PROCESS_BUDGET: Duration = Duration::from_millis(
 pub(crate) const ENGRAM_SOURCE_METADATA_BUDGET: Duration =
     ENGRAM_SOURCE_PROCESS_BUDGET.saturating_mul(2);
 
+// Test clocks are local to the observer executing the synchronous adapter.
+#[cfg(test)]
+thread_local! {
+    static SOURCE_TEST_CLOCK: std::cell::Cell<Option<(std::time::Instant, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn engram_source_now() -> std::time::Instant {
+    #[cfg(test)]
+    if let Some((now, _)) = SOURCE_TEST_CLOCK.get() {
+        return now;
+    }
+    std::time::Instant::now()
+}
+
+pub(crate) fn engram_source_issue_now() -> std::time::Instant {
+    #[cfg(test)]
+    if let Some((_, issued)) = SOURCE_TEST_CLOCK.get() {
+        SOURCE_TEST_CLOCK.set(Some((issued, issued)));
+        return issued;
+    }
+    engram_source_now()
+}
+
+#[cfg(test)]
+pub(crate) struct SourceTestClock(Option<(std::time::Instant, std::time::Instant)>);
+
+#[cfg(test)]
+impl SourceTestClock {
+    pub(crate) fn for_worker() -> Option<impl FnOnce() -> Self> {
+        SOURCE_TEST_CLOCK
+            .get()
+            .map(|(now, issued)| move || Self::at(now, issued))
+    }
+
+    pub(crate) fn at(now: std::time::Instant, issued: std::time::Instant) -> Self {
+        Self(SOURCE_TEST_CLOCK.replace(Some((now, issued))))
+    }
+
+    pub(crate) fn frozen() -> Self {
+        let now = std::time::Instant::now();
+        Self::at(now, now)
+    }
+}
+
+#[cfg(test)]
+impl Drop for SourceTestClock {
+    fn drop(&mut self) {
+        SOURCE_TEST_CLOCK.set(self.0);
+    }
+}
+
 /// One admitted plan, retained through queueing and every nested source helper.
-/// The first window funds preparation/version; the second leaves a late-issued
-/// source process its own default and delivery reserve. Longer source stages
-/// stay longer; the owner gives its version process a separate finite window.
+/// Preparation and source capture share a deadline plan. A late-issued source
+/// process still receives its normal command and delivery budget.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EngramSourcePhasePlan {
     pub(crate) probe_deadline: std::time::Instant,
@@ -56,7 +106,7 @@ impl EngramSourcePhasePlan {
 
     pub(crate) fn remaining(&self) -> Duration {
         self.completion_deadline
-            .saturating_duration_since(std::time::Instant::now())
+            .saturating_duration_since(engram_source_now())
     }
 
     pub(crate) fn following_observation(self) -> Self {
@@ -71,7 +121,7 @@ impl EngramSourcePhasePlan {
 
 impl From<std::time::Instant> for EngramSourcePhasePlan {
     fn from(deadline: std::time::Instant) -> Self {
-        Self::at(deadline, std::time::Instant::now())
+        Self::at(deadline, engram_source_now())
     }
 }
 
@@ -157,7 +207,7 @@ where
 
 pub(crate) fn engram_source_before_deadline(deadline: std::time::Instant) -> Result<()> {
     check_capture_cancellation()?;
-    if std::time::Instant::now() >= deadline {
+    if engram_source_now() >= deadline {
         bail!("Engram source deadline exceeded");
     }
     Ok(())

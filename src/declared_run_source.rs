@@ -5,12 +5,22 @@
 
 use super::*;
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq)]
 pub(crate) struct DeclaredRunSource {
     pub(crate) root: PathBuf,
     pub(crate) source_id: EngramSourceId,
-    pub(crate) source_owner: EngramSourceOwnerPin,
+    pub(crate) source_owner: SourceOwnerMetadataWire,
     pub(crate) measured_at: String,
+}
+
+impl PartialEq for DeclaredRunSource {
+    fn eq(&self, other: &Self) -> bool {
+        // Historical producer metadata survives rewrites without changing custody.
+        self.root == other.root
+            && self.source_id == other.source_id
+            && self.source_owner.selection() == other.source_owner.selection()
+            && self.measured_at == other.measured_at
+    }
 }
 
 // Process-local opening evidence. It is published only before the prompt is
@@ -199,7 +209,7 @@ pub(crate) fn declared_run_source_with_owner(
     Ok(DeclaredRunSource {
         root: git.root,
         source_id,
-        source_owner: pin.clone(),
+        source_owner: pin.clone().into(),
         measured_at: test_run_timestamp(),
     })
 }

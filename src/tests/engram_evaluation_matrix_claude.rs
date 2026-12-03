@@ -4,7 +4,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn claude_frame_check_a_edit_commit_check_b_same_turn_accepts_last_input() {
     let matrix = Matrix::new(Citation::BoundVerification, true);
     let mut frames =
@@ -244,7 +244,7 @@ impl ClaudeFrames {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn ordinary_claude_frame_edit_commit_check_accepts_and_seals() {
     let matrix = Matrix::new(Citation::BoundVerification, true);
     let mut frames = ClaudeFrames::begin(
@@ -258,7 +258,7 @@ fn ordinary_claude_frame_edit_commit_check_accepts_and_seals() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn claude_foreground_check_after_real_prior_work_preserves_precheck_order() {
     let matrix = Matrix::new(Citation::BoundVerification, true);
     // Prior ordinary work is a real registered check, not an empty turn to

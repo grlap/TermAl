@@ -841,7 +841,7 @@ fn objects_with_key<'a>(value: &'a Value, key: &str, found: &mut Vec<&'a Value>)
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn recovered_claim_check_in_a_newly_named_root_completes_without_an_edit() {
     let fixture = completion_fixture();
     registered_launcher::install_launcher(&fixture);

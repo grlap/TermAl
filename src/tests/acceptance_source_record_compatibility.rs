@@ -11,19 +11,31 @@ pub(super) fn owner_run_with_outcome(
     progress: Option<&str>,
 ) -> (AppState, String, String, String, TestRunRegistration) {
     let (state, parent, _store, named_root, head) = named_root_parent_committed();
-    let root = worktree(&named_root);
+    let current = register_owner_run(&state, &parent, &named_root, &head, outcome, progress);
+    (state, parent, named_root, head, current)
+}
+
+pub(super) fn register_owner_run(
+    state: &AppState,
+    parent: &str,
+    named_root: &str,
+    head: &str,
+    outcome: &str,
+    progress: Option<&str>,
+) -> TestRunRegistration {
+    let root = worktree(named_root);
     let source: EngramSourceId = serde_json::from_value(json!({
         "commit":head,
         "tree":run_git_test_command_output(&root, &["rev-parse", "HEAD^{tree}"]).trim(),
         "submodules":[], "changes":[]
     }))
     .unwrap();
-    let mut results = committed_results(outcome, input_record(&head, "clean"));
+    let mut results = committed_results(outcome, input_record(head, "clean"));
     results["input"]["eligible"] = json!(outcome == "passed");
     let registration = try_register_committed_run_with_source_as(
-        &state,
-        &parent,
-        &named_root,
+        state,
+        parent,
+        named_root,
         COMMITTED_RUN_ID,
         results,
         Some(source),
@@ -36,8 +48,7 @@ pub(super) fn owner_run_with_outcome(
         let ack: TestRunVerificationAck = serde_json::from_value(observed).unwrap();
         state.note_engram_verification_record_ack(&registration, ack);
     }
-    let current = current_registration(&state);
-    (state, parent, named_root, head, current)
+    current_registration(state)
 }
 
 pub(super) fn write_owner_run_body(

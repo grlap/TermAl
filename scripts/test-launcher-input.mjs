@@ -1,9 +1,8 @@
 // Automatic launcher source input uses the producer-owned source contract.
 // Owns closed value comparison and compact run-record fit/refusal helpers;
 // source overflow never trims an observation or replaces actual stage facts.
-import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { extname, isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
 import { execFile } from "node:child_process";
 import { sourceProcessBudgetMs, warnSlowEngramOperation } from "./source-id-budget.mjs";
@@ -102,21 +101,13 @@ const changeOrder = (a, b) => byteOrder(a.path, b.path) || byteOrder(a.status, b
   || byteOrder(a.origin ?? "", b.origin ?? "");
 
 export function sourceOwnerPinValid(pin) {
-  return fieldsExactly(pin, ["binaryPath", "sha256", "binaryVersion", "sourceVersion"])
+  // Older hosts include executable metadata. Only the configured command and
+  // source protocol version are needed to obtain the producer's observation.
+  return (fieldsExactly(pin, ["binaryPath", "sourceVersion"])
+      || fieldsExactly(pin, ["binaryPath", "sha256", "binaryVersion", "sourceVersion"]))
     && typeof pin.binaryPath === "string" && isAbsolute(pin.binaryPath)
     && Buffer.byteLength(pin.binaryPath) <= 4096 && !/\p{Cc}/u.test(pin.binaryPath)
-    && typeof pin.sha256 === "string" && /^[a-f0-9]{64}$/u.test(pin.sha256)
-    && typeof pin.binaryVersion === "string" && pin.binaryVersion.startsWith("engram ")
-    && pin.binaryVersion.length > 7 && Buffer.byteLength(pin.binaryVersion) <= 512
-    && /^[\x20-\x7e]+$/u.test(pin.binaryVersion) && pin.sourceVersion === 1;
-}
-
-function verifySourceOwnerPin(pin) {
-  if (!sourceOwnerPinValid(pin)) throw new Error("source owner pin is malformed or unsupported");
-  const binary = realpathSync.native(pin.binaryPath);
-  const digest = createHash("sha256").update(readFileSync(binary)).digest("hex");
-  if (digest !== pin.sha256) throw new Error("source owner executable no longer matches its pin");
-  return binary;
+    && pin.sourceVersion === 1;
 }
 
 function sourceChanges(changes) {
@@ -237,9 +228,33 @@ export function sourceIdDifference(before, after) {
   return Buffer.from(lines.join("\n")).subarray(0, 4096).toString("utf8") + "\nComplete observations: results.json sourceIdBefore/sourceIdAfter";
 }
 
-export function runSourceCommand(binary, args, options) {
+// A saved host selection names one canonical native program. Its contents may
+// change in place between source commands.
+function authorizeSourceInvocation(binary) {
+  const canonical = realpathSync.native(binary);
+  const selected = process.platform === "darwin" ? canonical.replace(/^\/private(?=\/(?:etc|var|tmp)(?:\/|$))/u, "") : canonical;
+  if (canonical !== binary && selected !== binary) throw new Error("configured source program path was redirected");
+  if (process.platform === "win32") {
+    if (extname(canonical).toLowerCase() !== ".exe" || !statSync(canonical).isFile()) throw new Error("configured source program must be a native executable");
+    return canonical;
+  }
+  const fd = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const magic = Buffer.alloc(4);
+    if (!fstatSync(fd).isFile() || readSync(fd, magic) !== magic.length ||
+        ![0x7f454c46, 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe,
+          0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca].includes(magic.readUInt32BE())) {
+      throw new Error("configured source program must be a native ELF or Mach-O executable");
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return canonical;
+}
+
+export function runSourceCommand(binary, args, options, start = execFile) {
   return new Promise((resolveResult) => {
-    const child = execFile(binary, args, options, (error, stdout, stderr) => {
+    const child = start(binary, args, options, (error, stdout, stderr) => {
       const interrupted = error && (error.killed || error.signal || typeof error.code !== "number");
       resolveResult({
         status: error ? (interrupted ? null : error.code) : 0,
@@ -253,22 +268,25 @@ export function runSourceCommand(binary, args, options) {
 }
 
 export async function captureCommitInputStatus(startDirectory = process.cwd(), sourceEnv = process.env, { run = runSourceCommand, pin } = {}) {
-  // A native host's metadata pin is authoritative. Hostless setup is never a
-  // fallback after a metadata refusal or an executable mismatch.
-  const binary = pin ? verifySourceOwnerPin(pin) : sourceBinaryPath(sourceEnv);
+  if (pin && !sourceOwnerPinValid(pin)) throw new Error("source owner metadata is malformed or unsupported");
+  const binary = pin ? pin.binaryPath : sourceBinaryPath(sourceEnv);
   const root = resolve(startDirectory);
   const unavailable = (message, refusal) => Object.assign(new Error(
     `committed input unavailable (${binary}; ${pin ? "host-selected owner" : "set ENGRAM_SOURCE_BINARY to select an owner"}): ${message.slice(0, 4096)}`),
   { code: "ENGRAM_SOURCE_UNAVAILABLE", ...(refusal ? { refusal } : {}) });
   const warning = warnSlowEngramOperation("source observation");
   try {
-    const result = await run(binary, ["source", "--root", root, "--json"], {
+    let program = binary;
+    if (pin) {
+      try { program = authorizeSourceInvocation(binary); }
+      catch (error) { throw unavailable(error.message); }
+    }
+    const result = await run(program, ["source", "--root", root, "--json"], {
       cwd: root, env: sourceEnv, encoding: null, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
       // Owners choose their supported default (30 s before the sync, 60 s
       // after it). Fund the larger default plus process/envelope delivery.
       timeout: sourceProcessBudgetMs, maxBuffer: SOURCE_JSON_BYTES + 1,
     });
-    if (pin && verifySourceOwnerPin(pin) !== binary) throw unavailable("source owner executable changed during capture");
     if (result.error || result.signal || ![0, 1].includes(result.status)) {
       throw unavailable(result.error?.message ?? `owner exited ${result.status ?? "without a status"}${result.signal ? ` (${result.signal})` : ""}`);
     }

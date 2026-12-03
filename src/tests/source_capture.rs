@@ -1,10 +1,21 @@
 use super::*;
 
+fn take_capture_thread(owner: &CaptureLifetime) -> std::thread::JoinHandle<()> {
+    owner
+        .state
+        .lock()
+        .unwrap()
+        .workers
+        .pop()
+        .expect("capture started")
+        .thread
+}
+
 #[test]
 fn a_bounded_capture_counts_live_threads_and_refuses_past_the_limit() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let live = Arc::new(AtomicUsize::new(0));
-    let started = Arc::new(AtomicUsize::new(0));
+    let owner = Arc::new(CaptureLifetime::default());
     let budget = Duration::ZERO;
     // Two captures that stall until released overrun their budget: nothing
     // is returned, and their threads stay counted while they live.
@@ -12,81 +23,75 @@ fn a_bounded_capture_counts_live_threads_and_refuses_past_the_limit() {
     for _ in 0..2 {
         let (release, stalled) = std::sync::mpsc::channel::<()>();
         releases.push(release);
-        let started = started.clone();
-        let revision = bounded_source_capture(
-            &live,
-            &Arc::new(CaptureLifetime::default()),
-            2,
-            budget,
-            move || {
-                started.fetch_add(1, Ordering::SeqCst);
-                let _ = stalled.recv();
-                Some("late".to_owned())
-            },
-        );
+        let (started, parked) = std::sync::mpsc::channel();
+        let revision = bounded_source_capture(&live, &owner, 2, budget, move || {
+            started.send(()).unwrap();
+            let _ = stalled.recv();
+            Some("late".to_owned())
+        });
         assert_eq!(revision, None, "an overrun capture declares nothing");
+        parked.recv().expect("expired worker still owns a slot");
     }
     assert_eq!(live.load(Ordering::SeqCst), 2);
-    // At the limit nothing new starts. The refused capture has its own
-    // counter: the stalled ones may reach theirs at any moment.
-    let refused_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let refused =
-        bounded_source_capture(&live, &Arc::new(CaptureLifetime::default()), 2, budget, {
-            let refused_ran = refused_ran.clone();
-            move || {
-                refused_ran.store(true, Ordering::SeqCst);
-                Some("never".to_owned())
-            }
-        });
-    assert_eq!(refused, None);
-    assert!(!refused_ran.load(Ordering::SeqCst), "no thread started");
-    // Released, the threads end and are uncounted.
+    // Both original handles are owned and parked until the releases drop.
+    let parked_ids: Vec<_> = owner
+        .state
+        .lock()
+        .unwrap()
+        .workers
+        .iter()
+        .map(|worker| worker.thread.thread().id())
+        .collect();
+    assert_eq!(parked_ids.len(), 2);
+    let refused = bounded_source_capture(&live, &owner, 2, budget, || {
+        Some("unexpected third worker".to_owned())
+    });
+    let workers = std::mem::take(&mut owner.state.lock().unwrap().workers);
+    let registered_ids: Vec<_> = workers
+        .iter()
+        .map(|worker| worker.thread.thread().id())
+        .collect();
     drop(releases);
-    wait_for_no_live_captures(&live);
-    // A capture within its budget returns its revision and leaves no count.
-    let taken = bounded_source_capture(
-        &live,
-        &Arc::new(CaptureLifetime::default()),
-        2,
-        TEST_PHASE_DEADLOCK_GUARD,
-        || Some("captured".to_owned()),
+    for worker in workers {
+        worker.thread.join().expect("released worker completed");
+    }
+    assert_eq!(refused, None);
+    assert_eq!(
+        registered_ids, parked_ids,
+        "a full owner must not spawn a third worker"
     );
+    assert_eq!(live.load(Ordering::SeqCst), 0);
+    // The scripted receive waits for the result. Join before reading the count.
+    let _clock = SourceTestClock::frozen();
+    let taken = bounded_source_capture(&live, &owner, 2, budget, || Some("captured".to_owned()));
     assert_eq!(taken.as_deref(), Some("captured"));
-    wait_for_no_live_captures(&live);
+    take_capture_thread(&owner)
+        .join()
+        .expect("capture completed");
+    assert_eq!(live.load(Ordering::SeqCst), 0);
 }
 
 #[test]
 fn a_bounded_capture_that_panics_is_uncounted() {
+    let _clock = SourceTestClock::frozen();
+    let owner = Arc::new(CaptureLifetime::default());
     let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let revision: Option<String> = bounded_source_capture(
-        &live,
-        &Arc::new(CaptureLifetime::default()),
-        1,
-        TEST_PHASE_DEADLOCK_GUARD,
-        || panic!("a capture that panics"),
-    );
+    let revision: Option<String> = bounded_source_capture(&live, &owner, 1, Duration::ZERO, || {
+        panic!("a capture that panics")
+    });
     assert_eq!(revision, None);
-    wait_for_no_live_captures(&live);
-    // The one slot is free again.
-    let taken = bounded_source_capture(
-        &live,
-        &Arc::new(CaptureLifetime::default()),
-        1,
-        TEST_PHASE_DEADLOCK_GUARD,
-        || Some("after".to_owned()),
+    assert!(
+        take_capture_thread(&owner).join().is_err(),
+        "worker panicked"
     );
+    assert_eq!(live.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // The one slot is free again.
+    let taken = bounded_source_capture(&live, &owner, 1, Duration::ZERO, || {
+        Some("after".to_owned())
+    });
     assert_eq!(taken.as_deref(), Some("after"));
-}
-
-/// Waits until every capture thread counted in `live` has ended; its guard
-/// lowers the count as the thread unwinds, just after it answers.
-fn wait_for_no_live_captures(live: &Arc<std::sync::atomic::AtomicUsize>) {
-    let deadline = std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD;
-    while live.load(std::sync::atomic::Ordering::SeqCst) != 0 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "capture threads never ended"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    take_capture_thread(&owner)
+        .join()
+        .expect("replacement capture completed");
+    assert_eq!(live.load(std::sync::atomic::Ordering::SeqCst), 0);
 }

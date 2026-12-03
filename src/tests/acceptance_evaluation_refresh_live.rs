@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn one_independent_evaluator_records_two_whole_attempts() {
     let fixture = completion_fixture();
     let holder = &fixture.live.session_id;

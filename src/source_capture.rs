@@ -55,16 +55,27 @@ pub(crate) fn bounded_source_capture<T: Send + 'static>(
     }
     let release = Release(live.clone());
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    #[cfg(test)]
+    let worker_clock = SourceTestClock::for_worker();
+    #[cfg(test)]
+    let wait_for_scripted_result = worker_clock.is_some();
     let started = std::time::Instant::now();
     // The caller's wait can expire while the worker remains owned. Nested
     // operations keep their own deadlines; shutdown still cancels and joins.
     let spawned = lifetime.spawn_observer("termal-source-capture", move || {
+        #[cfg(test)]
+        let _clock = worker_clock.map(|install| install());
         let _release = release;
         let _ = sender.send(capture());
     });
     if let Err(error) = spawned {
         eprintln!("engram> no thread for a source capture: {error}");
         return None;
+    }
+    #[cfg(test)]
+    if wait_for_scripted_result {
+        // The fixture drives completion or expiry. A failed worker drops its sender.
+        return receiver.recv().ok().flatten();
     }
     receive_engram_call(&receiver, started, budget, "source capture")
         .ok()

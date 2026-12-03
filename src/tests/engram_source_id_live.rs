@@ -15,22 +15,14 @@ impl Drop for OwnerFixtureRetention<'_> {
 }
 
 fn owner_fixture(module: &FsPath, parent: &FsPath, id: &str) -> Value {
-    let mut command = BoundedReadCommand::new("node");
+    let mut command = std::process::Command::new("node");
     command
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg(FsPath::new(env!("CARGO_MANIFEST_DIR")).join("scripts/test-source-owner-fixture.mjs"))
         .arg(module)
         .arg(parent)
         .arg(id);
-    // Fixture construction is test setup, separate from each production capture.
-    // Reuse the existing finite Git setup/read budget.
-    let output = run_bounded_read_command(
-        &mut command,
-        std::time::Instant::now() + SOURCE_READ_TIMEOUT,
-        ENGRAM_SOURCE_JSON_LIMIT,
-        true,
-    )
-    .expect("owner fixture should complete");
+    let output = command.output().expect("owner fixture should complete");
     assert!(
         output.status.success(),
         "fixture {id}: {}",
@@ -42,7 +34,6 @@ fn owner_fixture(module: &FsPath, parent: &FsPath, id: &str) -> Value {
 fn measure_owner_source(
     id: &str,
     binary: &FsPath,
-    digest: &str,
     root: &FsPath,
     pin: &mut Option<EngramSourceOwnerPin>,
 ) -> Result<EngramSourceId> {
@@ -91,10 +82,6 @@ fn measure_owner_source(
     } else {
         engram_source_owner_observe_with(binary, root, root, deadline, &mut run).and_then(
             |(observed_pin, observation)| {
-                assert_eq!(
-                    observed_pin.sha256, digest,
-                    "preserve the explicit candidate pin"
-                );
                 *pin = Some(observed_pin);
                 // This is the bootstrap's actual measurement of this root, now.
                 // No second schema probe or later measurement is substituted.
@@ -162,14 +149,6 @@ fn source_owner_live_shared_fixtures_preserve_complete_producer_identity() {
             .expect("TERMAL_TEST_LIVE_ENGRAM_BINARY must name the pinned candidate"),
     );
     assert!(binary.is_absolute() && binary.is_file());
-    let digest = std::env::var("TERMAL_TEST_LIVE_ENGRAM_SHA256")
-        .expect("TERMAL_TEST_LIVE_ENGRAM_SHA256 must identify the pinned candidate");
-    assert_eq!(digest.len(), 64);
-    assert!(is_lowercase_hex(&digest));
-    let until = || std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET;
-    // Match the supplied pin before running any candidate code.
-    assert_eq!(engram_source_binary_hash(&binary, until()).unwrap(), digest);
-
     let cases = owner_fixture(&module, &parent, "--list");
     let cases = cases.as_array().expect("owner case list");
     assert!(!cases.is_empty());
@@ -191,7 +170,7 @@ fn source_owner_live_shared_fixtures_preserve_complete_producer_identity() {
         let fixture = owner_fixture(&module, &parent, id);
         let root = FsPath::new(fixture["root"].as_str().expect("fixture root"));
         assert!(root.is_absolute() && root.starts_with(parent.as_ref()));
-        let captured = measure_owner_source(id, &binary, &digest, root, &mut pin);
+        let captured = measure_owner_source(id, &binary, root, &mut pin);
         if fixture["status"] == "unavailable" {
             assert!(
                 fixture["sourceId"].is_null(),
@@ -232,18 +211,7 @@ fn source_owner_live_child_fixture_reports_observation_costs() {
         std::env::var_os("TERMAL_TEST_LIVE_ENGRAM_BINARY")
             .expect("TERMAL_TEST_LIVE_ENGRAM_BINARY must name the pinned candidate"),
     );
-    let digest = std::env::var("TERMAL_TEST_LIVE_ENGRAM_SHA256")
-        .expect("TERMAL_TEST_LIVE_ENGRAM_SHA256 must identify the pinned candidate");
     assert!(binary.is_absolute() && binary.is_file());
-    assert!(is_lowercase_sha256(&digest));
-    assert_eq!(
-        engram_source_binary_hash(
-            &binary,
-            std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET
-        )
-        .unwrap(),
-        digest
-    );
     // A new instance of the owner's one case, not a reconstruction of the
     // missing original fixture or a retry of the full conformance matrix.
     let fixture = owner_fixture(&module, &parent, "child-dirty");
@@ -253,14 +221,14 @@ fn source_owner_live_child_fixture_reports_observation_costs() {
     eprintln!("source_owner diagnostic_fixture_root={}", root.display());
     let started = std::time::Instant::now();
     let mut pin = None;
-    let first = measure_owner_source("child-dirty-first", &binary, &digest, root, &mut pin)
+    let first = measure_owner_source("child-dirty-first", &binary, root, &mut pin)
         .expect("the first bounded observation must return a complete source_id");
     eprintln!(
         "source_owner case=child-dirty-first source_id={}",
         serde_json::to_value(&first).unwrap()
     );
     assert_owner_fixture_identity("child-dirty-first", &fixture, &first);
-    let second = measure_owner_source("child-dirty-second", &binary, &digest, root, &mut pin)
+    let second = measure_owner_source("child-dirty-second", &binary, root, &mut pin)
         .expect("the subsequent bounded observation must return a complete source_id");
     eprintln!(
         "source_owner case=child-dirty-second source_id={}",

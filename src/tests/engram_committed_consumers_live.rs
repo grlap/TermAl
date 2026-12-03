@@ -635,7 +635,7 @@ macro_rules! consumer_row {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn repository_adapter_smoke_reaches_real_evaluation_and_seal() {
     let fixture = completion_fixture_for_repository(|root| {
         run_git_test_command(root, &["init", "--quiet", "--template="]);

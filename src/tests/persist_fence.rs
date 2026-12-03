@@ -1939,10 +1939,9 @@ fn keyed_metadata_fences_verify_retired_check_compacted_fallback_and_declared_re
             .unwrap(),
             source_owner: EngramSourceOwnerPin {
                 binary_path: "C:/bin/engram.exe".into(),
-                sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
-                binary_version: "1.0.0".into(),
                 source_version: 1,
-            },
+            }
+            .into(),
             measured_at: "2026-12-01T00:00:00Z".into(),
         },
         declaration: EngramDeclaredBinding {

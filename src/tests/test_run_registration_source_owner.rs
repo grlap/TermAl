@@ -44,19 +44,55 @@ fn pinned_run(
     directory
 }
 
+// A native registration persisted both endpoint observations on the same row.
+// Start with the current selectors, then restore the older wire data from disk.
+fn add_native_endpoints(row: &mut Value) {
+    let source = json!({
+        "root": row["worktree"], "measured_at": row["registeredAt"],
+        "source_owner": row["sourceOwner"],
+        "source_id": {"commit": "1".repeat(40), "tree": "2".repeat(40), "changes": [], "submodules": []}
+    });
+    row["declaredNative"] = json!({
+        "host_instance": "host", "execution_id": "exec", "session_id": row["owningSessionId"],
+        "run_id": row["runId"], "run_directory": row["runDirectory"], "common_dir": ".git",
+        "request_identity": row["requestIdentity"], "registered_at": row["registeredAt"],
+        "source": source, "provider_time": {},
+        "declaration": {
+            "root": row["worktree"], "entry": {"command": "dotnet test", "cwd": ".", "artifact": "test.trx"},
+            "declaration_sha256": "3".repeat(64), "declaration_bytes": 70, "artifact_start": "Absent",
+            "artifact_canonical": "test.trx", "started": std::time::UNIX_EPOCH
+        },
+        "store": {"databasePath": "engram.db", "projectId": "fixture"},
+        "binding": {"root_execution_id": "exec", "work_id": "work", "run_id": "run",
+                    "work_revision": 1, "claim_id": "claim", "claim_fence": 1},
+        "named": {"workspaceId": "root", "generation": 1}
+    });
+    row["declaredTerminal"] = json!({
+        "results_digest": "4".repeat(64), "source": source, "reported_success": true,
+        "check": {"stage": "focused", "check_kind": "test", "command": "dotnet test",
+                  "check_fingerprint": "5".repeat(64), "outcome": "passed"}
+    });
+}
+
 #[test]
 fn source_owner_registration_persists_verified_pin_and_replays_the_original_identity() {
+    let _clock = SourceTestClock::frozen();
     let fixture = RunFixture::new("source-pin-reg");
     let session = owner(&fixture);
     configured_owner(&fixture);
     let (pin, _) = observed_owner(
         &fixture.state,
         &session,
-        std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+        engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
     )
     .unwrap();
     let id = "test-source-owner-pin";
     let directory = pinned_run(&fixture, &session, id, &pin);
+    let path = directory.join("request.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["sourceOwner"]["sha256"] = json!("a".repeat(64));
+    request["sourceOwner"]["binaryVersion"] = json!("previous release");
+    fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     for _ in 0..2 {
         let response = fixture
             .state
@@ -64,31 +100,76 @@ fn source_owner_registration_persists_verified_pin_and_replays_the_original_iden
                 &session,
                 registration_request(id, &directory),
                 &mut TestRunRegistrationDiagnostics::new(&fixture.state.server_instance_id),
-                |state, session, deadline| {
-                    assert!(deadline <= std::time::Instant::now() + ENGRAM_SOURCE_PROCESS_BUDGET);
-                    observed_owner(state, session, deadline)
-                },
+                observed_owner,
             )
             .unwrap();
         assert!(response.registered);
         assert_eq!(
-            fixture.state.inner.lock().unwrap().test_run_registrations[id].source_owner,
-            Some(pin.clone())
+            fixture.state.inner.lock().unwrap().test_run_registrations[id].source_owner_selection(),
+            Some(pin.selection())
         );
     }
     let loaded = load_state(fixture.state.persistence_path.as_path())
         .unwrap()
         .unwrap();
+    let loaded_row = &loaded.test_run_registrations[id];
+    let mut raw = serde_json::to_value(loaded_row).unwrap();
+    assert_eq!(raw["sourceOwner"], serde_json::to_value(&pin).unwrap());
+    add_native_endpoints(&mut raw);
+    let current_native: TestRunRegistration = serde_json::from_value(raw.clone()).unwrap();
+
+    // Restore a database row written before the two-field representation.
+    // The old and new registrations have the same original immutable request.
+    let history_path = fixture.root.join("historical.sqlite");
+    rusqlite::Connection::open(fixture.state.persistence_path.as_path())
+        .unwrap()
+        .execute("VACUUM INTO ?1", [history_path.to_str().unwrap()])
+        .unwrap();
+    raw["sourceOwner"] = request["sourceOwner"].clone();
+    for (endpoint, digit) in [("declaredNative", "b"), ("declaredTerminal", "c")] {
+        let owner = &mut raw[endpoint]["source"]["source_owner"];
+        owner["sha256"] = json!(digit.repeat(64));
+        owner["binaryVersion"] = json!(format!("previous {endpoint} release"));
+    }
+    let history = rusqlite::Connection::open(&history_path).unwrap();
+    assert_eq!(history.execute(
+        "UPDATE state_metadata_units SET value_json=?1 WHERE field_name='testRunRegistrations' AND item_key=?2",
+        rusqlite::params![raw.to_string(), format!("/{id}")],
+    ).unwrap(), 1);
+    drop(history);
+    let mut historical = load_state(&history_path).unwrap().unwrap();
+    let restored = &historical.test_run_registrations[id];
+    assert!(restored.matches_registration_snapshot(&current_native));
+    assert_eq!(restored.request_identity, loaded_row.request_identity);
+    let interrupted_at = "2026-11-30T12:00:00.000Z";
+    historical
+        .test_run_registrations
+        .update(id, |row| {
+            row.monitoring_interrupted_at = Some(interrupted_at.to_owned())
+        })
+        .unwrap();
+    persist_state(&history_path, &historical).unwrap();
+    let rewritten = load_state(&history_path).unwrap().unwrap();
     assert_eq!(
-        loaded.test_run_registrations[id].source_owner.as_ref(),
-        Some(&pin)
+        rewritten.test_run_registrations[id]
+            .monitoring_interrupted_at
+            .as_deref(),
+        Some(interrupted_at)
     );
-    let original = fixture.state.inner.lock().unwrap().test_run_registrations[id].clone();
+    let rewritten_row = serde_json::to_value(&rewritten.test_run_registrations[id]).unwrap();
+    assert_eq!(rewritten_row["sourceOwner"], raw["sourceOwner"]);
+    for endpoint in ["declaredNative", "declaredTerminal"] {
+        assert_eq!(
+            rewritten_row[endpoint]["source"], raw[endpoint]["source"],
+            "{endpoint}"
+        );
+    }
+    let live_before_replay = fixture.state.inner.lock().unwrap().test_run_registrations[id].clone();
     let original_bytes = fs::read(&pin.binary_path).unwrap();
     let mut upgraded = original_bytes.clone();
     upgraded.extend_from_slice(b"upgraded producer");
     fs::write(&pin.binary_path, upgraded).unwrap();
-    let error = fixture
+    let response = fixture
         .state
         .register_test_run_inner_with_source_owner(
             &session,
@@ -96,12 +177,11 @@ fn source_owner_registration_persists_verified_pin_and_replays_the_original_iden
             &mut TestRunRegistrationDiagnostics::new(&fixture.state.server_instance_id),
             observed_owner,
         )
-        .err()
         .unwrap();
-    assert!(error.message.contains("pin does not match"), "{error:?}");
+    assert!(response.registered);
     assert_eq!(
         fixture.state.inner.lock().unwrap().test_run_registrations[id],
-        original
+        live_before_replay
     );
     fs::write(&pin.binary_path, original_bytes).unwrap();
     let path = directory.join("request.json");
@@ -121,23 +201,24 @@ fn source_owner_registration_persists_verified_pin_and_replays_the_original_iden
     assert_eq!(error.status, StatusCode::CONFLICT);
     assert_eq!(
         fixture.state.inner.lock().unwrap().test_run_registrations[id],
-        original
+        live_before_replay
     );
 }
 
 #[test]
 fn source_owner_registration_refuses_pin_mismatch_and_configuration_race_before_publication() {
+    let _clock = SourceTestClock::frozen();
     let fixture = RunFixture::new("source-pin-race");
     let session = owner(&fixture);
     configured_owner(&fixture);
     let (pin, _) = observed_owner(
         &fixture.state,
         &session,
-        std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+        engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
     )
     .unwrap();
     let mut wrong = pin.clone();
-    wrong.sha256 = "0".repeat(64);
+    wrong.binary_path = fixture.root.join("other.exe").to_str().unwrap().into();
     let id = "test-source-owner-mismatch";
     let directory = pinned_run(&fixture, &session, id, &wrong);
     let error = fixture
@@ -210,13 +291,14 @@ fn source_owner_registration_refuses_pin_mismatch_and_configuration_race_before_
 /// owner check itself, and the re-check just before publication.
 #[test]
 fn source_owner_registration_refuses_an_unconfigured_project_without_a_code() {
+    let _clock = SourceTestClock::frozen();
     let fixture = RunFixture::new("source-pin-unconfigured");
     let session = owner(&fixture);
     configured_owner(&fixture);
     let (pin, _) = observed_owner(
         &fixture.state,
         &session,
-        std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+        engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
     )
     .unwrap();
     let unconfigure = |state: &AppState| {
@@ -293,8 +375,6 @@ fn source_owner_request_is_closed_and_only_present_pins_change_legacy_identity()
     let root = TestTempRoot::create("source-pin-identity");
     let pin = EngramSourceOwnerPin {
         binary_path: root.join("engram.exe").to_str().unwrap().into(),
-        sha256: "a".repeat(64),
-        binary_version: "engram fixture".into(),
         source_version: 1,
     };
     let legacy = json!({"runId":"test-owner-identity", "root":root.to_str().unwrap()});
@@ -306,33 +386,37 @@ fn source_owner_request_is_closed_and_only_present_pins_change_legacy_identity()
     assert_eq!(test_run_request_source_owner(&request).unwrap(), Some(pin));
     for (field, value) in [
         ("binaryPath", json!("engram")),
-        ("sha256", json!("A".repeat(64))),
         ("sourceVersion", json!(2)),
-        ("binaryVersion", json!("unexpected")),
         ("extra", json!(true)),
     ] {
         let mut invalid = request.clone();
         invalid["sourceOwner"][field] = value;
         assert!(test_run_request_source_owner(&invalid).is_err(), "{field}");
     }
+    for field in ["sha256", "binaryVersion"] {
+        let mut partial = request.clone();
+        partial["sourceOwner"][field] = json!("legacy metadata");
+        assert!(test_run_request_source_owner(&partial).is_err());
+    }
     request["sourceOwner"] = Value::Null;
     assert!(test_run_request_source_owner(&request).is_err());
 }
 
 #[test]
-fn source_owner_registration_rechecks_binary_bytes_after_the_metadata_boundary() {
+fn source_owner_registration_allows_a_program_update_after_the_metadata_boundary() {
+    let _clock = SourceTestClock::frozen();
     let fixture = RunFixture::new("source-pin-bytes");
     let session = owner(&fixture);
     configured_owner(&fixture);
     let (pin, _) = observed_owner(
         &fixture.state,
         &session,
-        std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET,
+        engram_source_now() + ENGRAM_SOURCE_COMMAND_BUDGET,
     )
     .unwrap();
     let id = "test-source-owner-replaced";
     let directory = pinned_run(&fixture, &session, id, &pin);
-    let error = fixture
+    fixture
         .state
         .register_test_run_inner_with_source_owner(
             &session,
@@ -344,14 +428,9 @@ fn source_owner_registration_rechecks_binary_bytes_after_the_metadata_boundary()
                 Ok(observed)
             },
         )
-        .err()
         .unwrap();
     assert!(
-        error.message.contains("no longer matches the pin"),
-        "{error:?}"
-    );
-    assert!(
-        !fixture
+        fixture
             .state
             .inner
             .lock()

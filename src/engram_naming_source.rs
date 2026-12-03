@@ -24,7 +24,7 @@ impl AppState {
             return None;
         }
         let budget = engram_operation_timeout(budget);
-        let deadline = EngramSourcePhasePlan::from(std::time::Instant::now() + budget);
+        let deadline = EngramSourcePhasePlan::from(engram_source_now() + budget);
         let live = self
             .inner
             .lock()

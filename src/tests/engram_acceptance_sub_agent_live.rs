@@ -206,7 +206,7 @@ fn verdicts(evidence: &str) -> SubmitAcceptanceEvaluationRequest {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn live_sub_agent_host_submission_is_accepted_under_each_required_policy() {
     for (modes, pin) in [
         ("sub-agent", false),
@@ -288,7 +288,7 @@ fn live_sub_agent_host_submission_is_accepted_under_each_required_policy() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn live_independent_evidence_exhaustion_records_insufficient_evidence_and_blocks_done() {
     let fixture = completion_fixture();
     let state = &fixture.live.state;
@@ -435,7 +435,7 @@ fn live_independent_evidence_exhaustion_records_insufficient_evidence_and_blocks
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn live_sub_agent_parent_loses_both_routes_after_spawn_and_host_surfaces_final_refusal() {
     let fixture = completion_fixture();
     let _reader = LiveRootCleanup {

@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn source_observation_live_gitlink_reports_outcome_and_declared_check_only() {
     // Real host construction/delivery and real producer accounting; command
     // telemetry and its failing TRX are fixtures, not a native test-credit run.
@@ -138,7 +138,7 @@ fn source_observation_live_gitlink_reports_outcome_and_declared_check_only() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn source_observation_live_delete_recovers_original_committed_reply() {
     let fixture = completion_fixture();
     let session = &fixture.live.session_id;
@@ -249,7 +249,7 @@ fn source_observation_live_delete_recovers_original_committed_reply() {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn between_turn_observation_makes_the_earlier_check_stale() {
     for named in [true, false] {
         let fixture = completion_fixture();

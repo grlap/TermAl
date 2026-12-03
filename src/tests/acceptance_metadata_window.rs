@@ -3,36 +3,67 @@
 // custody, source parsing, revalidation and evaluator admission stay real.
 use super::*;
 use crate::tests::engram_source_owner::source_owner_reply;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Default)]
 struct ProbeTrace {
-    elapsed_ms: AtomicU64,
-    versions: AtomicUsize,
+    expired: AtomicBool,
+    metadata_calls: AtomicUsize,
     revalidations: AtomicUsize,
     final_sources: AtomicUsize,
-    warnings: Mutex<Vec<Duration>>,
-    failures: Mutex<Vec<EngramTransportErrorKind>>,
     tracker_phases: Mutex<Vec<String>>,
 }
 
-fn request_with_slow_version(
-    slow_version: Duration,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceReply {
+    Success,
+    ExpireMetadata,
+    ExpireFinal,
+}
+
+fn request_with_metadata_reply(
+    reply: SourceReply,
 ) -> (
     Result<AcceptanceEvaluationRequestResponse, ApiError>,
     AppState,
     Arc<ProbeTrace>,
 ) {
-    let (state, parent, _store, named_root, head) = named_root_parent_committed();
+    let _clock = SourceTestClock::frozen();
+    let started = engram_source_now();
+    let (state, parent, _store, named_root, head) =
+        named_root_parent_committed_with(|worktree, root| {
+            // Materialize the committed linked worktree seed and bind the actual
+            // checkout just created without running the production root-admission
+            // probe during test setup.
+            let checkout = fs::canonicalize(worktree).unwrap();
+            let common = engram_source_root_common_dir(&checkout).unwrap();
+            assert_eq!(common, fs::canonicalize(root.join(".git")).unwrap());
+            (
+                checkout.to_string_lossy().into_owned(),
+                engram_exact_path_key(&common),
+            )
+        });
     acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
-    let registration = register_committed_run(
-        &state,
-        &parent,
-        &named_root,
-        committed_results("passed", input_record(&head, "clean")),
-    );
-    host_observed(&state, &registration, &head, acknowledged("received"));
+    let registration = if reply == SourceReply::ExpireFinal {
+        source_record_compatibility::register_owner_run(
+            &state,
+            &parent,
+            &named_root,
+            &head,
+            "passed",
+            Some("received"),
+        )
+    } else {
+        let registration = register_committed_run(
+            &state,
+            &parent,
+            &named_root,
+            committed_results("passed", input_record(&head, "clean")),
+        );
+        host_observed(&state, &registration, &head, acknowledged("received"));
+        registration
+    };
     let trace = Arc::new(ProbeTrace::default());
     let original_capture = state
         .inner
@@ -48,7 +79,6 @@ fn request_with_slow_version(
         .test_observation_source_owner
         .clone()
         .unwrap();
-    let started = std::time::Instant::now();
     let deadline = started + acceptance_evaluation_request_tracker_budget();
     {
         let observed = trace.clone();
@@ -66,46 +96,14 @@ fn request_with_slow_version(
                     session,
                     caller_deadline,
                     |_, _, args, until, _| {
-                        if args != ["--version"] {
-                            assert_eq!(until, deadline, "the longer source window is preserved");
-                            return Ok(source_owner_reply(args));
+                        assert_eq!(args[0], "source");
+                        assert_eq!(until, deadline);
+                        observed.metadata_calls.fetch_add(1, Ordering::SeqCst);
+                        if reply == SourceReply::ExpireMetadata {
+                            observed.expired.store(true, Ordering::SeqCst);
+                            anyhow::bail!("source observation deadline exceeded");
                         }
-                        let attempt = observed.versions.fetch_add(1, Ordering::SeqCst);
-                        let latency = if attempt == 0 {
-                            slow_version
-                        } else {
-                            Duration::from_secs(1)
-                        };
-                        // Convert the actual issued deadline to a local elapsed
-                        // budget. The fixture advances only logical time, then
-                        // charges that elapsed time to the full request clock.
-                        let budget = until.saturating_duration_since(std::time::Instant::now());
-                        let elapsed = std::cell::Cell::new(Duration::ZERO);
-                        let result = wait_engram_cli_command(
-                            || Ok((elapsed.get() >= latency).then(|| source_owner_reply(args))),
-                            || elapsed.get(),
-                            || elapsed.set(elapsed.get() + Duration::from_secs(1)),
-                            budget,
-                            ENGRAM_CALL_WARNING_AFTER,
-                            "source owner version probe",
-                            |spent| {
-                                let mut warned = false;
-                                warn_slow_engram_call(
-                                    std::time::Instant::now() - spent,
-                                    &mut warned,
-                                    "source owner version probe",
-                                );
-                                assert!(warned, "the shared diagnostic was emitted");
-                                observed.warnings.lock().unwrap().push(spent);
-                            },
-                        );
-                        observed
-                            .elapsed_ms
-                            .fetch_add(elapsed.get().as_millis() as u64, Ordering::SeqCst);
-                        result.map_err(|error| {
-                            observed.failures.lock().unwrap().push(error.kind);
-                            anyhow::anyhow!(error.message)
-                        })
+                        Ok(source_owner_reply(args))
                     },
                 )
             }));
@@ -127,7 +125,19 @@ fn request_with_slow_version(
         state.inner.lock().unwrap().test_observation_source_owner =
             Some(Arc::new(move |binary, cwd, args, until, limit| {
                 if args[0] == "source" {
+                    assert_eq!(
+                        engram_source_now(),
+                        started,
+                        "final worker uses the request clock"
+                    );
+                    let final_budget = SOURCE_READ_TIMEOUT
+                        .max(ENGRAM_SOURCE_COMMAND_BUDGET)
+                        .max(ENGRAM_SOURCE_PROCESS_BUDGET);
+                    assert_eq!(until, started + final_budget);
                     observed.final_sources.fetch_add(1, Ordering::SeqCst);
+                    if reply == SourceReply::ExpireFinal {
+                        anyhow::bail!("final source observation deadline exceeded");
+                    }
                 }
                 original_final(binary, cwd, args, until, limit)
             }));
@@ -155,14 +165,16 @@ fn request_with_slow_version(
                 .lock()
                 .unwrap()
                 .push(phase.to_owned());
-            let reply = reader(connection, args, timeout);
-            observed
-                .elapsed_ms
-                .fetch_add(ENGRAM_MIN_CALL_TIMEOUT.as_millis() as u64, Ordering::SeqCst);
-            reply
+            reader(connection, args, timeout)
         },
         deadline,
-        move || started + Duration::from_millis(clock.elapsed_ms.load(Ordering::SeqCst)),
+        move || {
+            if clock.expired.load(Ordering::SeqCst) {
+                deadline
+            } else {
+                started
+            }
+        },
     );
     if let Ok(AcceptanceEvaluationRequestResponse::Spawned { delegation, .. }) = &response {
         assert_judges_the_admitted_commit(
@@ -174,7 +186,7 @@ fn request_with_slow_version(
             &registration,
             &named_root,
             &head,
-            "slow version",
+            "completed source observation",
         );
     }
     assert_eq!(sighting_reads(&transport), 0, "no sighting fallback");
@@ -182,14 +194,14 @@ fn request_with_slow_version(
 }
 
 #[test]
-fn a_slow_version_keeps_the_full_request_revalidation_source_and_evaluator_funded() {
-    let (response, state, trace) = request_with_slow_version(Duration::from_secs(55));
+fn completed_metadata_allows_revalidation_and_spawns_one_evaluator() {
+    let (response, state, trace) = request_with_metadata_reply(SourceReply::Success);
     assert!(matches!(
         response.unwrap(),
         AcceptanceEvaluationRequestResponse::Spawned { .. }
     ));
     assert_eq!(
-        trace.versions.load(Ordering::SeqCst),
+        trace.metadata_calls.load(Ordering::SeqCst),
         2,
         "bootstrap and preflight recheck, no resend"
     );
@@ -197,51 +209,48 @@ fn a_slow_version_keeps_the_full_request_revalidation_source_and_evaluator_funde
     assert_eq!(trace.final_sources.load(Ordering::SeqCst), 1);
     assert_eq!(state.inner.lock().unwrap().delegations.len(), 1);
     assert_eq!(
-        trace.warnings.lock().unwrap().as_slice(),
-        [ENGRAM_CALL_WARNING_AFTER]
-    );
-    assert!(trace.failures.lock().unwrap().is_empty());
-    assert_eq!(
         trace.tracker_phases.lock().unwrap().as_slice(),
         ["core", "show", "held", "full", "show", "core", "policy"]
-    );
-    assert!(
-        Duration::from_millis(trace.elapsed_ms.load(Ordering::SeqCst))
-            < acceptance_evaluation_request_tracker_budget()
     );
 }
 
 #[test]
-fn a_version_past_its_own_window_returns_the_existing_refusal_without_an_evaluator() {
-    let (response, state, trace) = request_with_slow_version(Duration::from_secs(70));
+fn source_timeout_at_the_request_deadline_leaves_the_scan_incomplete_without_an_evaluator() {
+    let (response, state, trace) = request_with_metadata_reply(SourceReply::ExpireMetadata);
     let error = response
         .err()
-        .expect("an expired version cannot establish owner provenance");
+        .expect("an expired source call cannot establish an observation");
     assert_eq!(error.status, StatusCode::CONFLICT);
     assert!(
-        error.message.starts_with("committed_input_not_clean:"),
+        error
+            .message
+            .starts_with("committed_input_scan_incomplete:"),
         "{}",
         error.message
     );
     assert_eq!(
-        trace.failures.lock().unwrap().as_slice(),
-        [EngramTransportErrorKind::Deadline]
-    );
-    assert_eq!(
-        trace.warnings.lock().unwrap().as_slice(),
-        [ENGRAM_CALL_WARNING_AFTER]
-    );
-    assert_eq!(
-        trace.versions.load(Ordering::SeqCst),
+        trace.metadata_calls.load(Ordering::SeqCst),
         1,
         "no timeout resend"
     );
     assert_eq!(trace.revalidations.load(Ordering::SeqCst), 0);
     assert_eq!(trace.final_sources.load(Ordering::SeqCst), 0);
     assert!(state.inner.lock().unwrap().delegations.is_empty());
-    assert!(
-        Duration::from_millis(trace.elapsed_ms.load(Ordering::SeqCst))
-            < acceptance_evaluation_request_tracker_budget(),
-        "the process cannot consume the request's tail"
+}
+
+#[test]
+fn final_source_expiry_after_committed_preflight_refuses_the_evaluator() {
+    let (response, state, trace) = request_with_metadata_reply(SourceReply::ExpireFinal);
+    let error = response
+        .err()
+        .expect("the recorded source requires a final measurement");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    assert_eq!(
+        error.message,
+        "the admitted source could not be captured; no evaluator was started"
     );
+    assert_eq!(trace.metadata_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(trace.revalidations.load(Ordering::SeqCst), 2);
+    assert_eq!(trace.final_sources.load(Ordering::SeqCst), 1);
+    assert!(state.inner.lock().unwrap().delegations.is_empty());
 }

@@ -310,6 +310,72 @@ fn unavailable_owner_keeps_checks_and_outcome_without_a_source_claim() {
 }
 
 #[test]
+fn restored_closing_capture_reports_the_original_turn_and_complete_source_id() {
+    let turn = EOCheckedTurn::idle("restored-closing-source", true);
+    turn.acknowledge_unnamed_root();
+    let expected: EngramSourceId = serde_json::from_value(json!({
+        "commit": "a".repeat(40), "tree": "b".repeat(40),
+        "git_delta": {"sha256": "c".repeat(64), "dirty": false, "gitlinks":[]}
+    }))
+    .unwrap();
+    turn.set_source_id(&turn.root, expected.clone());
+    turn.state.inner.lock().unwrap().test_engram_source_capture = None;
+
+    let scope =
+        EngramRuntimeClosingScope::capture(&turn.state.inner.lock().unwrap(), &turn.session_id)
+            .unwrap();
+    let mut job = EngramRuntimeClosingJob::new(observation_trace(), None, scope);
+    job.policy = Some(observation_policy());
+    let original_turn = job.trace.host_turn_ref.clone();
+    let original_binding = serde_json::to_value(&job.scope.binding).unwrap();
+
+    let wire = turn.record(|record| {
+        let mut row = PersistedSessionRecord::from_record(record);
+        row.engram_unadmitted_closing_jobs.push(job);
+        serde_json::to_vec(&row).unwrap()
+    });
+    let row: PersistedSessionRecord = serde_json::from_slice(&wire).unwrap();
+    let restored = row.into_record().unwrap();
+    let [job] = restored.engram.unadmitted_closing_jobs.as_slice() else {
+        panic!("expected one saved closing job");
+    };
+    let started = std::time::Instant::now();
+    let issued = started + ENGRAM_SOURCE_PROCESS_BUDGET / 2;
+    let _clock = SourceTestClock::at(started, issued);
+    let scripted = turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_observation_source_owner
+        .clone()
+        .unwrap();
+    turn.state
+        .inner
+        .lock()
+        .unwrap()
+        .test_observation_source_owner =
+        Some(Arc::new(move |program, cwd, args, deadline, limit| {
+            assert!(deadline >= issued + ENGRAM_SOURCE_PROCESS_BUDGET);
+            scripted(program, cwd, args, deadline, limit)
+        }));
+    let outcome = turn
+        .state
+        .capture_runtime_observation_report(&turn.session_id, job)
+        .unwrap();
+    let EngramRuntimeClosingOutcome::Report(report, None) = outcome else {
+        panic!("the saved job must produce a report with a measured source");
+    };
+    let request = &report.envelopes[0].request;
+    assert_eq!(request["binding"], original_binding);
+    assert_eq!(request["occurrence"]["host_turn_ref"], original_turn);
+    assert_eq!(
+        request["occurrence"]["source_change"]["sighting"]["source_basis"]["source_id"],
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
+#[test]
 fn oversized_workspace_with_successful_owner_still_closes_with_outcome_and_checks() {
     let _temp_scope = TestTempRootDirectoryScope::repository_local();
     let turn = EOCheckedTurn::idle("observation-long-root", true);
@@ -540,6 +606,7 @@ fn observed_checks_cannot_expand_the_two_identity_frame_contract() {
 
 #[test]
 fn observation_capture_consumes_the_pinned_owner_and_discards_failure_payloads() {
+    let _clock = SourceTestClock::frozen();
     let turn = EOCheckedTurn::idle("observation-owner-identity", true);
     let binary = source_owner_fixture_binary(turn.state.test_temp_root.as_ref().unwrap().path());
     let project = turn.record(|record| record.session.project_id.clone().unwrap());
@@ -565,13 +632,9 @@ fn observation_capture_consumes_the_pinned_owner_and_discards_failure_payloads()
         .unwrap()
         .test_observation_source_owner = Some(Arc::new(move |_, _, args, until, _| {
         if current_capture_cancellation().is_some() {
-            // Advance only the cancellation observation, not real time. The
-            // real check worker must still permit this admitted source call
-            // beyond the unrelated Git capture window.
-            let after_git_window =
-                std::time::Instant::now() + SOURCE_READ_TIMEOUT + Duration::from_millis(1);
-            assert!(after_git_window < until);
-            check_capture_cancellation_at(after_git_window)?;
+            // The observer has no separate cancellation deadline. Sample it at
+            // the issued process deadline regardless of worker scheduling.
+            check_capture_cancellation_at(until)?;
             assert_eq!(capture_deadline(until), until);
         }
         assert!(
@@ -597,17 +660,26 @@ fn observation_capture_consumes_the_pinned_owner_and_discards_failure_payloads()
     assert_eq!(measured.source_id, Some(expected.clone()));
     assert!(measured.source_revision.is_empty());
     let workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let capture_owner = Arc::new(CaptureLifetime::default());
     let check_endpoint = engram_spawn_basis_capture(
         place.clone(),
         &workers,
         EngramRootCapture::Unnamed,
-        &turn.state.capture_lifetime,
+        &capture_owner,
         turn.state.clone(),
         turn.session_id.clone(),
     );
+    let worker = capture_owner
+        .state
+        .lock()
+        .unwrap()
+        .workers
+        .pop()
+        .expect("capture worker started");
+    worker.thread.join().expect("capture worker completed");
     let endpoint = check_endpoint
-        .wait_until(std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET)
-        .flatten()
+        .measured_value()
+        .and_then(|(basis, _)| basis)
         .expect("the internal check endpoint retains its complete identity");
     assert_eq!(endpoint.source_id, Some(expected));
     assert_eq!(workers.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -657,17 +729,27 @@ fn observation_capture_consumes_the_pinned_owner_and_discards_failure_payloads()
             }
             Ok(output)
         }));
-        assert!(
-            matches!(
-                turn.state.engram_observation_source_capture(
-                    &turn.session_id,
-                    &place,
-                    ENGRAM_SOURCE_COMMAND_BUDGET
-                ),
-                Err(EngramObservationSourceRefusal::OwnerUnavailable)
-            ),
-            "{failure}"
+        let outcome = turn.state.engram_observation_source_capture(
+            &turn.session_id,
+            &place,
+            ENGRAM_SOURCE_COMMAND_BUDGET,
         );
+        if failure == "replaced-binary" {
+            assert!(
+                outcome
+                    .ok()
+                    .flatten()
+                    .is_some_and(|capture| capture.source_id.is_some())
+            );
+        } else {
+            assert!(
+                matches!(
+                    outcome,
+                    Err(EngramObservationSourceRefusal::OwnerUnavailable)
+                ),
+                "{failure}"
+            );
+        }
         let restored =
             source_owner_fixture_binary(turn.state.test_temp_root.as_ref().unwrap().path());
         turn.state

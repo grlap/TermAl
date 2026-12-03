@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn full_launcher_formatter_failure_is_stored_as_lint_without_test_credit() {
     let fixture = completion_fixture();
     install_launcher(&fixture);

@@ -1584,13 +1584,12 @@ fn engram_verification_record_native_body(
         || !start.accepts_registration_binding(registration.work_binding.as_ref())
         || registration.named_root.as_ref() != Some(&start.named)
         || registration.authority_store.as_ref() != Some(&start.store)
-        || registration.source_owner.as_ref() != Some(&start.source.source_owner)
+        || registration.source_owner_selection() != Some(start.source.source_owner.selection())
         || registration.request_identity != start.request_identity
         || test_run_registration_identity(request).ok().as_ref() != Some(&start.request_identity)
         || request.get("input").and_then(Value::as_str) != Some("source_id")
         || request.get("nativeSourceId") != Some(&json!(start.source.source_id))
         || after.root != start.source.root
-        || after.source_owner != start.source.source_owner
         || results.get("input")
             != Some(&serde_json::to_value(&input).map_err(|error| error.to_string())?)
         || results.get("post_run")

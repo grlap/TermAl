@@ -30,9 +30,8 @@ end the turn and wait for the mailbox wake—do not poll status or tail logs.
 Use `summary RUN_DIRECTORY` or `notify RUN_DIRECTORY` to recover an existing
 run without rerunning tests; a foreground run prints `RUN RUN_DIRECTORY` first,
 and `recover RUN_DIRECTORY` settles a run whose launcher died without a result
-(see `docs/test.md`). Pinned disposable Engram checks use `live` with an
-absolute `--engram-binary` and `--engram-sha256`; never substitute an unpinned
-binary. The launcher never installs, builds production UI, mutates `ui/dist`,
+(see `docs/test.md`). Disposable Engram checks use `live` with an absolute `--engram-binary`.
+Use the complete Engram `source_id` to verify the tested source. The launcher never installs, builds production UI, mutates `ui/dist`,
 restarts a host, or changes live-store policy.
 
 For concurrent runs, follow [Starting work](../../termal-coordination/references/waits.md#starting-work). Subject to active holds, the conflict and resource checks there, and supported remote-runner handoffs, Coders run targeted and focused checks autonomously in their own worktree without Merger queueing, slot or GO requests, or checking other sessions' unrelated work; only `FULL` integration gates follow the [FULL integration gate queue](../../termal-integration/SKILL.md#full-integration-gate-queue).

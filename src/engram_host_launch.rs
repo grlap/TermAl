@@ -25,6 +25,9 @@ pub(crate) fn resolve_engram_source_program(
     project_root: &FsPath,
     deadline: std::time::Instant,
 ) -> Result<PathBuf> {
+    if configured.is_absolute() {
+        return engram_source_binary(configured, deadline);
+    }
     let directories = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .unwrap_or_default();

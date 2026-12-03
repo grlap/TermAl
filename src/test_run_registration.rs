@@ -57,7 +57,7 @@ pub(crate) struct TestRunRegistration {
     // Host-verified executable provenance, immutable with the request. Legacy
     // registrations do not acquire a pin from a later project configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) source_owner: Option<EngramSourceOwnerPin>,
+    pub(crate) source_owner: Option<SourceOwnerMetadataWire>,
     #[serde(default)]
     pub(crate) project_id: Option<String>,
     pub(crate) run_directory: String,
@@ -115,6 +115,12 @@ pub(crate) struct TestRunRegistration {
 }
 
 impl TestRunRegistration {
+    pub(crate) fn source_owner_selection(&self) -> Option<(&str, u32)> {
+        self.source_owner
+            .as_ref()
+            .map(SourceOwnerMetadataWire::selection)
+    }
+
     pub(crate) fn permits_execution(&self, execution_id: &str) -> bool {
         self.causal_binding
             .as_ref()
@@ -129,7 +135,12 @@ impl TestRunRegistration {
     // Whether a settlement notice is still undelivered is delivery
     // bookkeeping, never identity.
     pub(crate) fn matches_registration_snapshot(&self, expected: &Self) -> bool {
+        if self.source_owner_selection() != expected.source_owner_selection() {
+            return false;
+        }
         let mut identity = self.clone();
+        // Old wire metadata survives disk writes but is outside the registration fence.
+        identity.source_owner.clone_from(&expected.source_owner);
         identity.settlement_notice_undelivered = expected.settlement_notice_undelivered;
         // This note does not change registration or verification identity.
         identity.retired_check_disposition = expected.retired_check_disposition.clone();
@@ -1113,16 +1124,6 @@ impl AppState {
         } else {
             None
         };
-        if let Some(pin) = &source_owner {
-            // The off-lock held-claim read is another scheduling boundary.
-            // Recheck program bytes before publication, retaining the same
-            // deadline and doing no filesystem IO under StateInner.
-            engram_source_owner_verify_bytes(
-                pin,
-                requested + source_budget + TEST_RUN_REGISTRATION_DURABILITY_BUDGET,
-            )
-            .map_err(engram_source_owner_error)?;
-        }
         if let Some(trace) = &diagnostics.trace {
             trace.mark("validated");
         }
@@ -1192,7 +1193,7 @@ impl AppState {
                 typed_launch_admitted: false,
                 native_completion: None,
                 native_completion_refusal: None,
-                source_owner,
+                source_owner: source_owner.map(Into::into),
                 native_origin: inner
                     .federation
                     .local

@@ -177,7 +177,7 @@ test("checked content", async () => {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn first_close_while_native_test_is_running_accepts_its_later_result() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     install_native_phase_test(&matrix);

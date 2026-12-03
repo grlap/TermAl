@@ -63,7 +63,7 @@ pub(crate) fn engram_observation_same_source(
 
 impl AppState {
     // Root/store/configuration are pinned before I/O and checked again after
-    // it. Owner phases retain one admitted plan and executable custody check.
+    // it. The configured source command receives the admitted observation plan.
     // An unavailable owner supplies no sighting and no diagnostic payload.
     pub(crate) fn engram_observation_source_capture(
         &self,
@@ -83,9 +83,8 @@ impl AppState {
                 return capture(place, budget).map_err(EngramObservationSourceRefusal::Legacy);
             }
         }
-        let deadline = EngramSourcePhasePlan::from(
-            std::time::Instant::now() + engram_operation_timeout(budget),
-        );
+        let deadline =
+            EngramSourcePhasePlan::from(engram_source_now() + engram_operation_timeout(budget));
         let measured = || -> Result<EngramExecutionSourceBasis> {
             deadline.check()?;
             let scope = EngramRuntimeClosingScope::capture(

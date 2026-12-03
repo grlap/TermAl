@@ -289,9 +289,30 @@ fn replacement_sighting_linked_worktree_seed() -> &'static SightingLinkedWorktre
     })
 }
 
+fn default_resolve_named_root(worktree: &FsPath, root: &FsPath) -> (String, String) {
+    validate_engram_source_root(
+        &worktree.to_string_lossy(),
+        &root.to_string_lossy(),
+        &root.to_string_lossy(),
+    )
+    .expect("the worktree may be named")
+}
+
 fn named_root_parent_with_seed(
     seed: &SightingLinkedWorktreeSeed,
     write_uncommitted_judged: bool,
+) -> (AppState, String, EngramAuthorityStoreKey, String) {
+    named_root_parent_with_seed_and_resolver(
+        seed,
+        write_uncommitted_judged,
+        default_resolve_named_root,
+    )
+}
+
+fn named_root_parent_with_seed_and_resolver(
+    seed: &SightingLinkedWorktreeSeed,
+    write_uncommitted_judged: bool,
+    resolve_root: impl FnOnce(&FsPath, &FsPath) -> (String, String),
 ) -> (AppState, String, EngramAuthorityStoreKey, String) {
     let (state, project, parent, root) = fixture();
     install_store(&state, &project, &root);
@@ -300,12 +321,7 @@ fn named_root_parent_with_seed(
         fs::write(worktree.join("judged.txt"), "the work's own tree\n").unwrap();
     }
     let store = established_store(&state, &project).expect("the store is established");
-    let (named_root, common_dir_key) = validate_engram_source_root(
-        &worktree.to_string_lossy(),
-        &root.to_string_lossy(),
-        &root.to_string_lossy(),
-    )
-    .expect("the worktree may be named");
+    let (named_root, common_dir_key) = resolve_root(&worktree, &root);
     let binding = named_parent_binding();
     {
         let mut inner = state.inner.lock().unwrap();
@@ -373,8 +389,15 @@ fn named_root_parent() -> (AppState, String, EngramAuthorityStoreKey, String) {
 /// Same as `named_root_parent`, except `judged.txt` is already committed in the
 /// named worktree and its `HEAD` SHA is returned alongside the fixture.
 fn named_root_parent_committed() -> (AppState, String, EngramAuthorityStoreKey, String, String) {
+    named_root_parent_committed_with(default_resolve_named_root)
+}
+
+fn named_root_parent_committed_with(
+    resolve_root: impl FnOnce(&FsPath, &FsPath) -> (String, String),
+) -> (AppState, String, EngramAuthorityStoreKey, String, String) {
     let seed = committed_sighting_linked_worktree_seed();
-    let (state, parent, store, named_root) = named_root_parent_with_seed(seed, false);
+    let (state, parent, store, named_root) =
+        named_root_parent_with_seed_and_resolver(seed, false, resolve_root);
     let head = seed
         .head
         .clone()

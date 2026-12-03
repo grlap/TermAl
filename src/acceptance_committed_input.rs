@@ -906,7 +906,7 @@ pub(crate) fn acceptance_committed_input_registration_unchanged(
         && row.named_root == admitted.named_root
         && row.declared_native == admitted.declared_native
         && row.declared_terminal == admitted.declared_terminal
-        && row.source_owner == admitted.source_owner
+        && row.source_owner_selection() == admitted.source_owner_selection()
         && digest(row).is_some()
         && digest(row) == digest(admitted)
 }

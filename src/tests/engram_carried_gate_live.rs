@@ -382,7 +382,7 @@ fn finish_carried_turn(gate: &LiveCarriedGate) {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn live_carried_background_gate_keeps_artifact_custody_without_automatic_native_credit() {
     let gate = live_carried_gate("carried-custody");
     name_live_root(&gate);
@@ -416,7 +416,7 @@ fn live_carried_background_gate_keeps_artifact_custody_without_automatic_native_
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn live_carried_gate_fenced_by_a_write_keeps_its_cause_and_no_native_verification() {
     let gate = live_carried_gate("carried-refused");
     name_live_root(&gate);

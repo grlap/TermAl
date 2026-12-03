@@ -16,16 +16,8 @@ import { sourceMetadataBudgetMs } from "./source-id-budget.mjs";
 
 // Use this Node executable with the fixture preload, independent of the
 // installed Engram or a fixture's Cargo home.
-let fixtureSourceOwner;
 function sourceOwnerFixture() {
-  if (!fixtureSourceOwner) {
-    const binaryPath = realpathSync.native(process.execPath);
-    const binaryVersion = `engram launcher fixture (Node ${process.version})`;
-    fixtureSourceOwner = { binaryPath,
-      sha256: createHash("sha256").update(readFileSync(binaryPath)).digest("hex"),
-      binaryVersion, sourceVersion: 1 };
-  }
-  return fixtureSourceOwner;
+  return { binaryPath: realpathSync.native(process.execPath), sourceVersion: 1 };
 }
 
 function stateLockEvidenceFixture() {
@@ -83,7 +75,7 @@ export async function registrationHost(callback, {
   status = 201, registered = true, autoAcknowledge = false, acceptRegistration = true,
   acknowledgement, rawAcknowledgement, queryStatus = 200, queryTransform,
   loseFirstReply = false, loseAllReplies = false, loseReply = () => false,
-  errorReason, sourceOwnerHeaders, inspectSourceOwner,
+  errorReason, sourceOwnerHeaders, inspectSourceOwner, sourceOwner = sourceOwnerFixture(),
 } = {}) {
   const received = barrier();
   const acknowledge = barrier();
@@ -99,7 +91,7 @@ export async function registrationHost(callback, {
       if (request.method === "GET" && /^\/api\/sessions\/[^/]+\/source-owner$/u.test(request.url)) {
         inspectSourceOwner?.(request.headers);
         response.writeHead(200, { "content-type": "application/json", ...sourceOwnerHeaders });
-        response.end(JSON.stringify(sourceOwnerFixture()));
+        response.end(JSON.stringify(sourceOwner));
         return;
       }
       if (request.method === "GET") {
@@ -214,6 +206,32 @@ async function refusedLaunch(root, env, detached, workerExit, expectedReason = /
 }
 
 export function registerLauncherRegistrationTests({ repository, isolatedDetachedRepository, stage, workerExit, copiedLauncherFiles }) {
+  test("registered committed run survives an in-place source producer update",
+    { skip: process.platform === "darwin" && "appending to a signed Mach-O invalidates its signature" }, async (t) => {
+      await repository(t, async (root, env) => {
+        const copiedPath = join(root, ".git", "source-producer.exe");
+        copyFileSync(process.execPath, copiedPath);
+        const binaryPath = realpathSync.native(copiedPath);
+        await registrationHost(async ({ url, registrations }) => {
+          const programLog = join(root, ".git", "source-programs.log");
+          const hosted = { ...env, TERMAL_BASE_URL: url, SOURCE_FIXTURE_PROGRAM_LOG: programLog };
+          const runDir = await createRun({ root, input: "commit",
+            stages: [stage("update-producer", `require("node:fs").appendFileSync(${JSON.stringify(binaryPath)}, "updated")`)],
+          }, hosted);
+          const result = await executeRun(runDir, hosted);
+          const request = JSON.parse(readFileSync(join(runDir, "request.json"), "utf8"));
+          assert.ok(registrations.has(request.runId));
+          const samples = readFileSync(programLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+          assert.deepEqual(samples, [binaryPath, binaryPath, binaryPath]);
+          assert.equal(result.stages[0].code, 0);
+          assert.equal(result.state, "passed");
+          assert.ok(request.sourceId);
+          assert.deepEqual(result.sourceIdBefore, request.sourceId);
+          assert.deepEqual(result.sourceIdAfter, request.sourceId);
+        }, { autoAcknowledge: true, sourceOwner: { binaryPath, sourceVersion: 1 } });
+      });
+    });
+
   test("optional source owner provenance joins registration identity without changing legacy requests", async (t) => {
     await repository(t, async (root, env) => {
       await registrationHost(async (host) => {

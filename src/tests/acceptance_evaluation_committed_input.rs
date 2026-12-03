@@ -2072,9 +2072,7 @@ await withHostedRegistrationFixture(root,env,async hosted=>{
         assert!(frame["plainRequest"].get("input").is_none());
         assert_eq!(frame["second"]["state"], "passed");
         assert!(frame["second"].get("input").is_none());
-        // Keep the real launcher's immutable native pin, but script the Rust
-        // metadata subprocess boundary as the registration unit tests do. This
-        // test observes run/claim behavior, not the installed source CLI version.
+        // Use the launcher's configured source command for the registration fixture.
         {
             let mut inner = state.inner.lock().unwrap();
             let project_id = engram_project_for_session_locked(&inner, &parent)
@@ -2095,25 +2093,11 @@ await withHostedRegistrationFixture(root,env,async hosted=>{
                     .unwrap()
                     .to_owned(),
             );
-            let version = frame["automaticRequest"]["sourceOwner"]["binaryVersion"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            inner.test_native_source_owner_metadata =
-                Some(Arc::new(move |state, session, deadline| {
-                    state.source_owner_metadata_snapshot_with(
-                        session,
-                        deadline,
-                        |_, _, args, _, _| {
-                            let mut reply =
-                                crate::tests::engram_source_owner::source_owner_reply(args);
-                            if args == ["--version"] {
-                                reply.stdout = format!("{version}\n").into_bytes();
-                            }
-                            Ok(reply)
-                        },
-                    )
-                }));
+            inner.test_native_source_owner_metadata = Some(Arc::new(|state, session, deadline| {
+                state.source_owner_metadata_snapshot_with(session, deadline, |_, _, args, _, _| {
+                    Ok(crate::tests::engram_source_owner::source_owner_reply(args))
+                })
+            }));
         }
         // Register the actual immutable requests and results through the host
         // seam, bound to the same claim, fence and naming generation.

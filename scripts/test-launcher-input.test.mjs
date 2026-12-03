@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, copyFileSync, symlinkSync, readFileSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import test from "node:test";
 import { captureCommitInputStatus, compareSourceIds, sourceIdsEqual, encodeRunRecord, encodeTerminalRunResult,
   RUN_RECORD_JSON_BYTES, runSourceCommand } from "./test-launcher-input.mjs";
@@ -289,24 +290,33 @@ test("native metadata transport failure is named and redacted without retry or f
   assert.equal(calls, 1, "failed metadata cannot retry or use a hostless executable");
 });
 
-test("the native metadata pin selects the exact executable and refuses changed bytes before capture", async (t) => {
-  const binaryPath = realpathSync.native(process.execPath);
-  const pin = { binaryPath, sha256: createHash("sha256").update(readFileSync(binaryPath)).digest("hex"),
-    binaryVersion: "engram fixture version", sourceVersion: 1 };
-  const original = globalThis.fetch;
-  t.after(() => { globalThis.fetch = original; });
-  globalThis.fetch = async () => new Response(JSON.stringify(pin), { status: 200 });
-  const env = { TERMAL_BASE_URL: "http://127.0.0.1:12345", TERMAL_SESSION_ID: "session-fixture",
-    ENGRAM_SOURCE_BINARY: "relative-wrong-fallback", CARGO_HOME: "also-not-absolute" };
-  const admitted = await sourceOwnerMetadata(env);
+test("replacing the configured producer preserves equal source observations", async (t) => {
+  const parent = join(root, ".tmp");
+  mkdirSync(parent, { recursive: true });
+  const directory = mkdtempSync(join(parent, "replace-source-"));
+  removeFixtureOnPass(t, directory);
+  const binaryPath = join(directory, "engram.exe");
+  copyFileSync(process.execPath, binaryPath);
+  const pin = { binaryPath, sha256: "46f72cb606abc8aa03fca9fba3eb71f67c73a04aafafd7d38c2e872b8eb8c311", binaryVersion: "engram old", sourceVersion: 1 };
+  const observe = () => captureCommitInputStatus(root, {}, { pin, run: (program) => {
+    assert.equal(program, realpathSync.native(binaryPath));
+    return reply(envelope(clean()));
+  } });
+  const before = await observe();
+  appendFileSync(binaryPath, "updated producer");
+  const after = await observe();
+  assert.equal(compareSourceIds(before.sourceId, after.sourceId), "matched");
+  const alias = join(directory, "alias");
+  const original = join(directory, "original");
+  mkdirSync(original);
+  copyFileSync(binaryPath, join(original, "engram.exe"));
+  symlinkSync(original, alias, process.platform === "win32" ? "junction" : "dir");
   let calls = 0;
-  const run = (binary) => { calls += 1; assert.equal(binary, binaryPath); return reply(envelope(clean())); };
-  assert.deepEqual((await captureCommitInputStatus(root, env, { pin: admitted, run })).sourceId, clean());
-  assert.equal(calls, 1);
-  await assert.rejects(() => captureCommitInputStatus(root, env, {
-    pin: { ...admitted, sha256: "0".repeat(64) }, run,
-  }), /no longer matches its pin/u);
-  assert.equal(calls, 1, "a pin failure cannot start an owner or try another executable");
+  await assert.rejects(captureCommitInputStatus(root, {}, {
+    pin: { ...pin, binaryPath: join(alias, "engram.exe") },
+    run() { calls++; return reply(envelope(clean())); },
+  }), /redirected/);
+  assert.equal(calls, 0);
 });
 
 test("a slow source call warns once and still admits its completed identity", async (t) => {
@@ -344,14 +354,13 @@ test("source completion before the warning threshold clears its diagnostic timer
   assert.equal(warnings.length, 0, "a completed source call must not warn later");
 });
 
-test("the asynchronous native owner preserves exits and streams and terminates an expired call", async (t) => {
+test("the native owner preserves exits and streams and propagates cancellation", async (t) => {
   const parent = join(root, ".tmp", "source-process-fixtures");
   mkdirSync(parent, { recursive: true });
   const directory = realpathSync.native(mkdtempSync(join(parent, "owner-")));
   removeFixtureOnPass(t, directory);
   writeFileSync(join(directory, "source"), `
-    if (process.env.SOURCE_FIXTURE_HANG) setInterval(() => {}, 10000);
-    else process.stdin.resume().on('end', () => {
+    process.stdin.resume().on('end', () => {
       process.stdout.write(process.env.SOURCE_FIXTURE_OUTPUT);
       process.stderr.write(process.env.SOURCE_FIXTURE_STDERR || '');
       process.exit(Number(process.env.SOURCE_FIXTURE_EXIT || 0));
@@ -369,11 +378,29 @@ test("the asynchronous native owner preserves exits and streams and terminates a
   await assert.rejects(() => captureCommitInputStatus(directory, {
     ...env, SOURCE_FIXTURE_STDERR: "fixture diagnostic",
   }), /process stderr/u);
-  const expired = await runSourceCommand(process.execPath, ["source"], {
-    cwd: directory, env: { ...env, SOURCE_FIXTURE_HANG: "1" },
-    encoding: null, windowsHide: true, timeout: 25, signal: t.signal,
+  const controller = new AbortController();
+  let childReady;
+  let childClosed;
+  const pending = runSourceCommand(process.execPath, ["-e",
+    "process.stdout.write('ready'); process.stdin.resume(); require('node:net').createServer().listen(0, '127.0.0.1')",
+  ], {
+    cwd: directory, env, encoding: null, windowsHide: true, signal: controller.signal,
+  }, (...args) => {
+    const child = execFile(...args);
+    childClosed = new Promise(resolve => child.once("close", resolve));
+    childReady = Promise.race([
+      once(child.stdout, "data"),
+      childClosed.then(() => { throw new Error("fixture exited before readiness"); }),
+    ]);
+    return child;
   });
-  assert.equal(expired.status, null);
-  assert.ok(expired.signal || expired.error?.killed, "the expired native child must be terminated");
-  assert.ok(expired.error, "termination is an unknown result, not an Engram refusal");
+  await childReady;
+  controller.abort();
+  const cancelled = await pending;
+  assert.equal(cancelled.status, null);
+  assert.equal(cancelled.error?.code, "ABORT_ERR");
+  await childClosed;
+  await assert.rejects(captureCommitInputStatus(directory, env, {
+    run: () => ({ status: null, signal: "SIGTERM" }),
+  }), error => error.code === "ENGRAM_SOURCE_UNAVAILABLE" && error.message.includes("SIGTERM"));
 });

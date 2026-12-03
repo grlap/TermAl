@@ -1509,6 +1509,12 @@ test("a category run is a partial check in its request, results and summary", as
   });
 });
 
+test("live refuses the retired executable checksum option", () => {
+  assert.throws(() => execFileSync(process.execPath, [launcherScript, "live", "--engram-sha256", "old"], {
+    env: fixtureEnv, encoding: "utf8", stdio: "pipe",
+  }), error => error.status === 1 && error.stderr.includes("--engram-sha256 was removed"));
+});
+
 test("the category command refuses a missing or unknown name before any run exists", () => {
   for (const [args, message] of [
     [["category"], /category requires a NAME/u],
@@ -1671,25 +1677,24 @@ test("focused runs neither inject a Rust toolchain nor require ambient Cargo", a
   });
 });
 
-test("pinned live execution receives explicit Cargo, binary, and SHA without running live tests", async (t) => {
+test("live execution receives explicit Cargo and binary without running live tests", async (t) => {
   await repository(t, async (root, gitEnv) => {
-    const expectedSha256 = createHash("sha256").update(readFileSync(process.execPath)).digest("hex");
     const env = { ...gitEnv, TERMAL_TEST_CARGO: process.execPath };
     const assertion = [
       "const assert = require('node:assert/strict');",
       `assert.equal(process.env.TERMAL_TEST_CARGO, ${JSON.stringify(process.execPath.replaceAll("\\", "/"))});`,
       `assert.equal(process.env.TERMAL_TEST_LIVE_ENGRAM_BINARY, ${JSON.stringify(process.execPath)});`,
-      `assert.equal(process.env.TERMAL_TEST_LIVE_ENGRAM_SHA256, ${JSON.stringify(expectedSha256)});`,
+      "assert.equal(process.env.TERMAL_TEST_LIVE_ENGRAM_SHA256, undefined);",
     ].join("");
     const runDir = await createRun({
       root,
       stages: [{ name: "engram-live", command: process.execPath, args: ["-e", assertion] }],
       needsCargo: true,
-      liveEngram: { path: process.execPath, expectedSha256 },
+      liveEngram: { path: process.execPath },
     }, env);
     const result = await executeRun(runDir, env);
     assert.equal(result.state, "passed");
-    assert.equal(result.liveEngram.observedSha256, expectedSha256);
+    assert.deepEqual(result.liveEngram, { path: process.execPath });
     assert.equal(result.stages[0].command[0], process.execPath);
   });
 });
@@ -2289,6 +2294,33 @@ test("source drift before and during execution cannot pass", async (t) => {
     assert.equal(refused.sourceIdBefore.git_delta.dirty, true);
     assert.equal(refused.sourceIdAfter, null);
     assert.match(refused.error, /sourceIdBefore\/sourceIdAfter/u);
+    assert.match(
+      await summarize(before),
+      /^input: mismatch; source_id; boundary comparison only, not host check credit$/mu,
+    );
+
+    const incomparableRun = join(root, ".git", "review-runs", "test-opening-incomparable");
+    mkdirSync(incomparableRun, { recursive: true });
+    const legacySourceId = {
+      commit: refused.sourceIdBefore.commit,
+      tree: refused.sourceIdBefore.tree,
+      submodules: [],
+      changes: [],
+    };
+    writeFileSync(join(incomparableRun, "request.json"), JSON.stringify({
+      ...json(join(before, "request.json")),
+      runId: "test-opening-incomparable",
+      sourceId: legacySourceId,
+    }));
+    writeFileSync(join(incomparableRun, "results.json"), JSON.stringify({
+      ...refused,
+      runId: "test-opening-incomparable",
+      sourceIdAfter: null,
+    }));
+    assert.match(
+      await summarize(incomparableRun),
+      /^input: incomparable; source_id; boundary comparison only, not host check credit$/mu,
+    );
 
     writeFileSync(join(root, "tracked.txt"), "baseline\n");
     const during = await createRun({ root, stages: [stage(
@@ -2303,6 +2335,10 @@ test("source drift before and during execution cannot pass", async (t) => {
     assert.equal(result.sourceIdBefore.git_delta.dirty, false);
     assert.equal(result.sourceIdAfter.git_delta.dirty, true);
     assert.match(result.error, /sourceIdBefore\/sourceIdAfter/u);
+    assert.match(
+      await summarize(during),
+      /^input: mismatch; source_id; boundary comparison only, not host check credit$/mu,
+    );
   });
 });
 
@@ -2957,20 +2993,16 @@ test("detached corrupt results persist failure and notify before closing unready
   });
 });
 
-test("live binary hash mismatch is terminal and precedes the stage", async (t) => {
-  await repository(t, async (root, registrationFixtureEnv) => {
-    const actual = createHash("sha256").update(readFileSync(process.execPath)).digest("hex");
-    const wrong = `${actual[0] === "0" ? "1" : "0"}${actual.slice(1)}`;
+test("legacy live request executes with its historical expectedSha256 field", async (t) => {
+  await repository(t, async (root, env) => {
     const runDir = await createRun({
       root,
-      stages: [stage("live-would-run")],
-      liveEngram: { path: process.execPath, expectedSha256: wrong },
-    }, registrationFixtureEnv);
-    const result = await executeRun(runDir, registrationFixtureEnv);
-    assert.equal(result.state, "failed");
-    assert.equal(result.stages[0].state, "unrun");
-    assert.match(result.error, /SHA-256 mismatch/u);
-    assert.equal(result.liveEngram.observedSha256, actual);
+      stages: [stage("live-updated")],
+      liveEngram: { path: process.execPath, expectedSha256: "a".repeat(64) },
+    }, env);
+    const result = await executeRun(runDir, env);
+    assert.equal(result.state, "passed");
+    assert.equal(result.stages[0].state, "passed");
   });
 });
 

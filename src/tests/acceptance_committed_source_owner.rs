@@ -95,7 +95,7 @@ fn acceptance_uses_the_owner_verdict_without_a_local_git_predicate() {
 }
 
 #[test]
-fn acceptance_owner_failures_never_fall_back_to_a_clean_local_checkout() {
+fn acceptance_uses_source_identity_after_a_program_update_and_refuses_invalid_observations() {
     for case in [
         "unavailable",
         "wrong root",
@@ -105,7 +105,7 @@ fn acceptance_owner_failures_never_fall_back_to_a_clean_local_checkout() {
         "missing identity",
         "binary replaced",
     ] {
-        let (state, parent, _store, named_root, _head) = named_root_parent_committed();
+        let (state, parent, _store, named_root, head) = named_root_parent_committed();
         acceptance_owner_reports(&state, &parent, &named_root, Vec::new(), Vec::new());
         let original = state
             .inner
@@ -148,7 +148,7 @@ fn acceptance_owner_failures_never_fall_back_to_a_clean_local_checkout() {
             }));
         assert_eq!(
             state.acceptance_judged_commit(&parent, FsPath::new(&named_root), owner_deadline()),
-            None,
+            (case == "binary replaced").then_some(head),
             "{case}"
         );
     }

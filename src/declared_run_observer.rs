@@ -458,7 +458,7 @@ impl AppState {
             .engram_turn_basis_captures_live
             .clone();
         let declaration = start.declaration.clone();
-        let source_owner = start.source.source_owner.clone();
+        let source_owner = EngramSourceOwnerPin::from(start.source.source_owner.clone());
         #[cfg(test)]
         let source_capture = self
             .inner
@@ -497,9 +497,9 @@ impl AppState {
                 ),
             ),
         };
-        let same_scope_after = after.as_ref().filter(|after| {
-            after.root == start.source.root && after.source_owner == start.source.source_owner
-        });
+        let same_scope_after = after
+            .as_ref()
+            .filter(|after| after.root == start.source.root);
         let source_comparison =
             same_scope_after.and_then(|after| start.source.source_id.compare(&after.source_id));
         let source_refusal = source_refusal.or_else(|| {

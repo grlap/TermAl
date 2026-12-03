@@ -745,7 +745,7 @@ impl AppState {
         place: &EngramBasisPlace,
     ) -> Option<EngramSourceId> {
         let budget = SOURCE_READ_TIMEOUT.max(ENGRAM_SOURCE_COMMAND_BUDGET);
-        let deadline = EngramSourcePhasePlan::from(std::time::Instant::now() + budget);
+        let deadline = EngramSourcePhasePlan::from(engram_source_now() + budget);
         let (target, live) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             (

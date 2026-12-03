@@ -284,6 +284,9 @@ fn naming_owner_capture_keeps_the_existing_capacity_and_deadline_bounds() {
         .unwrap()
         .engram_turn_basis_captures_live
         .clone();
+    let _clock = SourceTestClock::frozen();
+    let started = engram_source_now();
+    let budget = ENGRAM_SOURCE_COMMAND_BUDGET * 2;
     live.store(ENGRAM_TURN_BASIS_CAPTURE_LIMIT, Ordering::SeqCst);
     assert!(
         turn.state
@@ -302,50 +305,19 @@ fn naming_owner_capture_keeps_the_existing_capacity_and_deadline_bounds() {
             .is_none()
     );
 
-    let bounds = Arc::new(Mutex::new(Vec::new()));
-    let observed = bounds.clone();
+    let reply = serde_json::to_vec(&source_envelope(FsPath::new(&root), "clean")).unwrap();
     turn.state
         .inner
         .lock()
         .unwrap()
-        .test_observation_source_owner = Some(Arc::new(move |_, _, args, deadline, limit| {
-        observed
-            .lock()
-            .unwrap()
-            .push((args[0].clone(), deadline, limit));
-        if args[0] == "--version" {
-            return Ok(source_owner_reply(args));
-        }
-        Ok(source_owner_output(
-            0,
-            serde_json::to_vec(&source_envelope(FsPath::new(&args[2]), "clean")).unwrap(),
-        ))
+        .test_observation_source_owner = Some(Arc::new(move |_, _, _, deadline, limit| {
+        assert_eq!(deadline, started + budget);
+        assert_eq!(limit, ENGRAM_SOURCE_JSON_LIMIT + 1);
+        Ok(source_owner_output(0, reply.clone()))
     }));
-    let before = std::time::Instant::now();
     assert!(
         turn.state
-            .engram_naming_source_basis_within(
-                &target,
-                &root,
-                &common,
-                ENGRAM_SOURCE_COMMAND_BUDGET * 2
-            )
+            .engram_naming_source_basis_within(&target, &root, &common, budget)
             .is_some()
     );
-    let bounds = bounds.lock().unwrap();
-    assert_eq!(bounds.len(), 2);
-    assert_eq!(bounds[0].0, "--version");
-    assert_eq!(bounds[1].0, "source");
-    assert!(bounds[0].1 >= before + Duration::from_secs(62));
-    assert!(
-        bounds[0].1 <= std::time::Instant::now() + Duration::from_secs(62),
-        "the version probe has its own finite window"
-    );
-    assert!(
-        bounds[1].1 >= before + ENGRAM_SOURCE_COMMAND_BUDGET * 2,
-        "a longer admitted source window is not shortened"
-    );
-    assert!(bounds[1].1 <= std::time::Instant::now() + ENGRAM_SOURCE_COMMAND_BUDGET * 2);
-    assert_eq!(bounds[0].2, 4096);
-    assert_eq!(bounds[1].2, ENGRAM_SOURCE_JSON_LIMIT + 1);
 }

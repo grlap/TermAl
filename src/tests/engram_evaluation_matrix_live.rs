@@ -1058,7 +1058,7 @@ impl Matrix {
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn current_source_id_matrix_tick_retains_actual_receipt_and_basis_without_evaluation() {
     let matrix = Matrix::new(Citation::BoundVerification, false);
     matrix.begin("Run a real check and retain its full owner-backed evidence.");

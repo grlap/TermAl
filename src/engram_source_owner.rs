@@ -1,6 +1,4 @@
-// Host-local executable provenance for the producer-owned source command.
-// Metadata proves the executable/schema, never a source verdict or claim.
-
+// The configured program supplies Engram's complete source_id for a requested root.
 use super::*;
 static ENGRAM_SOURCE_OWNER_PERMITS: LazyLock<Arc<tokio::sync::Semaphore>> =
     LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2)));
@@ -8,7 +6,7 @@ static ENGRAM_SOURCE_OWNER_PERMITS: LazyLock<Arc<tokio::sync::Semaphore>> =
 const ENGRAM_SOURCE_WARNING_LIMIT: usize = 256 * 1024;
 
 // Only the source command's producer-owned, complete slow-warning lines are
-// diagnostics. They never replace its exit status, envelope or executable pin.
+// diagnostics. They never replace its exit status, or envelope.
 fn engram_source_warning_diagnostic(output: &std::process::Output) -> Result<&str> {
     if output.stderr.is_empty() {
         return Ok("");
@@ -48,22 +46,87 @@ fn engram_source_warning_diagnostic(output: &std::process::Output) -> Result<&st
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", from = "SourceOwnerMetadataWire")]
 pub(crate) struct EngramSourceOwnerPin {
     pub(crate) binary_path: String,
-    pub(crate) sha256: String,
-    pub(crate) binary_version: String,
     pub(crate) source_version: u32,
 }
 
+// Requests and persisted runs from older launchers also contain these two
+// fields. Decode their shape without using them to compare source observations.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+pub(crate) enum SourceOwnerMetadataWire {
+    Current {
+        binary_path: String,
+        source_version: u32,
+    },
+    Legacy {
+        binary_path: String,
+        source_version: u32,
+        #[serde(rename = "sha256")]
+        historical_digest: Value,
+        #[serde(rename = "binaryVersion")]
+        historical_version: Value,
+    },
+}
+
+impl SourceOwnerMetadataWire {
+    pub(crate) fn selection(&self) -> (&str, u32) {
+        match self {
+            Self::Current {
+                binary_path,
+                source_version,
+            }
+            | Self::Legacy {
+                binary_path,
+                source_version,
+                ..
+            } => (binary_path, *source_version),
+        }
+    }
+}
+
+impl From<EngramSourceOwnerPin> for SourceOwnerMetadataWire {
+    fn from(pin: EngramSourceOwnerPin) -> Self {
+        Self::Current {
+            binary_path: pin.binary_path,
+            source_version: pin.source_version,
+        }
+    }
+}
+
+impl From<SourceOwnerMetadataWire> for EngramSourceOwnerPin {
+    fn from(wire: SourceOwnerMetadataWire) -> Self {
+        let (binary_path, source_version) = match wire {
+            SourceOwnerMetadataWire::Current {
+                binary_path,
+                source_version,
+            }
+            | SourceOwnerMetadataWire::Legacy {
+                binary_path,
+                source_version,
+                ..
+            } => (binary_path, source_version),
+        };
+        Self {
+            binary_path,
+            source_version,
+        }
+    }
+}
+
 impl EngramSourceOwnerPin {
+    #[cfg(test)]
+    pub(crate) fn selection(&self) -> (&str, u32) {
+        (&self.binary_path, self.source_version)
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         if self.binary_path.len() > 4096
             || self.binary_path.chars().any(char::is_control)
             || !FsPath::new(&self.binary_path).is_absolute()
-            || !is_lowercase_sha256(&self.sha256)
             || self.source_version != 1
-            || !engram_source_binary_version_valid(&self.binary_version)
         {
             bail!("Engram source owner pin is malformed or unsupported");
         }
@@ -87,13 +150,6 @@ pub(crate) fn test_run_request_source_owner(
         .transpose()
 }
 
-fn engram_source_binary_version_valid(version: &str) -> bool {
-    version.starts_with("engram ")
-        && version.len() > 7
-        && version.len() <= 512
-        && version.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-}
-
 pub(crate) fn engram_source_binary(
     configured: &FsPath,
     deadline: std::time::Instant,
@@ -109,8 +165,7 @@ pub(crate) fn engram_source_binary(
     if !binary.is_file() {
         bail!("Engram source owner executable is not a file");
     }
-    // The digest pins the program itself, not an interpreter's mutable script
-    // or a command resolved through PATHEXT. Other Engram transports are unchanged.
+    // Only configured native programs may run on the host.
     #[cfg(windows)]
     if !binary
         .extension()
@@ -151,42 +206,6 @@ pub(crate) fn engram_source_native_header(header: &[u8; 4]) -> bool {
     )
 }
 
-pub(crate) fn engram_source_binary_hash(
-    binary: &FsPath,
-    deadline: std::time::Instant,
-) -> Result<String> {
-    engram_source_before_deadline(deadline)?;
-    let mut file =
-        fs::File::open(binary).context("Engram source owner executable cannot be read")?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        engram_source_before_deadline(deadline)?;
-        let count = std::io::Read::read(&mut file, &mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-    }
-    engram_source_before_deadline(deadline)?;
-    Ok(format!("{:x}", hash.finalize()))
-}
-
-pub(crate) fn engram_source_owner_verify_bytes(
-    pin: &EngramSourceOwnerPin,
-    deadline: std::time::Instant,
-) -> Result<PathBuf> {
-    pin.validate()?;
-    let binary = engram_source_binary(FsPath::new(&pin.binary_path), deadline)
-        .context("Engram source owner executable no longer matches the pin")?;
-    if normalize_user_facing_path(&binary).to_str() != Some(pin.binary_path.as_str())
-        || engram_source_binary_hash(&binary, deadline)? != pin.sha256
-    {
-        bail!("Engram source owner executable no longer matches the pin");
-    }
-    Ok(binary)
-}
-
 pub(crate) fn engram_source_owner_run(
     binary: &FsPath,
     cwd: &FsPath,
@@ -208,22 +227,13 @@ pub(crate) fn engram_source_owner_run(
             command.env_remove(key);
         }
     }
-    let operation = if args == ["--version"] {
-        "source owner version probe"
-    } else {
-        "source observation"
-    };
-    if args == ["--version"] {
-        run_engram_bounded_read_command(&mut command, deadline, limit, operation)
-    } else {
-        run_engram_bounded_read_command_with_stderr_limit(
-            &mut command,
-            deadline,
-            limit,
-            operation,
-            Some(ENGRAM_SOURCE_WARNING_LIMIT),
-        )
-    }
+    run_engram_bounded_read_command_with_stderr_limit(
+        &mut command,
+        deadline,
+        limit,
+        "source observation",
+        Some(ENGRAM_SOURCE_WARNING_LIMIT),
+    )
 }
 
 pub(crate) fn engram_source_owner_metadata_with(
@@ -245,13 +255,6 @@ pub(crate) fn engram_source_owner_metadata_with(
 // Bootstrap and the first measurement share this actual observation. Metadata-only
 // callers discard its verdict; a caller measuring now consumes it without a
 // second source invocation. It is never evidence for a later capture or root.
-#[cfg(test)]
-thread_local! {
-    // One source-admission sample, installed by the version callback on the
-    // same capture worker. It never changes filesystem or authority clocks.
-    pub(crate) static TEST_ENGRAM_SOURCE_OWNER_NOW: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
-}
-
 pub(crate) fn engram_source_owner_observe_with(
     configured: &FsPath,
     root: &FsPath,
@@ -265,13 +268,14 @@ pub(crate) fn engram_source_owner_observe_with(
         usize,
     ) -> Result<std::process::Output>,
 ) -> Result<(EngramSourceOwnerPin, EngramSourceObservation)> {
-    engram_source_owner_observe_with_clock(configured, root, cwd, deadline.into(), run, || {
-        #[cfg(test)]
-        if let Some(now) = TEST_ENGRAM_SOURCE_OWNER_NOW.with(|clock| clock.take()) {
-            return now;
-        }
-        std::time::Instant::now()
-    })
+    engram_source_owner_observe_with_clock(
+        configured,
+        root,
+        cwd,
+        deadline.into(),
+        run,
+        engram_source_issue_now,
+    )
 }
 
 pub(crate) fn engram_source_owner_observe_with_clock(
@@ -291,50 +295,21 @@ pub(crate) fn engram_source_owner_observe_with_clock(
     plan.check()?;
     let deadline = plan.probe_deadline;
     let binary = resolve_engram_source_program(configured, root, deadline)?;
-    let sha256 = engram_source_binary_hash(&binary, deadline)?;
-    // The version process owns one finite window, independently of a longer
-    // caller's source/admission deadline. Do not refresh that caller's plan.
-    let version_deadline = std::time::Instant::now()
-        + ENGRAM_MIN_CALL_TIMEOUT
-        + Duration::from_millis(ENGRAM_CALL_BUDGET_MS[1]);
-    let version = run(&binary, cwd, &["--version".into()], version_deadline, 4096)?;
-    engram_source_before_deadline(version_deadline)?;
-    engram_source_before_deadline(deadline)?;
-    if !version.status.success() || !version.stderr.is_empty() || version.stdout.len() > 4096 {
-        bail!("Engram source owner version probe failed");
-    }
-    let binary_version = std::str::from_utf8(&version.stdout)
-        .context("Engram source owner version is not UTF-8")?
-        .trim()
-        .to_owned();
-    if !engram_source_binary_version_valid(&binary_version) {
-        bail!("Engram source owner version probe returned unsupported output");
-    }
     let root = fs::canonicalize(root).context("Engram source owner project root is unavailable")?;
     let deadline = plan.source_deadline_at(now())?;
     let args = engram_source_command_args(&root, deadline)?;
     let output = run(&binary, cwd, &args, deadline, ENGRAM_SOURCE_JSON_LIMIT + 1)?;
     let diagnostic = engram_source_warning_diagnostic(&output)?;
-    // --version reports the durable-store schema, not the source schema.
     // Only an actual validated source envelope establishes sourceVersion.
     // A well-formed unavailable result establishes the schema too, but cannot
     // supply a complete source identity.
     let observed =
         parse_engram_source_observation(&output.stdout, output.status.code(), &root, deadline)?;
-    if resolve_engram_source_program(configured, &root, deadline)
-        .context("Engram source owner executable changed during probing")?
-        != binary
-        || engram_source_binary_hash(&binary, deadline)? != sha256
-    {
-        bail!("Engram source owner executable changed during probing");
-    }
     let pin = EngramSourceOwnerPin {
         binary_path: normalize_user_facing_path(&binary)
             .to_str()
             .context("Engram source owner executable path is not UTF-8")?
             .to_owned(),
-        sha256,
-        binary_version,
         source_version: observed.version,
     };
     pin.validate()?;
@@ -388,10 +363,16 @@ pub(crate) fn engram_source_observation_with(
 ) -> Result<EngramSourceObservation> {
     let plan = deadline.into();
     plan.check()?;
-    let deadline = plan.source_admission_deadline;
-    let binary = engram_source_owner_verify_bytes(pin, deadline)?;
+    pin.validate()?;
+    let binary = engram_source_binary(
+        FsPath::new(&pin.binary_path),
+        plan.source_admission_deadline,
+    )?;
+    if normalize_user_facing_path(&binary) != FsPath::new(&pin.binary_path) {
+        bail!("configured Engram source program path was redirected");
+    }
     let root = fs::canonicalize(root).context("Engram source root is unavailable")?;
-    let deadline = plan.source_deadline_at(std::time::Instant::now())?;
+    let deadline = plan.source_deadline_at(engram_source_issue_now())?;
     let args = engram_source_command_args(&root, deadline)?;
     let output = run(
         &binary,
@@ -404,7 +385,6 @@ pub(crate) fn engram_source_observation_with(
     let diagnostic = engram_source_warning_diagnostic(&output)?;
     let observed =
         parse_engram_source_observation(&output.stdout, output.status.code(), &root, deadline)?;
-    engram_source_owner_verify_bytes(pin, deadline)?;
     if !diagnostic.is_empty() {
         eprint!("{diagnostic}");
     }

@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn restored_live_selection_omits_the_obsolete_rename_instruction() {
     let fixture = completion_fixture();
     let session = &fixture.live.session_id;

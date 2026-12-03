@@ -90,7 +90,11 @@ pub(crate) fn engram_spawn_basis_capture(
     state: AppState,
     session: String,
 ) -> Arc<EngramBasisCapture> {
+    #[cfg(test)]
+    let worker_clock = SourceTestClock::for_worker();
     EngramCapture::spawn(workers, lifetime, move || {
+        #[cfg(test)]
+        let _clock = worker_clock.map(|install| install());
         provenance.stamp(
             state
                 .engram_observation_source_capture(&session, &place, ENGRAM_SOURCE_COMMAND_BUDGET)

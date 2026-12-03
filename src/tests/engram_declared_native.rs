@@ -901,7 +901,10 @@ fn native_opening_observes_the_named_worktree_once_without_borrowing_project_roo
     let (snapshot, _) = snapshot.unwrap();
     assert_eq!(snapshot.source.root, named_root);
     assert_eq!(snapshot.source.source_id, expected);
-    assert_eq!(snapshot.source.source_owner, native.source_owner.pin);
+    assert_eq!(
+        serde_json::to_value(&snapshot.source.source_owner).unwrap(),
+        serde_json::to_value(&native.source_owner.pin).unwrap()
+    );
 }
 
 #[test]

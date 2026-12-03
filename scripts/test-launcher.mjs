@@ -607,11 +607,6 @@ function stageDirectory(root, cwd) {
   return directory;
 }
 
-async function sha256(path) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
-}
 
 // Keep artifacts in this worktree's administrative directory, including for
 // linked worktrees. Validate Git's one-line reply before creating any files;
@@ -1814,20 +1809,12 @@ export async function executeRun(runDir, env = process.env, {
       }
     }
     if (request.liveEngram) {
-      const { path, expectedSha256 } = request.liveEngram;
-      if (!isAbsolute(path) || !/^[a-f0-9]{64}$/iu.test(expectedSha256)) {
-        throw new Error("live Engram requires an absolute binary and a SHA-256 fingerprint");
-      }
+      const { path } = request.liveEngram;
+      if (!isAbsolute(path)) throw new Error("live Engram requires an absolute binary path");
       const binary = executable(path, request.root, childEnv);
-      const observedSha256 = await sha256(binary);
-      result.liveEngram = { path: binary, expectedSha256, observedSha256 };
+      result.liveEngram = { path: binary };
       save(resultPath, result);
-      if (observedSha256.toLowerCase() !== expectedSha256.toLowerCase()) {
-        throw new Error(`live Engram SHA-256 mismatch: expected ${expectedSha256}, got ${observedSha256}`);
-      }
       childEnv.TERMAL_TEST_LIVE_ENGRAM_BINARY = binary;
-      childEnv.TERMAL_TEST_LIVE_ENGRAM_SHA256 = expectedSha256;
-      await probe("engram", binary, ["--version"]);
     }
     childEnv.ENGRAM_SOURCE_BINARY = request.sourceBinary;
     let before;
@@ -2153,12 +2140,10 @@ export async function summarize(runDir) {
   if (Object.hasOwn(result, "sourceIdBefore") || Object.hasOwn(result, "sourceIdAfter")) {
     let request;
     try { request = readJson(join(runDir, "request.json")); } catch { /* Missing input is unknown. */ }
-    const comparisons = [
-      compareSourceIds(request?.sourceId, result.sourceIdBefore),
-      compareSourceIds(result.sourceIdBefore, result.sourceIdAfter),
-    ];
-    const comparison = ["unknown", "incomparable", "mismatch"].find((state) => comparisons.includes(state))
-      ?? "matched";
+    const opening = compareSourceIds(request?.sourceId, result.sourceIdBefore);
+    const comparison = opening === "matched"
+      ? compareSourceIds(result.sourceIdBefore, result.sourceIdAfter)
+      : opening;
     lines.push(`input: ${comparison}; source_id; boundary comparison only, not host check credit`);
   }
   // The host writes this separately after launcher completion. Reading it
@@ -2672,7 +2657,6 @@ function parseCommon(args) {
   let notifyTo;
   let detach = false;
   let liveBinary;
-  let liveSha256;
   let input;
   let requestMessageId;
   const requiredBinaryEnv = [];
@@ -2688,11 +2672,11 @@ function parseCommon(args) {
     else if (flag === "--require-binary-env" && /^[A-Z][A-Z0-9_]*$/u.test(args[0] ?? "")) {
       requiredBinaryEnv.push(args.shift());
     } else if (flag === "--engram-binary" && args.length) liveBinary = args.shift();
-    else if (flag === "--engram-sha256" && args.length) liveSha256 = args.shift();
+    else if (flag === "--engram-sha256") throw new Error("--engram-sha256 was removed; select the program with --engram-binary. Engram source_id identifies the input.");
     else throw new Error(`invalid option: ${flag}`);
   }
   if (args[0] === "--") args.shift();
-  return { notifyTo, detach, liveBinary, liveSha256, input, requestMessageId, requiredBinaryEnv, rest: args };
+  return { notifyTo, detach, liveBinary, input, requestMessageId, requiredBinaryEnv, rest: args };
 }
 
 async function main(args) {
@@ -2744,7 +2728,7 @@ async function main(args) {
     return;
   }
   if (!["full", "focused", "live", "category"].includes(mode)) {
-    throw new Error("usage: test-launcher.mjs full|focused|live [--notify SESSION] [--detach] [--input commit|plain] [--request-message-id MESSAGE_ID (full/focused only)] [--require-binary-env NAME] [--engram-binary ABSOLUTE --engram-sha256 SHA256] [-- COMMAND ARGS... | -- LIVE_TEST_PATH...] | category NAME [--notify SESSION] [--detach] [--input commit|plain] | summary|notify|recover RUN_DIR | cancel [--stalled] RUN_DIR | plan INPUT_JSON");
+    throw new Error("usage: test-launcher.mjs full|focused|live [--notify SESSION] [--detach] [--input commit|plain] [--request-message-id MESSAGE_ID (full/focused only)] [--require-binary-env NAME] [--engram-binary ABSOLUTE] [-- COMMAND ARGS... | -- LIVE_TEST_PATH...] | category NAME [--notify SESSION] [--detach] [--input commit|plain] | summary|notify|recover RUN_DIR | cancel [--stalled] RUN_DIR | plan INPUT_JSON");
   }
   // A category is resolved, or refused, before any run directory exists.
   let category;
@@ -2759,18 +2743,18 @@ async function main(args) {
   if (options.requestMessageId !== undefined && !["full", "focused"].includes(mode)) {
     throw new Error("request-message-id is supported only by full and focused");
   }
-  if (mode === "category" && (options.rest.length || options.liveBinary || options.liveSha256 ||
+  if (mode === "category" && (options.rest.length || options.liveBinary ||
       options.requiredBinaryEnv.length)) {
     throw new Error("category takes only NAME, --notify and --detach, plus --input commit or plain");
   }
   if (mode === "full" && options.rest.length) throw new Error("full takes no command");
   if (mode === "focused" && !options.rest.length) throw new Error("focused requires -- COMMAND ARGS");
-  if (mode === "live" && (!options.liveBinary || !options.liveSha256)) {
-    throw new Error("live requires --engram-binary ABSOLUTE --engram-sha256 SHA256, optionally followed by -- LIVE_TEST_PATH...");
+  if (mode === "live" && !options.liveBinary) {
+    throw new Error("live requires --engram-binary ABSOLUTE, optionally followed by -- LIVE_TEST_PATH...");
   }
   // Named live tests are refused before any run directory exists.
   const liveTests = mode === "live" ? liveTestNames(options.rest) : [];
-  if (mode !== "live" && (options.liveBinary || options.liveSha256)) {
+  if (mode !== "live" && options.liveBinary) {
     throw new Error("Engram pin options are valid only in live mode");
   }
   if (options.detach && !options.notifyTo) {
@@ -2803,7 +2787,7 @@ async function main(args) {
       : {}),
     needsCargo: mode === "full" || mode === "live",
     liveEngram: mode === "live"
-      ? { path: options.liveBinary, expectedSha256: options.liveSha256 }
+      ? { path: options.liveBinary }
       : undefined,
     full: mode === "full",
     ...(options.requestMessageId === undefined ? {} : { requestMessageId: options.requestMessageId }),

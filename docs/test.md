@@ -271,11 +271,12 @@ the switch. No automatic input fingerprint or `.git/info` image is
 computed. Review source verification also uses Engram's complete value.
 
 In a native TermAl context, the launcher first gets the existing session
-`source-owner` metadata pin. The pin supplies executable provenance, not source
-input: the launcher still measures its own root. The complete pin stays in the
-request's existing immutable registration identity, and executable bytes are
-checked around each observation. A refused GET, malformed pin or byte mismatch
-stops admission; there is no hostless fallback. A partial `TERMAL_*` context
+`source-owner` metadata to select the command, then measures its own root.
+The launcher compares the complete source IDs. An in-place program update
+that returns the same source ID preserves the stage result. The launcher invokes
+the validated canonical path. A redirect to a different target makes the
+source measurement unavailable. Older registration rows retain the original
+producer metadata when rewritten. A partial `TERMAL_*` context
 also cannot become standalone. When the host explains a refused GET with a
 valid UTF-8 JSON `error`, the refusal repeats that reason, escaped and cut at
 512 characters, with the host's `code` if it is a lowercase snake_case
@@ -283,7 +284,7 @@ identifier; any other reply shows its status alone. Only the typed
 `engram_source_owner_unconfigured` refusal, for a project with no Engram
 `binaryPath`, names its own remedy in every input mode: configure that
 `binaryPath`, or start a separate foreground hostless run for evidence only,
-since registering for credit needs the same pin. Every other refusal keeps the
+since registering for credit requires a configured source producer. Every other refusal keeps the
 launcher's existing correction.
 
 For an explicitly hostless run, select an absolute `ENGRAM_SOURCE_BINARY`, or
@@ -581,47 +582,13 @@ neither `RUN` nor `TRACKED` is a passing test result.
 
 The host also exposes read-only `GET /api/sessions/{id}/source-owner` for a
 visible native local root session. It derives the project itself and accepts
-no query or body parameters. Its closed response contains `binaryPath`,
-`sha256`, `binaryVersion` and `sourceVersion`: the canonical configured native
-Engram executable, its measured digest and actual version, and the source JSON
-schema validated from an `engram source --root <project-root> --json` response.
-It returns no source verdict or store details. A well-formed unavailable source
-response can establish schema support; it cannot establish clean-source evidence.
-One admitted phase plan funds version/preparation and source measurement,
-each with at least 60 s plus 2 s process delivery, including pin checks and parsing.
-Existing longer version deadlines stay longer. The default aggregate is 124 s;
-the metadata GET's client allowance adds five seconds for HTTP delivery (129 s).
-The host resolves a configured native command in its own
-absolute PATH directories, rejects distinct competing programs, and returns an
-absolute pin. It never searches cwd, relative PATH entries or batch shims;
-the launcher performs no PATH discovery. Missing or relative path configuration, changed bytes, malformed
-output, unsupported schema, stderr, process failure and expiry refuse the probe.
-No user/global configuration change is involved.
-
-An optional `sourceOwner` object with those same four fields in `request.json`
-joins the immutable request identity. The host independently verifies it against
-the initiating session's project configuration before registration, rechecks
-configuration and executable bytes before publication, and persists the pin
-without changing historical registrations. This source probe has the shared
-124 s metadata plan; the outer host deadline adds a 60 s claim/durability
-allowance. Claim/durability receive that allowance after probing, within the
-outer deadline. The registration client also funds a full admitted held-read
-overrun and response delivery: 123 s for ordinary registration and 247 s with
-the source pin. Those claim windows use `scripts/engram-call-budget-ms.json`,
-shared with the host's minimum operation window rather than its source budget.
-The server's publication deadline is unchanged. Omitting the field preserves legacy identity and behavior;
-the outer registration POST remains `runId` plus `runDirectory`.
-Pinned registration requires a visible native local root session, including on
-replay. An ACK retry also requires the configured executable still to match its
-saved pin; upgrading or replacing it refuses the retry instead of relabelling
-the historical registration. The GET endpoint has its own two-permit
-limiter, independent of review source verification capacity. On Unix, script
-wrappers are refused before probing: the configured file needs a native ELF
-or Mach-O header as well as successful bounded version/schema probes.
-This additive bootstrap does not yet make the launcher call the endpoint or
-switch the committed-input predicate. The later switch requires the endpoint
-to be present in the running host. Installing a build does not change the
-running host; the established restart procedure still applies.
+no query or body parameters. It returns `binaryPath` and `sourceVersion`.
+The configured command supplies the versioned source observation. The host
+validates the response for the requested root. Registration retains the
+original request identity, project and session binding. Historical requests
+can also contain a binary digest and version. Executable identity is no
+longer measured or compared. A source command failure or invalid observation
+leaves the source identity unavailable.
 
 The source command's v1 response includes a required `source_id`. A complete
 current measurement has `commit`, `tree` and `git_delta`. The latter contains
@@ -640,8 +607,7 @@ The ignored Rust test
 `source_owner_live_shared_fixtures_preserve_complete_producer_identity` runs the
 real pinned owner through the host adapter against the producer's shared
 `sourceCases` and `createSourceFixture` library. Set
-`TERMAL_TEST_LIVE_ENGRAM_BINARY` and `TERMAL_TEST_LIVE_ENGRAM_SHA256` to the
-candidate's recorded absolute path and digest, and `TERMAL_TEST_SOURCE_FIXTURES`
+`TERMAL_TEST_LIVE_ENGRAM_BINARY` to the candidate's absolute path, and `TERMAL_TEST_SOURCE_FIXTURES`
 to an absolute module exported from that same owner candidate's
 `scripts/source-input-fixtures.mjs`. Keep that module and fixture scratch inside
 the TermAl repository. The test honors the owner's platform skips, creates
@@ -653,15 +619,15 @@ The first measurement consumes the same validated source observation that
 establishes the pin's source schema, rather than issuing a second full read.
 It retains that invocation's root and observation time; a separate GET or later
 capture cannot relabel it as fresh evidence. Subsequent measurements reuse only
-the executable pin and perform a fresh source capture. Each observation has its
-own sixty-second deadline, including its byte checks and parsing. An expired
+the executable path and perform a fresh source capture. Each observation has its
+own production deadline for the source command and response parsing. An expired
 caller cannot admit new work; an admitted observation gets at least sixty seconds.
-Fixture construction uses the existing finite Git setup budget. Run this test
+The fixture factory returns its result and exit status directly. Run this test
 only in an authorized focused slot; it is not part of the default FULL suite.
 Each measurement prints bounded operation timings and its remaining budget.
 The separately ignored
 `source_owner_live_child_fixture_reports_observation_costs` test uses the same
-module and binary/digest variables to create exactly one fresh `child-dirty`
+module and binary path to create exactly one fresh `child-dirty`
 fixture through the owner's factory. It measures the first and subsequent
 observations once each against that fixture's complete expected identity. This
 is a new measurement, not recovery of a missing failed fixture or its timings.
@@ -670,13 +636,11 @@ threshold. Both tests retain their actual fixture parent on panic through the
 existing test-root retention mechanism and print its path for investigation;
 successful fixtures are removed normally.
 
-The host's `engram_source_id_until` takes an explicit executable pin, an
+The host's `engram_source_id_until` takes the configured executable path, an
 already-authorized root and the caller's absolute deadline. It returns
-the complete typed value, including local changes, after byte-pin checks,
-bounded execution and strict parsing. A single admitted plan retains the
+the complete typed value, including local changes, after bounded execution and strict parsing. A single admitted plan retains the
 absolute phase deadlines through queues and nested helpers; it is not floored
-again at each nesting level. Version/preparation and source measurement each
-keep at least 60 s plus process delivery, and existing longer deadlines remain.
+again at each nesting level. An admitted source measurement gets at least 60 s plus process delivery, and existing longer deadlines remain.
 The source command omits `--timeout-ms`, letting either owner use its supported default.
 Before the Engram sync, the source owner's own default is 30 s; TermAl no longer
 imposes a source limit and waits at least 60 s plus overhead.
@@ -990,16 +954,13 @@ product semantics to obtain green. Escalate when the evidence requires product
 behavior changes, destructive or external actions, missing authority, or a
 genuine blocker.
 
-The operator-run disposable Engram suite requires an absolute binary and its
-reviewed SHA-256:
+The operator-run disposable Engram suite takes an absolute Engram executable path:
 
 ```bash
-node scripts/test-launcher.mjs live --engram-binary C:/absolute/engram.exe --engram-sha256 SHA256
+node scripts/test-launcher.mjs live --engram-binary C:/absolute/engram.exe
 ```
 
-The binary path, fingerprint, executable probe, native Cargo and Git Bash are
-verified before the ignored live stage starts. A mismatch is a terminal failed
-run with the stage unrun; required live checks are never silently skipped.
+The worker passes the selected executable to the disposable live suite. New invocations reject the retired `--engram-sha256` option before registration. Historical requests can still be read.
 
 The whole suite includes the cross-project launcher row in the
 [ordinary evaluation matrix](engineering/ordinary-evaluation-matrix.md).
@@ -1011,7 +972,7 @@ environment variables from the reviewed Engram source manifest:
 
 The row clones that source into its disposable fixture and uses Engram's own
 maintained launcher. It never edits the source repository. These inputs are
-separate from the executable pin; the row checks them and records them in its
+separate from executable selection; the row checks them and records them in its
 `MATRIX_ENGRAM_LAUNCHER_SOURCE` output. Missing inputs fail the row. Other named
 rows do not require them. They are not additional launcher CLI flags or entries
 in `results.json`.
@@ -1021,10 +982,10 @@ diagnostics survive in `engram-live.log`, including the matrix's actual check,
 evaluation, completion and source-attribution records. The launcher still
 returns a bounded summary while retaining the complete stage log.
 
-To run only some of the live tests under the same pin, name them after `--`:
+To run only some of the live tests with the same program, name them after `--`:
 
 ```bash
-node scripts/test-launcher.mjs live --engram-binary C:/absolute/engram.exe --engram-sha256 SHA256 -- tests::engram_host_adapter::root_recovery_live::named_root_completion_live::recovered_claim_check_in_a_newly_named_root_completes_without_an_edit
+node scripts/test-launcher.mjs live --engram-binary C:/absolute/engram.exe -- tests::engram_host_adapter::root_recovery_live::named_root_completion_live::recovered_claim_check_in_a_newly_named_root_completes_without_an_edit
 ```
 
 Each name is the test's full libtest path, as `cargo test --bin termal --

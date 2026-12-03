@@ -1,7 +1,7 @@
 // Test-only owner process for launcher integration tests. The launcher still
 // runs the selected executable and validates the real v1 wire envelope.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
 
@@ -58,6 +58,7 @@ function observeFixture(root) {
 const [command, rootOption, requestedRoot, jsonOption, ...extra] = process.argv.slice(1);
 if (command === resolve("source") && rootOption === "--root" && requestedRoot
     && jsonOption === "--json" && extra.length === 0) {
+  if (process.env.SOURCE_FIXTURE_PROGRAM_LOG) appendFileSync(process.env.SOURCE_FIXTURE_PROGRAM_LOG, JSON.stringify(process.execPath) + "\n");
   const observation = observeFixture(realpathSync.native(requestedRoot));
   writeFileSync(1, JSON.stringify(observation));
   process.exit(observation.refusal ? 1 : 0);

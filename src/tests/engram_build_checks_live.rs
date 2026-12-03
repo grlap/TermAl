@@ -121,7 +121,7 @@ fn newest_build_record(
 }
 
 #[test]
-#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY and TERMAL_TEST_LIVE_ENGRAM_SHA256"]
+#[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
 fn engram_build_live_producer_admits_actual_build_and_refuses_failed_or_test_only_citations() {
     for fails in [false, true] {
         let fixture = completion_fixture();
