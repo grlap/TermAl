@@ -9,18 +9,15 @@
   },
   "folder_exchange": {
     "complete": true,
-    "export_basis": {
-      "inventory_fingerprint": "c65c7dec5c88107498b3572b9f21e19b44fd7b25dbd5ce7a52e0a19793a0e825"
-    },
     "incremental": {
       "format": "engram-task-sync-folder-incremental-v1",
-      "inventory_root": "58b01f8c7394dac625b090a1ee83a1fb6c45136c9fc8b80009bd8534b3bbfe17",
-      "task_count": 5975,
+      "inventory_root": "f2a708c66c712889c90458212004d84060c7bc1d1901536cc4bdd420285bce81",
+      "task_count": 5978,
       "cut": {
-        "position": 330847,
+        "position": 331284,
         "anchor": {
           "object_kind": "work_event",
-          "object_id": "e3f60c73461541f9804e6fe80000ba91"
+          "object_id": "df310fb02a294f27ade820a7e3d92c81"
         }
       }
     }

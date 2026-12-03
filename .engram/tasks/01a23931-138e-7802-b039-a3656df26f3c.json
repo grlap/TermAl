@@ -1,0 +1,30 @@
+{
+  "id": "01a23931-138e-7802-b039-a3656df26f3c",
+  "external_ref": null,
+  "title": "Same-generation live-fence refresh drops earlier-fence settled committed-input runs from acceptance admission",
+  "outcome": "After a same-root live-fence refresh keeps a claim's named-root generation while advancing entry.claim_fence, acceptance committed-input candidate matching still qualifies settled same-generation runs from earlier fences of the same recovery run whose verified complete source_id matches HEAD instead of refusing 409 committed_input_no_eligible_run.",
+  "acceptance": [
+    "When a claim refreshes the same named source root under an advanced claim fence (keeping entry.generation unchanged while advancing entry.claim_fence), acceptance_committed_input_registration_matches_requester (src/acceptance_committed_input.rs) qualifies earlier-fence registrations at that same generation and recovery run (engram_same_recovery_run, binding.claim_fence <= entry.claim_fence <= live.claim_fence, work_revision <= live.work_revision) whose verified complete source_id matches the clean HEAD, so acceptance evaluation admits the newest eligible settled pass without requiring a root clear/re-name or test rerun.",
+    "Negative controls remain enforced: runs from a different claim_id or recovery run, a different workspace or ineligible generation, a non-matching commit or source_id, a non-passing or ineligible terminal outcome, or an unauthorized unheld requester remain refused under existing contracts.",
+    "Deterministic behavior tests cover the w-c7c6b504c9cd reproduction (same-path root named at fence 3, settled FULL at fence 4 with matching complete source_id, return handoff plus same-root live-fence refresh at fence 5 keeping the same generation, acceptance evaluation admitted on the fence-4 FULL pass) alongside existing committed-input and same-path recovery tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acceptance-evaluation",
+    "committed-input",
+    "named-roots"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

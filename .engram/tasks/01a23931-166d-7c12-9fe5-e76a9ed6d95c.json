@@ -1,0 +1,30 @@
+{
+  "id": "01a23931-166d-7c12-9fe5-e76a9ed6d95c",
+  "external_ref": null,
+  "title": "GET /api/engram/named-roots claimBinding reports a former holder session with a stale cached fence over the current holder",
+  "outcome": "GET /api/engram/named-roots claimBinding and engram_named_root_claim_holder report the session with the highest non-stale claim_fence rather than an earlier-indexed former holder session with a stale cached binding after handoff.",
+  "acceptance": [
+    "When multiple sessions retain cached engram.work_binding entries for the same work_id and claim_id (such as after a handoff), engram_named_root_claim_holder (src/engram_named_root_release.rs) selects the session holding the highest claim_fence (and does not treat a session whose cached fence is strictly lower than another session's cached fence or entry.claim_fence as the current holder) instead of returning the first matching session in StateInner::sessions.",
+    "GET /api/engram/named-roots claimBinding and any reclamation/status callers using engram_named_root_claim_holder accurately reflect the current holder (or \"none\" when only stale cached bindings remain) without regressing existing single-holder active, idle, or none cases.",
+    "Deterministic behavior tests cover the w-c7c6b504c9cd handoff reproduction (earlier-indexed session retains cached fence 4 while later-indexed session holds fence 5 -> claimBinding names the fence-5 session; and an earlier-indexed session with only a stale fence below entry.claim_fence is not reported as current holder)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "diagnostics",
+    "engram-control",
+    "named-roots"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

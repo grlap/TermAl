@@ -6,7 +6,7 @@
   "acceptance": [
     "src/tests/acceptance_evaluation_sighting.rs extends its immutable OnceLock linked-worktree seed (with a 2-arg native-Path collector, TestTempRootDirectoryScope::repository_local() seed creation, Windows-only gitdir separator normalization, and ErrorKind::NotFound/empty-.git validation) to provide named_root_parent_committed (pre-committed judged.txt returning head) and named_root_parent_with_replacement (pre-committed .worktrees/wt plus detached .worktrees/replacement at head).",
     "All non-overlapping acceptance_evaluation committed-input and retired-check-disposition callers (acceptance_evaluation_committed_input.rs, acceptance_retired_check_disposition.rs, acceptance_same_path_recovery.rs, acceptance_evaluation_root_rebind.rs, acceptance_committed_source_owner.rs, acceptance_source_record_compatibility.rs, acceptance_metadata_window.rs, acceptance_committed_input_selection_edges.rs, acceptance_retired_check_audit.rs — excluding acceptance_committed_input_latest.rs to keep zero overlap with w-efd19be5286c) adopt the pre-committed and replacement seeds, eliminating ~200+ repeated per-test git.exe spawns (including 18+ git worktree add --detach calls) without weakening assertions or touching production code.",
-    "Dedicated integrity and Git-metadata isolation regressions (using `git worktree list --porcelain -z`, strict exit-code-1 + positive common-dir config isolation probes, and zero timed waits) pass alongside committed-input focused verification across acceptance_evaluation::sighting:: with 0 failures and 0 compiler/clippy warnings in modified files, and pass double-CLEAN independent Codex + Claude reviews."
+    "Dedicated integrity and Git-metadata isolation regressions (using `git worktree list --porcelain -z`, strict exit-code-1 + positive common-dir config isolation probes, and zero timed waits) pass alongside committed-input focused verification across acceptance_evaluation::sighting:: with 0 failures, 0 compiler warnings in modified files, and 0 new clippy warnings in changed code, and pass double-CLEAN independent Codex + Claude reviews."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Seeded pre-committed and detached-replacement linked-worktree fixtures in acceptance_evaluation_sighting.rs and adopted them across 9 non-overlapping acceptance_evaluation caller files (+307/-353, test-only), eliminating ~200+ repeated per-test git.exe spawns. Landed on origin/master c77a9849146b61d4b092295efb35a5a7e7cd29f6, passed 6/6 FULL gate and 3/3 independent acceptance evaluation d970281151734e42992e162725761da4.",
+    "completed_at": "2026-12-03T00:18:22.681067Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

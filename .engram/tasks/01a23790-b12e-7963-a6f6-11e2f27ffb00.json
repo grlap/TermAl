@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed 568472873e102c27533e07db5e93f75d731bc508 on origin/master; FULL PASS 6/6, independent post-landing evaluation 655a28c9c205403db2d2f7f6cdaad50c 4/4 pass. Host observation overlap and ordinary-check credit limitation retained in integration note.",
+    "completed_at": "2026-12-03T00:48:48.303143700Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

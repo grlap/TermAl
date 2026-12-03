@@ -1,0 +1,29 @@
+{
+  "id": "01a23946-14b6-7952-bc96-e38f0ad6c197",
+  "external_ref": null,
+  "title": "Align termal-integration/SKILL.md overview with superseded-install wake outcome",
+  "outcome": "Align the Coder handoff overview in .agents/skills/termal-integration/SKILL.md with the superseded-install wake outcome already defined in the detailed queue and landing-authority.md rules.",
+  "acceptance": [
+    ".agents/skills/termal-integration/SKILL.md overview paragraph (lines 25-28) mentions both the Merger's installation completion wake and superseded-install wake outcomes (keeping installation-dependent criteria open on supersession), matching the detailed FULL integration gate queue and landing-authority.md rules.",
+    "Committed-input check-doc-links.mjs passes cleanly and independent review confirms no Medium+ findings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "authority-text",
+    "follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
