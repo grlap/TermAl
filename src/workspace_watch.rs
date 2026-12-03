@@ -1238,9 +1238,15 @@ pub(super) fn resolve_unverified_scratch_at_drain(
                 if !roots.iter().any(|known| resolved_target.starts_with(known)) {
                     continue;
                 }
-                if workspace_file_event_classification(&resolved_target, roots, &[])
-                    != WorkspaceEventClass::Observe
-                {
+                // Only drop resolved alias targets that stay inside root-level
+                // `.tmp` scratch. Resolved targets under hard-ignored directory
+                // names such as `src/dist/lib.rs` can still be Git-tracked
+                // source files and must reach Engram's interference fence while
+                // keeping UI SSE and `git check-ignore` suppressed.
+                if matches!(
+                    workspace_file_event_classification(&resolved_target, roots, &[]),
+                    WorkspaceEventClass::RootScratch(_)
+                ) {
                     continue;
                 }
                 if let Some((_, _, existing_arr)) = out
@@ -2009,9 +2015,14 @@ pub(crate) fn ingest_workspace_notify_event_observed(
         else {
             continue;
         };
-        if workspace_file_event_classification(&resolved_target, &all_watch_roots, &[])
-            != WorkspaceEventClass::Observe
-        {
+        // Only drop resolved alias targets that stay inside root-level `.tmp`
+        // scratch. Resolved targets under hard-ignored build directory names
+        // (such as `src/dist/lib.rs`) can still be Git-tracked source files and
+        // must fence open Engram checks while UI SSE remains suppressed.
+        if matches!(
+            workspace_file_event_classification(&resolved_target, &all_watch_roots, &[]),
+            WorkspaceEventClass::RootScratch(_)
+        ) {
             continue;
         }
         let mut resolved_fact = entry.fact;

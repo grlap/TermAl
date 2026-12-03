@@ -6,6 +6,14 @@
 
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    /// Number of per-row comparisons performed by `TestRunProjectionCut::matches`
+    /// when collection mutation stamps do not short-circuit in O(1).
+    pub(crate) static TEST_PROJECTION_CUT_ROW_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct TestRunProjectionSession {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -253,6 +261,23 @@ fn test_run_selected_set_matches<T: Eq + std::hash::Hash>(
     count == saved.len()
 }
 
+struct TestRunProjectionCutStamps {
+    registrations: PersistMetadataStamp,
+    compacted: PersistMetadataStamp,
+    observations: PersistMetadataStamp,
+    entries: PersistMetadataStamp,
+    registered: PersistMetadataStamp,
+    registration_failures: PersistMetadataStamp,
+    compactions_durable: PersistMetadataStamp,
+    compactions_revalidating: PersistMetadataStamp,
+    observations_durable: PersistMetadataStamp,
+    observations_failed: PersistMetadataStamp,
+    lifecycle_revalidated: PersistMetadataStamp,
+    cards: PersistMetadataStamp,
+    waits: PersistMetadataStamp,
+    observation_persistence_ids: Vec<String>,
+}
+
 pub(crate) struct TestRunProjectionCut {
     pub(crate) attention_ids: HashSet<String>,
     pub(crate) scope: TestRunProjectionScope,
@@ -266,6 +291,14 @@ pub(crate) struct TestRunProjectionCut {
     pub(crate) projects: Vec<String>,
     pub(crate) sessions: Vec<TestRunProjectionSession>,
     pub(crate) carried: Vec<TestRunProjectionCarried>,
+    // Exact collection mutation stamps captured alongside the cut. Because
+    // every mutation or replacement of each wrapped store/set bumps its stamp,
+    // an equal stamp proves zero changes in O(1) without iterating thousands of
+    // historical compacted rows under `StateInner`; any stamp mismatch falls
+    // back to exact per-row comparison so no-op borrows still hit accurately,
+    // and refreshes the validated live stamps on an equal fallback so the next
+    // hit returns to O(1).
+    stamps: Mutex<TestRunProjectionCutStamps>,
 }
 
 impl TestRunProjectionCut {
@@ -350,7 +383,7 @@ impl TestRunProjectionCut {
             .values()
             .filter_map(|row| row.project_id.clone())
             .collect();
-        let run_markers = |markers: &HashSet<String>| {
+        let run_markers = |markers: &HashSet<String>| -> PersistTracked<HashSet<String>> {
             scope
                 .run_ids
                 .iter()
@@ -358,7 +391,7 @@ impl TestRunProjectionCut {
                 .cloned()
                 .collect()
         };
-        let observation_markers = |markers: &HashSet<String>| {
+        let observation_markers = |markers: &HashSet<String>| -> PersistTracked<HashSet<String>> {
             observation_ids
                 .iter()
                 .filter(|id| markers.contains(*id))
@@ -431,79 +464,247 @@ impl TestRunProjectionCut {
             observation_ids,
             observation_presence,
             project_ids,
+            stamps: Mutex::new(TestRunProjectionCutStamps {
+                registrations: inner.test_run_registrations.stamp(),
+                compacted: inner.test_run_compacted.stamp(),
+                observations: inner.test_run_observations.stamp(),
+                entries: inner.test_runs.entries.stamp(),
+                registered: inner.test_runs.registered.stamp(),
+                registration_failures: inner.test_runs.registration_failures.stamp(),
+                compactions_durable: inner.test_runs.compactions_durable.stamp(),
+                compactions_revalidating: inner.test_runs.compactions_revalidating.stamp(),
+                observations_durable: inner.test_runs.observations_durable.stamp(),
+                observations_failed: inner.test_runs.observations_failed.stamp(),
+                lifecycle_revalidated: inner.test_runs.lifecycle_revalidated.stamp(),
+                cards: inner.test_run_cards.stamp(),
+                waits: inner.test_run_waits.stamp(),
+                observation_persistence_ids: inner
+                    .test_runs
+                    .observation_persistence
+                    .0
+                    .lock()
+                    .expect("test observation mutex poisoned")
+                    .keys()
+                    .cloned()
+                    .collect(),
+            }),
         }
     }
 
     pub(crate) fn matches(&self, inner: &StateInner) -> bool {
         let live = &inner.test_runs;
-        if self.scope.complete
-            && (self.registrations.len() != inner.test_run_registrations.len()
-                || self.compacted.len() != inner.test_run_compacted.len()
-                || self.index.entries.len() != live.entries.len()
-                || self.attention_ids != test_run_attention_ids(inner))
-        {
+        if self.index.scanned_once != live.scanned_once {
             return false;
         }
-        // Revision alone cannot fence unstamped durability or metadata writes.
-        self.scope.run_ids.iter().all(|id| {
-            self.index.registered.contains(id) == live.registered.contains(id)
-                && self.index.registration_failures.contains(id)
-                    == live.registration_failures.contains(id)
-                && self.index.compactions_durable.contains(id)
-                    == live.compactions_durable.contains(id)
-                && self.index.compactions_revalidating.contains(id)
-                    == live.compactions_revalidating.contains(id)
-                && self.registrations.get(id) == inner.test_run_registrations.get(id)
-                && self.compacted.get(id) == inner.test_run_compacted.get(id)
-        }) && self.observation_ids.iter().all(|id| {
-            self.index.observations_durable.contains(id) == live.observations_durable.contains(id)
-                && self.index.observations_failed.contains(id)
-                    == live.observations_failed.contains(id)
-        }) && test_run_selected_set_matches(
-            &self.index.lifecycle_revalidated,
-            &live.lifecycle_revalidated,
-            |(id, _)| self.observation_ids.contains(id),
-        ) && self.index.scanned_once == live.scanned_once
-            && self.index.entries.len()
-                == live
+        let mut stamps = self
+            .stamps
+            .lock()
+            .expect("projection cut stamps mutex poisoned");
+        let live_registrations_stamp = inner.test_run_registrations.stamp();
+        let live_compacted_stamp = inner.test_run_compacted.stamp();
+        let live_observations_stamp = inner.test_run_observations.stamp();
+        let live_entries_stamp = live.entries.stamp();
+        let live_registered_stamp = live.registered.stamp();
+        let live_reg_fail_stamp = live.registration_failures.stamp();
+        let live_comp_dur_stamp = live.compactions_durable.stamp();
+        let live_comp_rev_stamp = live.compactions_revalidating.stamp();
+        let live_obs_dur_stamp = live.observations_durable.stamp();
+        let live_obs_fail_stamp = live.observations_failed.stamp();
+        let live_lifecycle_stamp = live.lifecycle_revalidated.stamp();
+        let live_cards_stamp = inner.test_run_cards.stamp();
+        let live_waits_stamp = inner.test_run_waits.stamp();
+
+        let registrations_same = stamps.registrations == live_registrations_stamp;
+        let compacted_same = stamps.compacted == live_compacted_stamp;
+        let observations_same = stamps.observations == live_observations_stamp;
+        let entries_same = stamps.entries == live_entries_stamp;
+        let registered_same = stamps.registered == live_registered_stamp;
+        let reg_fail_same = stamps.registration_failures == live_reg_fail_stamp;
+        let comp_dur_same = stamps.compactions_durable == live_comp_dur_stamp;
+        let comp_rev_same = stamps.compactions_revalidating == live_comp_rev_stamp;
+        let obs_dur_same = stamps.observations_durable == live_obs_dur_stamp;
+        let obs_fail_same = stamps.observations_failed == live_obs_fail_stamp;
+        let lifecycle_same = stamps.lifecycle_revalidated == live_lifecycle_stamp;
+        let cards_same = stamps.cards == live_cards_stamp;
+        let waits_same = stamps.waits == live_waits_stamp;
+        let mut refreshed_pending_ids: Option<Vec<String>> = None;
+        if self.scope.complete {
+            if self.registrations.len() != inner.test_run_registrations.len()
+                || self.compacted.len() != inner.test_run_compacted.len()
+                || self.index.entries.len() != live.entries.len()
+            {
+                return false;
+            }
+            let pending_same = {
+                let pending = live
+                    .observation_persistence
+                    .0
+                    .lock()
+                    .expect("test observation mutex poisoned");
+                let same = stamps.observation_persistence_ids.len() == pending.len()
+                    && stamps
+                        .observation_persistence_ids
+                        .iter()
+                        .map(String::as_str)
+                        .eq(pending.keys().map(String::as_str));
+                if !same {
+                    refreshed_pending_ids = Some(pending.keys().cloned().collect());
+                }
+                same
+            };
+            let attention_fast_same =
+                cards_same && waits_same && reg_fail_same && obs_fail_same && pending_same;
+            if !attention_fast_same {
+                #[cfg(test)]
+                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| {
+                    c.set(c.get() + inner.test_run_cards.len() + inner.test_run_waits.len() + 1)
+                });
+                if self.attention_ids != test_run_attention_ids(inner) {
+                    return false;
+                }
+            }
+        }
+
+        let run_rows_match = if registered_same
+            && reg_fail_same
+            && comp_dur_same
+            && comp_rev_same
+            && registrations_same
+            && compacted_same
+        {
+            true
+        } else {
+            self.scope.run_ids.iter().all(|id| {
+                #[cfg(test)]
+                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + 1));
+                (registered_same
+                    || self.index.registered.contains(id) == live.registered.contains(id))
+                    && (reg_fail_same
+                        || self.index.registration_failures.contains(id)
+                            == live.registration_failures.contains(id))
+                    && (comp_dur_same
+                        || self.index.compactions_durable.contains(id)
+                            == live.compactions_durable.contains(id))
+                    && (comp_rev_same
+                        || self.index.compactions_revalidating.contains(id)
+                            == live.compactions_revalidating.contains(id))
+                    && (registrations_same
+                        || self.registrations.get(id) == inner.test_run_registrations.get(id))
+                    && (compacted_same
+                        || self.compacted.get(id) == inner.test_run_compacted.get(id))
+            })
+        };
+        if !run_rows_match {
+            return false;
+        }
+        let obs_markers_match = if obs_dur_same && obs_fail_same {
+            true
+        } else {
+            self.observation_ids.iter().all(|id| {
+                #[cfg(test)]
+                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + 1));
+                (obs_dur_same
+                    || self.index.observations_durable.contains(id)
+                        == live.observations_durable.contains(id))
+                    && (obs_fail_same
+                        || self.index.observations_failed.contains(id)
+                            == live.observations_failed.contains(id))
+            })
+        };
+        if !obs_markers_match {
+            return false;
+        }
+        if !lifecycle_same {
+            #[cfg(test)]
+            TEST_PROJECTION_CUT_ROW_CHECKS
+                .with(|c| c.set(c.get() + live.lifecycle_revalidated.len()));
+            if !test_run_selected_set_matches(
+                &self.index.lifecycle_revalidated,
+                &live.lifecycle_revalidated,
+                |(id, _)| self.observation_ids.contains(id),
+            ) {
+                return false;
+            }
+        }
+        if !entries_same {
+            #[cfg(test)]
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + live.entries.len()));
+            if self.index.entries.len()
+                != live
                     .entries
                     .iter()
                     .filter(|row| self.scope.run_ids.contains(&row.summary.run_id))
                     .count()
-            && self
-                .index
-                .entries
-                .iter()
-                .zip(
-                    live.entries
-                        .iter()
-                        .filter(|row| self.scope.run_ids.contains(&row.summary.run_id)),
-                )
-                .all(|(old, current)| {
-                    old.summary == current.summary
-                        && old.discovered_project_id == current.discovered_project_id
-                        && Arc::ptr_eq(&old.disk, &current.disk)
-                })
-            && test_run_selected_map_matches(
+                || !self
+                    .index
+                    .entries
+                    .iter()
+                    .zip(
+                        live.entries
+                            .iter()
+                            .filter(|row| self.scope.run_ids.contains(&row.summary.run_id)),
+                    )
+                    .all(|(old, current)| {
+                        old.summary == current.summary
+                            && old.discovered_project_id == current.discovered_project_id
+                            && Arc::ptr_eq(&old.disk, &current.disk)
+                    })
+            {
+                return false;
+            }
+        }
+        if !observations_same {
+            #[cfg(test)]
+            TEST_PROJECTION_CUT_ROW_CHECKS
+                .with(|c| c.set(c.get() + inner.test_run_observations.len()));
+            if !test_run_selected_map_matches(
                 &self.observations,
                 &inner.test_run_observations,
                 |row| self.scope.observation(row),
-            )
-            && self
+            ) || !self
                 .observation_presence
                 .iter()
                 .all(|(id, present)| *present == inner.test_run_observations.contains_key(id))
-            && self.projects.iter().map(String::as_str).eq(inner
-                .projects
-                .iter()
-                .filter(|row| self.project_ids.contains(&row.id))
-                .map(|row| row.id.as_str()))
+            {
+                return false;
+            }
+        }
+        let matched = self.projects.iter().map(String::as_str).eq(inner
+            .projects
+            .iter()
+            .filter(|row| self.project_ids.contains(&row.id))
+            .map(|row| row.id.as_str()))
             && self.projection_sessions().eq(inner
                 .projection_sessions()
                 .filter(|row| self.scope.session(*row)))
             && self.projection_carried().eq(inner
                 .projection_carried()
-                .filter(|row| self.scope.carried(*row)))
+                .filter(|row| self.scope.carried(*row)));
+        if matched {
+            // Retain the validated live stamps after an equal-content fallback
+            // (e.g. a no-op mutable borrow like `lifecycle_revalidated.extend([])`)
+            // so subsequent unchanged cache hits return to O(1) without
+            // repeating historical row comparisons under `StateInner`.
+            stamps.registrations = live_registrations_stamp;
+            stamps.compacted = live_compacted_stamp;
+            stamps.observations = live_observations_stamp;
+            stamps.entries = live_entries_stamp;
+            stamps.registered = live_registered_stamp;
+            stamps.registration_failures = live_reg_fail_stamp;
+            stamps.compactions_durable = live_comp_dur_stamp;
+            stamps.compactions_revalidating = live_comp_rev_stamp;
+            stamps.observations_durable = live_obs_dur_stamp;
+            stamps.observations_failed = live_obs_fail_stamp;
+            stamps.lifecycle_revalidated = live_lifecycle_stamp;
+            if self.scope.complete {
+                stamps.cards = live_cards_stamp;
+                stamps.waits = live_waits_stamp;
+                if let Some(pending_ids) = refreshed_pending_ids {
+                    stamps.observation_persistence_ids = pending_ids;
+                }
+            }
+        }
+        matched
     }
 }
 

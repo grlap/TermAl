@@ -1182,3 +1182,421 @@ fn retarget_log_normalizes_user_facing_path_for_keys_and_lookups() {
         "scoped ignored overflow under normalized root must match raw walker path spelling"
     );
 }
+
+#[test]
+fn scratch_alias_targeting_hard_ignored_dir_fences_engram_while_root_scratch_target_drops() {
+    let _reset = ResetWatchTestHooks;
+    let now = std::time::Instant::now();
+    let (turn_a, wt_a) = ordinary_carried_turn("scratch-alias-hard-ignored-dist");
+    let src_dist = wt_a.join("src").join("dist");
+    let other_scratch = wt_a.join(".tmp").join("other");
+    fs::create_dir_all(&src_dist).unwrap();
+    fs::create_dir_all(&other_scratch).unwrap();
+    fs::write(src_dist.join("lib.rs"), "pub fn tracked_dist() {}\n").unwrap();
+    fs::write(other_scratch.join("file.txt"), "scratch\n").unwrap();
+
+    let link_to_dist = wt_a.join(".tmp").join("link-to-dist");
+    let link_to_scratch = wt_a.join(".tmp").join("link-to-scratch");
+    create_dir_alias(&link_to_dist, &src_dist);
+    create_dir_alias(&link_to_scratch, &other_scratch);
+
+    ordinary_launch_gate(&turn_a, &wt_a, false);
+    let roots = vec![normalize_user_facing_path(&wt_a)];
+    assert_eq!(
+        workspace_file_event_classification(&src_dist.join("lib.rs"), &roots, &[]),
+        WorkspaceEventClass::Ignored,
+        "precondition: src/dist/lib.rs lexically classifies as hard-ignored"
+    );
+    assert!(
+        matches!(
+            workspace_file_event_classification(&other_scratch.join("file.txt"), &roots, &[]),
+            WorkspaceEventClass::RootScratch(_)
+        ),
+        "precondition: .tmp/other/file.txt classifies as RootScratch"
+    );
+
+    // 1. Delivery-time resolution path: `.tmp/link-to-scratch/file.txt` stays
+    // inside root `.tmp` and is dropped without fencing.
+    let pending_scratch = make_pending_for_states(&[&turn_a.state]);
+    let _ = ingest_workspace_notify_event(
+        &pending_scratch,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(link_to_scratch.join("file.txt"))),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    let (batch, drain_id) = pending_scratch.lock().unwrap().take_at_for_drain(now);
+    let published = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_scratch),
+        drain_id,
+    );
+    assert!(
+        published.is_empty(),
+        "root-scratch alias target must never publish UI SSE changes"
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_none()),
+        "alias targeting another root .tmp path must stay dropped and never fence"
+    );
+
+    // 2. Delivery-time resolution path: `.tmp/link-to-dist/lib.rs` resolves to
+    // `src/dist/lib.rs` (hard-ignored directory name) and MUST fence Engram
+    // while keeping UI SSE suppressed.
+    let pending_delivery = make_pending_for_states(&[&turn_a.state]);
+    let _ = ingest_workspace_notify_event(
+        &pending_delivery,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(link_to_dist.join("lib.rs"))),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    let (batch, drain_id) = pending_delivery.lock().unwrap().take_at_for_drain(now);
+    let published = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_delivery),
+        drain_id,
+    );
+    assert!(
+        published.is_empty(),
+        "resolved scratch alias into hard-ignored dir must keep UI SSE suppressed"
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_some()),
+        "delivery-time scratch alias resolving to hard-ignored src/dist/lib.rs must fence open Engram checks"
+    );
+
+    // 3. Drain-fallback resolution path: delivery probe fails on `link-to-dist`,
+    // then drain resolves it to `src/dist/lib.rs` and MUST fence Engram while
+    // keeping UI SSE suppressed (and `.tmp/link-to-scratch` still drops).
+    {
+        let mut inner = turn_a.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&turn_a.session_id).unwrap();
+        inner.sessions[idx].engram.carried_checks[0].fence = None;
+    }
+    let pending_drain_scratch = make_pending_for_states(&[&turn_a.state]);
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| {
+        *slot.borrow_mut() = Some((
+            normalize_user_facing_path(&link_to_scratch),
+            std::io::ErrorKind::PermissionDenied,
+        ));
+    });
+    let _ = ingest_workspace_notify_event(
+        &pending_drain_scratch,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(link_to_scratch.join("file.txt"))),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| *slot.borrow_mut() = None);
+    let (batch, drain_id) = pending_drain_scratch.lock().unwrap().take_at_for_drain(now);
+    let published = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_drain_scratch),
+        drain_id,
+    );
+    assert!(published.is_empty());
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_none()),
+        "drain-fallback alias targeting another root .tmp path must still drop"
+    );
+
+    let pending_drain_dist = make_pending_for_states(&[&turn_a.state]);
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| {
+        *slot.borrow_mut() = Some((
+            normalize_user_facing_path(&link_to_dist),
+            std::io::ErrorKind::PermissionDenied,
+        ));
+    });
+    let _ = ingest_workspace_notify_event(
+        &pending_drain_dist,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(link_to_dist.join("lib.rs"))),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| *slot.borrow_mut() = None);
+    let (batch, drain_id) = pending_drain_dist.lock().unwrap().take_at_for_drain(now);
+    let published = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_drain_dist),
+        drain_id,
+    );
+    assert!(
+        published.is_empty(),
+        "drain-fallback scratch alias into hard-ignored dir must keep UI SSE suppressed"
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_some()),
+        "drain-fallback scratch alias resolving to hard-ignored src/dist/lib.rs must fence open Engram checks"
+    );
+}
+
+#[test]
+fn oversized_plain_scratch_path_drops_at_idle_ingress_while_parent_dir_escape_observes() {
+    let _reset = ResetWatchTestHooks;
+    let now = std::time::Instant::now();
+    let root = TestTempRoot::create("oversized-scratch-idle");
+    let root_norm = normalize_user_facing_path(root.path());
+    let mut pending = WorkspacePendingChanges::default();
+    pending.watch_roots = vec![root_norm.clone()];
+    pending.has_active_engram_checks = Some(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let pending = Mutex::new(pending);
+
+    // Oversized (> 16 KiB) plain `.tmp/` path when idle: must classify as
+    // `RootScratch` and drop without waking the drain thread.
+    let huge_segment = "a".repeat(WORKSPACE_PENDING_PATH_BYTES + 128);
+    let oversized_scratch = root_norm.join(".tmp").join(&huge_segment);
+    assert!(oversized_scratch.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES);
+    assert!(matches!(
+        workspace_file_event_classification(&oversized_scratch, &[root_norm.clone()], &[]),
+        WorkspaceEventClass::RootScratch(_)
+    ));
+    let _ = ingest_workspace_notify_event(
+        &pending,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(oversized_scratch)),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    {
+        let mut guard = pending.lock().unwrap();
+        assert!(
+            guard.oldest.is_none(),
+            "oversized plain .tmp/ path at idle must not arm pending drain"
+        );
+        assert!(
+            guard.take().is_empty(),
+            "oversized plain .tmp/ path at idle must be dropped at ingress"
+        );
+    }
+
+    // Oversized path containing `..` escaping `.tmp/` must still classify as
+    // `Observe` and queue fail-closed (never silently dropped).
+    let oversized_escape = root_norm
+        .join(".tmp")
+        .join("..")
+        .join("src")
+        .join(&huge_segment);
+    assert!(oversized_escape.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES);
+    assert_eq!(
+        workspace_file_event_classification(&oversized_escape, &[root_norm], &[]),
+        WorkspaceEventClass::Observe,
+        "oversized path containing ParentDir must still classify fail-closed as Observe"
+    );
+    let _ = ingest_workspace_notify_event(
+        &pending,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(oversized_escape)),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    {
+        let mut guard = pending.lock().unwrap();
+        assert!(
+            guard.oldest.is_some(),
+            "oversized ParentDir escape must still wake pending drain"
+        );
+        assert!(
+            !guard.take().is_empty(),
+            "oversized ParentDir escape must be retained fail-closed"
+        );
+    }
+}
+
+#[test]
+fn oversized_active_scratch_paths_never_retain_oversized_keys_and_route_to_overflow() {
+    let _reset = ResetWatchTestHooks;
+    let now = std::time::Instant::now();
+    let (turn_a, wt_a) = ordinary_carried_turn("oversized-active-scratch");
+    let src_a = wt_a.join("src");
+    let scratch_a = wt_a.join(".tmp");
+    let blocked_dir = scratch_a.join("blocked");
+    fs::create_dir_all(&src_a).unwrap();
+    fs::create_dir_all(&blocked_dir).unwrap();
+    fs::write(src_a.join("lib.rs"), "pub fn a() {}\n").unwrap();
+    let link_to_src = scratch_a.join("link-src");
+    create_dir_alias(&link_to_src, &src_a);
+    ordinary_launch_gate(&turn_a, &wt_a, false);
+
+    let huge_segment = "x".repeat(WORKSPACE_PENDING_PATH_BYTES + 128);
+
+    // 1. AccessOrIoError (`record_unresolved_scratch_paths`): oversized `.tmp/`
+    // path while active checks are open must route to the global overflow
+    // summary without retaining any oversized path key, and must fence turn A.
+    let pending_access = make_pending_for_states(&[&turn_a.state]);
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| {
+        *slot.borrow_mut() = Some((
+            normalize_user_facing_path(&blocked_dir),
+            std::io::ErrorKind::PermissionDenied,
+        ));
+    });
+    let oversized_blocked = blocked_dir.join(&huge_segment);
+    assert!(oversized_blocked.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES);
+    let _ = ingest_workspace_notify_event(
+        &pending_access,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(oversized_blocked)),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| *slot.borrow_mut() = None);
+    let (batch, drain_id) = pending_access.lock().unwrap().take_at_for_drain(now);
+    assert!(!batch.is_empty());
+    assert!(
+        batch
+            .iter()
+            .all(|(p, _)| p.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES),
+        "access-error active queue must never retain >16 KiB path keys"
+    );
+    let _ = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_access),
+        drain_id,
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_some()),
+        "oversized access-error scratch path must fail closed via overflow and fence A"
+    );
+
+    // 2a. MissingIntermediate (`record_missing_intermediate_scratch_paths`) with
+    // a short missing ancestor: must retain ONLY the bounded missing ancestor
+    // (<= 16 KiB) and NOT fence while that ancestor stays absent.
+    {
+        let mut inner = turn_a.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&turn_a.session_id).unwrap();
+        inner.sessions[idx].engram.carried_checks[0].fence = None;
+    }
+    let pending_missing_short = make_pending_for_states(&[&turn_a.state]);
+    let oversized_under_vanished = scratch_a.join("vanished").join(&huge_segment).join("leaf");
+    assert!(oversized_under_vanished.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES);
+    let _ = ingest_workspace_notify_event(
+        &pending_missing_short,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(oversized_under_vanished)),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    let (batch, drain_id) = pending_missing_short.lock().unwrap().take_at_for_drain(now);
+    assert!(
+        batch
+            .iter()
+            .all(|(p, _)| p.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES),
+        "missing-intermediate active queue must never retain >16 KiB full path keys"
+    );
+    assert!(
+        batch
+            .iter()
+            .any(|(_, fact)| fact.scratch_missing_overflow_ancestor),
+        "oversized path under short missing ancestor must route to bounded missing-ancestor tracking"
+    );
+    let _ = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_missing_short),
+        drain_id,
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_none()),
+        "still-absent bounded missing ancestor must stay unfenced"
+    );
+
+    // 2b. MissingIntermediate where the first missing component itself exceeds
+    // 16 KiB: inject `NotFound` deterministically so both Windows and Linux
+    // exercise `record_missing_intermediate_scratch_paths`'s `ancestor_oversized`
+    // guard (instead of OS `ENAMETOOLONG` routing through `AccessOrIoError`).
+    let pending_missing_huge = make_pending_for_states(&[&turn_a.state]);
+    let oversized_missing_dir = scratch_a.join(&huge_segment);
+    let oversized_first_missing = oversized_missing_dir.join("leaf");
+    assert!(oversized_first_missing.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES);
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| {
+        *slot.borrow_mut() = Some((
+            normalize_user_facing_path(&oversized_missing_dir),
+            std::io::ErrorKind::NotFound,
+        ));
+    });
+    let _ = ingest_workspace_notify_event(
+        &pending_missing_huge,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(oversized_first_missing)),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    TEST_WORKSPACE_WATCH_METADATA_ERROR_PATH.with(|slot| *slot.borrow_mut() = None);
+    let (batch, drain_id) = pending_missing_huge.lock().unwrap().take_at_for_drain(now);
+    assert!(!batch.is_empty());
+    assert!(
+        batch
+            .iter()
+            .all(|(p, _)| p.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES),
+        "oversized first missing ancestor must never be retained in missing-ancestor map"
+    );
+    let _ = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_missing_huge),
+        drain_id,
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_some()),
+        "oversized first missing ancestor must fail closed via missing overflow summary and fence A"
+    );
+
+    // 3. ConfirmedLink (`record_confirmed_scratch_aliases`): oversized resolved
+    // target through `.tmp/link-src/<>16KiB>` must route to bounded target-root
+    // overflow (<= 16 KiB) and still fence A while keeping UI SSE suppressed.
+    {
+        let mut inner = turn_a.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&turn_a.session_id).unwrap();
+        inner.sessions[idx].engram.carried_checks[0].fence = None;
+    }
+    let pending_alias = make_pending_for_states(&[&turn_a.state]);
+    let oversized_alias_leaf = link_to_src.join(&huge_segment);
+    assert!(oversized_alias_leaf.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES);
+    let _ = ingest_workspace_notify_event(
+        &pending_alias,
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(oversized_alias_leaf)),
+        EngramHost::watcher_arrival_now(),
+        now,
+    );
+    let (batch, drain_id) = pending_alias.lock().unwrap().take_at_for_drain(now);
+    assert!(!batch.is_empty());
+    assert!(
+        batch
+            .iter()
+            .all(|(p, _)| p.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES),
+        "confirmed-alias active queue must never retain >16 KiB resolved target paths"
+    );
+    let published = turn_a.state.process_workspace_dirty_batch_with_retarget(
+        batch,
+        Some(&pending_alias),
+        drain_id,
+    );
+    assert!(
+        published.is_empty(),
+        "oversized confirmed-alias overflow must keep UI SSE suppressed"
+    );
+    assert!(
+        turn_a.record(|r| r.engram.carried_checks[0].fence.is_some()),
+        "oversized confirmed-alias target must route to target-root overflow and fence A"
+    );
+}

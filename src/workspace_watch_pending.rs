@@ -25,7 +25,7 @@ const WORKSPACE_PENDING_SCRATCH_PLAIN_FILES_CAP: usize = 2048;
 const WORKSPACE_PENDING_SCRATCH_RETARGET_LOG_CAP: usize = 2048;
 const WORKSPACE_PENDING_CHILDREN: usize = 64;
 const WORKSPACE_PENDING_DEPTH: usize = 64;
-const WORKSPACE_PENDING_PATH_BYTES: usize = 16 * 1024;
+pub(crate) const WORKSPACE_PENDING_PATH_BYTES: usize = 16 * 1024;
 
 // Lexical overlap only; never resolves filesystem paths under StateInner.
 pub(crate) fn workspace_subtree_contains(path: &str, root: &FsPath) -> bool {
@@ -483,7 +483,7 @@ impl ScratchRetargetBucket {
             |roots: &mut BTreeMap<String, u64>, global_overflow: &mut u64| {
                 if let Some(scope_root) = overflow_scope_root {
                     let scope_key = engram_path_key(&normalize_user_facing_path(scope_root));
-                    if !scope_key.is_empty() {
+                    if !scope_key.is_empty() && scope_key.len() <= WORKSPACE_PENDING_PATH_BYTES {
                         if let Some(existing) = roots.get_mut(&scope_key) {
                             *existing = seq;
                             return;
@@ -496,7 +496,7 @@ impl ScratchRetargetBucket {
                 }
                 *global_overflow = seq;
             };
-        if folded.is_empty() {
+        if folded.is_empty() || folded.len() > WORKSPACE_PENDING_PATH_BYTES {
             if is_namespace {
                 record_scoped_overflow(
                     &mut self.namespace_overflow_roots,
@@ -866,7 +866,7 @@ impl WorkspacePendingChanges {
         // `<watched_root>`, or any covering ancestor (such as `P/target`) DO
         // overlap and get promoted into `tracked`.
         let folded = engram_path_key(&root.join(".tmp"));
-        if folded.is_empty() {
+        if folded.is_empty() || folded.len() > WORKSPACE_PENDING_PATH_BYTES {
             self.scratch_queued_unverified_roots_overflow = true;
             return;
         }
@@ -899,7 +899,7 @@ impl WorkspacePendingChanges {
             return true;
         }
         let folded = engram_path_key(normalized);
-        if folded.is_empty() {
+        if folded.is_empty() || folded.len() > WORKSPACE_PENDING_PATH_BYTES {
             return true;
         }
         self.scratch_queued_unverified_roots
@@ -1014,15 +1014,11 @@ impl WorkspacePendingChanges {
                     let scratch_attr_invalidation_kind =
                         preserve_leaf_event_kind || modify_any_event_kind;
                     for path in &event.paths {
-                        let class = if path.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES {
-                            WorkspaceEventClass::Observe
-                        } else {
-                            workspace_file_event_classification(
-                                path,
-                                &self.watch_roots,
-                                &live_roots,
-                            )
-                        };
+                        let class = workspace_file_event_classification(
+                            path,
+                            &self.watch_roots,
+                            &live_roots,
+                        );
                         match class {
                             WorkspaceEventClass::Observe => {
                                 let normalized = normalize_user_facing_path(path);
@@ -1320,7 +1316,7 @@ impl WorkspacePendingChanges {
             return;
         }
         let folded = engram_path_key(&normalized);
-        if folded.is_empty() {
+        if folded.is_empty() || folded.len() > WORKSPACE_PENDING_PATH_BYTES {
             self.scratch_plain_prefixes.clear();
             self.scratch_plain_prefix_count = 0;
             self.scratch_plain_files.clear();
@@ -1360,7 +1356,13 @@ impl WorkspacePendingChanges {
             if self.scratch_plain_prefix_count >= WORKSPACE_PENDING_SCRATCH_PLAIN_PREFIX_CAP {
                 break;
             }
+            if dir.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES {
+                continue;
+            }
             let folded = engram_path_key(&dir);
+            if folded.len() > WORKSPACE_PENDING_PATH_BYTES {
+                continue;
+            }
             if self
                 .scratch_plain_prefixes
                 .entry(folded)
@@ -1374,7 +1376,13 @@ impl WorkspacePendingChanges {
             if self.scratch_plain_file_count >= WORKSPACE_PENDING_SCRATCH_PLAIN_FILES_CAP {
                 break;
             }
+            if file.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES {
+                continue;
+            }
             let folded = engram_path_key(&file);
+            if folded.len() > WORKSPACE_PENDING_PATH_BYTES {
+                continue;
+            }
             if self
                 .scratch_plain_files
                 .entry(folded)
@@ -1409,12 +1417,16 @@ impl WorkspacePendingChanges {
         self.oldest.get_or_insert(now);
         self.newest = Some(now);
         for (target_root, path, fact) in aliases {
-            if let Some(existing) = self.scratch_confirmed_aliases.get_mut(&path) {
-                existing.merge(fact);
-                continue;
+            let path_oversized = path.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES;
+            if !path_oversized {
+                if let Some(existing) = self.scratch_confirmed_aliases.get_mut(&path) {
+                    existing.merge(fact);
+                    continue;
+                }
             }
-            if self.scratch_confirmed_aliases.len()
-                < WORKSPACE_PENDING_SCRATCH_CONFIRMED_ALIASES_MAX
+            if !path_oversized
+                && self.scratch_confirmed_aliases.len()
+                    < WORKSPACE_PENDING_SCRATCH_CONFIRMED_ALIASES_MAX
             {
                 self.scratch_confirmed_aliases.insert(path, fact);
             } else {
@@ -1424,10 +1436,17 @@ impl WorkspacePendingChanges {
                 overflow_fact.scratch_alias_only = true;
                 overflow_fact.scratch_resolved_target = true;
                 overflow_fact.scratch_collapsed = true;
-                self.scratch_confirmed_alias_overflow_roots
-                    .entry(target_root)
-                    .and_modify(|existing| existing.merge(overflow_fact))
-                    .or_insert(overflow_fact);
+                if target_root.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES {
+                    self.scratch_confirmed_alias_overflow_roots
+                        .entry(target_root)
+                        .and_modify(|existing| existing.merge(overflow_fact))
+                        .or_insert(overflow_fact);
+                } else {
+                    match &mut self.scratch_unresolved_overflow_summary {
+                        Some(existing) => existing.merge(overflow_fact),
+                        None => self.scratch_unresolved_overflow_summary = Some(overflow_fact),
+                    }
+                }
             }
         }
     }
@@ -1528,38 +1547,55 @@ impl WorkspacePendingChanges {
             {
                 self.record_queued_unverified_root(&root);
             }
-            let folded = engram_path_key(&path);
-            if let Some(existing) = self
-                .scratch_unresolved_missing
-                .get_mut(&folded)
-                .and_then(|bucket| bucket.get_mut(&path))
-            {
-                existing.merge(fact);
-                continue;
+            let path_oversized = path.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES;
+            let folded = if path_oversized {
+                String::new()
+            } else {
+                engram_path_key(&path)
+            };
+            let exact_oversized = path_oversized || folded.len() > WORKSPACE_PENDING_PATH_BYTES;
+            if !exact_oversized {
+                if let Some(existing) = self
+                    .scratch_unresolved_missing
+                    .get_mut(&folded)
+                    .and_then(|bucket| bucket.get_mut(&path))
+                {
+                    existing.merge(fact);
+                    continue;
+                }
             }
-            if self.scratch_unresolved_missing_count < WORKSPACE_PENDING_SCRATCH_MISSING_MAX {
+            if !exact_oversized
+                && self.scratch_unresolved_missing_count < WORKSPACE_PENDING_SCRATCH_MISSING_MAX
+            {
                 self.scratch_unresolved_missing
                     .entry(folded)
                     .or_default()
                     .insert(path, fact);
                 self.scratch_unresolved_missing_count += 1;
             } else {
-                // Past 1,024 exact missing paths, track unique first-missing
-                // ancestors (up to 1,024). On collapse, drain checks each
-                // ancestor once: if it is STILL `NotFound` (ordinary vanished
-                // `.tmp/` fixture churn), it stays unfenced; if it NOW EXISTS
-                // (reappeared link or recreated dir) or errors, drain emits
-                // global observation loss.
+                // Past 1,024 exact missing paths (or for paths > 16 KiB), track
+                // bounded unique first-missing ancestors (up to 1,024). On
+                // collapse, drain checks each ancestor once: if it is STILL
+                // `NotFound` (ordinary vanished `.tmp/` fixture churn), it stays
+                // unfenced; if it NOW EXISTS (reappeared link or recreated dir)
+                // or errors, drain emits global observation loss.
                 let mut ancestor_fact = fact;
                 ancestor_fact.kind = WorkspaceFileChangeKind::Subtree;
                 ancestor_fact.scratch_missing_overflow_ancestor = true;
-                if let Some(existing) = self
-                    .scratch_missing_overflow_ancestors
-                    .get_mut(&missing_component)
-                {
-                    existing.merge(ancestor_fact);
-                } else if self.scratch_missing_overflow_ancestors.len()
-                    < WORKSPACE_PENDING_SCRATCH_MISSING_ANCESTORS_MAX
+                let ancestor_oversized =
+                    missing_component.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES;
+                if !ancestor_oversized {
+                    if let Some(existing) = self
+                        .scratch_missing_overflow_ancestors
+                        .get_mut(&missing_component)
+                    {
+                        existing.merge(ancestor_fact);
+                        continue;
+                    }
+                }
+                if !ancestor_oversized
+                    && self.scratch_missing_overflow_ancestors.len()
+                        < WORKSPACE_PENDING_SCRATCH_MISSING_ANCESTORS_MAX
                 {
                     self.scratch_missing_overflow_ancestors
                         .insert(missing_component, ancestor_fact);
@@ -1599,26 +1635,37 @@ impl WorkspacePendingChanges {
             {
                 self.record_queued_unverified_root(&root);
             }
-            let folded = engram_path_key(&path);
-            if let Some(existing) = self
-                .scratch_unresolved_paths
-                .get_mut(&folded)
-                .and_then(|bucket| bucket.get_mut(&path))
-            {
-                existing.merge(fact);
-                continue;
+            let path_oversized = path.as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES;
+            let folded = if path_oversized {
+                String::new()
+            } else {
+                engram_path_key(&path)
+            };
+            let exact_oversized = path_oversized || folded.len() > WORKSPACE_PENDING_PATH_BYTES;
+            if !exact_oversized {
+                if let Some(existing) = self
+                    .scratch_unresolved_paths
+                    .get_mut(&folded)
+                    .and_then(|bucket| bucket.get_mut(&path))
+                {
+                    existing.merge(fact);
+                    continue;
+                }
             }
-            if self.scratch_unresolved_path_count < WORKSPACE_PENDING_SCRATCH_UNRESOLVED_MAX {
+            if !exact_oversized
+                && self.scratch_unresolved_path_count < WORKSPACE_PENDING_SCRATCH_UNRESOLVED_MAX
+            {
                 self.scratch_unresolved_paths
                     .entry(folded)
                     .or_default()
                     .insert(path, fact);
                 self.scratch_unresolved_path_count += 1;
             } else {
-                // True bounded-memory overflow of unresolved scratch paths whose
-                // target root is unknown (an unresolved alias under `A/.tmp` may
-                // target separately watched `B`): record global observation loss
-                // rather than pinning lexical `watched_root` as a resolved target.
+                // True bounded-memory overflow of unresolved scratch paths (or
+                // paths > 16 KiB) whose target root is unknown (an unresolved
+                // alias under `A/.tmp` may target separately watched `B`):
+                // record global observation loss rather than pinning lexical
+                // `watched_root` as a resolved target.
                 let mut overflow_fact = fact;
                 overflow_fact.kind = WorkspaceFileChangeKind::Subtree;
                 overflow_fact.covers_watched_root = true;
@@ -1736,6 +1783,12 @@ impl WorkspacePendingChanges {
             self.record_queued_unverified_root(&watched_root);
         }
         let initial_prefix = Self::scratch_prefix_bytes(&watched_root);
+        if watched_root.join(".tmp").as_os_str().len() > WORKSPACE_PENDING_PATH_BYTES
+            || initial_prefix > WORKSPACE_PENDING_PATH_BYTES
+        {
+            self.record_global_scratch_overflow(fact.first);
+            return;
+        }
         if !self.scratch_roots.contains_key(&watched_root) {
             if self.scratch_roots.len() >= WORKSPACE_PENDING_SCRATCH_MAX_ROOTS {
                 self.record_global_scratch_overflow(fact.first);
@@ -2572,5 +2625,104 @@ mod workspace_pending_tests {
         let batch = pending.take();
         assert!(batch[0].0.as_os_str().is_empty());
         assert_eq!(batch[0].1.kind, WorkspaceFileChangeKind::Subtree);
+    }
+
+    #[test]
+    fn scratch_pending_maps_enforce_byte_cap_on_long_roots_folded_keys_and_scope_roots() {
+        let now = std::time::Instant::now();
+        let base_root = std::env::current_dir().unwrap();
+
+        // 1. Oversized `watched_root` in `insert_scratch` must route to global
+        // scratch overflow instead of inserting an oversized root key.
+        let mut pending = WorkspacePendingChanges::default();
+        let huge_root = base_root.join("r".repeat(WORKSPACE_PENDING_PATH_BYTES + 128));
+        let huge_path = huge_root.join(".tmp").join("file.txt");
+        let mut scratch_fact = fact(1);
+        scratch_fact.scratch_alias_only = true;
+        pending.insert_scratch(huge_root.clone(), &huge_path, scratch_fact, now);
+        assert!(
+            pending.scratch_roots.is_empty(),
+            "oversized watched_root must never be inserted into scratch_roots"
+        );
+        let batch = pending.take();
+        assert!(!batch.is_empty());
+        assert!(
+            batch
+                .iter()
+                .all(|(p, _)| p.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES),
+            "drained global overflow for oversized watched_root must emit bounded path"
+        );
+
+        // 2. Unicode lowercasing expansion (`İ` U+0130: 2 UTF-8 bytes -> `i\u{307}`:
+        // 3 UTF-8 bytes) on case-folding platforms (Windows/macOS) can push a
+        // native path <= 16 KiB over 16 KiB when folded: `record_scratch_plain_entries`
+        // must skip both dir and file entries whose stored folded key exceeds 16 KiB.
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let expanded_segment = "\u{0130}".repeat(6_000); // 12,000 bytes native -> 18,000 bytes folded
+            let expanded_dir = base_root.join(".tmp").join(&expanded_segment);
+            let expanded_file = base_root
+                .join(".tmp")
+                .join(format!("{expanded_segment}.txt"));
+            assert!(expanded_dir.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES);
+            assert!(engram_path_key(&expanded_dir).len() > WORKSPACE_PENDING_PATH_BYTES);
+            assert!(expanded_file.as_os_str().len() <= WORKSPACE_PENDING_PATH_BYTES);
+            assert!(engram_path_key(&expanded_file).len() > WORKSPACE_PENDING_PATH_BYTES);
+            let mut plain_pending = WorkspacePendingChanges::default();
+            let plain_gen = plain_pending.scratch_plain_prefix_generation;
+            plain_pending.record_scratch_plain_entries(
+                vec![expanded_dir],
+                vec![expanded_file],
+                plain_gen,
+            );
+            assert!(
+                plain_pending.scratch_plain_prefixes.is_empty(),
+                "plain prefix cache must skip entries whose folded key exceeds 16 KiB"
+            );
+            assert!(
+                plain_pending.scratch_plain_files.is_empty(),
+                "plain file cache must skip entries whose folded key exceeds 16 KiB"
+            );
+        }
+        // Cross-platform native >16 KiB guard in `record_scratch_plain_entries`.
+        {
+            let oversized_plain_dir = base_root
+                .join(".tmp")
+                .join("p".repeat(WORKSPACE_PENDING_PATH_BYTES + 128));
+            let oversized_plain_file = base_root.join(".tmp").join(format!(
+                "{}.txt",
+                "f".repeat(WORKSPACE_PENDING_PATH_BYTES + 128)
+            ));
+            let mut plain_pending = WorkspacePendingChanges::default();
+            let plain_gen = plain_pending.scratch_plain_prefix_generation;
+            plain_pending.record_scratch_plain_entries(
+                vec![oversized_plain_dir],
+                vec![oversized_plain_file],
+                plain_gen,
+            );
+            assert!(plain_pending.scratch_plain_prefixes.is_empty());
+            assert!(plain_pending.scratch_plain_files.is_empty());
+        }
+
+        // 3. Oversized `overflow_scope_root` in `ScratchRetargetBucket::record`
+        // must escalate to global overflow instead of retaining an oversized
+        // `scope_key` in `namespace_overflow_roots`.
+        let mut log = WorkspaceScratchRetargetLog::default();
+        let before_seq = log.current_seq();
+        let oversized_scope = base_root.join("s".repeat(WORKSPACE_PENDING_PATH_BYTES + 128));
+        log.record(
+            &oversized_scope.join("child"),
+            true,
+            true,
+            Some(&oversized_scope),
+        );
+        assert!(
+            log.ignored.namespace_overflow_roots.is_empty(),
+            "oversized overflow_scope_root must never be stored in namespace_overflow_roots"
+        );
+        assert!(
+            log.has_namespace_since(&base_root.join("unrelated"), before_seq),
+            "oversized overflow_scope_root must escalate to global ignored overflow"
+        );
     }
 }

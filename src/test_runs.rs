@@ -225,13 +225,26 @@ pub(crate) struct TestRunEntry {
 /// The indexed runs in list order, with a maintained run id -> positions
 /// lookup that keeps vector order and multiplicity. Reads see the vector;
 /// every change goes through a method that keeps the lookup equal to it.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TestRunEntries {
-    pub(crate) entries: Vec<TestRunEntry>,
+    pub(crate) entries: PersistTracked<Vec<TestRunEntry>>,
     pub(crate) positions: HashMap<String, Vec<usize>>,
 }
 
+impl Clone for TestRunEntries {
+    fn clone(&self) -> Self {
+        Self {
+            entries: (*self.entries).clone().into(),
+            positions: self.positions.clone(),
+        }
+    }
+}
+
 impl TestRunEntries {
+    pub(crate) fn stamp(&self) -> PersistMetadataStamp {
+        self.entries.stamp()
+    }
+
     fn reposition(&mut self) {
         self.positions.clear();
         for (position, entry) in self.entries.iter().enumerate() {
@@ -296,7 +309,7 @@ impl TestRunEntries {
     #[cfg(test)]
     pub(crate) fn rebuilt_positions(&self) -> HashMap<String, Vec<usize>> {
         let mut rebuilt = Self {
-            entries: self.entries.clone(),
+            entries: self.entries.clone().into(),
             positions: HashMap::new(),
         };
         rebuilt.reposition();
@@ -312,7 +325,7 @@ impl TestRunEntries {
 impl From<Vec<TestRunEntry>> for TestRunEntries {
     fn from(entries: Vec<TestRunEntry>) -> Self {
         let mut indexed = Self {
-            entries,
+            entries: entries.into(),
             positions: HashMap::new(),
         };
         indexed.reposition();
@@ -379,6 +392,7 @@ pub(crate) struct CompactedDirTarget {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TestRunCompactedTargetsCache {
     pub(crate) compacted_stamp: Option<PersistMetadataStamp>,
+    pub(crate) compactions_durable_stamp: Option<PersistMetadataStamp>,
     /// Incremented ONLY when the set of compacted `(run_id, run_dir_key)`
     /// memberships changes, never on status-only flag updates or uncompacted
     /// live-run identity inserts.
@@ -398,11 +412,15 @@ impl TestRunCompactedTargetsCache {
         self.compacted_stamp
             .as_ref()
             .is_some_and(|stamp| *stamp == inner.test_run_compacted.stamp())
-            && self.durable_len == inner.test_runs.compactions_durable.len()
-            && self
-                .non_durable_ids
-                .iter()
-                .all(|id| !inner.test_runs.compactions_durable.contains(id))
+            && (self
+                .compactions_durable_stamp
+                .as_ref()
+                .is_some_and(|stamp| *stamp == inner.test_runs.compactions_durable.stamp())
+                || (self.durable_len == inner.test_runs.compactions_durable.len()
+                    && self
+                        .non_durable_ids
+                        .iter()
+                        .all(|id| !inner.test_runs.compactions_durable.contains(id))))
     }
 
     fn rebuild(&mut self, inner: &StateInner) {
@@ -474,6 +492,7 @@ impl TestRunCompactedTargetsCache {
             self.membership_generation = self.membership_generation.saturating_add(1).max(1);
         }
         self.compacted_stamp = Some(inner.test_run_compacted.stamp());
+        self.compactions_durable_stamp = Some(inner.test_runs.compactions_durable.stamp());
         self.durable_len = inner.test_runs.compactions_durable.len();
     }
 
@@ -704,7 +723,7 @@ impl TestRunTrackedDirs {
 
 /// The runtime-only test-run index kept in `StateInner`, in list order. It
 /// mirrors disk and is never persisted.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TestRunIndex {
     // Only the scanner holds this transient batch under StateInner. Its
     // internal lifecycle events precede index installation; public counters
@@ -715,18 +734,18 @@ pub(crate) struct TestRunIndex {
     /// selection runs. A writer that changes a selection input clears it; a
     /// rescan selects only when it changed the index or this is cleared.
     pub(crate) compaction_examined_revision: Option<u64>,
-    pub(crate) compactions_durable: HashSet<String>,
-    pub(crate) compactions_revalidating: HashSet<String>,
+    pub(crate) compactions_durable: PersistTracked<HashSet<String>>,
+    pub(crate) compactions_revalidating: PersistTracked<HashSet<String>>,
     pub(crate) compaction_persistence: TestRunCompactionPersistence,
     pub(crate) compaction_stamps: HashMap<String, (TestRunFileStamp, TestRunFileStamp, bool)>,
     pub(crate) compacted_targets_cache: TestRunCompactedTargetsCache,
-    pub(crate) registered: HashSet<String>,
-    pub(crate) registration_failures: HashSet<String>,
-    pub(crate) observations_durable: HashSet<String>,
-    pub(crate) observations_failed: HashSet<String>,
+    pub(crate) registered: PersistTracked<HashSet<String>>,
+    pub(crate) registration_failures: PersistTracked<HashSet<String>>,
+    pub(crate) observations_durable: PersistTracked<HashSet<String>>,
+    pub(crate) observations_failed: PersistTracked<HashSet<String>>,
     pub(crate) observation_persistence: TestRunObservationPersistence,
     pub(crate) observation_cursors: TestRunObservationCursors,
-    pub(crate) lifecycle_revalidated: HashSet<(String, String)>,
+    pub(crate) lifecycle_revalidated: PersistTracked<HashSet<(String, String)>>,
     pub(crate) unclassified_commands: BTreeMap<String, TestRunUnclassifiedCommand>,
     pub(crate) typed_launch_turns: HashMap<String, TypedTestLaunchTurn>,
     // Original native executions that may outlive their prompt. Retain the
@@ -1235,6 +1254,11 @@ impl AppState {
                 let mut rebuilt = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
                 rebuilt.rebuild(&inner);
                 inner.test_runs.compacted_targets_cache = rebuilt;
+            } else {
+                inner
+                    .test_runs
+                    .compacted_targets_cache
+                    .compactions_durable_stamp = Some(inner.test_runs.compactions_durable.stamp());
             }
             let compacted_cache = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
             let pending_tracked_dirs = inner.test_runs.tracked_dirs.pending_dirs();
@@ -2239,7 +2263,23 @@ impl AppState {
             // Install the settled index before capturing its public counters.
             // A cumulative cut covers the revisions of suppressed lifecycle
             // events before any public card delta spends the next revision.
-            inner.test_runs.entries = entries.clone().into();
+            // Preserve the existing `TestRunEntries` stamp when the settled
+            // entry list is unchanged so O(1) projection cache validation skips
+            // re-scanning historical rows under `StateInner`.
+            let entries_unchanged = inner.test_runs.entries.len() == entries.len()
+                && inner
+                    .test_runs
+                    .entries
+                    .iter()
+                    .zip(entries.iter())
+                    .all(|(old, current)| {
+                        old.summary == current.summary
+                            && old.discovered_project_id == current.discovered_project_id
+                            && Arc::ptr_eq(&old.disk, &current.disk)
+                    });
+            if !entries_unchanged {
+                inner.test_runs.entries = entries.clone().into();
+            }
             points.mark("index_installed");
             self.retain_test_command_artifact_terminals_locked(&mut inner);
             work.persistence.unobserved_helpers += 1;

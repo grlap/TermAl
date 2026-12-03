@@ -1103,9 +1103,10 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             TEST_RUN_FILE_STATS.with(|c| c.set(0));
             TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
             TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.set(0));
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
         };
 
-        // 1. Steady-state 2s active tick.
+        // 1. Steady-state 2s active tick (including cached history projection).
         reset_counters();
         assert!(fixture.state.refresh_test_runs_from("active"));
         let active_metrics = (
@@ -1114,6 +1115,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             TEST_RUN_FILE_STATS.with(|c| c.get()),
             TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
             TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
         );
 
         // 2. Steady-state idle probe (`test_run_tracked_dirs_changed`).
@@ -1137,9 +1139,11 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
         assert!(fixture.state.refresh_test_runs_from("active"));
         let periodic_metrics = (
             TEST_RUN_DIR_STATS.with(|c| c.get()),
+            TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()),
             TEST_RUN_FILE_STATS.with(|c| c.get()),
             TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
             TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
         );
 
         (active_metrics, idle_probe_metrics, periodic_metrics)
@@ -1176,6 +1180,10 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
         "steady active lock tracked ops={}",
         active_300.4
     );
+    assert_eq!(
+        active_300.5, 0,
+        "steady active tick must validate TestRunProjectionCut in O(1) with 0 row checks"
+    );
 
     // Idle probe: identical O(1) bounds at 60 vs 300 (<= hot + TEST_RUN_IDLE_PROBE_COLD_BUDGET).
     assert_eq!(
@@ -1194,8 +1202,17 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
     );
 
     // Periodic sweep + compacted audit: bounded by constant batch caps at 300 (5x growth).
+    assert!(
+        periodic_300.1 <= TEST_RUN_COLD_DIR_SWEEP_BATCH + 4,
+        "periodic sweep dir enumerations must stay bounded by batch cap, got {}",
+        periodic_300.1
+    );
     assert_eq!(
-        periodic_300.2, 0,
+        periodic_300.1, periodic_60.1,
+        "periodic sweep dir enumerations must not scale from N=60 to N=300"
+    );
+    assert_eq!(
+        periodic_300.3, 0,
         "steady periodic sweep must do 0 lock-held compacted scans"
     );
     assert!(
@@ -1204,17 +1221,21 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
         periodic_300.0
     );
     assert!(
-        periodic_300.1 <= TEST_RUN_COMPACTED_AUDIT_BATCH * 2 + 6,
+        periodic_300.2 <= TEST_RUN_COMPACTED_AUDIT_BATCH * 2 + 6,
         "periodic compacted audit file stats must stay bounded by batch cap, got {}",
-        periodic_300.1
+        periodic_300.2
     );
     assert!(
-        periodic_300.3 <= TEST_RUN_COLD_DIR_SWEEP_BATCH + 12,
+        periodic_300.4 <= TEST_RUN_COLD_DIR_SWEEP_BATCH + 12,
         "periodic sweep lock tracked ops must stay bounded by batch cap, got {}",
-        periodic_300.3
+        periodic_300.4
+    );
+    assert_eq!(
+        periodic_300.5, 0,
+        "steady periodic sweep must validate TestRunProjectionCut in O(1) with 0 row checks"
     );
     assert!(
-        periodic_300.0 <= periodic_60.0 + 4 && periodic_300.1 <= periodic_60.1 + 16,
+        periodic_300.0 <= periodic_60.0 + 4 && periodic_300.2 <= periodic_60.2 + 16,
         "periodic sweep must not grow linearly from N=60 ({periodic_60:?}) to N=300 ({periodic_300:?})"
     );
 
@@ -1288,6 +1309,311 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
         multi_repo_dir_stats <= TEST_RUN_COLD_DIR_SWEEP_BATCH + all_repo_roots.len() * 2 + 2,
         "3 repos with 150 total worktrees must share the single {TEST_RUN_COLD_DIR_SWEEP_BATCH}-dir cold budget, got {multi_repo_dir_stats} dir stats"
     );
+
+    // 6. `TestRunProjectionCut::matches` O(1) stamp short-circuit invalidates
+    // immediately on direct unstamped durability/marker/card mutations (never
+    // serving a stale cache hit).
+    let stamp_fixture = RunFixture::new("projection-cut-stamp-invalidation");
+    let run_id = "test-stamp-check";
+    let mut results = passed_results();
+    results["runId"] = json!(run_id);
+    let _ = write_run(
+        &stamp_fixture.runs_dir(),
+        run_id,
+        full_request(&stamp_fixture.root, &test_run_timestamp()),
+        Some(results),
+    );
+    assert!(!stamp_fixture.state.refresh_test_runs_from("initial"));
+    {
+        let mut inner = stamp_fixture.state.inner.lock().unwrap();
+        inner
+            .test_runs
+            .compactions_durable
+            .insert(run_id.to_owned());
+        let cut = TestRunProjectionCut::capture_history(&inner);
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(cut.matches(&inner));
+        assert_eq!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            0,
+            "unchanged state must match cut in O(1) with 0 row checks"
+        );
+
+        // Mutating an unstamped marker set immediately invalidates the stamp.
+        inner.test_runs.compactions_durable.remove(run_id);
+        assert!(
+            !cut.matches(&inner),
+            "removing a durable compaction marker must invalidate the projection cut"
+        );
+        inner
+            .test_runs
+            .compactions_durable
+            .insert(run_id.to_owned());
+        let cut = TestRunProjectionCut::capture_history(&inner);
+        inner
+            .test_runs
+            .observations_failed
+            .insert(run_id.to_owned());
+        assert!(
+            !cut.matches(&inner),
+            "inserting an observation failure marker must invalidate the projection cut"
+        );
+        inner.test_runs.observations_failed.remove(run_id);
+
+        // Mutating `test_run_cards` immediately invalidates the attention fast path
+        // and counts the fallback attention scan work in `TEST_PROJECTION_CUT_ROW_CHECKS`.
+        let cut = TestRunProjectionCut::capture_history(&inner);
+        inner.test_run_cards.insert(
+            run_id.to_owned(),
+            TestRunCardRef {
+                session_id: "s-1".to_owned(),
+                message_id: "m-1".to_owned(),
+                terminal: false,
+                failure_detail_version: None,
+            },
+        );
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(
+            !cut.matches(&inner),
+            "inserting a non-terminal test_run_card must invalidate the projection cut"
+        );
+        assert!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()) > 0,
+            "attention fallback rebuild must be counted in TEST_PROJECTION_CUT_ROW_CHECKS"
+        );
+        inner.test_run_cards.remove(run_id);
+
+        // Stamp-mismatch-but-equal fallback: a no-op mutable borrow bumps the
+        // stamp while leaving scoped content equal, so `matches` still returns
+        // true via the exact fallback comparison (`row_checks > 0`), AND
+        // refreshes the validated live stamps so a second unchanged hit returns
+        // to O(1) (`row_checks == 0`).
+        let cut = TestRunProjectionCut::capture_history(&inner);
+        let _ = inner.test_runs.compactions_durable.remove("nonexistent-id");
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(
+            cut.matches(&inner),
+            "stamp mismatch with unchanged content must still match via exact fallback"
+        );
+        assert!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()) > 0,
+            "stamp mismatch fallback must execute and count row checks"
+        );
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(
+            cut.matches(&inner),
+            "second unchanged check after equal-content fallback must still match"
+        );
+        assert_eq!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            0,
+            "second unchanged check after equal-content fallback must hit O(1) with 0 row checks"
+        );
+
+        // End-to-end cached history projection after a no-op
+        // `lifecycle_revalidated.extend([])` bump: first call validates via
+        // fallback and refreshes stamps; second call hits O(1) with 0 checks.
+        inner
+            .test_runs
+            .lifecycle_revalidated
+            .insert(("obs-1".to_owned(), "ev-1".to_owned()));
+        let first_proj = stamp_fixture
+            .state
+            .test_run_history_projection_locked(&inner);
+        inner
+            .test_runs
+            .lifecycle_revalidated
+            .extend(std::iter::empty());
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        let second_proj = stamp_fixture
+            .state
+            .test_run_history_projection_locked(&inner);
+        assert!(
+            Arc::ptr_eq(&first_proj, &second_proj),
+            "no-op lifecycle_revalidated extend must reuse the cached projection"
+        );
+        assert!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()) > 0,
+            "first call after no-op bump must validate via fallback"
+        );
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        let third_proj = stamp_fixture
+            .state
+            .test_run_history_projection_locked(&inner);
+        assert!(Arc::ptr_eq(&first_proj, &third_proj));
+        assert_eq!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            0,
+            "second unchanged history request after equal fallback must do 0 historical row checks"
+        );
+    }
+
+    // 6b. `TestRunCompactedTargetsCache::is_valid` fallback & stamp refresh
+    // (non-vacuous: uses a real durable compacted row so every rebuild records
+    // `TEST_RUN_LOCK_COMPACTED_SCANS >= 1`).
+    {
+        let cache_fixture = RunFixture::new("compacted-targets-cache-stamp-fallback");
+        let compacted_id = "test-compacted-cache-row";
+        let mut compacted_results = passed_results();
+        compacted_results["runId"] = json!(compacted_id);
+        let run_dir = write_run(
+            &cache_fixture.runs_dir(),
+            compacted_id,
+            full_request(&cache_fixture.root, "2026-10-01T00:00:00.000Z"),
+            Some(compacted_results),
+        );
+        let disk = TestRunDisk::read(&run_dir, None).expect("compacted fixture run");
+        {
+            let mut inner = cache_fixture.state.inner.lock().unwrap();
+            let scanned = TestRunScanned {
+                disk: Arc::new(disk),
+                state: TestRunState::Passed,
+                unknown_reason: None,
+                project_id: Some(cache_fixture.project_id.clone()),
+            };
+            let summary = test_run_minimal_summary(test_run_summary(&inner, &scanned));
+            inner.test_run_compacted.insert(
+                compacted_id.to_owned(),
+                TestRunCompacted {
+                    compacted: true,
+                    request_identity: scanned.disk.request_identity.clone(),
+                    summary,
+                    registration: None,
+                    observations: Vec::new(),
+                    request_stamp: scanned.disk.request_stamp,
+                    results_stamp: scanned.disk.results_stamp,
+                    reason: "Stamp refresh test fixture.".to_owned(),
+                    artifact_conflict: false,
+                    artifact_unavailable: false,
+                },
+            );
+            inner
+                .test_runs
+                .compactions_durable
+                .insert(compacted_id.to_owned());
+        }
+        // Initial scan primes the compacted targets cache over the non-empty compacted map.
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+        let _ = cache_fixture.state.refresh_test_runs_from("initial");
+        assert!(
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()) >= 1,
+            "initial priming rescan must rebuild compacted targets cache over the non-empty compacted map"
+        );
+        // No-op mutable borrow diverges `compactions_durable` stamp without changing membership.
+        {
+            let mut inner = cache_fixture.state.inner.lock().unwrap();
+            let _ = inner.test_runs.compactions_durable.remove("nonexistent-id");
+            assert_ne!(
+                inner
+                    .test_runs
+                    .compacted_targets_cache
+                    .compactions_durable_stamp
+                    .as_ref(),
+                Some(&inner.test_runs.compactions_durable.stamp()),
+                "no-op mutable borrow must diverge compactions_durable stamp"
+            );
+        }
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+        let _ = cache_fixture.state.refresh_test_runs_from("active");
+        assert_eq!(
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
+            0,
+            "no-op compactions_durable stamp bump must stay valid via fallback without rebuilding compacted targets cache"
+        );
+        {
+            let mut inner = cache_fixture.state.inner.lock().unwrap();
+            assert_eq!(
+                inner
+                    .test_runs
+                    .compacted_targets_cache
+                    .compactions_durable_stamp
+                    .as_ref(),
+                Some(&inner.test_runs.compactions_durable.stamp()),
+                "fallback hit must refresh compactions_durable_stamp for O(1) future checks"
+            );
+            // Real membership change must invalidate the cache and trigger a rebuild.
+            inner.test_runs.compactions_durable.remove(compacted_id);
+        }
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+        let _ = cache_fixture.state.refresh_test_runs_from("active");
+        assert!(
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()) >= 1,
+            "real compactions_durable membership change must rebuild compacted targets cache"
+        );
+    }
+
+    // 7. An unchanged queued `observation_persistence` fence keeps the
+    // attention fast path at 0 row checks even with many `test_run_cards`; a
+    // changed pending fence key invalidates the cut and counts fallback work.
+    let obs_session = running_owner(&stamp_fixture, "projection-cut-pending-fence-runtime");
+    finish_safe(&stamp_fixture, &obs_session, "projection-cut-pending-fence");
+    {
+        let mut inner = stamp_fixture.state.inner.lock().unwrap();
+        for card_idx in 0..32 {
+            inner.test_run_cards.insert(
+                format!("test-card-{card_idx:03}"),
+                TestRunCardRef {
+                    session_id: obs_session.clone(),
+                    message_id: format!("m-{card_idx:03}"),
+                    terminal: true,
+                    failure_detail_version: None,
+                },
+            );
+        }
+        let obs = inner
+            .test_run_observations
+            .values()
+            .find(|row| row.summary.owner_session_id.as_deref() == Some(obs_session.as_str()))
+            .unwrap()
+            .clone();
+        let (fence_a, waiter_a) = PersistFence::new(
+            PersistFenceTarget::TestRunObservation(Box::new(obs.clone())),
+            std::time::Instant::now() + Duration::from_secs(5),
+        );
+        inner
+            .test_runs
+            .observation_persistence
+            .0
+            .lock()
+            .unwrap()
+            .insert(obs.execution_id.clone(), (obs.clone(), waiter_a));
+
+        let cut = TestRunProjectionCut::capture_history(&inner);
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(
+            cut.matches(&inner),
+            "unchanged pending observation fence must still match the projection cut"
+        );
+        assert_eq!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            0,
+            "unchanged pending observation fence must keep the attention fast path at 0 row checks"
+        );
+
+        // Changing the pending fence membership immediately triggers the
+        // counted fallback and invalidates the cut.
+        let (fence_b, waiter_b) = PersistFence::new(
+            PersistFenceTarget::TestRunObservation(Box::new(obs.clone())),
+            std::time::Instant::now() + Duration::from_secs(5),
+        );
+        inner
+            .test_runs
+            .observation_persistence
+            .0
+            .lock()
+            .unwrap()
+            .insert("exec-pending-extra".to_owned(), (obs, waiter_b));
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(
+            !cut.matches(&inner),
+            "adding a new pending observation fence key must invalidate the projection cut"
+        );
+        assert!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()) >= 32,
+            "attention fallback rebuild must count the cards scan work"
+        );
+        drop((fence_a, fence_b));
+    }
 }
 
 #[test]
