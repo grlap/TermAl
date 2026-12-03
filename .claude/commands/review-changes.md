@@ -320,10 +320,13 @@ the tracker. Use only the deduplicated findings and follow-ups produced in Step 
      consolidated finding is already tracked.
    - For issues fixed by the reviewed candidate, record the finding
      disposition during review and defer `done` until the fix has landed on
-     `master` and any required bound verification has settled on the landed
-     named source (then close directly with `done` under the active Off
-     acceptance policy, with no LLM acceptance evaluation; for a no-landing
-     item whose evidence is already settled, close directly with `done`); for
+     `master`, any required bound verification has settled on the landed named
+     source, and any acceptance evaluation required by the project's active
+     Engram policy (where the item has criteria) has passed on that landed
+     source (then close with `done` on a claim you hold; for a no-landing item
+     whose evidence is already settled, complete any policy-required acceptance
+     evaluation where it has criteria and close with `done` on a claim you
+     hold); for
      tracked work not done here (a false positive, a duplicate, or one already
      fixed elsewhere), `update` with `cancel` and a reason naming where it
      stands, or with `supersede` naming the replacement item.

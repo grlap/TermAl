@@ -80,14 +80,21 @@ in Engram::Advisor's session, recorded verbatim):
      to be disputed, `needs_human`, or impossible to meet), required focused
      check results, clean review dispositions (condition 1), and any
      authority-text exact-package verification required before pushing. Under
-     Greg's 2026-12-03 (UTC) directives (TermAl mailbox `79513298` `#41`–`#42`,
-     recorded verbatim; line breaks shown as ` / `):
-     `'Paczka ma sie po prostu zgadzac ze nie zostala zmieniona. / Zadnych ewaluacji przez llmy.'`
-     and `'Usunąć z Termal i Engram. / Natychmiast.'`, there are **no LLM
-     acceptance evaluations** (neither before nor after landing, nor for
-     no-code items; the two independent `/review-code` reviews, required
-     committed-input landing gate, and Merger landing remain). After the
-     integration owner lands the exact gated commit on `origin/master`—and,
+     Greg's 2026-12-02 directive ('Merge ma isc przed ewaluacja.', TermAl
+     mailbox 79513298 #13) and 2026-12-03 (UTC) clarifications (session-21968
+     message-2913169, relayed in TermAl mailbox 79513298 #63: 'NIE, kazalem
+     ci wylaczyc dodatkowy audyt, ktory zapewniales mnie jest inna procedura
+     niz evaluation acceptance criteria'; and acting session-21769,
+     2026-12-03 05:09Z, line breaks shown as ' / ': '- evaluacja acceptance
+     criteria ma byc wlaczona, uzwamy jest do zamkniecia taskow / - dodatkowy
+     audyt ma zostac usuniety'), acceptance-criteria evaluation remains
+     enabled under the project's active Engram policy to close tasks, while
+     only the separate Step 7 authority-text audit is removed in favor of
+     deterministic `source_id`/Git exact-package verification (TermAl mailbox
+     79513298 #41: 'Paczka ma sie po prostu zgadzac ze nie zostala
+     zmieniona.'). Landing precedes acceptance evaluation: no pre-landing
+     acceptance evaluation gates the merge. After
+     the integration owner lands the exact gated commit on `origin/master`—and,
      for an item whose acceptance criteria depend on post-landing binary
      installation or UI asset rebuild, after the integration owner records and
      sends a completion wake with the exact installation evidence (or reports
@@ -100,22 +107,13 @@ in Engram::Advisor's session, recorded verbatim):
      landing has no eligible host verification record for that landed
      `source_id`; see
      [Engram work tracker](../../termal-work/references/tracker-and-checks.md)
-     and [docs/test.md](../../../../docs/test.md)), and completes the item
-     directly with `engram work done` against the settled evidence when the
-     project's Engram acceptance-evaluation policy is Off (`allowed_modes=[]`,
-     with `obligation_rules` preserved). Do
-     not request an LLM evaluator or synthesize an automatic PASS verdict; if
-     a store's active policy still requires an evaluator mode, changing
-     Markdown docs does not disable it—escalate to Greg (host operator) to
-     switch that store to Off. Ordinary notes, gate notes, and `done --link`
-     are provenance rather than host-minted verification; bound criteria
-     (`--bind`) remain mechanically checked by `done` on host-minted
-     verification records and the current named source, while unbound
-     free-text criteria seal as `self_asserted`. Historical evaluation records
-     and acceptance criteria stay preserved read-only. If required evidence is
-     missing or a defect appears after landing, the item stays open and is
-     resolved by attaching missing evidence or landing a follow-up candidate
-     commit—never by reverting or force-pushing `master`.
+     and [docs/test.md](../../../../docs/test.md)), runs the post-landing
+     acceptance evaluation required by the project's active Engram policy,
+     and completes the item with `done` (items whose criteria are already
+     evidenced proceed after the landing). If post-landing evaluation fails,
+     the item stays open and is resolved by attaching missing evidence and
+     re-evaluating or by landing a follow-up candidate commit—never by
+     reverting or force-pushing `master`.
 - Greg's earlier wording of the same rule (2026-09-12, to Termal::Fable):
   "jak review jest czyste mozna commit push sync"; and on 2026-09-25, to
   Termal::Opus: "git commit means also push and dolt push". A commit under
@@ -279,9 +277,7 @@ A notice can cover both projects when it quotes both exact versions.
   `.claude/commands/review-changes.md` and
   `.claude/commands/fix-bug.md`. Generic ask-first wording does not require
   another approval when these conditions hold; an Engram item completes
-  directly by `done` against settled evidence under the active Off acceptance
-  policy (`allowed_modes=[]`, with no LLM acceptance evaluation; bound
-  host-minted verification and current named source remain mechanically
-  enforced by `done`), as described in the [Engram work tracker](../../termal-work/references/tracker-and-checks.md).
+  only by `done` after the acceptance evaluation its project policy
+  requires, as described in the [Engram work tracker](../../termal-work/references/tracker-and-checks.md).
   Task-specific restrictions given in the session still apply. Review-only
   sessions remain read-only. The [repository-only workspace rule](../../termal-workspace/SKILL.md) stays in force.
