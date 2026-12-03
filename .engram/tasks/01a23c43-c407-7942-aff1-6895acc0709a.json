@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Clarified immediate post-closure worktree, log, and raw artifact cleanup without defensive retention or Merger holds across 4 TermAl skill Markdown files (landed at origin/master 93a69437b74b53cec3705a70815f9872ac4f406b) and updated worktrees-and-cleanup project memory to rev 4; passed independent acceptance evaluation 79610eb5f8954a98a4c5ba1dc73e2400 (3/3 PASS).",
+    "completed_at": "2026-12-03T15:34:25.854624900Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

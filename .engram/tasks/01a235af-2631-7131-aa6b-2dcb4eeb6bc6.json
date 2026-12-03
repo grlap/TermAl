@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed on origin/master at 4e5e1db78daf773b547a670e661aa00e5d367f21 (tree eabe7dd68865071bfdab1449525ff8e47cadaa39, FULL test-0569ed82-1fd4-457a-ac4a-96bf4fcf2e64 PASS 6/6, release install test-c8b200d7, engram-data sync 0cc0e3a9). Direct wait-forced equal-mtime membership-change regression in src/tests/test_run_rescan_compaction.rs passed independent acceptance evaluation (delegation-ae2fbe2a-a695-4015-8fdc-ba2c0f0cdb52, 2/2 criteria PASS).",
+    "completed_at": "2026-12-03T15:32:22.823662800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

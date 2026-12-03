@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed on origin/master at 4e5e1db78daf773b547a670e661aa00e5d367f21 (tree eabe7dd68865071bfdab1449525ff8e47cadaa39, FULL test-0569ed82-1fd4-457a-ac4a-96bf4fcf2e64 PASS 6/6, release install test-c8b200d7, engram-data sync 0cc0e3a9). Partial index mailbox_relay_intents_pending, bounded pending-capacity check, and cold-cache SQLite page-read/latency proof across list, message-read, and admission at 200 vs 4,000 settled rows passed independent acceptance evaluation (delegation-34ca56c0-741f-4d5c-a061-513d5f59162b, 3/3 criteria PASS).",
+    "completed_at": "2026-12-03T15:29:19.817606200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
