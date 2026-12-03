@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed w-2aff7ac0a0d3 on origin/master as commit 0f10e90f5fbb7a8b3cc0ba26155ce25d343c0003 (tree 3c1fd0da953b86df28baee15ee9a4a57b67b2ba2) with FULL gate test-592d4233 PASS (all 6 stages green, settled), double-CLEAN Codex + Claude Attempt 2 reviews, synced engram-data 6db3e2f02328f937f5f0a5e7442da044a28cf7b1, installed and restarted release binary C:/github/Personal/TermAl/target/release/termal.exe (test-d5ef2a92, 63231488 B byte-for-byte verified; backup termal-pre-w2aff-20261203-0633.exe), and passed independent_session acceptance evaluation dec38eaf40574bc8a359c61a2eef22cc (2/2 criteria passed). Removed all Engram executable hashing and executable/environment fingerprint checks from launcher and host source verification with zero transitional exception while preserving complete SOURCE_ID verification, legacy wire compatibility, and real failure reporting.",
+    "completed_at": "2026-12-03T06:47:04.879487Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

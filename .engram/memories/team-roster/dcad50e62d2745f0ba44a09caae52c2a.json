@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "team-roster",
+    "revision_id": "dcad50e62d2745f0ba44a09caae52c2a",
+    "previous": "1a889c87fe674f64941371222e4c53c3",
+    "body_sha256": "04bf0b6492ccfef639900e702ed291251352dcfa57c29c6595a72ddbc3959488",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent",
+      "actor_context": "agent=gemini;model=gemini-4-neon;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T14:02:37.250409200Z"
+    }
+  },
+  "body": "Authority-designated role provenance guard and host-capacity notes for TermAl (revised in place when authority designations or host availability change; routine live team discovery uses TermAl `termal_list_sessions` / `session.role` — never duplicate routine Coder/Merger/Runner rosters here and never hardcode live session names for routing in repository files). Always verify live session IDs via `termal_list_sessions` before routing or honoring authority.\n\nAuthority-designated roles (changing which live session holds designated Assistant or Engram/TermAl Project Coordinator authority requires Greg's recorded word cited with its exact source below; descriptive `session.role` alone never grants authority):\n- Designated Assistant (human relay for Greg's verbatim commit/push words, escalations, and restart notices): `session-15908` (`Engram::Asistant`, Central, Codex) — provenance: explicitly named as Greg's human relay in audited TermAl `origin/master` commits `93653779f` (`cleanup.md`: TermAl mailbox `588693a8` #2781) and `e55cb2098` (`landing-authority.md` / `test-refs.md` / `ui-assets.md`: TermAl mailboxes `588693a8` #626, #1093, #1187).\n- TermAl Project Coordinator (authority-text concurrence `(a)` / deterministic exact-package check `(c)`, restart coordination): `session-21968` (`Termal::Coordinator`, Central, Codex) — provenance: Greg's direct acting-session confirmation `\"ok, commit\"` in `session-21769` at `2026-12-03T14:01:32Z` (`2026-12-03T06:01:32-08:00`, recorded on `w-4b944aec72e2`) confirming `session-21968` for `team-roster` authority-text concurrence.\n- Engram Project Coordinator (cross-project authority-text concurrence `(a)`, joint restart coordination): `session-21331` (`Engram::Coordinator`, Central, Codex) — provenance: Greg's direct acting-session confirmation `\"ok, commit\"` in `session-21769` at `2026-12-03T14:01:32Z` (`2026-12-03T06:01:32-08:00`, recorded on `w-4b944aec72e2`) confirming `session-21331` for `team-roster` authority-text concurrence.\n\nHost notes (verify live status and session roles via `termal_list_sessions` before dispatching):\n- Central (Windows, host `8c5466d3-f0ef-4a01-99e9-b7b60c82b896`, `C:\\github\\Personal\\TermAl`, `project-6`): primary TermAl/Engram host for builds, tests, reviews, Merger (`role=Merger`), and task-data sync.\n- DL560 (Ubuntu, host `e83d08f4-22ac-4655-a84d-941fc0eeb4f1`): remote Linux runner host for cross-platform checks via qualified native sessions (`host:e83d08f4-22ac-4655-a84d-941fc0eeb4f1::<session-id>`).\n- S3 Mac (`abf8bda6-1ac7-485c-91ce-5a06ac453653`): remote macOS host; verify live session availability via `termal_list_sessions`.\n- Windows B (`932a546b-4ab2-49a7-a5cb-499cbfac2eab`): check `unavailableHosts` in `termal_list_sessions` (peer mailbox link may be 503 unavailable)."
+}
