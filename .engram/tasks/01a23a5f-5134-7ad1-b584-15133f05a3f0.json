@@ -17,12 +17,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Folded directly into landed origin/master commit 92d29d122d5d8202a615f2e628a3483e2bc53371 (w-4b944aec72e2, seal 07bc36a10e804f7ab5b3131e4729de1e): .agents/skills/termal-integration/references/landing-authority.md preserves the complete #41-#42 verbatim quote trail alongside Greg's 2026-12-03 #63 and session-21769 05:09Z clarifications.",
   "completion": null
 }

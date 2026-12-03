@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Transferred Engram slim team-building, purely mechanical Merger, policy-driven post-landing acceptance evaluation, deterministic exact-package verification, no-chatter mailbox discipline, and the four hard engineering bans across 29 TermAl Markdown files at origin/master 92d29d122d5d8202a615f2e628a3483e2bc53371 and updated team-roster project memory in place to rev 3 (slim authority-role provenance guard). Passed double-CLEAN Codex+Claude R37 review, committed-input doc-link gates (test-2b6fa480 / aa1360edb9a74667911c5dd1164881ba and test-dc16c3b6 / 990fef89b29d4bc59df7fc3e42ac4ad0), authority-text (a)/(b)/(c) + Greg's verbatim acting-session approval, and 4/4 independent post-landing acceptance evaluation cfe228b190934de0b6eb5afc399f10f9.",
+    "completed_at": "2026-12-03T14:16:16.860223700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

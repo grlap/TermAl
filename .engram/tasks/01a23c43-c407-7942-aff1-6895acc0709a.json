@@ -1,0 +1,31 @@
+{
+  "id": "01a23c43-c407-7942-aff1-6895acc0709a",
+  "external_ref": null,
+  "title": "Clarify immediate post-closure worktree and log cleanup in Markdown procedures without Merger defensive retention",
+  "outcome": "TermAl's Markdown cleanup and integration procedures and worktrees-and-cleanup memory unambiguously mandate immediate removal of closed-task worktrees, logs, and raw artifacts without defensive 'just in case' or Merger-requested retention.",
+  "acceptance": [
+    ".agents/skills/termal-workspace/references/cleanup.md, .agents/skills/termal-workspace/SKILL.md, .agents/skills/termal-integration/SKILL.md, and .agents/skills/evidence-based-delivery/SKILL.md explicitly state Greg's 2026-12-03 directive that after a task closes with done, its worktree, logs, and raw artifacts are removed immediately without defensive 'just in case' retention or Merger holds (Engram notes, gates, and seals are the lasting record; keeping any artifact after closure requires an explicit concrete open-task blocker recorded on an open item with owner and end event, never an ad-hoc request to keep logs 'just in case').",
+    "Engram project memory worktrees-and-cleanup is updated in place to match the clarified immediate post-closure cleanup rule (no defensive log/worktree retention after done).",
+    "Committed-input Markdown link validation (node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs) and relative-link checks pass on the clean candidate commit, independent Codex+Claude /review-code passes with zero open in-scope Medium+ findings, and authority-text concurrence, Greg notice, and deterministic exact-package verification are satisfied before landing."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "agent-instructions",
+    "authority-text",
+    "cleanup",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

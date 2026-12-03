@@ -1,0 +1,27 @@
+{
+  "id": "01a23c54-0c3c-7ad0-99a6-0aacfa2d7ae4",
+  "external_ref": null,
+  "title": "Synchronize DeterministicHttpServer Drop test with worker entering accept()",
+  "outcome": "The DeterministicHttpServer Drop regression test deterministically synchronizes with the worker entering its next accept() so the shutdown wake path is strictly required to pass.",
+  "acceptance": [
+    "The DeterministicHttpServer Drop regression test explicitly synchronizes with the listener worker after it passes its top-of-loop stop check for the next accept() (using deterministic synchronization without wall-clock sleeps or deadlines) so removing the loopback wake connection deterministically fails the test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "session-metadata",
+    "test-cleanup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01a23c4a-7c0e-73e1-9ef2-5c0e808c4e5d",
+  "external_ref": null,
+  "title": "Prepare isolated test temporary storage in the TermAl launcher",
+  "outcome": "Standard TermAl gate invocations prepare and own a safe repository-local test scratch root automatically. The integration owner can run the documented FULL command without setting or creating that root manually.",
+  "acceptance": [
+    "From a clean supported checkout with no TERMAL_TEST_USER_TEMP set and no prior scratch root, the normal committed-input FULL and focused launcher entry points provision isolated, short repository-local temporary storage for test processes. Neither the Merger nor the author has an environment-variable or mkdir setup step, and no test writes its temporary data to the real user temp or TermAl home.",
+    "A supported explicit override keeps its documented behavior for existing callers. Temporary-root validation and provisioning happen before test stages run, preserve the existing no-link/escape rules and separate concurrent runs, and report a single actionable launcher/setup failure if required storage cannot be prepared.",
+    "An observable regression covers the missing scratch setup that produced repeated ENOENT errors. The normal gate procedure documents the simple launcher command without manual temp setup. Existing terminal gate results are unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "test-infrastructure",
+    "test-launcher",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

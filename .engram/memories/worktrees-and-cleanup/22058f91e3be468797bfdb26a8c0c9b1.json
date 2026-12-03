@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "worktrees-and-cleanup",
+    "revision_id": "22058f91e3be468797bfdb26a8c0c9b1",
+    "previous": "71cac0e53d5d4fd59374b7e35b6af1fa",
+    "body_sha256": "38d75cf044aee2c2e38c80a2beb711852d8fce4989f32977194f819f9733263e",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent",
+      "actor_context": "agent=gemini;model=gemini-4-neon;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T14:21:59.107561Z"
+    }
+  },
+  "body": "Follow AGENTS.md for repository boundaries, stash, cleanup and allowed deletion forms. Put agent scratch and all test homes, fixtures, delegated worktrees, targets and artifacts inside the repository. Keep test data away from the real home, production TermAl and system temp. For a source producer needing EOL scratch outside the inspected tree, use a private sibling directory inside the repository. Use Engram MCP/CLI and TermAl’s API to inspect live stores. Never open either live database directly. Treat missing API fields as unknown.\n\nWorkers run commands in their own worktree. Compare peer commits and blobs through shared Git objects. For a coordinator’s required final-diff audit only, obtain holder consent and confirmation that no gate or check is running. Use git --no-optional-locks -C with rev-parse HEAD, show -s --format=%T HEAD, and status --porcelain --untracked-files=all before and after the no-renames authority-path diff. Use the documented access-gap route only on missing consent or an actual refusal.\n\nThe owner or integration owner removes a closed task's worktree, build outputs, logs, and raw .evidence/ artifacts immediately once every item they served closes (completed with done, cancelled, or superseded), without waiting for disk pressure, Greg approval, or Merger confirmation. Codex executes directory and worktree removals; non-Codex owners hand Codex the exact owned targets right after closure. Engram notes, gates, and seals are the lasting record: never keep closed-task worktrees, logs, or raw artifacts defensively \"just in case\" or on a Merger hold. Retention past closure requires an explicit concrete open-task blocker recorded on an open Engram item with accountable owner and end event, followed by immediate removal when that need ends. Before every removal, protect unpublished work, shared dependencies, nested junctions/escaping links, active input, pending notifications, and unsettled verification records. Preserve only evidence still needed by open tasks in the main checkout's .evidence/ and verify the copy. Record exact removal or the open-task retention reason, owner, and end condition on the relevant item. Delete local branches only when published, integrated, and unused, using git branch -d. Stop on a policy refusal. Never route around it or hand Greg a removal list. Apply the narrow Windows B private-profile residue permission only to its checked .tmp/j/ or .tmp/i* targets, after non-forced removal fails, with terminal results recovered, no live use or escaping links, and retention ended. Record paths, time, and free space on the disk-sweep task. This permission does not cover a forced git worktree removal. Keep an enrolled Windows B clone covered by Greg’s protection in place unless Greg removes it himself."
+}
