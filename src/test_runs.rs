@@ -745,7 +745,7 @@ pub(crate) struct TestRunIndex {
     pub(crate) observations_failed: PersistTracked<HashSet<String>>,
     pub(crate) observation_persistence: TestRunObservationPersistence,
     pub(crate) observation_cursors: TestRunObservationCursors,
-    pub(crate) lifecycle_revalidated: PersistTracked<HashSet<(String, String)>>,
+    pub(crate) lifecycle_revalidated: PersistTracked<BTreeSet<(String, String)>>,
     pub(crate) unclassified_commands: BTreeMap<String, TestRunUnclassifiedCommand>,
     pub(crate) typed_launch_turns: HashMap<String, TypedTestLaunchTurn>,
     // Original native executions that may outlive their prompt. Retain the

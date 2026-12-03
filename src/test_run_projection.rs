@@ -12,6 +12,10 @@ thread_local! {
     /// when collection mutation stamps do not short-circuit in O(1).
     pub(crate) static TEST_PROJECTION_CUT_ROW_CHECKS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    /// Number of `lifecycle_revalidated` entries visited during
+    /// `TestRunProjectionCut::capture`.
+    pub(crate) static TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 pub(crate) struct TestRunProjectionSession {
@@ -246,19 +250,15 @@ fn test_run_selected_map_matches<T: PartialEq>(
     count == saved.len()
 }
 
-fn test_run_selected_set_matches<T: Eq + std::hash::Hash>(
-    saved: &HashSet<T>,
-    live: &HashSet<T>,
-    select: impl Fn(&T) -> bool,
-) -> bool {
-    let mut count = 0;
-    for value in live.iter().filter(|value| select(value)) {
-        count += 1;
-        if !saved.contains(value) {
-            return false;
-        }
-    }
-    count == saved.len()
+fn test_run_lifecycle_revalidated_for_id<'a>(
+    set: &'a BTreeSet<(String, String)>,
+    id: &str,
+) -> impl Iterator<Item = &'a (String, String)> {
+    set.range((
+        std::ops::Bound::Included((id.to_owned(), String::new())),
+        std::ops::Bound::Unbounded,
+    ))
+    .take_while(move |(entry_id, _)| entry_id == id)
 }
 
 struct TestRunProjectionCutStamps {
@@ -412,13 +412,20 @@ impl TestRunProjectionCut {
             registration_failures: run_markers(&inner.test_runs.registration_failures),
             observations_durable: observation_markers(&inner.test_runs.observations_durable),
             observations_failed: observation_markers(&inner.test_runs.observations_failed),
-            lifecycle_revalidated: inner
-                .test_runs
-                .lifecycle_revalidated
-                .iter()
-                .filter(|(id, _)| observation_ids.contains(id))
-                .cloned()
-                .collect(),
+            lifecycle_revalidated: {
+                let mut selected = BTreeSet::new();
+                for id in &observation_ids {
+                    for pair in test_run_lifecycle_revalidated_for_id(
+                        &inner.test_runs.lifecycle_revalidated,
+                        id,
+                    ) {
+                        #[cfg(test)]
+                        TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS.with(|c| c.set(c.get() + 1));
+                        selected.insert(pair.clone());
+                    }
+                }
+                selected.into()
+            },
             compactions_durable: run_markers(&inner.test_runs.compactions_durable),
             compactions_revalidating: run_markers(&inner.test_runs.compactions_revalidating),
             scanned_once: inner.test_runs.scanned_once,
@@ -616,13 +623,19 @@ impl TestRunProjectionCut {
         }
         if !lifecycle_same {
             #[cfg(test)]
-            TEST_PROJECTION_CUT_ROW_CHECKS
-                .with(|c| c.set(c.get() + live.lifecycle_revalidated.len()));
-            if !test_run_selected_set_matches(
-                &self.index.lifecycle_revalidated,
-                &live.lifecycle_revalidated,
-                |(id, _)| self.observation_ids.contains(id),
-            ) {
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + 1));
+            let mut matched_count = 0usize;
+            for id in &self.observation_ids {
+                for pair in test_run_lifecycle_revalidated_for_id(&live.lifecycle_revalidated, id) {
+                    #[cfg(test)]
+                    TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + 1));
+                    if !self.index.lifecycle_revalidated.contains(pair) {
+                        return false;
+                    }
+                    matched_count += 1;
+                }
+            }
+            if matched_count != self.index.lifecycle_revalidated.len() {
                 return false;
             }
         }

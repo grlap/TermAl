@@ -1074,6 +1074,10 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
                     },
                 );
                 inner.test_runs.compactions_durable.insert(run_id);
+                inner.test_runs.lifecycle_revalidated.insert((
+                    format!("obs-compacted-{idx:04}"),
+                    format!("ev-compacted-{idx:04}"),
+                ));
             }
         }
         // Add one active running run in main `.git/review-runs`.
@@ -1104,6 +1108,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
             TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.set(0));
             TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+            TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS.with(|c| c.set(0));
         };
 
         // 1. Steady-state 2s active tick (including cached history projection).
@@ -1116,6 +1121,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
             TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
             TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS.with(|c| c.get()),
         );
 
         // 2. Steady-state idle probe (`test_run_tracked_dirs_changed`).
@@ -1144,6 +1150,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
             TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get()),
             TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS.with(|c| c.get()),
         );
 
         (active_metrics, idle_probe_metrics, periodic_metrics)
@@ -1183,6 +1190,10 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
     assert_eq!(
         active_300.5, 0,
         "steady active tick must validate TestRunProjectionCut in O(1) with 0 row checks"
+    );
+    assert_eq!(
+        active_300.6, 0,
+        "steady active tick capture must not walk historical lifecycle_revalidated entries"
     );
 
     // Idle probe: identical O(1) bounds at 60 vs 300 (<= hot + TEST_RUN_IDLE_PROBE_COLD_BUDGET).
@@ -1233,6 +1244,10 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
     assert_eq!(
         periodic_300.5, 0,
         "steady periodic sweep must validate TestRunProjectionCut in O(1) with 0 row checks"
+    );
+    assert_eq!(
+        periodic_300.6, 0,
+        "steady periodic sweep capture must not walk historical lifecycle_revalidated entries"
     );
     assert!(
         periodic_300.0 <= periodic_60.0 + 4 && periodic_300.2 <= periodic_60.2 + 16,
@@ -1602,7 +1617,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             .0
             .lock()
             .unwrap()
-            .insert("exec-pending-extra".to_owned(), (obs, waiter_b));
+            .insert("exec-pending-extra".to_owned(), (obs.clone(), waiter_b));
         TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
         assert!(
             !cut.matches(&inner),
@@ -1613,6 +1628,67 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             "attention fallback rebuild must count the cards scan work"
         );
         drop((fence_a, fence_b));
+
+        // 8. Indexed `lifecycle_revalidated` range lookup in both `capture` and
+        // `matches` visits only in-scope observation ids, never unrelated
+        // historical compacted lifecycle markers.
+        let obs_exec_id = obs.execution_id.clone();
+        for hist_idx in 0..100 {
+            inner.test_runs.lifecycle_revalidated.insert((
+                format!("obs-hist-{hist_idx:03}"),
+                format!("ev-hist-{hist_idx:03}"),
+            ));
+        }
+        inner
+            .test_runs
+            .lifecycle_revalidated
+            .insert((obs_exec_id.clone(), "ev-in-scope-a".to_owned()));
+        inner
+            .test_runs
+            .lifecycle_revalidated
+            .insert((obs_exec_id.clone(), "ev-in-scope-b".to_owned()));
+        TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS.with(|c| c.set(0));
+        let scoped_cut = TestRunProjectionCut::capture_history(&inner);
+        assert_eq!(
+            TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS.with(|c| c.get()),
+            2,
+            "capture must visit only the 2 in-scope lifecycle_revalidated entries, not 100 unrelated historical entries"
+        );
+        assert_eq!(scoped_cut.index.lifecycle_revalidated.len(), 2);
+
+        // Inserting an unrelated historical marker bumps the stamp, falls back
+        // over only the in-scope range (<= 3 checks), still matches, and
+        // refreshes the stamp so the next check does 0 row checks.
+        inner
+            .test_runs
+            .lifecycle_revalidated
+            .insert(("obs-hist-999".to_owned(), "ev-hist-999".to_owned()));
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(
+            scoped_cut.matches(&inner),
+            "unrelated historical lifecycle_revalidated insert must still match scoped cut"
+        );
+        assert!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()) <= 4,
+            "fallback validation must inspect only in-scope lifecycle entries, not all 103 entries"
+        );
+        TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
+        assert!(scoped_cut.matches(&inner));
+        assert_eq!(
+            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.get()),
+            0,
+            "second check after refreshed stamp must hit O(1) with 0 checks"
+        );
+
+        // Inserting a new entry for the in-scope observation immediately invalidates the cut.
+        inner
+            .test_runs
+            .lifecycle_revalidated
+            .insert((obs_exec_id, "ev-in-scope-c".to_owned()));
+        assert!(
+            !scoped_cut.matches(&inner),
+            "in-scope lifecycle_revalidated insert must invalidate the projection cut"
+        );
     }
 }
 

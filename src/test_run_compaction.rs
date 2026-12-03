@@ -679,7 +679,9 @@ impl AppState {
                 changed.push(row);
             }
         }
-        inner.test_runs.lifecycle_revalidated.extend(validated);
+        if !validated.is_empty() {
+            inner.test_runs.lifecycle_revalidated.extend(validated);
+        }
         // The caller persists live and compacted changes together, retaining
         // the same per-row exact fences and revalidation flags.
         changed
