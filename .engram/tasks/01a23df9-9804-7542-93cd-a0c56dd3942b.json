@@ -1,0 +1,28 @@
+{
+  "id": "01a23df9-9804-7542-93cd-a0c56dd3942b",
+  "external_ref": null,
+  "title": "Count raw BTreeSet iterator steps before take_while in lifecycle_revalidated projection tests",
+  "outcome": "Count raw BTreeSet iterator steps before take_while in lifecycle_revalidated projection tests",
+  "acceptance": [
+    "TEST_PROJECTION_CAPTURE_LIFECYCLE_SCANS and TEST_PROJECTION_CUT_ROW_CHECKS count raw BTreeSet entries examined before take_while so a regression to full-set scanning fails the scale and scoped-range tests in src/tests/test_run_rescan_compaction.rs."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "review-finding",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

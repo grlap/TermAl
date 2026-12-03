@@ -1,0 +1,30 @@
+{
+  "id": "01a23e0d-3456-7023-bc93-184bf9284a75",
+  "external_ref": null,
+  "title": "Expose acceptance evaluation and session mail to eligible Gemini Antigravity sessions",
+  "outcome": "Eligible Gemini sessions receive and can use termal_evaluate_acceptance and termal_send_to_session via the normal TermAl MCP integration, with the same input validation and authority as other runtimes.",
+  "acceptance": [
+    "A fresh eligible Gemini/Antigravity root session under the normal TermAl ACP startup discovers both termal_evaluate_acceptance and termal_send_to_session and can invoke each on an authorized, isolated test case. Existing provider tool discovery and capability filtering still work, including legitimate read-only or role restrictions.",
+    "A repeatable comparison of runtime-visible tools and the exported schema isolates the actual importer constraint. A behavioral regression exercises the repaired export/admission path. Server-side validation, allowed modes, role/project authority and mailbox idempotency are preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "antigravity",
+    "gemini",
+    "greg-directed",
+    "mcp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

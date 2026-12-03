@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Preserved Engram interference fencing for watcher events through .tmp/ symlinks and junctions (including resolved targets under hard-ignored directory names such as src/dist/lib.rs on both delivery and drain-fallback paths) while keeping plain unowned .tmp/ churn (including oversized >16 KiB paths) dropped from UI publication, git check-ignore, and idle ingress, and enforcing 16 KiB byte bounds across all active scratch queues. Landed on origin/master in 4e5e1db78 + ef5aec621783f6bbab7457356690c4f01a5a7ebb.",
+    "completed_at": "2026-12-03T19:45:58.815943500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
