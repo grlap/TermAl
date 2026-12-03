@@ -76,6 +76,27 @@ server's initialize capabilities explicitly advertise support. An omitted
 capability is unsupported. A failed continuation preserves the saved id
 instead of creating a replacement conversation.
 
+## Review checkpoint
+
+Before approving changes to Gemini launch, authentication, or multi-user
+session access, check the change against
+[section 6 of the Google Antigravity Additional Terms of Service](https://antigravity.google/terms?hl=en)
+and [Antigravity's official ACP documentation](https://antigravity.google/docs/cli/acp/):
+
+- **Official unmodified runtime and agent-session ACP:** Verify that TermAl
+  continues to launch the official, unmodified `agy acp` runtime and uses ACP
+  at the agent-session level as an ACP session client, rather than repurposing
+  or bypassing the runtime as a raw model proxy or exposing bare model access
+  outside the agent harness.
+- **Runtime-owned sign-in and credentials:** Verify that native sign-in and
+  Antigravity OAuth credentials remain with the `agy` runtime. TermAl must not
+  read, extract, rewrite, or reuse Antigravity OAuth credentials outside the
+  official runtime, nor run login commands (`agy --login` or `agy acp --login`);
+  noninteractive authentication stays limited to advertised ACP `authMethods`.
+- **Individual entitlements in multi-user access:** For any multi-user session
+  access change, verify that each user operates under their own entitlements,
+  without sharing or pooling individual subscriptions across users.
+
 ## Verification
 
 The Rust ACP tests cover executable discovery, missing/native/shim cases,
