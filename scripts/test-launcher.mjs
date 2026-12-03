@@ -28,7 +28,12 @@ import { captureDartReportDigest, focusedDartReportSummary, isDartSdkTest,
 import { captureCommitInputStatus, compareSourceIds, sourceBinaryPath, sourceIdsEqual, sourceIdDifference,
   sourceOwnerPinValid, sourceIdLimitations, encodeRunRecord, encodeTerminalRunResult,
   refuseRunSource } from "./test-launcher-input.mjs";
-import { processMayBeAlive } from "./test-temp-root.mjs";
+import {
+  applyTestTempEnvironment,
+  cleanupLauncherTestTemp,
+  prepareLauncherTestTemp,
+  processMayBeAlive,
+} from "./test-temp-root.mjs";
 import { registerTestRun, validateRunRegistration, validateRegistrationContext, boundedStateLockEvidence, sourceOwnerMetadata, hasTermalContext, validateRequestMessageId } from "./test-run-registration.mjs";
 import {
   durationReportKinds,
@@ -1425,6 +1430,29 @@ export function saveProgressObservation(resultPath, result, entry, observation, 
   }
 }
 
+function isCargoTestInvocation(command, args) {
+  if (!/(^|[\\/])cargo(\.exe)?$/iu.test(command)) return false;
+  const subcommand = args.find((arg, index) => !(index === 0 && arg.startsWith("+")) && !arg.startsWith("-"));
+  return subcommand === "test" && !args.includes("--no-run");
+}
+
+function windowsFixtureBudgetMode(request) {
+  let directMode = false;
+  for (const stage of request.stages ?? []) {
+    const command = typeof stage.command === "string" ? stage.command : "";
+    const args = Array.isArray(stage.args) ? stage.args : [];
+    if (stage.name === "rust-tests" || stage.name === "engram-live" ||
+        args.some((arg) => /(^|[\\/])test-rust\.sh$/iu.test(String(arg)))) {
+      return "wrapper";
+    }
+    if (isCargoTestInvocation(command, args)) {
+      if (/\.exe$/iu.test(command)) directMode = "direct-win32";
+      else if (!directMode) directMode = "direct";
+    }
+  }
+  return directMode;
+}
+
 export async function executeRun(runDir, env = process.env, {
   onReady, diskSpace, signal, cancellationController, cancellationKey, progress, commandPhase, uiSetup,
   ownedCommand = runOwnedCommand, observeSource = captureCommitInputStatus,
@@ -1689,6 +1717,7 @@ export async function executeRun(runDir, env = process.env, {
     result.source.toolchain = toolchain;
     save(resultPath, result);
   };
+  let tempStorage;
   try {
     result.pid = process.pid;
     result.owner = request.owner;
@@ -1701,6 +1730,34 @@ export async function executeRun(runDir, env = process.env, {
     save(resultPath, result);
     for (const warning of result.diskSpace.warnings) console.error(warning);
     if (result.diskSpace.error) throw new Error(result.diskSpace.error);
+    try {
+      let resolvedWrapperCargo;
+      if (request.needsCargo && process.platform === "linux" && childEnv.WSL_INTEROP) {
+        const explicitCargo = typeof env.TERMAL_TEST_CARGO === "string" &&
+          env.TERMAL_TEST_CARGO.trim() ? env.TERMAL_TEST_CARGO.trim() : undefined;
+        try {
+          resolvedWrapperCargo = executable(explicitCargo ?? "cargo", request.root, childEnv);
+        } catch {
+          resolvedWrapperCargo = "";
+        }
+      }
+      const hasWin32Stage =
+        Boolean(resolvedWrapperCargo && /\.exe$/iu.test(resolvedWrapperCargo)) ||
+        (request.stages ?? []).some(
+          (stage) => typeof stage.command === "string" && /\.exe$/iu.test(stage.command),
+        );
+      tempStorage = prepareLauncherTestTemp({
+        root: request.root,
+        env: childEnv,
+        platform: process.platform,
+        enforceWindowsFixtureBudget: windowsFixtureBudgetMode(request),
+        resolvedCargo: resolvedWrapperCargo,
+        prepareWindowsInteropEnv: process.platform === "linux" && Boolean(childEnv.WSL_INTEROP) && hasWin32Stage,
+      });
+      applyTestTempEnvironment(childEnv, tempStorage, process.platform);
+    } catch (error) {
+      throw new Error(`test temporary storage setup failed: ${error.message}`, { cause: error });
+    }
     if (request.full) {
       let setupEntry;
       try {
@@ -1888,8 +1945,11 @@ export async function executeRun(runDir, env = process.env, {
       // before this point leaves this unspawned stage unrun.
       Object.assign(entry, running);
       let dartReportDigest;
+      const stageEnv = tempStorage.windowsInteropPaths && /\.exe$/iu.test(stage.command)
+        ? applyTestTempEnvironment({ ...childEnv }, tempStorage, process.platform, { wslWindowsInterop: true })
+        : childEnv;
       const settings = {
-        cwd: stage.cwd, env: childEnv, log: entry.log,
+        cwd: stage.cwd, env: stageEnv, log: entry.log,
         dartBatch: dartStage && /\.bat$/iu.test(stage.command),
       };
       const outcome = owned
@@ -2037,6 +2097,14 @@ export async function executeRun(runDir, env = process.env, {
   if (result.error) result.error = boundedRunError(result.error, runDir);
   result.ended = new Date().toISOString();
   save(resultPath, result);
+  if (tempStorage) {
+    const noStageStarted = (result.stages ?? []).every((stage) => stage.state === "unrun");
+    const cleanup = cleanupLauncherTestTemp(tempStorage, {
+      removeRunRoot: result.state === "passed" && !result.cancelled && !result.interrupted,
+      removeIfEmpty: !result.cancelled && !result.interrupted && noStageStarted,
+    });
+    if (cleanup.error) console.error(cleanup.error.message);
+  }
   return result;
 }
 

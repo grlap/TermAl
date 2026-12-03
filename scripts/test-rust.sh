@@ -214,11 +214,29 @@ fi
 
 if [ "$uses_windows_interop" = true ]; then
     # WSL only forwards opted-in environment variables to Win32 children.
-    # Preserve the wrapper's deterministic libtest cap across that boundary.
+    # Preserve the wrapper's deterministic libtest cap and any selected
+    # product temp root across that boundary.
     case ":${WSLENV:-}:" in
         *:RUST_TEST_THREADS:*|*:RUST_TEST_THREADS/*:*) ;;
         *) WSLENV="${WSLENV:+$WSLENV:}RUST_TEST_THREADS" ;;
     esac
+    if [ -n "${TERMAL_TEST_USER_TEMP:-}" ]; then
+        case "$TERMAL_TEST_USER_TEMP" in
+            /*) TERMAL_TEST_USER_TEMP=$(wslpath -w "$TERMAL_TEST_USER_TEMP") ;;
+        esac
+        export TERMAL_TEST_USER_TEMP
+        filtered_wslenv=
+        old_ifs=$IFS
+        IFS=:
+        for wslenv_entry in ${WSLENV:-}; do
+            case "$wslenv_entry" in
+                ""|TERMAL_TEST_USER_TEMP|TERMAL_TEST_USER_TEMP/*) ;;
+                *) filtered_wslenv="${filtered_wslenv:+$filtered_wslenv:}$wslenv_entry" ;;
+            esac
+        done
+        IFS=$old_ifs
+        WSLENV="${filtered_wslenv:+$filtered_wslenv:}TERMAL_TEST_USER_TEMP"
+    fi
     export WSLENV
     fd_limit_note=" (wrapper shell only; not applied to cargo.exe)"
 else

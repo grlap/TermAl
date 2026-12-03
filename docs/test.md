@@ -73,7 +73,14 @@ node scripts/test-launcher.mjs full
 It runs six stages in fail-fast order. The stages run `cargo fmt --check`,
 `cargo check`, TypeScript `--noEmit`, the Node launcher and helper fixtures
 (`node-helper-tests`), the Rust wrapper (Git Bash on Windows), and the full
-Vitest suite. The launcher records the measured `source_id` when available in
+Vitest suite. Before any stage starts, the launcher provisions isolated, short
+repository-local temporary storage (`<repo>/.tmp/t/termal/tests/run-*` when
+`.tmp/` is Git-ignored, otherwise `<git-common-dir>/t/termal/tests/run-*`) and
+redirects `TERMAL_TEST_USER_TEMP`, `TERMAL_TEST_RUN_ROOT`, `TEMP`, `TMP`,
+`TMPDIR`, and `NODE_COMPILE_CACHE` there — no manual environment-variable or
+`mkdir` setup is required for `full` or `focused` runs, and explicit
+`TERMAL_TEST_USER_TEMP` / `TERMAL_TEST_RUN_ROOT` overrides remain supported.
+The launcher records the measured `source_id` when available in
 `request.sourceId`, `results.sourceIdBefore` and `results.sourceIdAfter`.
 Cargo, the Node helper fixtures and the Rust wrapper run from the repository
 root. TypeScript and Vitest run from `ui/` so relative source and fixture
@@ -359,18 +366,29 @@ checked through its nearest existing ancestor; this creates no directories.
 Cargo configuration files can select other output locations: their operator
 must check those filesystems separately before granting a build window.
 Cargo's download/cache directory (`CARGO_HOME`, or its default), the product
-test temporary directory (`TERMAL_TEST_USER_TEMP`, or the OS temporary
-directory), and other subprocess-specific output locations are also outside
-this check. The coordinator checks their capacity separately before granting
-a build window, especially when they are on another volume.
+test temporary directory (`TERMAL_TEST_USER_TEMP`, or the launcher's
+repository-local default under `<repo>/.tmp/t` when `.tmp/` is Git-ignored and
+otherwise `<git-common-dir>/t`), and other subprocess-specific output locations
+are also outside this check. The coordinator checks their capacity separately
+before granting a build window, especially when they are on another volume.
 
 On Windows, Rust fixture roots need a short directory to stay within Git's path
 limits. A fixture root is refused with one message when the directory that
 holds it is longer than 67 bytes in its canonical spelling. That directory is
-`termal\tests` under `TERMAL_TEST_USER_TEMP` (or the OS temporary directory),
-plus the launcher's `run-*` folder below it, or the checkout's `.tmp/`. So
-`TERMAL_TEST_USER_TEMP` can be at most about 43 bytes under the launcher, and
-about 54 for a direct Cargo run.
+`termal\tests` under `TERMAL_TEST_USER_TEMP` (defaulting under the launcher to
+the common repository checkout's `.tmp\t`, or `<git-common-dir>\t` when `.tmp/`
+is not Git-ignored, so linked worktrees keep a short path without manual
+`TERMAL_TEST_USER_TEMP` or `mkdir` setup), plus the launcher's `run-*` folder
+below it, or the checkout's `.tmp/`. That caps `TERMAL_TEST_USER_TEMP` at about
+43 bytes under the launcher (a common checkout root up to about 36 bytes for
+`<repo>\.tmp\t`), and about 54 for a direct Cargo run. On Windows, launcher runs
+that execute Rust tests fail once before any stage starts if the effective
+temporary directory exceeds the 67-byte budget; set `TERMAL_TEST_USER_TEMP` to
+a shorter local directory or move the checkout to a shorter root. When
+provisioning an explicit `TERMAL_TEST_USER_TEMP` whose directories do not exist
+yet, the nearest existing ancestor keeps lexical alias behavior (for example
+macOS `/var`), while every newly created directory and the `termal`, `tests`,
+and `run-*` components reject links, relative paths, and `..` traversal.
 
 The launcher warns below **100 GiB**. A **full gate refuses to start below
 50 GiB**, or when available space cannot be established, at any checked
@@ -1076,18 +1094,22 @@ A launcher test the guard stops is reported as `hung: <test>`, and a failed one
 as `failed: <test>`. Either keeps its fixture directory, with its worker logs,
 and names its path on stderr, so a slow worker and a hung one can be told apart
 (`scripts/test-fixture-cleanup.mjs`); a passing test removes it. The other
-helper suites still remove their fixtures unconditionally. The
-`node-helper-tests` stage runs `node` directly, without the Rust wrapper's run
-folder, so a kept directory lies in the product test folder itself
-(`termal/tests` under the user temp folder), gate or not; with
-`TERMAL_TEST_RUN_ROOT` set it lies in that `run-*` folder instead. It survives
-the current run, but not indefinitely: every launch of the wrapper (including
-the `rust-tests` stage of any later full gate) sweeps the product test folder,
-removing a direct entry once it is 48 hours old, and a marked `run-*` folder
-once it is that old and its recorded processes have exited, at most 64 entries
-per launch. Copy the logs elsewhere, for example to `.evidence/`, if they must
-outlive that. A Node older than `.nvmrc` may lack the test context's `error`,
-and then reports a hang as `failed`.
+helper suites still remove their fixtures unconditionally. Under the launcher
+(`full` or `focused`), every stage receives a launcher-provisioned
+`TERMAL_TEST_USER_TEMP` and a unique `TERMAL_TEST_RUN_ROOT` (`run-*` folder),
+so concurrent runs stay isolated, a passing run removes its launcher-owned
+`run-*` folder, and a failing run retains it for diagnosis. A direct standalone
+`node --test` invocation outside the launcher writes kept fixture directories
+into `termal/tests` (or an explicit `TERMAL_TEST_RUN_ROOT`). Retained run
+directories survive the current run, but not indefinitely: every launch of the
+Rust wrapper and every launcher run that allocates its own `run-*` directory
+sweeps the product test folder, removing a direct entry once it is 48 hours old,
+and a marked `run-*` folder once it is that old and its recorded processes have
+exited, at most 64 entries per launch (an explicit caller-owned
+`TERMAL_TEST_RUN_ROOT` is marked live while its launcher run is active so
+concurrent sweeps do not remove it). Copy the logs elsewhere, for example to
+`.evidence/`, if they must outlive that. A Node older than `.nvmrc` may lack the
+test context's `error`, and then reports a hang as `failed`.
 
 The Vitest resource preflight itself uses three fixed CPU samples and the median,
 so one scheduler spike does not reject a gate while sustained starvation still
@@ -1680,7 +1702,6 @@ passes without that branch; to run it there, point the product test temp at
 a plain directory inside the repository, given as a native absolute path:
 
 ```bash
-mkdir -p ".tmp/plain"
 TERMAL_TEST_USER_TEMP="$(node -p "require('path').resolve('.tmp/plain')")" \
   node scripts/test-launcher.mjs focused -- cargo test --bin termal one_call
 ```

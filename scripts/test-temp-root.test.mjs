@@ -4,12 +4,22 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, existsSync, readdirSync, rmSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { runInTestTemp, sweepStaleTestRuns, testTempDirectory } from "./test-temp-root.mjs";
+import {
+  applyTestTempEnvironment,
+  cleanupLauncherTestTemp,
+  prepareLauncherTestTemp,
+  runInTestTemp,
+  sweepStaleTestRuns,
+  testTempDirectory,
+  WINDOWS_FIXTURE_DIRECTORY_BUDGET,
+  wslWrapperUsesWindowsInterop,
+} from "./test-temp-root.mjs";
+import { isolatedGitEnvironment } from "./git-environment.mjs";
 
 function sandbox(t) {
   const parent = join(tmpdir(), "termal", "tests");
@@ -673,4 +683,797 @@ test("scripts/test-rust.sh handles Darwin low, unknown, raised, high, and unlimi
     const result = fixture.run({ preCommand, sourceViaUlimitMock: true });
     assertWrapperThreads(result, expected);
   }
+});
+
+function createGitCheckout(t, { ignoreTmp = true } = {}) {
+  const base = sandbox(t);
+  const main = join(base, "repo");
+  mkdirSync(main);
+  const env = isolatedGitEnvironment(process.env);
+  for (const key of Object.keys(env)) {
+    if ([
+      "TERMAL_TEST_USER_TEMP",
+      "TERMAL_TEST_RUN_ROOT",
+      "NODE_COMPILE_CACHE",
+      "TERMAL_TEST_CARGO",
+      "WSL_INTEROP",
+      "WSLENV",
+    ].includes(key.toUpperCase())) {
+      delete env[key];
+    }
+  }
+  const git = (args, cwd = main) => execFileSync("git", args, {
+    cwd, env, encoding: "utf8", windowsHide: true,
+  });
+  git(["init", "--quiet", "--template="]);
+  for (const [key, value] of [
+    ["user.name", "TermAl Test"],
+    ["user.email", "test@example.invalid"],
+    ["core.autocrlf", "false"],
+    ["core.hooksPath", process.platform === "win32" ? "NUL" : "/dev/null"],
+  ]) git(["config", key, value]);
+  writeFileSync(join(main, "tracked.txt"), "ok\n");
+  if (ignoreTmp) writeFileSync(join(main, ".gitignore"), ".tmp\n");
+  git(["add", "--all"]);
+  git(["commit", "--quiet", "--no-gpg-sign", "-m", "initial"]);
+  const canonicalMain = fs.realpathSync.native(main);
+  return { base, main: canonicalMain, git, env };
+}
+
+test("missing explicit TERMAL_TEST_USER_TEMP parent directories are provisioned safely without ENOENT", async (t) => {
+  const base = sandbox(t);
+  const missingUserTemp = join(base, "missing-parent", "tshort");
+  assert.equal(existsSync(dirname(missingUserTemp)), false);
+  const moduleUrl = new URL("./test-temp-root.mjs", import.meta.url).href;
+  const env = { ...process.env, TERMAL_TEST_USER_TEMP: missingUserTemp };
+  delete env.TERMAL_TEST_RUN_ROOT;
+  const direct = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { testTempDirectory } from ${JSON.stringify(moduleUrl)};
+    console.log(testTempDirectory());
+  `], { env, encoding: "utf8", windowsHide: true });
+  assert.equal(direct.error, undefined);
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.equal(direct.stdout.trim(), join(missingUserTemp, "termal", "tests"));
+  assert.equal(existsSync(join(missingUserTemp, "termal", "tests")), true);
+
+  const missingForWrapper = join(base, "wrapper-missing-parent", "tshort");
+  const wrapped = await child(missingForWrapper, `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    assert.equal(process.env.TERMAL_TEST_USER_TEMP, ${JSON.stringify(missingForWrapper)});
+    assert.equal(fs.existsSync(process.env.TERMAL_TEST_RUN_ROOT), true);
+  `);
+  assert.equal(wrapped.exitCode, 0);
+  assert.equal(existsSync(wrapped.runRoot), false);
+
+  const blocker = join(base, "file-blocker");
+  writeFileSync(blocker, "not-a-directory");
+  const blocked = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { testTempDirectory } from ${JSON.stringify(moduleUrl)};
+    testTempDirectory();
+  `], {
+    env: { ...env, TERMAL_TEST_USER_TEMP: join(blocker, "child") },
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /not a directory/u);
+});
+
+test("prepareLauncherTestTemp provisions repository-local temp from main and linked worktrees and separates runs", (t) => {
+  const { base, main, git, env } = createGitCheckout(t, { ignoreTmp: true });
+  assert.equal(existsSync(join(main, ".tmp")), false);
+  const linked = join(base, "linked-wt");
+  git(["worktree", "add", "--quiet", "--detach", linked, "HEAD"]);
+  const cleanEnv = { ...env };
+  delete cleanEnv.TERMAL_TEST_USER_TEMP;
+  delete cleanEnv.TERMAL_TEST_RUN_ROOT;
+  delete cleanEnv.NODE_COMPILE_CACHE;
+
+  const first = prepareLauncherTestTemp({ root: main, env: cleanEnv });
+  const second = prepareLauncherTestTemp({ root: linked, env: cleanEnv });
+  const expectedUserTemp = join(main, ".tmp", "t");
+  assert.equal(first.userTemp, expectedUserTemp);
+  assert.equal(second.userTemp, expectedUserTemp);
+  assert.equal(first.ownedRunRoot, true);
+  assert.equal(second.ownedRunRoot, true);
+  assert.notEqual(first.runRoot, second.runRoot);
+  assert.equal(dirname(first.runRoot), join(expectedUserTemp, "termal", "tests"));
+  assert.equal(dirname(second.runRoot), join(expectedUserTemp, "termal", "tests"));
+  assert.ok(basename(first.runRoot).startsWith("run-"));
+  assert.ok(basename(second.runRoot).startsWith("run-"));
+  assert.equal(git(["status", "--porcelain", "--untracked-files=all"], main), "");
+  assert.equal(git(["status", "--porcelain", "--untracked-files=all"], linked), "");
+
+  assert.equal(cleanupLauncherTestTemp(first, { removeRunRoot: true }).removed, true);
+  assert.equal(existsSync(first.runRoot), false);
+  assert.equal(existsSync(second.runRoot), true);
+  assert.equal(cleanupLauncherTestTemp(second, { removeRunRoot: false }).removed, false);
+  assert.equal(existsSync(second.runRoot), true);
+  assert.equal(cleanupLauncherTestTemp(second, { removeRunRoot: true }).removed, true);
+  assert.equal(existsSync(second.runRoot), false);
+
+  const withoutIgnore = createGitCheckout(t, { ignoreTmp: false });
+  const fallback = prepareLauncherTestTemp({ root: withoutIgnore.main, env: cleanEnv });
+  assert.equal(fallback.userTemp, join(withoutIgnore.main, ".git", "t"));
+  assert.equal(withoutIgnore.git(["status", "--porcelain", "--untracked-files=all"], withoutIgnore.main), "");
+  assert.equal(cleanupLauncherTestTemp(fallback, { removeRunRoot: true }).removed, true);
+});
+
+test("prepareLauncherTestTemp preserves explicit overrides, rejects links, and normalizes Windows env keys", (t) => {
+  const { base, main, env } = createGitCheckout(t, { ignoreTmp: true });
+  const explicitTemp = join(base, "explicit-missing", "temp");
+  const callerRunRoot = join(resolve(explicitTemp), "termal", "tests", "run-caller-owned");
+  const prepared = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: explicitTemp, TERMAL_TEST_RUN_ROOT: callerRunRoot },
+  });
+  assert.equal(prepared.userTemp, resolve(explicitTemp));
+  assert.equal(prepared.runRoot, callerRunRoot);
+  assert.equal(prepared.ownedRunRoot, false);
+  assert.equal(existsSync(callerRunRoot), true);
+  assert.equal(cleanupLauncherTestTemp(prepared, { removeRunRoot: true }).removed, false);
+  assert.equal(existsSync(callerRunRoot), true);
+
+  const untouchedMissing = join(base, "never-created-user-temp");
+  assert.throws(
+    () => prepareLauncherTestTemp({
+      root: main,
+      env: { ...env, TERMAL_TEST_USER_TEMP: untouchedMissing, TERMAL_TEST_RUN_ROOT: join(untouchedMissing, "termal", "tests", "arbitrary") },
+    }),
+    /run-\*/u,
+  );
+  assert.equal(existsSync(untouchedMissing), false);
+
+  const outside = join(base, "outside-link-target");
+  mkdirSync(outside);
+  symlinkSync(outside, join(main, ".tmp"), process.platform === "win32" ? "junction" : "dir");
+  const unsetEnv = { ...env };
+  delete unsetEnv.TERMAL_TEST_USER_TEMP;
+  delete unsetEnv.TERMAL_TEST_RUN_ROOT;
+  assert.throws(() => prepareLauncherTestTemp({ root: main, env: unsetEnv }), /not a plain directory/u);
+  assert.deepEqual(readdirSync(outside), []);
+
+  const winEnv = {
+    Temp: "C:\\stale-temp",
+    Tmp: "C:\\stale-tmp",
+    tmpdir: "C:\\stale-tmpdir",
+    termal_test_user_temp: "C:\\stale-user-temp",
+    node_compile_cache: "C:\\stale-user-cache",
+  };
+  applyTestTempEnvironment(winEnv, prepared, "win32");
+  assert.equal(winEnv.TEMP, prepared.runRoot);
+  assert.equal(winEnv.TMP, prepared.runRoot);
+  assert.equal(winEnv.TMPDIR, prepared.runRoot);
+  assert.equal(winEnv.TERMAL_TEST_USER_TEMP, prepared.userTemp);
+  assert.equal(winEnv.TERMAL_TEST_RUN_ROOT, prepared.runRoot);
+  assert.equal(winEnv.NODE_COMPILE_CACHE, prepared.compileCache);
+  assert.equal(winEnv.Temp, undefined);
+  assert.equal(winEnv.Tmp, undefined);
+  assert.equal(winEnv.tmpdir, undefined);
+  assert.equal(winEnv.termal_test_user_temp, undefined);
+  assert.equal(winEnv.node_compile_cache, undefined);
+});
+
+test("prepareLauncherTestTemp preserves run-root-only override and protects active caller roots from sweep", (t) => {
+  const { base, main, env } = createGitCheckout(t, { ignoreTmp: true });
+  const fakeOsTemp = join(base, "os-temp");
+  mkdirSync(fakeOsTemp);
+  const callerRunRoot = join(fakeOsTemp, "termal", "tests", "run-legacy-only");
+  mkdirSync(callerRunRoot, { recursive: true });
+  writeFileSync(join(callerRunRoot, "caller.txt"), "keep");
+  const old = new Date(0);
+  utimesSync(callerRunRoot, old, old);
+
+  const runRootOnlyEnv = { ...env, TERMAL_TEST_RUN_ROOT: callerRunRoot };
+  const firstActive = prepareLauncherTestTemp({
+    root: main,
+    env: runRootOnlyEnv,
+    osTmpDir: fakeOsTemp,
+  });
+  const secondActive = prepareLauncherTestTemp({
+    root: main,
+    env: runRootOnlyEnv,
+    osTmpDir: fakeOsTemp,
+  });
+  assert.equal(firstActive.userTemp, resolve(fakeOsTemp));
+  assert.equal(firstActive.runRoot, resolve(callerRunRoot));
+  assert.equal(firstActive.ownedRunRoot, false);
+  assert.equal(secondActive.ownedRunRoot, false);
+  assert.notEqual(firstActive.ownedLease.path, secondActive.ownedLease.path);
+
+  // Release the first launch while the second still holds its own lease, then
+  // backdate the directory mtime again so only the remaining live lease
+  // protects the shared caller-owned root from the concurrent sweep.
+  assert.equal(cleanupLauncherTestTemp(firstActive, { removeRunRoot: true }).removed, false);
+  assert.equal(existsSync(firstActive.ownedLease.path), false);
+  assert.equal(existsSync(secondActive.ownedLease.path), true);
+  utimesSync(callerRunRoot, old, old);
+
+  const concurrent = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp },
+  });
+  assert.equal(existsSync(join(callerRunRoot, "caller.txt")), true);
+  assert.equal(cleanupLauncherTestTemp(concurrent, { removeRunRoot: true }).removed, true);
+
+  // Releasing the last active launch removes the remaining lease, leaving only caller files.
+  assert.equal(cleanupLauncherTestTemp(secondActive, { removeRunRoot: true }).removed, false);
+  assert.deepEqual(readdirSync(callerRunRoot), ["caller.txt"]);
+
+  // A default-owned run root borrowed by a second launch via explicit
+  // TERMAL_TEST_RUN_ROOT must not be deleted while the borrower's lease lives.
+  const ownerRun = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp },
+  });
+  const borrowerRun = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: ownerRun.runRoot },
+  });
+  assert.equal(cleanupLauncherTestTemp(ownerRun, { removeRunRoot: true }).removed, false);
+  assert.equal(existsSync(ownerRun.runRoot), true);
+  assert.equal(cleanupLauncherTestTemp(borrowerRun, { removeRunRoot: true }).removed, false);
+  assert.equal(cleanupLauncherTestTemp(ownerRun, { removeRunRoot: true }).removed, true);
+  assert.equal(existsSync(ownerRun.runRoot), false);
+
+  // If a borrower arrives while retirement is in progress (including during
+  // `rmSync`, since the unique claim lives in the disjoint `<product>/retiring`
+  // directory until deletion settles), the borrower is rejected and the claim
+  // is released once removal finishes (or fails).
+  const retiringOwner = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp },
+  });
+  const retiringDir = join(fakeOsTemp, "termal", "retiring");
+  let borrowerAttempted = false;
+  let borrowerError;
+  let claimsDuringRm = 0;
+  const originalRmSync = fs.rmSync;
+  const mockRm = t.mock.method(fs, "rmSync", (path, ...args) => {
+    if (!borrowerAttempted && path === retiringOwner.runRoot) {
+      borrowerAttempted = true;
+      claimsDuringRm = readdirSync(retiringDir).length;
+      try {
+        prepareLauncherTestTemp({
+          root: main,
+          env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: retiringOwner.runRoot },
+        });
+      } catch (error) {
+        borrowerError = error;
+      }
+    }
+    return originalRmSync(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(cleanupLauncherTestTemp(retiringOwner, { removeRunRoot: true }).removed, true);
+  } finally {
+    mockRm.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(borrowerAttempted, true);
+  assert.equal(claimsDuringRm, 1);
+  assert.match(borrowerError?.message ?? "", /being retired/u);
+  assert.equal(existsSync(retiringOwner.runRoot), false);
+  assert.deepEqual(readdirSync(retiringDir), []);
+
+  // Disjoint namespace: `run-demo.retiring` as a valid explicit run-* directory
+  // never interferes with `run-demo`, dead retirement claims (and stale staging
+  // files) never block explicit retries, and claims are matched by filesystem
+  // `(dev, ino)` so case-insensitive aliases like `run-DEMO` are still blocked.
+  const demoRun = join(fakeOsTemp, "termal", "tests", "run-demo");
+  const demoRetiringDir = join(fakeOsTemp, "termal", "tests", "run-demo.retiring");
+  mkdirSync(demoRun, { recursive: true });
+  mkdirSync(demoRetiringDir, { recursive: true });
+  const demoMeta = fs.lstatSync(demoRun, { bigint: true });
+  const deadClaimFile = join(retiringDir, "retiring-2147483647-dead.json");
+  writeFileSync(deadClaimFile, JSON.stringify({
+    version: 1,
+    pid: 2147483647,
+    runName: "run-demo",
+    dev: demoMeta.dev.toString(),
+    ino: demoMeta.ino.toString(),
+  }));
+  const staleStaging = join(retiringDir, ".tmp-2147483647-abandoned");
+  writeFileSync(staleStaging, "{");
+  utimesSync(staleStaging, old, old);
+  const retriedBorrower = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: demoRun },
+  });
+  assert.equal(cleanupLauncherTestTemp(retriedBorrower, { removeRunRoot: true }).removed, false);
+  utimesSync(deadClaimFile, old, old);
+  const sweptRun = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp },
+  });
+  assert.equal(existsSync(deadClaimFile), false);
+  assert.equal(existsSync(staleStaging), false);
+  assert.equal(cleanupLauncherTestTemp(sweptRun, { removeRunRoot: true }).removed, true);
+
+  // Concurrent claim disappearance between lstat and readFileSync (ENOENT)
+  // during the borrower's post-lease claim check (after sweepDeadRetiringClaims
+  // and pre-creation check finish) must not reject an unrelated explicit borrower.
+  const vanishingClaim = join(retiringDir, "retiring-999999-vanishing.json");
+  writeFileSync(vanishingClaim, JSON.stringify({
+    version: 1,
+    pid: process.pid,
+    runName: "run-other",
+    dev: "0",
+    ino: "0",
+  }));
+  let vanishReads = 0;
+  const originalReadFile = fs.readFileSync;
+  const mockVanish = t.mock.method(fs, "readFileSync", (path, ...args) => {
+    if (path === vanishingClaim) {
+      vanishReads += 1;
+      if (vanishReads === 3) {
+        rmSync(vanishingClaim, { force: true });
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      }
+    }
+    return originalReadFile(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const unrelated = prepareLauncherTestTemp({
+      root: main,
+      env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: demoRun },
+    });
+    assert.equal(cleanupLauncherTestTemp(unrelated, { removeRunRoot: true }).removed, false);
+  } finally {
+    mockVanish.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(vanishReads, 3);
+
+  // Two concurrent sweepers + explicit borrower recreation interleaving:
+  // sweeper 2 holds its retirement claim while paused before rmSync; sweeper 1
+  // removes the stale directory and releases its claim; a borrower arriving
+  // for that same run name must be refused (keeping the name reserved until
+  // all sweepers settle), even if a brand-new directory with a different inode
+  // appeared at that path.
+  const twoSweeperRun = join(fakeOsTemp, "termal", "tests", "run-two-sweepers");
+  const twoSweeperAlias = join(fakeOsTemp, "termal", "tests", "run-TWO-SWEEPERS");
+  mkdirSync(twoSweeperRun, { recursive: true });
+  utimesSync(twoSweeperRun, old, old);
+  let pausedSweeperEntered = false;
+  let borrowerBlockedWhileAbsent = false;
+  let borrowerBlockedAfterRecreate = false;
+  let linuxAliasBlockedWhileAbsent = false;
+  let linuxAliasBlockedAfterRecreate = false;
+  const originalRmSyncForTwoSweepers = fs.rmSync;
+  let interceptActive = true;
+  const mockTwoSweepers = t.mock.method(fs, "rmSync", (targetPath, options) => {
+    if (interceptActive && targetPath === twoSweeperRun) {
+      interceptActive = false;
+      pausedSweeperEntered = true;
+      // Sweeper 1 completes removal and releases its own claim while sweeper 2
+      // is paused before calling rmSync.
+      const sweeper1Removed = sweepStaleTestRuns(join(fakeOsTemp, "termal", "tests"));
+      assert.equal(sweeper1Removed.includes(twoSweeperRun), true);
+      assert.equal(existsSync(twoSweeperRun), false);
+      // Borrower cannot recreate run-two-sweepers while sweeper 2's claim is live.
+      assert.throws(
+        () => prepareLauncherTestTemp({
+          root: main,
+          env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: twoSweeperRun },
+        }),
+        /being retired/u,
+      );
+      assert.equal(existsSync(twoSweeperRun), false);
+      borrowerBlockedWhileAbsent = true;
+      // Equivalent case spellings remain reserved even under Linux (e.g. a
+      // case-insensitive WSL /mnt/<drive> or SMB/NTFS mount).
+      assert.throws(
+        () => prepareLauncherTestTemp({
+          root: main,
+          platform: "linux",
+          env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: twoSweeperAlias },
+        }),
+        /being retired/u,
+      );
+      assert.equal(existsSync(twoSweeperAlias), false);
+      linuxAliasBlockedWhileAbsent = true;
+      // Even if a replacement directory with a new inode exists at that path,
+      // sweeper 2's live claim still reserves the runName (and case aliases)
+      // against borrowers on every platform.
+      mkdirSync(twoSweeperRun);
+      assert.throws(
+        () => prepareLauncherTestTemp({
+          root: main,
+          env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: twoSweeperRun },
+        }),
+        /being retired/u,
+      );
+      borrowerBlockedAfterRecreate = true;
+      assert.throws(
+        () => prepareLauncherTestTemp({
+          root: main,
+          platform: "linux",
+          env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: twoSweeperAlias },
+        }),
+        /being retired/u,
+      );
+      linuxAliasBlockedAfterRecreate = true;
+    }
+    return originalRmSyncForTwoSweepers(targetPath, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    sweepStaleTestRuns(join(fakeOsTemp, "termal", "tests"));
+  } finally {
+    mockTwoSweepers.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(pausedSweeperEntered, true);
+  assert.equal(borrowerBlockedWhileAbsent, true);
+  assert.equal(borrowerBlockedAfterRecreate, true);
+  assert.equal(linuxAliasBlockedWhileAbsent, true);
+  assert.equal(linuxAliasBlockedAfterRecreate, true);
+  assert.equal(existsSync(twoSweeperRun), false);
+  assert.deepEqual(readdirSync(retiringDir), []);
+  // Once all sweepers settle, a borrower can safely create and use the run root.
+  const postSweeperBorrower = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: twoSweeperRun },
+  });
+  assert.equal(cleanupLauncherTestTemp(postSweeperBorrower, { removeRunRoot: true }).removed, false);
+
+  // An abandoned lease staging file left by an interrupted borrower must not
+  // block retirement of the run root.
+  const abandonedStageOwner = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp },
+  });
+  writeFileSync(join(abandonedStageOwner.runRoot, ".termal-test-run.staging-2147483647-partial"), "{");
+  assert.equal(cleanupLauncherTestTemp(abandonedStageOwner, { removeRunRoot: true }).removed, true);
+  assert.equal(existsSync(abandonedStageOwner.runRoot), false);
+
+  // On case-insensitive volumes (Windows/macOS), an active retirement claim
+  // bound to `(runName, dev, ino)` blocks a borrower using a different-case alias.
+  if (process.platform === "win32" || process.platform === "darwin") {
+    const aliasPath = join(fakeOsTemp, "termal", "tests", "run-DEMO");
+    let aliasMeta;
+    try {
+      aliasMeta = fs.lstatSync(aliasPath, { bigint: true });
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (aliasMeta && aliasMeta.dev === demoMeta.dev && aliasMeta.ino === demoMeta.ino) {
+      const liveAliasClaim = join(retiringDir, `retiring-${process.pid}-alias.json`);
+      writeFileSync(liveAliasClaim, JSON.stringify({
+        version: 1,
+        pid: process.pid,
+        runName: "run-demo",
+        dev: demoMeta.dev.toString(),
+        ino: demoMeta.ino.toString(),
+      }));
+      try {
+        assert.throws(
+          () => prepareLauncherTestTemp({
+            root: main,
+            env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp, TERMAL_TEST_RUN_ROOT: aliasPath },
+          }),
+          /being retired/u,
+        );
+      } finally {
+        rmSync(liveAliasClaim, { force: true });
+      }
+    }
+  }
+
+  const failingOwner = prepareLauncherTestTemp({
+    root: main,
+    env: { ...env, TERMAL_TEST_USER_TEMP: fakeOsTemp },
+  });
+  const failMock = t.mock.method(fs, "rmSync", () => {
+    throw Object.assign(new Error("injected busy"), { code: "EBUSY", errno: -16 });
+  });
+  syncBuiltinESMExports();
+  try {
+    const failedCleanup = cleanupLauncherTestTemp(failingOwner, { removeRunRoot: true });
+    assert.equal(failedCleanup.removed, false);
+    assert.match(failedCleanup.error?.message ?? "", /EBUSY/u);
+  } finally {
+    failMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readdirSync(retiringDir), []);
+  assert.equal(cleanupLauncherTestTemp(failingOwner, { removeRunRoot: true }).removed, true);
+});
+
+test("cleanupLauncherTestTemp refuses recursive deletion when an ancestor is replaced with a link", (t) => {
+  const { base, main, env } = createGitCheckout(t, { ignoreTmp: true });
+  const unsetEnv = { ...env };
+  delete unsetEnv.TERMAL_TEST_USER_TEMP;
+  delete unsetEnv.TERMAL_TEST_RUN_ROOT;
+  const prepared = prepareLauncherTestTemp({ root: main, env: unsetEnv });
+  const runName = basename(prepared.runRoot);
+  const testsDir = prepared.productTestsRoot;
+  const movedTests = join(base, "moved-tests");
+  const outsideTarget = join(base, "outside-victim");
+  mkdirSync(join(outsideTarget, runName), { recursive: true });
+  writeFileSync(join(outsideTarget, runName, "precious.txt"), "must-survive");
+
+  fs.renameSync(testsDir, movedTests);
+  symlinkSync(outsideTarget, testsDir, process.platform === "win32" ? "junction" : "dir");
+  const cleanup = cleanupLauncherTestTemp(prepared, { removeRunRoot: true });
+  assert.equal(cleanup.removed, false);
+  assert.ok(cleanup.error, "expected ancestor-replacement error");
+  assert.match(cleanup.error.message, /not a plain directory/u);
+  assert.equal(existsSync(join(outsideTarget, runName, "precious.txt")), true);
+
+  // Restore real directory so test teardown removes everything cleanly.
+  rmSync(testsDir, { recursive: false });
+  fs.renameSync(movedTests, testsDir);
+  assert.equal(cleanupLauncherTestTemp(prepared, { removeRunRoot: true }).removed, true);
+});
+
+test("prepareLauncherTestTemp enforces the Windows 67-byte Rust fixture budget when requested", (t) => {
+  const { base, main, env } = createGitCheckout(t, { ignoreTmp: true });
+  const longUserTemp = join(base, "a".repeat(WINDOWS_FIXTURE_DIRECTORY_BUDGET));
+  assert.throws(
+    () => prepareLauncherTestTemp({
+      root: main,
+      env: { ...env, TERMAL_TEST_USER_TEMP: longUserTemp },
+      platform: "win32",
+      enforceWindowsFixtureBudget: true,
+    }),
+    /Windows Rust fixture directory budget exceeded/u,
+  );
+  // Refusal happens before creating a launcher-owned or explicit run-* directory.
+  const testsDir = join(longUserTemp, "termal", "tests");
+  assert.deepEqual(existsSync(testsDir) ? readdirSync(testsDir) : [], []);
+  const explicitLongRun = join(testsDir, "run-explicit-over-budget");
+  assert.throws(
+    () => prepareLauncherTestTemp({
+      root: main,
+      env: { ...env, TERMAL_TEST_USER_TEMP: longUserTemp, TERMAL_TEST_RUN_ROOT: explicitLongRun },
+      platform: "win32",
+      enforceWindowsFixtureBudget: true,
+    }),
+    /Windows Rust fixture directory budget exceeded/u,
+  );
+  assert.equal(existsSync(explicitLongRun), false);
+
+  // For direct focused cargo test on Windows, a short explicit run-x child that
+  // fits exactly within the 67-byte canonical UTF-8 budget is accepted even
+  // when a wrapper's generated run-XXXXXX sibling would exceed 67 bytes.
+  if (process.platform === "win32") {
+    const repoCommonGit = fs.realpathSync.native(resolve(
+      dirname(repoScriptsDir),
+      execFileSync("git", ["rev-parse", "--git-common-dir"], {
+        cwd: dirname(repoScriptsDir), env, encoding: "utf8", windowsHide: true,
+      }).trim(),
+    ));
+    const repoTmp = join(dirname(repoCommonGit), ".tmp");
+    mkdirSync(repoTmp, { recursive: true });
+    const shortDir = mkdtempSync(join(repoTmp, "b"));
+    t.after(() => rmSync(shortDir, { recursive: true, force: true }));
+    const canonicalShortDir = fs.realpathSync.native(shortDir).replace(/^\\\\\?\\/, "");
+    const targetUserTempBytes = WINDOWS_FIXTURE_DIRECTORY_BUDGET - Buffer.byteLength("\\termal\\tests\\run-x", "utf8");
+    const padBytes = targetUserTempBytes - Buffer.byteLength(canonicalShortDir, "utf8") - 1;
+    if (padBytes > 0) {
+      const exactUserTemp = join(canonicalShortDir, "p".repeat(padBytes));
+      const exactRunRoot = join(exactUserTemp, "termal", "tests", "run-x");
+      const directFit = prepareLauncherTestTemp({
+        root: main,
+        env: { ...env, TERMAL_TEST_USER_TEMP: exactUserTemp, TERMAL_TEST_RUN_ROOT: exactRunRoot },
+        platform: "win32",
+        enforceWindowsFixtureBudget: "direct",
+      });
+      assert.equal(directFit.runRoot, resolve(exactRunRoot));
+      assert.equal(
+        Buffer.byteLength(fs.realpathSync.native(directFit.runRoot).replace(/^\\\\\?\\/, ""), "utf8"),
+        WINDOWS_FIXTURE_DIRECTORY_BUDGET,
+      );
+      assert.equal(cleanupLauncherTestTemp(directFit, { removeRunRoot: true }).removed, false);
+      assert.throws(
+        () => prepareLauncherTestTemp({
+          root: main,
+          env: { ...env, TERMAL_TEST_USER_TEMP: exactUserTemp, TERMAL_TEST_RUN_ROOT: exactRunRoot },
+          platform: "win32",
+          enforceWindowsFixtureBudget: "wrapper",
+        }),
+        /Windows Rust fixture directory budget exceeded/u,
+      );
+    } else {
+      t.diagnostic(`skipped exact 67-byte Windows budget check: checkout path too deep (${canonicalShortDir})`);
+    }
+  }
+});
+
+test("scripts/test-rust.sh forwards translated TERMAL_TEST_USER_TEMP across WSL Windows interop", (t) => {
+  const fixture = createRustWrapperFixture(t);
+  fixture.writeShim("uname", "echo Linux");
+  fixture.writeShim("nproc", "echo 8");
+  fixture.writeShim("cargo.exe", "echo stub-cargo");
+  fixture.writeShim("wslpath", 'printf "C:\\\\win-path\\\\%s\\n" "$(basename "$2")"');
+  fixture.writeShim(
+    "node.exe",
+    'printf "INTEROP_USER_TEMP=%s\\nINTEROP_WSLENV=%s\\n" "${TERMAL_TEST_USER_TEMP:-}" "${WSLENV:-}"',
+  );
+
+  for (const [initialWslenv, expectedWslenv] of [
+    ["", "RUST_TEST_THREADS:TERMAL_TEST_USER_TEMP"],
+    ["TERMAL_TEST_USER_TEMP/l", "RUST_TEST_THREADS:TERMAL_TEST_USER_TEMP"],
+    ["TERMAL_TEST_USER_TEMP/u", "RUST_TEST_THREADS:TERMAL_TEST_USER_TEMP"],
+    ["FOO/p:TERMAL_TEST_USER_TEMP/pu:BAR", "FOO/p:BAR:RUST_TEST_THREADS:TERMAL_TEST_USER_TEMP"],
+    ["TERMAL_TEST_USER_TEMP/p", "RUST_TEST_THREADS:TERMAL_TEST_USER_TEMP"],
+  ]) {
+    const result = fixture.run({
+      extraEnv: {
+        WSL_INTEROP: "1",
+        WSLENV: initialWslenv,
+        TERMAL_TEST_CARGO: "cargo.exe",
+        TERMAL_TEST_USER_TEMP: "/mnt/c/repo/.tmp/t",
+      },
+    });
+    assert.equal(result.status, 0, `WSLENV=${initialWslenv}\nstderr:\n${result.stderr}\nstdout:\n${result.stdout}`);
+    assert.match(result.stdout, /INTEROP_USER_TEMP=C:\\win-path\\t/u);
+    assert.ok(
+      result.stdout.includes(`INTEROP_WSLENV=${expectedWslenv}`),
+      `expected INTEROP_WSLENV=${expectedWslenv} for input ${initialWslenv}, got:\n${result.stdout}`,
+    );
+  }
+});
+
+test("prepareLauncherTestTemp enforces Windows 67-byte Rust fixture budget for WSL Windows Cargo interop", (t) => {
+  const { base, main, env } = createGitCheckout(t, { ignoreTmp: true });
+  const shimDir = join(base, "wsl-shims");
+  mkdirSync(shimDir, { recursive: true });
+  const writeExecutableShim = (name, body) => {
+    const shimPath = join(shimDir, name);
+    writeFileSync(shimPath, `#!/bin/sh\n${body}\n`);
+    if (process.platform !== "win32") chmodSync(shimPath, 0o755);
+    return shimPath;
+  };
+  writeExecutableShim("cargo.exe", "echo stub-cargo-exe");
+  writeExecutableShim("cargo", "echo stub-cargo-linux");
+  const inheritedPath = env.PATH ?? env.Path ?? "";
+  const wslBaseEnv = { ...env };
+  for (const key of Object.keys(wslBaseEnv)) {
+    if (key.toUpperCase() === "PATH") delete wslBaseEnv[key];
+  }
+  const wslEnvWithCargoExe = { ...wslBaseEnv, WSL_INTEROP: "1", PATH: shimDir };
+
+  // Detection matches scripts/test-rust.sh: mounted /mnt/<drive> with cargo.exe
+  // or explicit TERMAL_TEST_CARGO=*.exe enables interop; Linux checkouts and
+  // non-.exe cargo stay native Linux.
+  assert.equal(wslWrapperUsesWindowsInterop("/mnt/c/very/long/checkout", wslEnvWithCargoExe), true);
+  assert.equal(wslWrapperUsesWindowsInterop("/mnt/c/very/long/checkout", { ...wslBaseEnv, WSL_INTEROP: "1", PATH: base }), false);
+  assert.equal(wslWrapperUsesWindowsInterop("/mnt/c/very/long/checkout", { ...wslBaseEnv, PATH: shimDir }), false);
+  assert.equal(wslWrapperUsesWindowsInterop("/home/user/checkout", wslEnvWithCargoExe), false);
+  assert.equal(
+    wslWrapperUsesWindowsInterop("/home/user/checkout", { ...wslEnvWithCargoExe, TERMAL_TEST_CARGO: "cargo.exe" }),
+    true,
+  );
+  assert.equal(
+    wslWrapperUsesWindowsInterop("/mnt/c/very/long/checkout", { ...wslEnvWithCargoExe, TERMAL_TEST_CARGO: "cargo" }),
+    false,
+  );
+  // Pre-resolved Cargo from full/live (`needsCargo`) gates takes precedence over
+  // `/mnt/<drive>` + `cargo.exe` auto-detection so native Linux `cargo` is never
+  // falsely refused under Windows's 67-byte budget.
+  assert.equal(
+    wslWrapperUsesWindowsInterop("/mnt/c/very/long/checkout", wslEnvWithCargoExe, process.platform, {
+      resolvedCargo: "/usr/bin/cargo",
+    }),
+    false,
+  );
+  assert.equal(
+    wslWrapperUsesWindowsInterop("/mnt/c/very/long/checkout", wslEnvWithCargoExe, process.platform, {
+      resolvedCargo: "",
+    }),
+    false,
+  );
+  assert.equal(
+    wslWrapperUsesWindowsInterop("/home/user/checkout", wslEnvWithCargoExe, process.platform, {
+      resolvedCargo: "/mnt/c/Users/dev/.cargo/bin/cargo.exe",
+    }),
+    true,
+  );
+
+  // Under WSL with Windows Cargo interop, an over-budget translated Windows path
+  // is rejected before creating any run-* directory.
+  const longUserTemp = join(base, "wsl-long");
+  const overBudgetWinTests = `C:\\${"a".repeat(48)}\\termal\\tests`;
+  const shortWinTests = "C:\\t\\termal\\tests";
+  const exactDirectWinTests = `C:\\${"p".repeat(WINDOWS_FIXTURE_DIRECTORY_BUDGET - Buffer.byteLength("C:\\\\termal\\tests\\run-x", "utf8"))}\\termal\\tests`;
+  assert.equal(Buffer.byteLength(`${exactDirectWinTests}\\run-x`, "utf8"), WINDOWS_FIXTURE_DIRECTORY_BUDGET);
+
+  const wslPathScript = writeExecutableShim(
+    "wslpath",
+    'if [ "$1" != "-w" ]; then exit 2; fi\nprintf "%s\\n" "$TERMAL_TEST_FAKE_WIN_PATH"',
+  );
+  assert.equal(existsSync(wslPathScript), true);
+
+  const makeInteropOptions = (fakeWinPath, extra = {}) => {
+    const interopEnv = {
+      ...wslBaseEnv,
+      WSL_INTEROP: "1",
+      TERMAL_TEST_CARGO: "cargo.exe",
+      TERMAL_TEST_USER_TEMP: longUserTemp,
+      TERMAL_TEST_FAKE_WIN_PATH: fakeWinPath,
+      PATH: `${shimDir}${delimiter}${inheritedPath}`,
+      ...extra.env,
+    };
+    const options = {
+      root: main,
+      env: interopEnv,
+      platform: "linux",
+      enforceWindowsFixtureBudget: extra.budget ?? "wrapper",
+      ...(extra.resolvedCargo !== undefined ? { resolvedCargo: extra.resolvedCargo } : {}),
+    };
+    if (process.platform === "win32") {
+      options.translateWslPath = () => fakeWinPath;
+    }
+    return options;
+  };
+
+  assert.throws(
+    () => prepareLauncherTestTemp(makeInteropOptions(overBudgetWinTests)),
+    /Windows Rust fixture directory budget exceeded/u,
+  );
+  const longTestsDir = join(longUserTemp, "termal", "tests");
+  assert.deepEqual(existsSync(longTestsDir) ? readdirSync(longTestsDir) : [], []);
+
+  // Under-budget translated Windows path succeeds.
+  const shortPrepared = prepareLauncherTestTemp(makeInteropOptions(shortWinTests));
+  assert.equal(cleanupLauncherTestTemp(shortPrepared, { removeRunRoot: true }).removed, true);
+
+  // Direct cargo.exe test (`direct-win32`) checks the explicit run-x path,
+  // populates Windows interop paths, and forwards all temp variables through
+  // WSLENV while preserving POSIX paths for ordinary Linux childEnv.
+  const explicitRunX = join(longTestsDir, "run-x");
+  const directFit = prepareLauncherTestTemp(makeInteropOptions(exactDirectWinTests, {
+    budget: "direct-win32",
+    env: { TERMAL_TEST_RUN_ROOT: explicitRunX },
+  }));
+  assert.deepEqual(directFit.windowsInteropPaths, {
+    userTemp: exactDirectWinTests.replace(/\\termal\\tests$/u, ""),
+    runRoot: `${exactDirectWinTests}\\run-x`,
+    compileCache: `${exactDirectWinTests.replace(/\\tests$/u, "")}\\node-compile-cache`,
+  });
+  const posixChildEnv = { WSLENV: "FOO/p:TEMP/u:BAR" };
+  applyTestTempEnvironment(posixChildEnv, directFit, "linux");
+  assert.equal(posixChildEnv.TERMAL_TEST_RUN_ROOT, directFit.runRoot);
+  assert.equal(posixChildEnv.WSLENV, "FOO/p:TEMP/u:BAR");
+  const winStageEnv = { WSLENV: "FOO/p:TERMAL_TEST_USER_TEMP/l:TEMP/pu:BAR" };
+  applyTestTempEnvironment(winStageEnv, directFit, "linux", { wslWindowsInterop: true });
+  assert.equal(winStageEnv.TERMAL_TEST_USER_TEMP, directFit.windowsInteropPaths.userTemp);
+  assert.equal(winStageEnv.TERMAL_TEST_RUN_ROOT, directFit.windowsInteropPaths.runRoot);
+  assert.equal(winStageEnv.TEMP, directFit.windowsInteropPaths.runRoot);
+  assert.equal(winStageEnv.TMP, directFit.windowsInteropPaths.runRoot);
+  assert.equal(winStageEnv.TMPDIR, directFit.windowsInteropPaths.runRoot);
+  assert.equal(winStageEnv.NODE_COMPILE_CACHE, directFit.windowsInteropPaths.compileCache);
+  assert.equal(
+    winStageEnv.WSLENV,
+    "FOO/p:BAR:TERMAL_TEST_USER_TEMP:TERMAL_TEST_RUN_ROOT:TEMP:TMP:TMPDIR:NODE_COMPILE_CACHE",
+  );
+  assert.equal(cleanupLauncherTestTemp(directFit, { removeRunRoot: true }).removed, false);
+  assert.throws(
+    () => prepareLauncherTestTemp(makeInteropOptions(exactDirectWinTests, {
+      budget: "wrapper",
+      env: { TERMAL_TEST_RUN_ROOT: explicitRunX },
+    })),
+    /Windows Rust fixture directory budget exceeded/u,
+  );
+
+  // Native Linux cargo (explicit, resolved by full/live, or direct Linux cargo)
+  // skips the Windows budget.
+  const nativeLinuxWrapper = prepareLauncherTestTemp(makeInteropOptions(overBudgetWinTests, {
+    env: { TERMAL_TEST_CARGO: "cargo" },
+  }));
+  assert.equal(cleanupLauncherTestTemp(nativeLinuxWrapper, { removeRunRoot: true }).removed, true);
+  const resolvedLinuxCargo = prepareLauncherTestTemp(makeInteropOptions(overBudgetWinTests, {
+    resolvedCargo: "/usr/bin/cargo",
+  }));
+  assert.equal(cleanupLauncherTestTemp(resolvedLinuxCargo, { removeRunRoot: true }).removed, true);
+  const nativeLinuxDirect = prepareLauncherTestTemp(makeInteropOptions(overBudgetWinTests, {
+    budget: "direct",
+  }));
+  assert.equal(cleanupLauncherTestTemp(nativeLinuxDirect, { removeRunRoot: true }).removed, true);
 });
