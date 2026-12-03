@@ -1,0 +1,29 @@
+{
+  "id": "01a23990-ea3b-70e3-855f-e55f86ed7e2f",
+  "external_ref": null,
+  "title": "Separate already-landed follow-up clause from returned/withdrawn READY replacement in fix-bug.md Step 5",
+  "outcome": "Clearly distinguish already-landed reconciliation and follow-up from replacement of an unlanded READY candidate in .claude/commands/fix-bug.md Step 5.",
+  "acceptance": [
+    ".claude/commands/fix-bug.md Step 5 explicitly separates already-landed reconciliation (reconcile the landing under Step 6, then route any remaining source defect through a fresh follow-up candidate from current master) from replacing an unlanded READY candidate on Merger returned or withdrawn disposition.",
+    "Committed-input check-doc-links.mjs and independent Codex+Claude /review-code pass with zero open in-scope Medium+ findings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "agent-instructions",
+    "authority-text",
+    "follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "scope-and-design",
+    "revision_id": "2742f6798ea74ed3b94da95a8ef3d6ae",
+    "previous": "dff691e00dd8428483ffd3d9a7d9da39",
+    "body_sha256": "cce01d39505e6376b02fdfb02110cd02ee564b18fd98bfc39269d0b5e3b4624d",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T02:10:48.176307800Z"
+    }
+  },
+  "body": "A requirement may block work only if it follows from the agreed scope, design or Greg’s decision. A review finding needs a concrete failure in current code, an observed run or a reproducible case. File unrelated findings separately. Widening requirements needs Greg’s decision. Fix correctness, recovery and technical debt before starting new product features. Get Greg’s input for new user-facing work. Small UI fixes may proceed within scope.\n\nExtend the component that owns the behaviour. Replace obsolete implementations and preserve stored data and authority. Avoid parallel session, authority and recovery mechanisms. For a ruling that changes a contract, have a second architect read it against source before implementation. Run its predicted failing test before changing product code. Reconsider the ruling if the failure does not reproduce.\n\nUse behaviour tests, deterministic counts for performance regressions, and separate benchmarks for throughput or duration. Greg’s instruction (2026-11-30): no timeouts in tests. Reviewers flag timeout-based assertions and synchronization, including timeout guards hidden in test helpers. Synchronize through explicitly driven events and completed work. Exercise production timeout handling by delivering an explicit expiry outcome deterministically. Never fix a test by extending its timeout. For a refusal, show the deciding check, observed reason and available remedy. Pending names the dependency and release condition. Unknown names the missing observation. Return remote reasons to the caller. Assign diagnosis when an expected result is neither recorded nor surfaced. Optimize the workflow against actual completed work, elapsed time, token use and human intervention. Prioritize completing work with its recorded evidence and keeping Engram exchange simple."
+}

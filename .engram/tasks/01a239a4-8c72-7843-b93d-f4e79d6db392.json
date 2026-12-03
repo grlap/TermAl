@@ -1,0 +1,32 @@
+{
+  "id": "01a239a4-8c72-7843-b93d-f4e79d6db392",
+  "external_ref": null,
+  "title": "Remove LLM acceptance-evaluation execution and requirement from TermAl code",
+  "outcome": "TermAl no longer spawns, submits, replays, configures, or requires LLM acceptance evaluations anywhere in its backend, MCP, HTTP, or UI paths, while preserving /review-code reviewers, test execution and verification records, exact-input/source_id checks, and read-only history reading, aligned with Engram's LLM-free done contract.",
+  "acceptance": [
+    "TermAl removes all LLM acceptance-evaluation spawning, submission, replay, evidence-read, automatic refresh/maintenance, and policy/defaults mutation paths: MCP tools (termal_evaluate_acceptance, termal_submit_acceptance_evaluation, termal_read_acceptance_evidence, termal_replay_acceptance_evaluation), HTTP endpoints (/api/sessions/{id}/acceptance-evaluations, /acceptance-evaluation, /acceptance-evidence, /acceptance-evaluation-replay, and /api/projects/{id}/engram/acceptance-evaluation-*), UI AcceptanceEvaluationSettings controls, and host-generated prompt notices directing agents to run LLM acceptance evaluation are removed or return an explicit removed/unsupported refusal without spawning any evaluator session.",
+    "Preserved capabilities remain intact and green: /review-code reviewers (reviewer/explorer/worker delegations and structured review results), test launcher registration and verification-record delivery, exact-input source_id verification and named source roots, and read-only deserialization/display of historical evaluator delegations and stored Engram work history (existing SQLite/JSON state loads cleanly without data loss).",
+    "TermAl's host-to-Engram contract matches the settled Engram done-without-LLM contract agreed with Engram::Coordinator (session-21331) (exact input unchanged + test/verification records, zero LLM evaluator requirement).",
+    "Focused Rust, UI TypeScript/Vitest, and Node helper tests covering removed endpoints/tools, preserved reviewer/test/exact-input/history-read behavior, and clean cargo check / tsc pass on the exact candidate commit alongside double-CLEAN independent reviews."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "acceptance-evaluation",
+    "cross-project",
+    "greg-directed",
+    "urgent"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

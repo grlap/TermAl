@@ -4,7 +4,7 @@
   "title": "Define Merger FULL integration gate queue and autonomous Coder targeted-test rules",
   "outcome": "TermAl skills and landing-authority policy clearly specify autonomous Coder targeted tests, Merger-owned FULL gate queueing and master landing (fast-forward, push, task-data sync, and exact-gated-input install), and post-merge acceptance evaluation.",
   "acceptance": [
-    ".agents/skills/termal-integration/SKILL.md defines the canonical FULL integration gate queue rule owned by the Merger (READY mailbox intake where ACK is neither start nor PASS; priority then arrival-order queueing without preempting an active FULL gate absent an explicit directive; one standalone final FULL gate at a time for linear master preserving the current-parent condition; pre-start master check and clean carry/bounce; event-driven completion, concrete failure/UNKNOWN diagnostics without blind retry, and Merger fast-forward, push, task-data sync, and exact-gated-input installation under published policy before post-merge acceptance evaluation; restart recovery from existing READY handoffs, Engram records, coordinator mail, and host test-run state without a custom Coordination Board schema or global 2-slot cap; and preserving normal exact-input and committed-input check-doc-links.mjs rules for Markdown-only changes without taking a FULL gate slot while deferring origin/master advancement until any in-flight master-targeted FULL gate finishes).",
+    ".agents/skills/termal-integration/SKILL.md defines the canonical FULL integration gate queue rule owned by the Merger (READY mailbox intake where ACK is neither start nor PASS; priority then arrival-order queueing without preempting an active FULL gate absent an explicit directive; one standalone final FULL gate at a time for linear master preserving the current-parent condition; pre-start master check and clean carry/bounce; event-driven completion, concrete failure/UNKNOWN diagnostics without blind retry, and Merger fast-forward, push, task-data sync, and exact-gated-input installation under published policy before post-merge acceptance evaluation; restart recovery from existing READY handoffs, Engram records, coordinator mail, and host test-run state without a custom Coordination Board schema or global 2-slot cap; and preserving normal exact-input and committed-input check-doc-links.mjs rules for Markdown-only changes without taking a FULL gate slot while deferring origin/master advancement until any in-flight master-targeted FULL gate or unfinished landed_pending_post_push entry settles, unless the coordinator directs otherwise).",
     ".agents/skills/termal-integration/references/landing-authority.md preserves Merger-only master commit/push under Greg's 2026-12-02 clarification (\"1. Nie, to merger robi commit i push. Tak?\", mailbox-79513298 #20) and reflects Greg's 2026-12-02 directive (\"Merge ma isc przed ewaluacja.\", mailbox-79513298 #13) in standing Condition 3 so landing precedes acceptance evaluation and the item owner aligns its clean named root with the landed commit (waiting for Merger installation evidence when criteria depend on post-push install or UI rebuild) before independent post-landing acceptance evaluation and done.",
     ".agents/skills/termal-coordination/references/waits.md, .agents/skills/coder-test-execution/SKILL.md, and .agents/skills/coder-test-execution/references/termal-checks.md state in short cross-referencing sentences that Coders run targeted/focused checks autonomously in their own worktree under active holds, conflict/resource, and remote-runner rules without Merger queueing, slot/GO requests, or checking other sessions' unrelated work, align waits.md's Landing row with Merger landing followed by post-merge evaluation, and point to .agents/skills/termal-integration/SKILL.md for the FULL integration gate queue rule.",
     "All relative Markdown links and anchors across the edited files resolve cleanly, the committed-input Markdown link gate passes on the clean candidate commit, independent Codex+Claude /review-code passes with zero open in-scope Medium+ findings, and authority-text exact-wording concurrence, Greg notice, and final-diff audit pass before landing."
@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published Merger FULL integration gate queue, autonomous Coder targeted-test rules, Merger-only master landing, and post-merge acceptance evaluation across the five TermAl skill/policy files on origin/master (f7f2d3ab141220a2e5efe72db979046d0bd51fb0), verified by committed-input link gate, clean Codex+Claude reviews, dual coordinator concurrences, Greg notice, Step 7 final-diff audit, and passed independent post-merge acceptance evaluation.",
+    "completed_at": "2026-12-03T01:04:27.977906100Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

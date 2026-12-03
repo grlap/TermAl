@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "verification-and-recovery",
+    "revision_id": "325a4456a12540e2a17ed83043a4297c",
+    "previous": "e6469427cdcb4af1a923be505ee481e4",
+    "body_sha256": "bec6fc1279458d7107d87c1803f3359ed063a9dd8b3c3e0f90d85acfbc670343",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-03T02:10:48.225601100Z"
+    }
+  },
+  "body": "Use the project launcher and the host’s registered committed-input route in the claim’s named root. Renew the bound claim to cover the run plus margin (interim TTL 10800 s) and retain it until the verification record arrives. Keep the run input unchanged through settlement. Keep a carried check focused on its item, one per claim. Use terminal results and bounded failure diagnostics. Record a missing or refused step once with its owner. Recover a passed run if delivery fails. Investigate a failed test before running it again.\n\nUse Engram’s source_id. Avoid parallel hashes, repository scans and whole-environment snapshots for source identity. Use the actual command, result and artifact. A check inside an operation needs a critical agreed requirement and a concrete failure. For Unified EO use the agreed command, chronology, valid host-observed artifact, equal before/after source_id and existing identity, claim, root, store and committed-declaration checks. Other observations are diagnostic.\n\nAfter the required reviews, checks and landing, close on the recorded evidence. Verify package identity with the existing source_id and Git commit/tree as applicable. Resolve missing or refused check evidence with its owner. Close only on met criteria, and cancel or supersede obsolete work with the real reason. Never manufacture a pass or rerun a successful gate to obtain paperwork."
+}

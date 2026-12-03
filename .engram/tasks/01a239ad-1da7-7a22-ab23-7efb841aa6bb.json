@@ -1,0 +1,28 @@
+{
+  "id": "01a239ad-1da7-7a22-ab23-7efb841aa6bb",
+  "external_ref": null,
+  "title": "Use Engram-specific guidance for detached focused launcher",
+  "outcome": "An accepted detached Engram focused run no longer receives the TermAl-only --notify requirement notice.",
+  "acceptance": [
+    "When an Engram focused launcher running with --detach uses native host test-run-wait completion, TermAl emits applicable guidance without requiring a separate --notify session.",
+    "The TermAl launcher still requires --notify in its existing detached path and existing run settlement is preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "engram",
+    "launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

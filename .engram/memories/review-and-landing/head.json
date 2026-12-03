@@ -5,7 +5,9 @@
   "head": {
     "state": "active",
     "chain": [
-      "06def63693e841fc81401f919f5431e8"
+      "06def63693e841fc81401f919f5431e8",
+      "90e39184721b418b9f6f5d81e4ee2913",
+      "4bae204179b545c8aa78a15e9cfdb5fb"
     ]
   }
 }

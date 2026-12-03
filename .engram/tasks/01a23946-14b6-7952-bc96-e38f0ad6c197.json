@@ -18,12 +18,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Fixed directly in w-f89d9f987edd Candidate 17/18 (landed on origin/master at f7f2d3ab141220a2e5efe72db979046d0bd51fb0, completed and sealed 43729b4a1d954bd1848f71cfa677103a): .agents/skills/termal-integration/SKILL.md:26-29 now explicitly names both the Merger's installation completion wake and superseded-install wake outcomes and keeps installation-dependent criteria open on supersession.",
   "completion": null
 }
