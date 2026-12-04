@@ -1,0 +1,28 @@
+{
+  "id": "01a23e42-c964-7f73-9f37-21fa9e73dbc4",
+  "external_ref": null,
+  "title": "Avoid O(history) BTreeMap cloning in TestRunProjectionCut::capture_history on active-run stage updates",
+  "outcome": "Avoid O(history) BTreeMap cloning in TestRunProjectionCut::capture_history on active-run stage updates",
+  "acceptance": [
+    "When an active test run changes stage (invalidating entries stamp while test_run_compacted is unchanged), TestRunProjectionCut::capture_history reuses shared immutable snapshots (e.g. Arc/copy-on-write) instead of cloning all historical test_run_compacted entries under the StateInner lock, covered by a deterministic test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "performance",
+    "state-lock",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

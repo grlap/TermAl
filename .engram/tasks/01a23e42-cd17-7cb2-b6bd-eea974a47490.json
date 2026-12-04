@@ -1,0 +1,28 @@
+{
+  "id": "01a23e42-cd17-7cb2-b6bd-eea974a47490",
+  "external_ref": null,
+  "title": "Bound periodic 60s review-runs directory backstop enumeration for large main compacted-run directories",
+  "outcome": "Bound periodic 60s review-runs directory backstop enumeration for large main compacted-run directories",
+  "acceptance": [
+    "The periodic 60-second directory-cache backstop does not force full read_dir re-enumeration of an unchanged main review-runs directory containing thousands of historical compacted runs when membership has not changed, covered by a deterministic test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "disk",
+    "performance",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

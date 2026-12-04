@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed workspace_watch fixes on origin/master (4e5e1db78daf773b547a670e661aa00e5d367f21, verified through ef5aec621 and live installed 577485cfa499e7c1999f85040b9bf38d735e0b12 PID 61624): root-level .tmp ignore at ingress, WorkspaceBatchMetadataCache ancestor memoization, delivery-time scratch plain-prefix/file memos, and 250 ms early-drain cooldown. Verified by FULL gates test-0569ed82, test-f45f8e93, test-72cde7fb (all PASS 6/6) and 12x1s live peak observation under concurrent .tmp/ cargo/rustc + node workload (whole-process 1s peak 13,738 OtherOps/s, termal-file-watch 0.0-6.1% core). Independent acceptance evaluation passed 3/3.",
+    "completed_at": "2026-12-03T23:53:15.319735Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

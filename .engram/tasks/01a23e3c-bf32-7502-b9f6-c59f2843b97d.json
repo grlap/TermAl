@@ -1,0 +1,29 @@
+{
+  "id": "01a23e3c-bf32-7502-b9f6-c59f2843b97d",
+  "external_ref": null,
+  "title": "Document the Antigravity ACP review check for TermAl’s Gemini integration",
+  "outcome": "Reviewers of changes to Gemini launch, authentication, or multi-user session access have a clear way to verify that TermAl uses Antigravity within the boundaries documented by Google.",
+  "acceptance": [
+    "docs/features/gemini-cli-integration.md contains one review checkpoint for changes to Gemini launch, authentication, or multi-user session access, with a direct link to section 6 of the Google Antigravity Additional Terms of Service.",
+    "The checkpoint asks reviewers to verify that TermAl launches the official, unmodified `agy acp` runtime, uses ACP at the agent-session level, and leaves native sign-in and Antigravity OAuth credentials with that runtime. It covers the distinction between an ACP session client and a raw model proxy.",
+    "For multi-user access changes, the checkpoint asks reviewers to verify that each user operates under their own entitlements, without sharing or pooling individual subscriptions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "docs",
+    "gemini"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

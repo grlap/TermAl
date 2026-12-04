@@ -1,0 +1,28 @@
+{
+  "id": "01a23e42-c56f-7fc0-bea4-2d1a23bd8640",
+  "external_ref": null,
+  "title": "Clarify outputOffset vs outputLimit range in compact termal_get_session_result description",
+  "outcome": "Compact `termal_get_session_result` pagination guidance accurately scopes the 256-8192 byte range to `outputLimit` only.",
+  "acceptance": [
+    "The compact `termal_get_session_result` description in `src/delegation_mcp.rs` clarifies that `outputOffset` starts at `0` and follows `nextOffsetBytes` until `complete`, while the `256-8192` byte range applies only to `outputLimit`.",
+    "A unit test verifies the updated compact summary stays within the compact tool description byte cap and preserves existing schema structure."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "antigravity",
+    "mcp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
