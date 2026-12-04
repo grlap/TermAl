@@ -2,6 +2,7 @@
 // Owns isolated temporary repositories, immutable repository byte seeds,
 // and refcounted in-process capacity overrides; never changes product behavior.
 import fs, {
+  chmodSync,
   copyFileSync,
   cpSync,
   lstatSync,
@@ -145,12 +146,30 @@ export async function workerExit(detached) {
   }
 }
 
+// Writes a fixture-owned stand-in for a toolchain executable that runs this
+// Node. Windows gets a copy of node.exe, which is self-contained. Elsewhere a
+// copied binary may not start: Homebrew's macOS node loads libnode through an
+// @rpath relative to its own location, which a copy elsewhere cannot find. A
+// one-line exec script stays fixture-owned and never links or modifies the
+// installed Node binary.
+export function writeNodeStandIn(path) {
+  if (process.platform === "win32") {
+    copyFileSync(process.execPath, path);
+    return;
+  }
+  writeFileSync(path, `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`);
+  chmodSync(path, 0o755);
+}
+
 // The seed is never handed to a test. Only its committed files and independent
 // Git storage are copied; each test creates its own runtime metadata below.
 let repositorySeed;
 let repositorySeedError;
+let sourceMetadataSeed;
+let sourceMetadataSeedError;
 after(() => {
   if (repositorySeed) removeFixture(repositorySeed);
+  if (sourceMetadataSeed) removeFixture(sourceMetadataSeed);
 });
 
 export function repositorySeedRoot() {
@@ -228,16 +247,58 @@ export async function repository(t, callback, sourceEnv = fixtureEnv, directory 
     withHostedRegistrationFixture(root, env, (hostedEnv) => callback(root, hostedEnv)));
 }
 
-export async function sourceMetadataRepository(t, callback) {
-  await repository(t, async (root, env) => {
-    mkdirSync(join(root, "scripts"));
-    copyFileSync(launcherScript, join(root, "scripts", "test-launcher.mjs"));
-    for (const args of [["add", "scripts/test-launcher.mjs"],
-      ["commit", "--quiet", "--no-gpg-sign", "-m", "launcher source fixture"]]) {
-      execFileSync("git", args, { cwd: root, env, windowsHide: true });
+export function sourceMetadataSeedRoot() {
+  if (sourceMetadataSeedError) throw sourceMetadataSeedError;
+  if (sourceMetadataSeed) return sourceMetadataSeed;
+  const directory = join(projectRoot, ".tmp");
+  mkdirSync(directory, { recursive: true });
+  sourceMetadataSeed = mkdtempSync(join(directory, "launcher-source-seed-"));
+  try {
+    copyRepositorySeed(sourceMetadataSeed);
+    const env = isolatedGitEnvironment(fixtureEnv);
+    mkdirSync(join(sourceMetadataSeed, "scripts"));
+    copyFileSync(launcherScript, join(sourceMetadataSeed, "scripts", "test-launcher.mjs"));
+    for (const args of [
+      ["add", "scripts/test-launcher.mjs"],
+      ["commit", "--quiet", "--no-gpg-sign", "-m", "launcher source fixture"],
+    ]) {
+      execFileSync("git", args, { cwd: sourceMetadataSeed, env, windowsHide: true });
     }
-    await callback(root, env);
-  });
+  } catch (error) {
+    sourceMetadataSeedError = error;
+    throw error;
+  }
+  return sourceMetadataSeed;
+}
+
+export function copySourceMetadataSeed(root) {
+  const seed = sourceMetadataSeedRoot();
+  for (const name of ["tracked.txt", ".gitignore", "ui", "scripts", ".git/HEAD", ".git/config",
+    ".git/index", ".git/objects", ".git/refs"]) {
+    cpSync(join(seed, name), join(root, name), {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter(path) {
+        const entry = lstatSync(path);
+        if (!entry.isFile() && !entry.isDirectory()) {
+          throw new Error(`Source metadata seed contains a non-regular entry: ${path}`);
+        }
+        return true;
+      },
+    });
+  }
+}
+
+export async function sourceMetadataRepository(t, callback) {
+  const root = mkdtempSync(join(testTempDirectory(), "launcher-fixture-"));
+  removeFixtureOnPass(t, root);
+  copySourceMetadataSeed(root);
+  const env = isolatedGitEnvironment(fixtureEnv);
+  Object.assign(env, writeUiBootstrapFixture(root, join(root, ".git")));
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import=${writeDiskCapacityFixture(root)}`.trim();
+  await withFixtureStatfs(t, () =>
+    withHostedRegistrationFixture(root, env, (hostedEnv) => callback(root, hostedEnv)));
 }
 
 export async function isolatedDetachedRepository(t, callback) {

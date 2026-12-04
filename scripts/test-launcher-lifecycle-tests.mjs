@@ -974,6 +974,8 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
     });
   });
 
+  describe("lifecycle-late", { concurrency: 4 }, () => {
+  const execFileAsync = promisify(execFile);
   test("launcher cancel ends an owned detached child tree", async (t) => {
     await lifecycleRepository(t, async (root, sourceEnv) => {
       const env = { ...sourceEnv };
@@ -997,9 +999,9 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       };
       try {
         const pids = await tree.ready(worker.completion);
-        const posted = spawnSync(process.execPath, [launcher, "cancel", runDir], {
-          cwd: root, env: { ...env, [cancelKeyEnvironment]: key }, encoding: "utf8",
-        });
+        const posted = await execFileAsync(process.execPath, [launcher, "cancel", runDir], {
+          cwd: root, env: { ...env, [cancelKeyEnvironment]: key }, encoding: "utf8", windowsHide: true,
+        }).then((out) => ({ status: 0, ...out }), (err) => ({ status: err.code ?? 1, stdout: err.stdout ?? "", stderr: err.stderr ?? "" }));
         assert.equal(posted.status, 0, posted.stderr);
         const exit = await waitForExit();
         assert.equal(exit.code, 1);
@@ -1227,7 +1229,9 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
           { TERMAL_OWNER_DUP: "upper", termal_owner_dup: "lower", CARGO_TARGET_DIR: "upper-target", cargo_target_dir: "lower-target" },
         ]) {
           const duplicateEnv = { ...env, ...duplicates };
-          const native = spawnSync(process.execPath, ["-e", read], { cwd: root, env: duplicateEnv, encoding: "utf8" });
+          const native = await execFileAsync(process.execPath, ["-e", read], {
+            cwd: root, env: duplicateEnv, encoding: "utf8", windowsHide: true,
+          }).then((out) => ({ status: 0, ...out }), (err) => ({ status: err.code ?? 1, stdout: err.stdout ?? "", stderr: err.stderr ?? "" }));
           assert.equal(native.status, 0, native.stderr);
           const run = await createRun({ root, stages: [{ name: "focused", command: process.execPath, args: ["-e", read] }] }, duplicateEnv);
           const outcome = await executeRun(run, duplicateEnv);
@@ -1254,5 +1258,6 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       assert.equal(existsSync(join(runDir, "notification.json")), false);
       assert.match(readFileSync(join(runDir, "stall-focused-1.message.txt"), "utf8"), /pid=12345/u);
     });
+  });
   });
 }

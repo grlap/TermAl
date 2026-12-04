@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, existsSync, readdirSync, rmSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import { promisify } from "node:util";
+import test, { describe } from "node:test";
 import {
   applyTestTempEnvironment,
   cleanupLauncherTestTemp,
@@ -591,6 +592,47 @@ function createRustWrapperFixture(t) {
       const shellArgs = ["-c", script, sourceViaUlimitMock ? "scripts/test-rust.sh" : "wrapper-test", ...args];
       return spawnSync(shell, shellArgs, { cwd: repoDir, env, encoding: "utf8" });
     },
+    async runAsync({ preCommand = "", extraEnv = {}, args = [], sourceViaUlimitMock = false } = {}) {
+      const shell = resolvePosixShell();
+      const env = { ...process.env };
+      delete env.TERMAL_TEST_THREADS;
+      delete env.RUST_TEST_THREADS;
+      delete env.TERMAL_TEST_FD_LIMIT;
+      delete env.TERMAL_TEST_RUN_ROOT;
+      env.TERMAL_TEST_SHIM_DIR = shimDir;
+      env.TERMAL_TEST_CARGO = process.execPath;
+      env.TERMAL_TEST_USER_TEMP = tempDir;
+      for (const [key, value] of Object.entries(extraEnv)) {
+        if (value === undefined) delete env[key];
+        else env[key] = value;
+      }
+      const invoke = sourceViaUlimitMock
+        ? '. "$0" "$@"'
+        : 'exec sh scripts/test-rust.sh "$@"';
+      const script = [
+        'shim_posix=$(CDPATH= cd "$TERMAL_TEST_SHIM_DIR" && pwd)',
+        'PATH="$shim_posix:$PATH"',
+        'export PATH',
+        preCommand,
+        invoke,
+      ].filter(Boolean).join("; ");
+      const shellArgs = ["-c", script, sourceViaUlimitMock ? "scripts/test-rust.sh" : "wrapper-test", ...args];
+      try {
+        const { stdout, stderr } = await promisify(execFile)(shell, shellArgs, {
+          cwd: repoDir,
+          env,
+          encoding: "utf8",
+          windowsHide: true,
+        });
+        return { status: 0, stdout, stderr };
+      } catch (error) {
+        return {
+          status: typeof error.code === "number" ? error.code : 1,
+          stdout: error.stdout ?? "",
+          stderr: error.stderr ?? "",
+        };
+      }
+    },
   };
 }
 
@@ -609,66 +651,65 @@ function assertWrapperThreads(result, expected) {
   );
 }
 
-test("scripts/test-rust.sh preserves override precedence and rejects invalid values", (t) => {
+describe("rust-wrapper", { concurrency: 4 }, () => {
+test("scripts/test-rust.sh preserves override precedence and rejects invalid values", async (t) => {
   const fixture = createRustWrapperFixture(t);
   fixture.writeShim("uname", "echo Linux");
   fixture.writeShim("nproc", "echo 24");
 
-  const both = fixture.run({
+  const both = await fixture.runAsync({
     extraEnv: { TERMAL_TEST_THREADS: "6", RUST_TEST_THREADS: "2" },
     args: ["--", "--nocapture"],
   });
   assertWrapperThreads(both, "6");
   assert.ok(both.stdout.includes('STUB_ARGS=["--","--nocapture"]'), both.stdout);
 
-  const rustOnly = fixture.run({ extraEnv: { RUST_TEST_THREADS: "5" } });
+  const rustOnly = await fixture.runAsync({ extraEnv: { RUST_TEST_THREADS: "5" } });
   assertWrapperThreads(rustOnly, "5");
 
   for (const bad of ["0", "00", "abc", "-1", "1 6"]) {
-    const failed = fixture.run({ extraEnv: { TERMAL_TEST_THREADS: bad } });
+    const failed = await fixture.runAsync({ extraEnv: { TERMAL_TEST_THREADS: bad } });
     assert.equal(failed.status, 2, `expected exit 2 for TERMAL_TEST_THREADS=${bad}, stderr:\n${failed.stderr}`);
     assert.match(failed.stderr, /TERMAL_TEST_THREADS must be a positive integer/u);
   }
 });
 
-test("scripts/test-rust.sh scales default threads with CPU count and clamps 4..=12", (t) => {
-  const cases = [
-    ["Linux", "echo 2", "exit 1", undefined, "4"],
-    ["Linux", "echo 8", "exit 1", undefined, "4"],
-    ["Linux", "echo 16", "exit 1", undefined, "8"],
-    ["Linux", "echo 24", "exit 1", undefined, "12"],
-    ["Linux", "echo 144", "exit 1", undefined, "12"],
-    ["Linux", "printf '  0016\\r\\n'", "exit 1", undefined, "8"],
-    ["Linux", "printf '1 6\\n'", "exit 1", undefined, "4"],
-    ["Linux", "printf '1\\n6\\n'", "exit 1", undefined, "4"],
-    ["Linux", "exit 1", "echo 20", undefined, "10"],
-    ["Linux", "exit 1", "exit 1", undefined, "4"],
-    ["MINGW64_NT-10.0", "exit 1", "exit 1", "18", "9"],
-    ["MINGW64_NT-10.0", "exit 1", "exit 1", "1 6", "4"],
-    ["MINGW64_NT-10.0", "exit 1", "exit 1", "bogus", "4"],
-  ];
-  for (const [os, nprocBody, getconfBody, numProcs, expected] of cases) {
+for (const [index, [os, nprocBody, getconfBody, numProcs, expected]] of [
+  ["Linux", "echo 2", "exit 1", undefined, "4"],
+  ["Linux", "echo 8", "exit 1", undefined, "4"],
+  ["Linux", "echo 16", "exit 1", undefined, "8"],
+  ["Linux", "echo 24", "exit 1", undefined, "12"],
+  ["Linux", "echo 144", "exit 1", undefined, "12"],
+  ["Linux", "printf '  0016\\r\\n'", "exit 1", undefined, "8"],
+  ["Linux", "printf '1 6\\n'", "exit 1", undefined, "4"],
+  ["Linux", "printf '1\\n6\\n'", "exit 1", undefined, "4"],
+  ["Linux", "exit 1", "echo 20", undefined, "10"],
+  ["Linux", "exit 1", "exit 1", undefined, "4"],
+  ["MINGW64_NT-10.0", "exit 1", "exit 1", "18", "9"],
+  ["MINGW64_NT-10.0", "exit 1", "exit 1", "1 6", "4"],
+  ["MINGW64_NT-10.0", "exit 1", "exit 1", "bogus", "4"],
+].entries()) {
+  test(`scripts/test-rust.sh scales default threads with CPU count and clamps 4..=12 (#${index + 1})`, async (t) => {
     const fixture = createRustWrapperFixture(t);
     fixture.writeShim("uname", `echo ${os}`);
     fixture.writeShim("nproc", nprocBody);
     fixture.writeShim("getconf", getconfBody);
     fixture.writeShim("sysctl", "exit 1");
-    const result = fixture.run({ extraEnv: { NUMBER_OF_PROCESSORS: numProcs } });
+    const result = await fixture.runAsync({ extraEnv: { NUMBER_OF_PROCESSORS: numProcs } });
     assertWrapperThreads(result, expected);
-  }
-});
+  });
+}
 
-test("scripts/test-rust.sh handles Darwin low, unknown, raised, high, and unlimited FD limits deterministically", (t) => {
-  const cases = [
-    { soft: "256", hard: "256", expected: "4" },
-    { soft: "512", hard: "512", expected: "4" },
-    { soft: "fail", hard: "fail", expected: "4" },
-    { soft: "1024", hard: "1024", expected: "12" },
-    { soft: "2048", hard: "4096", expected: "12" },
-    { soft: "unlimited", hard: "unlimited", expected: "12" },
-    { soft: "256", hard: "4096", expected: "12" },
-  ];
-  for (const { soft, hard, expected } of cases) {
+for (const [index, { soft, hard, expected }] of [
+  { soft: "256", hard: "256", expected: "4" },
+  { soft: "512", hard: "512", expected: "4" },
+  { soft: "fail", hard: "fail", expected: "4" },
+  { soft: "1024", hard: "1024", expected: "12" },
+  { soft: "2048", hard: "4096", expected: "12" },
+  { soft: "unlimited", hard: "unlimited", expected: "12" },
+  { soft: "256", hard: "4096", expected: "12" },
+].entries()) {
+  test(`scripts/test-rust.sh handles Darwin low, unknown, raised, high, and unlimited FD limits deterministically (#${index + 1})`, async (t) => {
     const fixture = createRustWrapperFixture(t);
     fixture.writeShim("uname", "echo Darwin");
     fixture.writeShim("sysctl", "echo 24");
@@ -680,9 +721,10 @@ test("scripts/test-rust.sh handles Darwin low, unknown, raised, high, and unlimi
           `mock_hard=${hard}`,
           'ulimit() { if [ "$1" = "-S" ] && [ "$2" = "-n" ] && [ "$#" -eq 2 ]; then echo "$mock_soft"; elif [ "$1" = "-H" ] && [ "$2" = "-n" ] && [ "$#" -eq 2 ]; then echo "$mock_hard"; elif [ "$1" = "-S" ] && [ "$2" = "-n" ] && [ "$#" -eq 3 ]; then mock_soft=$3; return 0; else return 1; fi; }',
         ].join("; ");
-    const result = fixture.run({ preCommand, sourceViaUlimitMock: true });
+    const result = await fixture.runAsync({ preCommand, sourceViaUlimitMock: true });
     assertWrapperThreads(result, expected);
-  }
+  });
+}
 });
 
 function createGitCheckout(t, { ignoreTmp = true } = {}) {
