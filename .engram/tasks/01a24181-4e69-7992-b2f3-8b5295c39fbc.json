@@ -1,0 +1,29 @@
+{
+  "id": "01a24181-4e69-7992-b2f3-8b5295c39fbc",
+  "external_ref": null,
+  "title": "Add deterministic non-executing command-spec wiring check for federation onboarding probes",
+  "outcome": "Add deterministic non-executing command-spec wiring check for federation onboarding probes",
+  "acceptance": [
+    "A small non-executing command-spec builder seam in src/federation_onboarding_engram.rs and src/federation_onboarding_probe.rs lets unit tests deterministically assert that production run_federation_engram_probe and federation_probe_command pass exact program, args, and current_dir without launching a real shell bounded by the 2 s deadline.",
+    "Focused federation_onboarding_external tests pass deterministically with unchanged production 2 s deadlines."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "review-followup",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

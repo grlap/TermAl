@@ -1,0 +1,29 @@
+{
+  "id": "01a24181-522e-7361-af93-05fcef556393",
+  "external_ref": null,
+  "title": "Clean up injected test naming and dead per-platform setup in federation_onboarding_external.rs",
+  "outcome": "Clean up injected test naming and dead per-platform setup in federation_onboarding_external.rs",
+  "acceptance": [
+    "Rename federation_onboarding_local_probe_resolves_paths_and_reaps_fixed_child to match its injected contract assertions, remove dead per-platform config.binary/config.args rewrites in the injected summary test, and narrow the synthetic timeout assertions to Unavailable status and error chain retention.",
+    "Focused tests::federation_onboarding_external:: pass deterministically."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "review-followup",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

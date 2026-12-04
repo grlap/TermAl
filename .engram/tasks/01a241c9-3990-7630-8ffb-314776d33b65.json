@@ -1,0 +1,28 @@
+{
+  "id": "01a241c9-3990-7630-8ffb-314776d33b65",
+  "external_ref": null,
+  "title": "Keep active foreground HostObserved command card Running on exit-less completion mirror",
+  "outcome": "Active foreground HostObserved command cards remain Running on exit-less completion mirrors until an identity-matched numeric exit arrives.",
+  "acceptance": [
+    "An exit-less active foreground HostObserved completion mirror (status completed with missing exitCode / EngramCommandExit::Unknown) leaves the original command card in Running state across both multiline/unrecognized and focused launch-only paths without dispatching Error to the transcript recorder until an identity-matched numeric exit arrives.",
+    "Deterministic regressions cover both active multiline and focused launch-only foreground HostObserved calls and pass under committed-input checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "host-recording"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

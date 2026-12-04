@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Parallelized Node helper test suites into 22 files and seeded Git fixtures in commit-input and source-metadata tests, cutting node-helper-tests wall-clock time from 19-28m (20m17s/21m18s) down to 4m53s-6m55s (6m17.8s in FULL) with 640/640 PASS (landed 99cf28c76836324539bc1b261f4838fc22a97e10, installed target/release/termal.exe, independent evaluation 890c7d39 4/4 PASS).",
+    "completed_at": "2026-12-04T13:48:53.548019100Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

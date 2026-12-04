@@ -1,0 +1,28 @@
+{
+  "id": "01a241c9-39e9-7c31-b640-57ec1b887067",
+  "external_ref": null,
+  "title": "Require explicit matching cwd in saturated-tombstone turnless completion fallback",
+  "outcome": "Saturated-tombstone turnless completion fallback requires an explicit matching cwd so delayed cwd-less completions cannot close an ordinary successor in another directory.",
+  "acceptance": [
+    "In CodexLaunchCalls::should_block_turnless_completion when the per-key tombstone eviction table is saturated (closed_host_bound_evicted_all_keys_thread), the active open ordinary-command exception requires an explicit matching cwd string on the turnless completion payload rather than accepting an absent cwd.",
+    "Deterministic regressions verify that a cwd-less delayed turnless completion stays blocked after 513+ closed HostObserved keys while a fresh ordinary command with an explicit matching cwd still finalizes cleanly."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "host-recording"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a2419a-6ecb-75f0-bc7b-37b52a0dc468",
+  "external_ref": null,
+  "title": "federation_shutdown_unwind spawns 8 parallel children inheriting RUST_BACKTRACE=1 and timing out at 60s symbolizing 1.59 GB Windows PDB into Stdio::null()",
+  "outcome": "Eliminate the 60s Windows FULL-gate timeout affecting all 8 federation_shutdown_unwind subprocess tests by suppressing discarded RUST_BACKTRACE=1 PDB symbolization on intentional catch_unwind panics in unwind_child, without weakening assertions or inflating timeouts.",
+  "acceptance": [
+    "src/tests/federation_shutdown_unwind.rs::unwind_child sets .env(\"RUST_BACKTRACE\", \"0\") and .env_remove(\"TERMAL_TEST_PANIC_JOURNAL\") on the child command only, disabling panic-journal backtrace capture for those eight isolated child processes while preserving all eight unwind regression scenarios, assertions, stderr capture, exit status checks, subprocess isolation, deadlock guard limit, parent panic journal, and launcher configuration.",
+    "Committed-input focused verification of tests::federation_executor_delivery::recovery_regressions::round_four::shutdown_unwind:: with ordinary parent launcher settings (RUST_BACKTRACE=1 and active TERMAL_TEST_PANIC_JOURNAL) passes all cases with 0 failures."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "gate-load",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
