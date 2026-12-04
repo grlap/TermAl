@@ -54,18 +54,13 @@ fn legacy_scope_fanout_memory_model() {
     let before = memory();
     for n in 0..4000 {
         let event = event(n);
-        tx.send((
-            EngramHost::watcher_arrival_now(),
-            WorkspaceWatchObservation::capture(&event),
-            event,
-        ))
-        .unwrap();
+        tx.send(event).unwrap();
     }
     drop(tx);
     let held = memory();
     let mut pending = BTreeMap::<String, WorkspaceFileChangeEvent>::new();
     let mut drained = 0;
-    for (_, _, event) in rx {
+    for event in rx {
         drained += 1;
         for change in workspace_file_changes_from_notify_event(&event, &scopes) {
             let key = workspace_file_change_event_key(&change);
@@ -110,7 +105,7 @@ fn shared_trie_memory_effect() {
     let mut pending = WorkspacePendingChanges::default();
     let now = std::time::Instant::now();
     for n in 0..4000 {
-        pending.ingest(Ok(event(n)), EngramHost::watcher_arrival_now(), now);
+        pending.ingest(Ok(event(n)), now);
     }
     let held = memory();
     let (nodes, charged_bytes) = pending.root.usage();

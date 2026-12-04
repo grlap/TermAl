@@ -277,11 +277,6 @@ pub(crate) struct EngramTurnCheck {
     #[cfg(test)]
     pub(crate) toolchain: Arc<EngramToolchainCapture>,
     pub(crate) started_at: String,
-    /// Its start's point in the watcher order (`engram_watcher_order_tick`),
-    /// taken with `started_at` before its source snapshot: a watcher
-    /// notification that arrived before it cannot fence it. `None` fences on
-    /// every notification.
-    pub(crate) started_order: Option<u64>,
     /// The Codex sandbox mode the turn ran under, when known. Other
     /// runtimes' approval modes are not sandboxes, so they have none.
     #[cfg(test)]
@@ -306,25 +301,6 @@ pub(crate) struct EngramTurnCheck {
     /// of it earns no credit is told as that cause, not as an overlap to run
     /// again, and a later end of that work does not erase it.
     pub(crate) fenced_by_outstanding: Option<ClaudeHazardCause>,
-    /// For a launcher full gate still being launched: a file change the
-    /// workspace watcher saw in its worktree meanwhile. It carries over as the
-    /// fence of the carried check (`engram_carry_check`), since the run may
-    /// have tested that change.
-    pub(crate) watcher_fence: Option<String>,
-    /// Bounded first-notification provenance, kept separate from the legacy
-    /// refusal text and logged off-lock when the fence is installed.
-    pub(crate) watcher_provenance: Option<String>,
-    /// Exact-root Cargo sibling events awaiting a carried gate's terminal
-    /// settlement. Kept on the check so launch-time events carry with it.
-    pub(crate) watcher_cargo_candidates: Vec<EngramCargoTargetCandidate>,
-    /// For a launcher full gate: the cause of the first watcher change that
-    /// did not fence it because its notification arrived before the gate's
-    /// start stamp (`started_order`), and the latest such arrival in the
-    /// watcher order. The stamp can lag the launcher's own start, so
-    /// settlement refuses the gate with this cause unless its run's
-    /// registration with this host came after that arrival
-    /// (`engram_settle_carried_check`).
-    pub(crate) watcher_exempted: Option<(String, u64)>,
     /// The runtime supplied only part of the output. Diagnostic metadata,
     /// never passing evidence; the persisted file path is not retained.
     pub(crate) runtime_output_cut: bool,
@@ -762,8 +738,8 @@ pub(crate) fn engram_turn_named_root_key(record: &SessionRecord) -> Option<Strin
 /// What this leaves unseen: a session that went into another session's
 /// worktree by a `cd` TermAl could not follow, and wrote there only
 /// transiently or only in a directory Git ignores. A write that stays is
-/// caught by the source snapshots of the check it landed under, and for a
-/// carried gate by the launcher's fingerprint and the workspace watcher too.
+/// caught by the before/after complete `source_id` snapshots of the check it
+/// landed under.
 /// The wider reading, that such a command may have run in every worktree,
 /// marked every check on the host for as long as one session had a command
 /// running from a shell TermAl had lost (a Claude background call counts as
@@ -1338,7 +1314,6 @@ impl AppState {
         // Observe this command's boundary before off-lock target/capture work.
         // The launcher still must start at or after this correlated event.
         let started_at = engram_command_started_at();
-        let started_order = engram_watcher_order_tick();
         // The Claude reader records commands only from its Bash tool. Other
         // readers supply Ambient provenance, which establishes no dialect.
         let dialect = match provenance {
@@ -2034,7 +2009,6 @@ impl AppState {
             .engram
             .unended_check_closures
             .retain(|closed| closed.key != key);
-        let watch_root = target.root.clone();
         record.engram.active_turn_checks.push(EngramTurnCheck {
             host_turn_ref,
             key: key.to_owned(),
@@ -2045,24 +2019,17 @@ impl AppState {
             #[cfg(test)]
             toolchain,
             started_at,
-            started_order: Some(started_order),
             #[cfg(test)]
             sandbox,
             start_basis,
             overlapped,
             overlap_cause,
             fenced_by_outstanding: restricted_by,
-            watcher_fence: None,
-            watcher_provenance: None,
-            watcher_cargo_candidates: Vec::new(),
-            watcher_exempted: None,
             runtime_output_cut: false,
             end: None,
             ended_at: None,
             keyed_by_line: ran == Some(key),
         });
-        inner.note_workspace_watch_root(&watch_root);
-        inner.note_workspace_watch_active_check();
     }
 
     /// The runtime of `session_id` said again what the running command `key`
@@ -2987,7 +2954,6 @@ impl AppState {
             EngramLaunchDisposition::Ordinary => {}
             EngramLaunchDisposition::Carry => {
                 let mut launched = record.engram.active_turn_checks.remove(position);
-                let watch_root = launched.target.root.clone();
                 if let Some(cause) = other_writer {
                     launched.note_overlap(|| cause);
                 }
@@ -2999,8 +2965,6 @@ impl AppState {
                     eprintln!("engram> session={session_id} {line}");
                     record.engram.set_pending_source_root_line(line);
                 }
-                inner.note_workspace_watch_root(&watch_root);
-                inner.note_workspace_watch_active_check();
                 return;
             }
             EngramLaunchDisposition::Drop(why) => {

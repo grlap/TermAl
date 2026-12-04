@@ -2085,15 +2085,10 @@ pub(crate) struct StateInner {
     /// Memory only, one count for the host.
     pub(crate) engram_source_root_validations_live: Arc<std::sync::atomic::AtomicUsize>,
     /// Memory-only live watch roots registered immediately as projects,
-    /// sessions, named source roots, or checks become active, so watcher
+    /// sessions or named source roots become active, so watcher
     /// ingress does not drop nested `.tmp/` worktree edits before the next
     /// periodic root reconciliation.
     pub(crate) workspace_watch_live_roots: Arc<Mutex<WorkspaceWatchLiveRoots>>,
-    /// Memory-only flag indicating whether any local session currently holds an
-    /// active turn check or carried check, so root-level `.tmp/` events can be
-    /// dropped at ingress when idle and checked for symlink/junction aliases
-    /// into source while checks are open.
-    pub(crate) workspace_watch_has_active_checks: Arc<std::sync::atomic::AtomicBool>,
     /// The test launcher's runs, mirrored from their run directories by the
     /// rescan in `test_runs.rs`. Memory only: disk stays the record.
     pub(crate) test_runs: TestRunIndex,
@@ -2289,7 +2284,6 @@ impl StateInner {
             test_acceptance_source_owner_capture: None,
             engram_source_root_validations_live: Arc::default(),
             workspace_watch_live_roots: Arc::default(),
-            workspace_watch_has_active_checks: Arc::default(),
             test_runs: TestRunIndex::default(),
             test_run_registrations: TestRunRegistrationStore::default(),
             pending_retired_check_receipts: HashMap::new(),

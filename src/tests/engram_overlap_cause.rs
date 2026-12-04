@@ -90,24 +90,29 @@ fn a_lone_launch_beside_a_reading_read_only_child_is_carried() {
         turn.record(|record| record.engram.carried_checks[0].fence.clone()),
         None
     );
-    let canonical = fs::canonicalize(&worktree).expect("the worktree canonicalizes");
-    let change = |path: PathBuf| WorkspaceFileChangeEvent {
-        path: path.to_string_lossy().into_owned(),
-        kind: WorkspaceFileChangeKind::Modified,
-        root_path: None,
-        session_id: None,
-        mtime_ms: None,
-        size_bytes: None,
-    };
-    // A build's output under target/ never reaches the check: the watcher
-    // drops it before it reports a change.
-    assert!(is_ignored_workspace_file_event_path(
-        &canonical.join("target").join("debug").join("termal.d"),
-        &canonical
-    ));
-    // The worktree's own scratch directory reaches it and fences nothing.
-    turn.state
-        .note_engram_workspace_file_changes(&[change(canonical.join(".tmp").join("reviewer.log"))]);
+    let canonical = normalize_user_facing_path(
+        &fs::canonicalize(&worktree).expect("the worktree canonicalizes"),
+    );
+    let scopes = [WorkspaceFileWatchScope {
+        root_path: canonical.clone(),
+        session_id: Some(turn.session_id.clone()),
+    }];
+    // Build output under target/ and root .tmp/ scratch are ignored at watcher
+    // ingress (no UI publication) and never fence the carried gate.
+    for ignored in [
+        canonical.join("target").join("debug").join("termal.d"),
+        canonical.join(".tmp").join("reviewer.log"),
+    ] {
+        let event = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Content,
+        )))
+        .add_path(ignored);
+        assert!(
+            turn.state
+                .process_workspace_watch_event(&event, &scopes)
+                .is_empty()
+        );
+    }
     assert_eq!(
         turn.record(|record| record.engram.carried_checks[0].fence.clone()),
         None

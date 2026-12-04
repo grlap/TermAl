@@ -227,6 +227,175 @@ fn a_clean_registered_check_is_a_closing_baseline_without_a_prior_checkpoint() {
 }
 
 #[test]
+fn workspace_watcher_events_do_not_withhold_the_registered_closing_baseline() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = start_named("registered-watcher-no-veto");
+    let directory = root(&turn);
+    let watched_root = normalize_user_facing_path(&fs::canonicalize(&directory).unwrap());
+    let tracked = watched_root.join("README.md");
+    let original = fs::read(&tracked).unwrap();
+    let commit = run_git_test_command_output(&directory, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    let source = owner_envelope(&directory)["source_id"].clone();
+    let full_command = "node scripts/test-launcher.mjs full --input commit";
+
+    // Start a registered full-launcher check (the exact command class that
+    // previously received `watcher_fence` while `check.end.is_none()`).
+    let mut recorder = turn.recorder();
+    recorder
+        .command_started_in(
+            "watcher-no-veto-full",
+            full_command,
+            Some(full_command),
+            Some(&directory.to_string_lossy()),
+        )
+        .unwrap();
+    turn.wait_for_snapshots();
+    assert!(
+        turn.record(|record| record
+            .engram
+            .active_turn_checks
+            .iter()
+            .any(|check| check.key == "watcher-no-veto-full" && check.end.is_none())),
+        "full-launcher check must be open when watcher events arrive"
+    );
+
+    let started = test_run_timestamp();
+    let run_id = format!("test-{}", Uuid::new_v4());
+    let run_dir = EngramHost::run_artifact_directory(&directory)
+        .unwrap()
+        .join(&run_id);
+    fs::create_dir_all(&run_dir).unwrap();
+    let rust_argv = ["cargo", "test", "--lib"];
+    let vitest_argv = ["npx", "vitest", "run"];
+    let request = json!({
+        "runId": run_id, "root": directory.to_string_lossy(), "owner": turn.session_id,
+        "creatorPid": std::process::id(), "started": started,
+        "input": "commit", "full": true, "detached": false,
+        "sourceId": source,
+        "stages": [
+            { "name": "rust-tests", "command": rust_argv[0], "args": &rust_argv[1..] },
+            { "name": "vitest", "command": vitest_argv[0], "args": &vitest_argv[1..] }
+        ],
+    });
+    fs::write(
+        run_dir.join("request.json"),
+        serde_json::to_vec(&request).unwrap(),
+    )
+    .unwrap();
+    turn.state
+        .register_test_run(
+            &turn.session_id,
+            RegisterTestRunRequest {
+                run_id: run_id.clone(),
+                run_directory: test_run_display_path(&run_dir),
+            },
+        )
+        .unwrap();
+
+    // Deliver a tracked-file edit + restore and `.tmp/` SQLite churn through
+    // the workspace watcher *after* the opening capture and *before* command
+    // completion while the full-launcher check is active.
+    let scopes = [WorkspaceFileWatchScope {
+        root_path: watched_root.clone(),
+        session_id: Some(turn.session_id.clone()),
+    }];
+    fs::write(&tracked, "transient\n").unwrap();
+    let source_event = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+        notify::event::DataChange::Content,
+    )))
+    .add_path(tracked.clone());
+    let published = turn
+        .state
+        .process_workspace_watch_event(&source_event, &scopes);
+    assert!(
+        published
+            .iter()
+            .any(|change| change.path == tracked.to_string_lossy()),
+        "normal UI watcher event stays delivered during an active full check"
+    );
+    fs::write(&tracked, &original).unwrap();
+    let tmp_sqlite = watched_root
+        .join(".tmp")
+        .join("fixture")
+        .join("test.sqlite-journal");
+    let tmp_event = NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+        .add_path(tmp_sqlite);
+    assert!(
+        turn.state
+            .process_workspace_watch_event(&tmp_event, &scopes)
+            .is_empty(),
+        "root .tmp/ SQLite churn is ignored at watcher ingress"
+    );
+
+    let stage_started = test_run_timestamp();
+    let ended = test_run_timestamp();
+    let results = json!({
+        "runId": run_id, "state": "passed", "exitCode": 0,
+        "started": started, "ended": ended,
+        "sourceIdBefore": source, "sourceIdAfter": source,
+        "stages": [
+            { "name": "rust-tests", "state": "passed", "code": 0,
+              "command": rust_argv, "started": stage_started, "ended": ended,
+              "tests": { "runner": "cargo-libtest", "passed": 1, "failed": 0, "ignored": 0 } },
+            { "name": "vitest", "state": "passed", "code": 0,
+              "command": vitest_argv, "started": stage_started, "ended": ended,
+              "tests": { "runner": "vitest", "passed": 1, "failed": 0, "ignored": 0 } }
+        ],
+        "input": { "kind": "commit", "commit": commit, "cleanBefore": true,
+            "after": { "commit": commit, "clean": true, "paths": [] },
+            "outcome": "clean", "eligible": true },
+    });
+    fs::write(
+        run_dir.join("results.json"),
+        serde_json::to_vec(&results).unwrap(),
+    )
+    .unwrap();
+    recorder
+        .command_completed_with_exit(
+            "watcher-no-veto-full",
+            full_command,
+            &format!(
+                "RUN {}\nrust-tests: passed exit=0\nvitest: passed exit=0",
+                test_run_display_path(&run_dir)
+            ),
+            CommandStatus::Success,
+            EngramCommandExit::Code(0),
+        )
+        .unwrap();
+    turn.wait_for_snapshots();
+
+    let registration = turn.state.inner.lock().unwrap().test_run_registrations[&run_id].clone();
+    assert!(
+        matches!(
+            engram_verification_record_prepare(&registration),
+            EngramVerificationRecordPrepared::Ready(_)
+        ),
+        "equal before/after complete source_id keeps the registered full run ready"
+    );
+    let prepared = turn
+        .state
+        .prepare_registered_check_notices(&turn.session_id);
+    let baselines = {
+        let inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session_id).unwrap();
+        let scope = EngramRuntimeClosingScope::capture(&inner, &turn.session_id).unwrap();
+        registered_closing_baselines_locked(&inner, index, &prepared, &scope)
+    };
+    assert_eq!(
+        baselines.len(),
+        2,
+        "watcher events during an active full check must not withhold the registered closing baseline"
+    );
+    let observation = turn.finish();
+    assert!(
+        observation["occurrence"]["source_change"].is_null(),
+        "a clean registered full baseline with equal before/after source_id stays accepted"
+    );
+}
+
+#[test]
 fn native_completion_retained_after_preparation_preserves_the_registered_closing_baseline() {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let turn = start_named("registered-native-completion-race");

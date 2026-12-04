@@ -149,7 +149,6 @@ pub(crate) fn registered_closing_baselines_locked(
         };
         if check.interference_end().is_none()
             || check.overlapped
-            || check.watcher_fence.is_some()
             || check.fenced_by_outstanding.is_some()
             || check.runtime_output_cut
         {

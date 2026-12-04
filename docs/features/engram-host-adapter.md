@@ -1986,7 +1986,7 @@ counts and what fences it, and so what a turn's report says about a check.
   session's worktree by a `cd` TermAl could not follow, and wrote there
   only transiently or only in a directory Git ignores. A write that stays
   changes the source snapshots of the check it landed under, and for a
-  carried gate the launcher's fingerprint and the workspace watcher's view
+  carried gate the launcher's before/after complete `source_id` comparison
   too. A session whose own workdir was never resolved still counts in every
   worktree, since nothing says where it works. A command of a Claude
   session that only reads (what the read-only reviewer policy allows, read
@@ -2076,9 +2076,7 @@ that registration earns none.
   every line that asks the holder to launch again names that wait. A
   delegated session, measured in its workdir with no named root, never has a
   gate carried and is told to leave the gate to the root session holding the
-  claim. A file change the workspace
-  watcher sees in the worktree while a full gate is being launched fences it
-  once it is carried. A session carries at most four; a fifth drops the
+  claim. A session carries at most four; a fifth drops the
   oldest, whose holder is told.
 - **Missing launch authority.** An enabled session's Current observation of
   a recognised full-gate start without a work binding retains
@@ -2130,21 +2128,15 @@ that registration earns none.
   read by the Bash rules Claude's commands follow, so another runtime's
   commands always fence), named by its program (after any leading
   `NAME=value` assignments) and a fingerprint of its line, never the line,
-  which can carry a secret; any file edit the holder
-  reports, since an edit report names no path; and a file the workspace
-  watcher sees change in the worktree (outside the directories it ignores,
-  such as `.git`, `target` and `node_modules`, and outside the worktree's
-  own `.tmp/`, the scratch directory the instructions send all scratch to;
-  in a repository that ignores it and tracks nothing under it, as this one
-  does, neither the launcher's fingerprint nor the source basis reads it,
-  and the host assumes that rather than checking it, as it does for the
-  watcher's own ignored names; it is matched exactly, never case-folded, so
-  a `.TMP` on a case-sensitive volume still fences; a worktree nested under
-  another checkout's `.tmp/` is judged against its own root), or any file change at all in a batch that touches
-  more than 256 directories. The watcher reports
-  late, so its changes fence even after the run was read as ended; nothing
-  else does, since a write after the run's end cannot reach what it tested,
-  and one still there at settlement changes the source basis. The holder's
+  which can carry a secret; and any file edit the holder
+  reports, since an edit report names no path. Workspace watcher events
+  never fence a launching or carried check and never veto source agreement
+  or registered closing baselines; source agreement relies solely on
+  comparing the complete before and after `source_id` (an edit restored
+  before the closing capture produces matching complete `source_id`).
+  Nothing fences a carried check after the run was read as ended, since a
+  write after the run's end cannot reach what it tested, and one still there
+  at settlement changes the source basis. The holder's
   commands in other worktrees do not fence it, and a Claude holder's
   background launch does not move its shell into the gate's worktree: the
   Bash tool runs a background call in a shell of its own and says so in the
@@ -2165,21 +2157,13 @@ that registration earns none.
   in its worktree makes its outcome unknown). What the fence does not see:
   a command run through Claude's PowerShell tool, which is not reported, and
   a write by a tool call that is neither a command nor an edit (an MCP
-  tool, say). For those only the watcher is left, and it misses a write in a
-  directory it ignores such as `target`, one under the worktree's own
-  `.tmp/`, one in a worktree outside every watched root, and any event lost
-  to a watcher error, which is logged and fences nothing.
-- **Cargo's build directory.** Cargo makes a missing `target` through a
-  sibling at the worktree's root named `target` plus random characters,
-  which it tags and renames into place. The watcher ignores `target`, not
-  that sibling, so the first build in a fresh worktree would fence its own
-  gate. The host makes no exception for such a name: once the entry is gone
-  nothing tells Cargo's placeholder from a source file that was written and
-  removed. The launcher removes the cause instead: before its first stage
-  it makes `target` itself, tagged as a cache directory, when Git ignores
-  `target` at the root (so the frozen input cannot change) and neither
-  `CARGO_TARGET_DIR` nor `CARGO_BUILD_TARGET_DIR` points elsewhere
-  (`ensureCargoTargetDirectory` in `scripts/test-launcher.mjs`).
+  tool, say); writes that persist across the run are caught by the complete
+  before/after `source_id` comparison.
+- **Cargo's build directory.** Before its first stage, the launcher still
+  pre-creates `target` tagged as a cache directory when Git ignores `target`
+  at the root and neither `CARGO_TARGET_DIR` nor `CARGO_BUILD_TARGET_DIR`
+  points elsewhere (`ensureCargoTargetDirectory` in
+  `scripts/test-launcher.mjs`). Workspace watcher events do not fence runs.
 - **The run.** The host finds the run in the worktree's Git `review-runs`
   directory: the earliest full-gate run whose request names that root (both
   resolved, so a launch through a link or alias of the directory still finds
@@ -2231,9 +2215,8 @@ that registration earns none.
   first terminal read is not seen. Only a Claude session's Bash tool
   reports its commands to the host: a command run through its PowerShell
   tool never reaches the fence, nor does a write by a tool call that is
-  neither a command nor an edit, and only the workspace watcher, which skips
-  its ignored directories, the worktree's own `.tmp/` and unwatched
-  worktrees, can see what either wrote. As
+  neither a command nor an edit; source agreement relies on the complete
+  before/after `source_id` comparison, not on the workspace watcher. As
   for a foreground check, the evidence model assumes an agent acting in good
   faith. [Tests](../test.md) names the form agents use.
 

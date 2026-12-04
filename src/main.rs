@@ -1321,8 +1321,6 @@ mod engram_turn_checks;
 use engram_turn_checks::*;
 mod engram_carried_checks;
 use engram_carried_checks::*;
-mod engram_watcher_order;
-use engram_watcher_order::*;
 mod engram_verification_bind;
 use engram_verification_bind::*;
 mod engram_batch_binds;

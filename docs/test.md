@@ -1482,8 +1482,13 @@ currently identifies a plain directory, with readable, non-link ancestors.
 Windows can emit these for directory attributes or security metadata without
 changing a child file. This is not a `.claude` exclusion: child-file events,
 creation, deletion, rename, unknown events and unreadable or linked paths
-remain observable. A file write followed by a restore still fences the run;
-equal final hashes or old mtimes do not cancel an observed file event.
+remain observable for UI file-change awareness and active-turn summaries.
+Workspace watcher events do not fence carried checks, withhold registered
+closing baselines, or veto test credit: source agreement relies solely on
+comparing the complete before and after `source_id` (an edit restored before
+the closing capture leaves matching complete `source_id` values and is not
+vetoed by the watcher, while differing before/after `source_id` values still
+refuse credit).
 
 One gate is no longer recorded for the other items of a commit that lands
 several items: TermAl sends no `verification_bind` for them, so each item

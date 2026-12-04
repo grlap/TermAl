@@ -5283,7 +5283,6 @@ fn watcher_keeps_queued_removal_of_a_named_root_below_a_build_directory() {
         pending.watch_roots = scopes.iter().map(|scope| scope.root_path.clone()).collect();
         pending.ingest(
             Ok(NotifyEvent::new(kind).add_path(nested.clone())),
-            EngramHost::watcher_arrival_now(),
             std::time::Instant::now(),
         );
         let batch = pending.take();
@@ -5433,7 +5432,6 @@ fn a_watcher_event_in_the_named_root_counts_when_another_sessions_scope_carries_
             NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Any))
                 .add_path(canonical_edited.clone()),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     let publication = claimed.state.process_workspace_dirty_batch(pending.take());

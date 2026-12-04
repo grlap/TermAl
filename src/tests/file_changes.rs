@@ -434,7 +434,6 @@ fn ignored_tree_delivery(state: &AppState, paths: &[PathBuf]) -> Vec<WorkspaceFi
                 NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                     .add_path(path.clone()),
             ),
-            EngramHost::watcher_arrival_now(),
             std::time::Instant::now(),
         );
     }
@@ -641,11 +640,7 @@ fn watcher_ignored_covering_marker_preserves_active_nested_root_refresh() {
         NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
             .add_path(path.clone()),
     ] {
-        pending.ingest(
-            Ok(event),
-            EngramHost::watcher_arrival_now(),
-            std::time::Instant::now(),
-        );
+        pending.ingest(Ok(event), std::time::Instant::now());
     }
     let batch = pending.take();
     assert_eq!(
@@ -2128,11 +2123,7 @@ fn workspace_watcher_observes_repositories_below_ignored_directory_names() {
             "a {ancestor} ancestor is outside the watched repository"
         );
         let mut pending = WorkspacePendingChanges::default();
-        pending.ingest(
-            Ok(event),
-            EngramHost::watcher_arrival_now(),
-            std::time::Instant::now(),
-        );
+        pending.ingest(Ok(event), std::time::Instant::now());
         let batch = pending.take();
         assert_eq!(
             batch.len(),
@@ -2151,12 +2142,7 @@ fn workspace_watcher_observes_repositories_below_ignored_directory_names() {
             let event = NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(ignored);
             assert!(workspace_file_changes_from_notify_event(&event, &scopes).is_empty());
-            let publication = state.process_workspace_watch_event(
-                &event,
-                &WorkspaceWatchObservation::capture(&event),
-                EngramHost::watcher_arrival_now(),
-                &scopes,
-            );
+            let publication = state.process_workspace_watch_event(&event, &scopes);
             assert!(
                 publication.is_empty(),
                 "ignore {child} below the watched root"
@@ -2214,7 +2200,6 @@ fn workspace_watcher_keeps_queued_removal_of_a_selected_nested_root() {
         pending.watch_roots = scopes.iter().map(|scope| scope.root_path.clone()).collect();
         pending.ingest(
             Ok(NotifyEvent::new(kind).add_path(nested.clone())),
-            EngramHost::watcher_arrival_now(),
             std::time::Instant::now(),
         );
         // A later child fact is coalesced into the covering removal. It must
@@ -2226,7 +2211,6 @@ fn workspace_watcher_keeps_queued_removal_of_a_selected_nested_root() {
                 )))
                 .add_path(nested.join("source.rs")),
             ),
-            EngramHost::watcher_arrival_now(),
             std::time::Instant::now(),
         );
         let batch = pending.take();
@@ -2283,7 +2267,6 @@ fn workspace_watcher_drain_rechecks_paths_ingested_without_known_roots() {
                 NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                     .add_path(path),
             ),
-            EngramHost::watcher_arrival_now(),
             std::time::Instant::now(),
         );
     }
@@ -2303,7 +2286,6 @@ fn workspace_watcher_drain_rechecks_paths_ingested_without_known_roots() {
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(path.clone()),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     let publication = state.process_workspace_dirty_batch(pending.take());
@@ -2700,7 +2682,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
                 NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                     .add_path(ignored.clone()),
             ),
-            EngramHost::watcher_arrival_now(),
             std::time::Instant::now(),
         );
     }
@@ -2717,7 +2698,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(unowned_tmp_file.clone()),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     assert!(
@@ -2734,7 +2714,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(nested_source.clone()),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     let batch = pending.take();
@@ -2750,7 +2729,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
             NotifyEvent::new(NotifyEventKind::Remove(notify::event::RemoveKind::Folder))
                 .add_path(outer.join(".tmp")),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     let covering_batch = pending.take();
@@ -2797,7 +2775,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(unowned_tmp_file.clone()),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     assert!(
@@ -2809,7 +2786,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(fresh_source.clone()),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     let fresh_batch = stale_snapshot_pending.take();
@@ -2866,7 +2842,6 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
                 .add_path(ephemeral.join("stale.txt")),
         ),
-        EngramHost::watcher_arrival_now(),
         std::time::Instant::now(),
     );
     assert!(
@@ -2911,4 +2886,146 @@ fn block_file_change_capture_drop_on_unwind_releases_and_joins_worker() {
         Some(&WorkspaceFileChangeKind::Created),
         "Drop during unwind must release the parked worker so it completes and joins"
     );
+}
+
+#[test]
+fn watcher_metadata_directory_hint_omits_plain_dir_while_keeping_child_and_mixed_events() {
+    use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let state = test_app_state();
+    let root = normalize_user_facing_path(
+        &fs::canonicalize(state.test_temp_root.as_ref().unwrap().path()).unwrap(),
+    );
+    let directory = root.join("config");
+    let commands = directory.join("commands");
+    fs::create_dir_all(&commands).unwrap();
+    let file = directory.join("settings.json");
+    fs::write(&file, "{}\n").unwrap();
+
+    // Plain directory Modify(Any) metadata hint is omitted from UI publication.
+    let dir_hint =
+        NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Any)).add_path(directory.clone());
+    assert!(
+        state
+            .process_workspace_watch_event(&dir_hint, &[])
+            .is_empty(),
+        "plain directory Modify(Any) hint should not emit a spurious UI event"
+    );
+
+    // Mixed batch with directory hint + real child file keeps the child file event.
+    let mixed = NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Any))
+        .add_path(directory.clone())
+        .add_path(file.clone());
+    let published = state.process_workspace_watch_event(&mixed, &[]);
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].path, file.to_string_lossy());
+
+    // Parent directory hint + child create coalesce without fabricating a parent event.
+    let child = commands.join("new.md");
+    fs::write(&child, "new\n").unwrap();
+    let mut pending = WorkspacePendingChanges::default();
+    let now = std::time::Instant::now();
+    pending.ingest(
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Any)).add_path(directory.clone())),
+        now,
+    );
+    pending.ingest(
+        Ok(NotifyEvent::new(NotifyEventKind::Create(CreateKind::File)).add_path(child.clone())),
+        now,
+    );
+    let published = state.process_workspace_dirty_batch(pending.take());
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].path, child.to_string_lossy());
+    assert_eq!(published[0].kind, WorkspaceFileChangeKind::Created);
+
+    // Child delete and rename remain observable in UI publication.
+    fs::remove_file(&child).unwrap();
+    let removed =
+        NotifyEvent::new(NotifyEventKind::Remove(RemoveKind::File)).add_path(child.clone());
+    let published = state.process_workspace_watch_event(&removed, &[]);
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].path, child.to_string_lossy());
+
+    let renamed = directory.join("renamed.json");
+    fs::rename(&file, &renamed).unwrap();
+    let rename_event =
+        NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(file)
+            .add_path(renamed);
+    let published = state.process_workspace_watch_event(&rename_event, &[]);
+    assert_eq!(published.len(), 2);
+
+    // Namespace events on an existing directory (e.g., replaced directory) stay observable.
+    let saved = root.join("saved-config");
+    fs::rename(&directory, &saved).unwrap();
+    fs::create_dir(&directory).unwrap();
+    let removed_dir =
+        NotifyEvent::new(NotifyEventKind::Remove(RemoveKind::Folder)).add_path(directory.clone());
+    let published = state.process_workspace_watch_event(&removed_dir, &[]);
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].path, directory.to_string_lossy());
+    let created_dir =
+        NotifyEvent::new(NotifyEventKind::Create(CreateKind::Folder)).add_path(directory.clone());
+    let published = state.process_workspace_watch_event(&created_dir, &[]);
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].path, directory.to_string_lossy());
+
+    // Same-batch directory namespace event + Modify(Any) on that directory must
+    // bypass plain-dir caching and keep the directory event published.
+    let mut batch_pending = WorkspacePendingChanges::default();
+    let now = std::time::Instant::now();
+    batch_pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(CreateKind::Folder))
+                .add_path(directory.clone()),
+        ),
+        now,
+    );
+    batch_pending.ingest(
+        Ok(NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Any)).add_path(directory.clone())),
+        now,
+    );
+    let published = state.process_workspace_dirty_batch(batch_pending.take());
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].path, directory.to_string_lossy());
+
+    // Modify(Any) on a symlink/junction directory or a directory under a linked
+    // ancestor is NOT omitted as a plain-dir metadata hint.
+    let target = root.join("link-target");
+    fs::create_dir_all(target.join("child")).unwrap();
+    let link = directory.join("linked");
+    #[cfg(windows)]
+    {
+        let output = Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .expect("create fixture junction");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    for linked_path in [link.clone(), link.join("child")] {
+        let linked_hint = NotifyEvent::new(NotifyEventKind::Modify(ModifyKind::Any))
+            .add_path(linked_path.clone());
+        let published = state.process_workspace_watch_event(&linked_hint, &[]);
+        assert_eq!(
+            published.len(),
+            1,
+            "link or linked-ancestor Modify(Any) must stay published: {}",
+            linked_path.display()
+        );
+        assert_eq!(published[0].path, linked_path.to_string_lossy());
+    }
+    #[cfg(windows)]
+    fs::remove_dir(&link).unwrap();
+    #[cfg(unix)]
+    fs::remove_file(&link).unwrap();
 }

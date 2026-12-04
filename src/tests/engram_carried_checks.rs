@@ -474,23 +474,6 @@ mod credit_outcomes;
 #[path = "engram_overlap_cause.rs"]
 mod overlap_cause;
 
-// How a watcher-seen change is judged by its own time against a gate's
-// launch, a child module so this file does not grow further.
-#[path = "engram_watcher_change_time.rs"]
-mod watcher_change_time;
-
-#[path = "engram_cargo_target_sibling.rs"]
-mod cargo_target_sibling;
-
-#[path = "engram_watcher_metadata.rs"]
-mod watcher_metadata;
-
-#[path = "engram_watcher_provenance.rs"]
-mod watcher_provenance;
-
-#[path = "engram_watcher_pending.rs"]
-mod watcher_pending;
-
 // A Codex test carried past its turn until its end is reported, a child
 // module so this file does not grow further.
 #[path = "engram_reported_ends.rs"]
@@ -2014,43 +1997,103 @@ fn a_command_later_described_as_running_in_the_worktree_refuses_the_gate() {
 }
 
 #[test]
-fn a_file_change_the_watcher_saw_in_the_worktree_refuses_the_gate() {
-    let (turn, worktree) = ordinary_carried_turn("carried-watched");
-    ordinary_launch_gate(&turn, &worktree, false);
-    let change = |path: PathBuf| WorkspaceFileChangeEvent {
-        path: path.to_string_lossy().into_owned(),
-        kind: WorkspaceFileChangeKind::Modified,
-        root_path: None,
-        session_id: None,
-        mtime_ms: None,
-        size_bytes: None,
-    };
-    // A change elsewhere leaves it alone.
-    turn.state
-        .note_engram_workspace_file_changes(&[change(turn.root.join("README.md"))]);
-    assert!(turn.record(|record| record.engram.carried_checks[0].fence.is_none()));
-    let changed = fs::canonicalize(&worktree).unwrap().join("README.md");
-    turn.state
-        .note_engram_workspace_file_changes(&[change(changed.clone())]);
-    finish_run(&worktree, "passed", &"f".repeat(64));
-    assert_carried_fence_custody(&turn, "a file in its worktree changed");
+fn workspace_watcher_events_do_not_fence_a_launching_or_carried_gate_while_source_id_drift_refuses()
+{
+    let (turn, worktree) = ordinary_carried_turn("carried-watched-no-veto");
+    let watched_root = normalize_user_facing_path(&fs::canonicalize(&worktree).unwrap());
+    let tracked = watched_root.join("README.md");
+    let original = fs::read(&tracked).unwrap();
+    let scopes = [WorkspaceFileWatchScope {
+        root_path: watched_root.clone(),
+        session_id: Some(turn.session_id.clone()),
+    }];
 
-    // A terminal local observation retires. A late watcher report cannot
-    // reopen it or turn its artifact into native verification.
-    let (turn, worktree) = ordinary_carried_turn("carried-watched-late");
-    ordinary_launch_gate(&turn, &worktree, false);
-    turn.record(|record| {
-        assert_eq!(record.engram.carried_checks.len(), 1);
-        assert!(record.engram.carried_checks[0].fence.is_none());
-    });
+    // 1. A watcher event delivered while the gate is being launched (including
+    //    write-then-restore) must NOT install a fence when the launch is carried.
+    let cwd = fs::canonicalize(&worktree)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut recorder = turn.recorder();
+    recorder
+        .command_started_in("gate", GATE, Some(GATE), Some(&cwd))
+        .expect("the launch starts");
+    turn.wait_for_snapshots();
+    fs::write(&tracked, "transient-during-launch\n").unwrap();
+    let edit_event = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+        notify::event::DataChange::Content,
+    )))
+    .add_path(tracked.clone());
+    let launch_pub = turn
+        .state
+        .process_workspace_watch_event(&edit_event, &scopes);
+    assert!(
+        launch_pub
+            .iter()
+            .any(|change| change.path == tracked.to_string_lossy()),
+        "normal UI file-change publication stays active during launch"
+    );
+    fs::write(&tracked, &original).unwrap();
+    recorder
+        .command_completed_with_exit(
+            "gate",
+            GATE,
+            "",
+            CommandStatus::Success,
+            EngramCommandExit::NotFinished,
+        )
+        .expect("the launch carries");
+    assert_eq!(carried_fence(&turn), None);
+
+    // 2. Watcher events while carried (both source edit+restore and .tmp/
+    //    SQLite churn) must NOT fence the carried gate; .tmp/ churn produces
+    //    zero UI events and zero pending trie entries.
+    fs::write(&tracked, "transient-while-carried\n").unwrap();
+    let carried_pub = turn
+        .state
+        .process_workspace_watch_event(&edit_event, &scopes);
+    assert!(
+        carried_pub
+            .iter()
+            .any(|change| change.path == tracked.to_string_lossy()),
+        "normal UI file-change publication stays active while carried"
+    );
+    fs::write(&tracked, &original).unwrap();
+
+    let tmp_sqlite = watched_root
+        .join(".tmp")
+        .join("termal-test-state-0000")
+        .join("termal.sqlite-journal");
+    let mut pending = WorkspacePendingChanges::default();
+    pending.watch_roots = vec![watched_root.clone()];
+    pending.ingest(
+        Ok(
+            NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(tmp_sqlite),
+        ),
+        std::time::Instant::now(),
+    );
+    assert!(
+        pending.oldest.is_none() && pending.take().is_empty(),
+        "root .tmp/ SQLite churn is dropped at ingress even while a gate is carried"
+    );
+    assert_eq!(carried_fence(&turn), None);
+
     let run = finish_run(&worktree, "passed", &"f".repeat(64));
-    let digest = engram_terminal_record_digest(&run).unwrap();
-    turn.state.poll_engram_carried_runs();
-    let changed = fs::canonicalize(&worktree).unwrap().join("README.md");
-    turn.state
-        .note_engram_workspace_file_changes(&[change(changed)]);
-    assert_retired_run(&turn, &run);
-    assert_eq!(engram_terminal_record_digest(&run), Some(digest));
+    let observation = assert_carried_artifact_custody(&turn, &run, true);
+    assert_ordinary_observation_has_no_native_credit(&turn, &observation);
+
+    // 3. Differing before/after complete source_id still refuses the run.
+    let (turn, worktree) = ordinary_carried_turn("carried-source-id-drift");
+    ordinary_launch_gate(&turn, &worktree, false);
+    let drifted = finish_run(&worktree, "passed", &"e".repeat(64));
+    let drifted_digest = engram_terminal_record_digest(&drifted).unwrap();
+    let err = engram_read_carried_run(&drifted, &drifted_digest)
+        .expect_err("differing before/after complete source_id must refuse credit");
+    assert!(
+        err.contains("source_id"),
+        "expected source_id mismatch refusal, got: {err}"
+    );
     assert_ordinary_observation_has_no_native_credit(&turn, &turn.finish());
 }
 
@@ -3195,44 +3238,6 @@ fn a_launch_after_a_dropped_compound_launch_is_refused_as_ambiguous() {
 }
 
 #[test]
-fn a_file_change_while_the_gate_is_being_launched_fences_it() {
-    let (turn, worktree) = ordinary_carried_turn("carried-watched-launch");
-    let cwd = fs::canonicalize(&worktree)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let mut recorder = turn.recorder();
-    recorder
-        .command_started_in("gate", GATE, Some(GATE), Some(&cwd))
-        .expect("the launch should record");
-    turn.wait_for_snapshots();
-    turn.state
-        .note_engram_workspace_file_changes(&[WorkspaceFileChangeEvent {
-            path: fs::canonicalize(&worktree)
-                .unwrap()
-                .join("README.md")
-                .to_string_lossy()
-                .into_owned(),
-            kind: WorkspaceFileChangeKind::Modified,
-            root_path: None,
-            session_id: None,
-            mtime_ms: None,
-            size_bytes: None,
-        }]);
-    recorder
-        .command_completed_with_exit(
-            "gate",
-            GATE,
-            "",
-            CommandStatus::Success,
-            EngramCommandExit::NotFinished,
-        )
-        .expect("the launch result should record");
-    finish_run(&worktree, "passed", &"f".repeat(64));
-    assert_carried_fence_custody(&turn, "(while it was being launched)");
-}
-
-#[test]
 fn a_missing_launch_basis_never_turns_a_valid_carried_artifact_into_native_verification() {
     let (turn, worktree) = ordinary_carried_turn("carried-failed-snapshot");
     ordinary_launch_gate(&turn, &worktree, false);
@@ -3442,268 +3447,6 @@ fn a_delegated_session_is_told_its_background_gate_is_not_carried() {
     turn.end();
     assert!(turn.record(|record| record.engram.carried_checks.is_empty()));
     assert_ordinary_turn_has_no_native_requests(&turn);
-}
-
-#[test]
-fn only_the_scratch_directory_at_its_own_worktree_root_is_scratch() {
-    let root = if cfg!(windows) { "c:/repo" } else { "/repo" };
-    let nested = format!("{root}/.tmp/wt-x");
-    // Under the worktree's own .tmp/, at any depth, or .tmp itself.
-    assert!(engram_is_worktree_scratch(
-        root,
-        &format!("{root}/.tmp"),
-        Some("a.log")
-    ));
-    assert!(engram_is_worktree_scratch(
-        root,
-        &format!("{root}/.tmp/probe/deep"),
-        Some("a")
-    ));
-    assert!(engram_is_worktree_scratch(root, root, Some(".tmp")));
-    // Not scratch: the worktree's own files, a directory that only starts
-    // with the name, or .tmp deeper in the tree.
-    assert!(!engram_is_worktree_scratch(root, root, Some("README.md")));
-    assert!(!engram_is_worktree_scratch(
-        root,
-        &format!("{root}/.tmpx"),
-        Some("a")
-    ));
-    assert!(!engram_is_worktree_scratch(
-        root,
-        &format!("{root}/src/.tmp"),
-        Some("a")
-    ));
-    // Exact: on a case-sensitive volume .TMP is another directory, which Git
-    // does not ignore and which may hold source.
-    assert!(!engram_is_worktree_scratch(
-        root,
-        &format!("{root}/.TMP"),
-        Some("a")
-    ));
-    assert!(!engram_is_worktree_scratch(root, root, Some(".TMP")));
-    assert!(!engram_is_worktree_scratch(root, root, None));
-    // A worktree nested under another checkout's .tmp/ is judged against its
-    // own root: its source files are not scratch, its own .tmp/ is.
-    assert!(!engram_is_worktree_scratch(
-        &nested,
-        &format!("{nested}/src"),
-        Some("lib.rs")
-    ));
-    assert!(engram_is_worktree_scratch(
-        &nested,
-        &format!("{nested}/.tmp"),
-        Some("a")
-    ));
-}
-
-#[test]
-fn a_scratch_write_under_tmp_leaves_a_carried_gate_alone_and_a_source_write_does_not() {
-    let (turn, worktree) = ordinary_carried_turn("carried-scratch");
-    ordinary_launch_gate(&turn, &worktree, false);
-    let canonical = fs::canonicalize(&worktree).unwrap();
-    let scratch = canonical.join(".tmp").join("probe");
-    fs::create_dir_all(&scratch).expect("the scratch directory should be created");
-    fs::write(scratch.join("run.log"), "scratch\n").unwrap();
-    let change = |path: PathBuf| WorkspaceFileChangeEvent {
-        path: path.to_string_lossy().into_owned(),
-        kind: WorkspaceFileChangeKind::Modified,
-        root_path: None,
-        session_id: None,
-        mtime_ms: None,
-        size_bytes: None,
-    };
-    turn.state.note_engram_workspace_file_changes(&[
-        change(scratch.join("run.log")),
-        change(canonical.join(".tmp")),
-        // A scratch directory already gone when its event is handled.
-        change(canonical.join(".tmp").join("gone").join("x.log")),
-    ]);
-    assert!(
-        turn.record(|record| record.engram.carried_checks[0].fence.is_none()),
-        "{:?}",
-        turn.record(|record| record.engram.carried_checks[0].fence.clone())
-    );
-
-    // A batch mixing scratch and source fences, naming the source path.
-    turn.state.note_engram_workspace_file_changes(&[
-        change(scratch.join("other.log")),
-        change(canonical.join("README.md")),
-    ]);
-    let fence = turn
-        .record(|record| record.engram.carried_checks[0].fence.clone())
-        .expect("the source write fences the gate");
-    assert!(fence.contains("README.md"), "{fence}");
-    finish_run(&worktree, "passed", &"f".repeat(64));
-    assert_carried_fence_custody(&turn, "a file in its worktree changed");
-}
-
-/// The shape of a gate that lost its credit: a Rust test fixture's store
-/// (`termal.sqlite` and its journal) in a `termal-test-state-*` directory
-/// under the gate worktree's own `.tmp/`, removed when the fixture drops,
-/// reported by the watcher in its own spelling (`normalize_user_facing_path`,
-/// not the verbatim form). Changes there, while the directory exists
-/// and after it is gone, alone or in a batch with the directory's own
-/// deletion, leave the carried launch and its artifact custody unfenced.
-#[test]
-fn a_fixture_store_under_a_removed_scratch_directory_leaves_a_carried_gate_alone() {
-    let (turn, worktree) = ordinary_carried_turn("carried-scratch-fixture-store");
-    ordinary_launch_gate(&turn, &worktree, false);
-    let watched = normalize_user_facing_path(&fs::canonicalize(&worktree).unwrap());
-    let store = watched.join(".tmp").join("termal-test-state-0000");
-    fs::create_dir_all(&store).expect("the fixture store directory should be created");
-    let journal = store.join("termal.sqlite-journal");
-    fs::write(&journal, "journal\n").unwrap();
-    let change = |path: &FsPath, kind: WorkspaceFileChangeKind| WorkspaceFileChangeEvent {
-        path: path.to_string_lossy().into_owned(),
-        kind,
-        root_path: None,
-        session_id: None,
-        mtime_ms: None,
-        size_bytes: None,
-    };
-    let fence = || turn.record(|record| record.engram.carried_checks[0].fence.clone());
-
-    turn.state
-        .note_engram_workspace_file_changes(&[change(&journal, WorkspaceFileChangeKind::Modified)]);
-    assert_eq!(fence(), None, "while the fixture store exists");
-
-    fs::remove_dir_all(&store).expect("the fixture store directory should be removed");
-    for batch in [
-        vec![change(&journal, WorkspaceFileChangeKind::Deleted)],
-        vec![change(&journal, WorkspaceFileChangeKind::Modified)],
-        vec![
-            change(&journal, WorkspaceFileChangeKind::Deleted),
-            change(&store, WorkspaceFileChangeKind::Deleted),
-        ],
-        vec![change(&store, WorkspaceFileChangeKind::Deleted)],
-    ] {
-        turn.state.note_engram_workspace_file_changes(&batch);
-        assert_eq!(
-            fence(),
-            None,
-            "after the fixture store is gone: {:?}",
-            batch
-                .iter()
-                .map(|change| change.path.clone())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    let run = finish_run(&worktree, "passed", &"f".repeat(64));
-    turn.state.poll_engram_carried_runs();
-    assert_carried_artifact_custody(&turn, &run, true);
-}
-
-/// A fixture that runs `git init` in its scratch directory under the gate
-/// worktree's `.tmp/` after the watcher already routed a change there: the
-/// routing key the watcher remembers for that directory (up to 30 s) still
-/// names the gate's worktree, while a fresh resolution finds a repository of
-/// the fixture's own. A change in that git-ignored directory still leaves the
-/// carried launch and its artifact custody unfenced.
-#[test]
-fn a_fixture_store_under_a_scratch_directory_that_becomes_a_repository_leaves_a_carried_gate_alone()
-{
-    let (turn, worktree) = ordinary_carried_turn("carried-scratch-fixture-repository");
-    // As this repository's .gitignore does, which the exemption assumes:
-    // what stays under .tmp/ while the launch is observed is no source.
-    fs::write(worktree.join(".gitignore"), ".tmp\n").expect("the worktree ignores .tmp");
-    ordinary_launch_gate(&turn, &worktree, false);
-    let watched = normalize_user_facing_path(&fs::canonicalize(&worktree).unwrap());
-    let repository = watched.join(".tmp").join("termal-test-state-0001");
-    fs::create_dir_all(&repository).expect("the fixture directory should be created");
-    let journal = repository.join("termal.sqlite-journal");
-    fs::write(&journal, "journal\n").unwrap();
-    let change = |path: &FsPath| WorkspaceFileChangeEvent {
-        path: path.to_string_lossy().into_owned(),
-        kind: WorkspaceFileChangeKind::Modified,
-        root_path: None,
-        session_id: None,
-        mtime_ms: None,
-        size_bytes: None,
-    };
-    let fence = || turn.record(|record| record.engram.carried_checks[0].fence.clone());
-
-    turn.state
-        .note_engram_workspace_file_changes(&[change(&journal)]);
-    assert_eq!(fence(), None, "before the fixture's git init");
-    fs::create_dir_all(repository.join(".git")).expect("the fixture's .git should be created");
-    turn.state
-        .note_engram_workspace_file_changes(&[change(&journal)]);
-    assert_eq!(
-        fence(),
-        None,
-        "after the fixture's git init, with the routing key still remembered"
-    );
-
-    let run = finish_run(&worktree, "passed", &"f".repeat(64));
-    turn.state.poll_engram_carried_runs();
-    assert_carried_artifact_custody(&turn, &run, true);
-}
-
-/// A path that names `.tmp` but is not under the scratch directory at its
-/// worktree's root (here `src/.tmp/`) still fences a carried gate, and the
-/// fence's cause states what the scratch test judged it by: the worktree key
-/// it was routed to, the exact keys of its worktree root and its directory,
-/// and whether that directory existed when they were resolved.
-#[test]
-fn a_tmp_naming_path_that_fences_states_the_scratch_tests_inputs_in_the_cause() {
-    let change = |path: &FsPath| WorkspaceFileChangeEvent {
-        path: path.to_string_lossy().into_owned(),
-        kind: WorkspaceFileChangeKind::Modified,
-        root_path: None,
-        session_id: None,
-        mtime_ms: None,
-        size_bytes: None,
-    };
-    for (name, present) in [
-        ("carried-scratch-detail-present", true),
-        ("carried-scratch-detail-gone", false),
-    ] {
-        let (turn, worktree) = ordinary_carried_turn(name);
-        ordinary_launch_gate(&turn, &worktree, false);
-        let watched = normalize_user_facing_path(&fs::canonicalize(&worktree).unwrap());
-        let directory = watched.join("src").join(".tmp");
-        if present {
-            fs::create_dir_all(&directory).expect("the nested .tmp should be created");
-            fs::write(directory.join("x.log"), "x\n").unwrap();
-        }
-        let path = directory.join("x.log");
-        turn.state
-            .note_engram_workspace_file_changes(&[change(&path)]);
-        let fence = turn
-            .record(|record| record.engram.carried_checks[0].fence.clone())
-            .expect("a change under a nested .tmp fences the gate");
-
-        let canonical = engram_canonical_path(&directory);
-        let root = engram_worktree_root_path(&canonical);
-        let existed = if present { "existed" } else { "was gone" };
-        assert_eq!(
-            fence,
-            format!(
-                "a file in its worktree changed: {} (not left out as scratch: routed to {}; \
-                 worktree root {}; directory {}, which {existed} when resolved); \
-                 modification time unknown",
-                path.to_string_lossy(),
-                engram_path_key(&root),
-                engram_exact_path_key(&root),
-                engram_exact_path_key(&canonical),
-            )
-        );
-        assert!(
-            fence.contains("not left out as scratch: routed to "),
-            "{fence}"
-        );
-        assert!(
-            fence.contains(if present {
-                "which existed when resolved"
-            } else {
-                "which was gone when resolved"
-            }),
-            "{fence}"
-        );
-        finish_run(&worktree, "passed", &"f".repeat(64));
-        assert_carried_fence_custody(&turn, "not left out as scratch");
-    }
 }
 
 #[test]

@@ -428,24 +428,14 @@ pub(crate) fn engram_carry_running_codex_checks(
             .generation;
         let running = record.engram.active_turn_checks.remove(position);
         lines.push(engram_carried_running_line(&running.command));
-        // A change the watcher saw in its worktree while it ran in its turn
-        // (a launcher full gate's `watcher_fence`) fences it once carried, as
-        // it fences a launched gate's carry (`engram_carry_check`).
-        let fence = running
-            .watcher_fence
-            .as_ref()
-            .map(|cause| format!("{cause} (while it was running)"));
-        let carried = EngramCarriedCheck {
-            fence,
-            ..engram_new_carried_check(
-                #[cfg(test)]
-                &binding,
-                #[cfg(test)]
-                root_generation,
-                running,
-                Some(runtime),
-            )
-        };
+        let carried = engram_new_carried_check(
+            #[cfg(test)]
+            &binding,
+            #[cfg(test)]
+            root_generation,
+            running,
+            Some(runtime),
+        );
         lines.extend(engram_push_carried_check(record, carried));
     }
     lines

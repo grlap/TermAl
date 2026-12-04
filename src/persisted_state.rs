@@ -595,7 +595,6 @@ impl PersistedState {
             acceptance_source_captures_live: Arc::default(),
             engram_turn_basis_captures_live: Arc::default(),
             workspace_watch_live_roots: Arc::default(),
-            workspace_watch_has_active_checks: Arc::default(),
             #[cfg(test)]
             test_engram_source_capture: None,
             #[cfg(test)]

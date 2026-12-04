@@ -1941,16 +1941,29 @@ fn native_credit_compares_endpoints_independently_of_workspace_events() {
         fixture.wait();
         fs::write(&path, "changed\n").unwrap();
         if reported {
-            // Exercise the consumer with a normalized incoming event. The
-            // fixture itself may live under target, which the watch adapter
-            // deliberately excludes before producing such events.
-            let changes =
-                workspace_file_changes_from_path(&path, WorkspaceFileChangeKind::Modified, &[]);
-            assert!(!changes.is_empty());
-            fixture
+            // Exercise the production workspace watcher ingress, drain, and UI
+            // publication pipeline while the native check is active.
+            let watched_root =
+                normalize_user_facing_path(&fs::canonicalize(&fixture.fixture.root).unwrap());
+            let watched_path = normalize_user_facing_path(&fs::canonicalize(&path).unwrap());
+            let event = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+                notify::event::DataChange::Content,
+            )))
+            .add_path(watched_path.clone());
+            let scopes = [WorkspaceFileWatchScope {
+                root_path: watched_root,
+                session_id: None,
+            }];
+            let published = fixture
                 .fixture
                 .state
-                .note_engram_workspace_file_changes(&changes);
+                .process_workspace_watch_event(&event, &scopes);
+            assert!(
+                published
+                    .iter()
+                    .any(|change| change.path == watched_path.to_string_lossy()),
+                "workspace watcher still delivers normal UI file-change events"
+            );
         }
         if restored {
             fs::write(&path, "original\n").unwrap();

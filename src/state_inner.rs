@@ -110,11 +110,6 @@ impl StateInner {
             .insert(normalized);
     }
 
-    pub(crate) fn note_workspace_watch_active_check(&self) {
-        self.workspace_watch_has_active_checks
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
     /// Appends a new [`SessionRecord`] to `self.sessions`. Callers
     /// outside this file go through [`AppState::create_session`] in
     /// `session_crud.rs`, which resolves defaults, pre-refreshes the

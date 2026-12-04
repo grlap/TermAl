@@ -58,8 +58,11 @@ label accumulated notification counts explicitly. The limits also apply to
 late and unresolved turn summaries, across successive generations. Repeated
 notifications for the same file do not imply a bounded sample. A late card's
 notification count excludes the card published at turn completion.
-Engram receives the original ordered observations before display filtering
-and coalescing, so display limits do not narrow check-credit coverage.
+Workspace watcher notifications serve UI file-change awareness and active-turn
+summaries only; they never veto Engram source evidence or test credit (which
+rely solely on comparing complete before and after `source_id`), and root-level
+`.tmp/` scratch churn is ignored directly at ingress without active-check
+scratch-alias tracking or overflow diagnostics.
 
 ## Consumers
 
@@ -77,20 +80,7 @@ retain their own covering refresh when an ignored ancestor absorbs their facts.
 | File tree | `panels/FileSystemPanel.tsx`, same root predicate: refresh Git decorations and expanded directory entries. |
 | Turn attribution | `file_event_attribution.rs`: match overlap and ignore policy with the captured source root/workdir off-lock, then revalidate ownership; bound retained samples and preserve covering markers across generations. A global marker keeps its coverage when workdir and source root differ. |
 | Delegation workspace observations | `delegations.rs` and `delegation_worker_handoff.rs` derive informational path lists from these filtered, bounded turn summaries. Writes to Git-ignored paths are absent; samples and covering markers are not an exhaustive list of writes. |
-| Engram carried/launching fences | `engram_carried_checks.rs`, `note_engram_observed_workspace_file_changes`: a marker inside a root follows that path's worktree routing, own-scratch exemption and Cargo-sibling candidate handling. Independently it reaches checks rooted under the marker, including nested repositories within a parent's scratch. A global marker reaches all checks. |
 | SSE recovery | `api_sse.rs`: a lagged file-event receiver gets a global subtree invalidation. `workspace-file-events.ts` keeps that marker through UI buffering, replacing older exact hints it covers. |
-
-Every merged fact retains its first and last callback arrival, including the
-process-local watcher-order points. Fence decisions use the last point: a
-pre-launch first notification cannot hide a later write to the same path.
-Different paths keep distinct intervals. Callback arrival remains distinct from
-actual OS write time; late OS delivery can conservatively fence a run.
-
-Each fact also retains one fixed-size first raw observation for the
-[watcher provenance diagnostic](features/watcher-credit-diagnostics.md).
-Terminal paths retain their own observation and kind independently of child
-facts; only a genuine collapse emits the descendant aggregate. These raw facts
-describe the first event, while the last arrival controls the conservative fence.
 
 The opt-in Linux memory comparison measures the combined removal of scope
 fan-out and bounded retention using a test-owned legacy model in the candidate

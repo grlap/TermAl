@@ -593,33 +593,33 @@ fn a_runtime_exit_before_the_late_end_closes_the_carried_test_unknown() {
 }
 
 /// A full gate Codex runs in the foreground, still running when its turn
-/// closes, is carried until its end is reported; a file change the watcher
-/// saw in its worktree while it ran in its turn fences it once carried, as it
-/// fences a launched gate. The carry keeps that fence; nothing settles it at
-/// a later turn, and its late passing end is recorded on the fenced carry and
-/// earns no credit.
+/// closes, is carried until its end is reported; a workspace watcher event in
+/// its worktree while it ran in its turn does not fence it once carried (source
+/// agreement uses complete before/after `source_id`, never watcher veto).
 #[test]
-fn a_file_change_while_a_carried_full_gate_ran_in_its_turn_refuses_it() {
+fn a_watcher_event_while_a_carried_full_gate_ran_in_its_turn_does_not_fence_it() {
     let (turn, worktree) = two_turns("reported-end-watched-gate");
     turn.recorder()
         .command_started_in(ITEM, GATE, Some(GATE), Some(&cwd(&worktree)))
         .expect("the gate starts");
     turn.wait_for_snapshots();
-    turn.state
-        .note_engram_workspace_file_changes(&[WorkspaceFileChangeEvent {
-            path: fs::canonicalize(&worktree)
-                .unwrap()
-                .join("README.md")
-                .to_string_lossy()
-                .into_owned(),
-            kind: WorkspaceFileChangeKind::Modified,
-            root_path: None,
-            session_id: None,
-            mtime_ms: None,
-            size_bytes: None,
-        }]);
-    // A long checkout path can make the bounded prompt summary cut the
-    // refusal's identity. Observe the existing notice owner before that merge.
+    let watched = normalize_user_facing_path(&fs::canonicalize(&worktree).unwrap());
+    let edited = watched.join("README.md");
+    let event = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+        notify::event::DataChange::Content,
+    )))
+    .add_path(edited.clone());
+    let scopes = [WorkspaceFileWatchScope {
+        root_path: watched,
+        session_id: Some(turn.session_id.clone()),
+    }];
+    let published = turn.state.process_workspace_watch_event(&event, &scopes);
+    assert!(
+        published
+            .iter()
+            .any(|change| change.path == edited.to_string_lossy()),
+        "normal UI file-change delivery stays intact"
+    );
     let fingerprint = turn.record_mut(|record| {
         record.engram.test_source_root_lines = Some(Vec::new());
         let check = record
@@ -627,18 +627,16 @@ fn a_file_change_while_a_carried_full_gate_ran_in_its_turn_refuses_it() {
             .active_turn_checks
             .iter()
             .find(|check| check.key == ITEM)
-            .expect("the running check owns the refusal");
+            .expect("the running check owns the carry");
         engram_check_fingerprint(&check.command)
     });
     let first = turn.finish();
     assert!(first.get("verification_evidence").is_none(), "{first:#}");
-    // The close carries it with the watcher's change as its fence; no
-    // settlement refuses it there.
     turn.record(|record| {
         assert_eq!(
             record.engram.carried_checks.len(),
             1,
-            "the fenced test is carried"
+            "the running test is carried"
         );
         let carried = &record.engram.carried_checks[0];
         assert_eq!(carried.check.key, ITEM);
@@ -647,11 +645,9 @@ fn a_file_change_while_a_carried_full_gate_ran_in_its_turn_refuses_it() {
             engram_check_fingerprint(&carried.check.command),
             fingerprint
         );
-        let fence = carried.fence.as_deref().unwrap_or_default();
-        assert!(
-            fence.contains("a file in its worktree changed")
-                && fence.contains("(while it was running)"),
-            "the change while it ran is its fence: {fence}"
+        assert_eq!(
+            carried.fence, None,
+            "a watcher event while the gate ran never installs a fence"
         );
     });
     let notices = turn.record_mut(|record| {
@@ -672,16 +668,15 @@ fn a_file_change_while_a_carried_full_gate_ran_in_its_turn_refuses_it() {
         notices
             .iter()
             .all(|line| !line.contains("earned no credit")),
-        "the close issues no refusal for the fenced carry: {notices:#?}"
+        "the close issues no refusal for the unfenced carry: {notices:#?}"
     );
-    // The fence does not end its process: it still runs.
     assert!(
         turn.record(|record| record
             .engram
             .running_codex_tests
             .iter()
             .any(|running| running.key == ITEM)),
-        "still running after its evidence was refused"
+        "still running until Codex reports its end"
     );
 
     let runtime = shared_runtime(&turn);
@@ -707,7 +702,7 @@ fn a_file_change_while_a_carried_full_gate_ran_in_its_turn_refuses_it() {
             carried.check.end.is_some(),
             "its reported end is recorded on it"
         );
-        assert!(carried.fence.is_some(), "its end keeps its fence");
+        assert_eq!(carried.fence, None, "its end stays unfenced");
     });
 }
 
