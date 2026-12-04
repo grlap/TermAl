@@ -1,0 +1,29 @@
+{
+  "id": "01a24089-cd04-7e53-95ae-e0eab99c0376",
+  "external_ref": null,
+  "title": "Update docs references after splitting test-launcher.test.mjs into five helper suites",
+  "outcome": "Update docs references after splitting test-launcher.test.mjs into five helper suites",
+  "acceptance": [
+    "docs/features/host-architecture.md, docs/test.md, and README.md reference all split launcher helper test files accurately without stale single-file paths.",
+    "node scripts/check-doc-links.mjs passes with 0 unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "node-helper-tests",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
