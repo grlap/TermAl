@@ -1,0 +1,28 @@
+{
+  "id": "01a24230-305a-7f62-ba93-6f0bce2917b1",
+  "external_ref": null,
+  "title": "Update stale watcher-veto references in docs/features/host-architecture.md",
+  "outcome": "Update or annotate stale watcher-veto references in docs/features/host-architecture.md (lines 253-261, 347, 837, 1972) after removal of the workspace watcher veto from source evidence and carried checks.",
+  "acceptance": [
+    "docs/features/host-architecture.md accurately reflects or clearly marks as historical the removal of EngramHost::workspace_files_changed, src/engram_watcher_order.rs, and workspace watcher fencing on carried checks.",
+    "node scripts/check-doc-links.mjs passes on the committed candidate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "source-identity"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

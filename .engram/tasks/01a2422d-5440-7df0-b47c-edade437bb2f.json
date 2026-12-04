@@ -1,0 +1,28 @@
+{
+  "id": "01a2422d-5440-7df0-b47c-edade437bb2f",
+  "external_ref": null,
+  "title": "Add negative rejection-path tests for Git-seed snapshot and materialization guards",
+  "outcome": "Add negative unit tests exercising Git-seed snapshot/materialization rejection guards (symlink/reparse point, .lock file, alternates, core.worktree/include config, non-empty destination .git) so regressions are caught automatically.",
+  "acceptance": [
+    "Unit tests cover Git-seed rejection paths for symlink/reparse point entries, .lock files, objects/info/alternates, core.worktree or include config keys, and non-empty destination .git directories.",
+    "Committed-input focused Rust tests for the consolidated Git-seed module pass with 0 failures and no added wall-clock timeouts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "rust-tests",
+    "test-fixtures"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

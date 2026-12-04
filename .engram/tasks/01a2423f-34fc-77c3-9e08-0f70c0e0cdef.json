@@ -1,0 +1,27 @@
+{
+  "id": "01a2423f-34fc-77c3-9e08-0f70c0e0cdef",
+  "external_ref": null,
+  "title": "Preserve UI watch coverage for enclosing repo known only via active check target",
+  "outcome": "Evaluate and, if desired for UI diff refresh, preserve UI workspace watch coverage for an enclosing repository known only via an active check target independently of Engram test credit.",
+  "acceptance": [
+    "Decide whether UI workspace file-change watch scopes should include an enclosing repository known only via an active foreground check target (e.g., local session in repo/ui with no named root or project on repo), and if retained for UI refresh, implement it independently of Engram test credit with a sibling-file regression test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "ui",
+    "workspace-watch"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

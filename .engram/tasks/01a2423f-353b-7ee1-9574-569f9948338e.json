@@ -1,0 +1,27 @@
+{
+  "id": "01a2423f-353b-7ee1-9574-569f9948338e",
+  "external_ref": null,
+  "title": "Clarify Subtree coalescing vs namespace_touched cache bypass test in file_changes.rs",
+  "outcome": "Distinguish same-path Subtree coalescing from WorkspaceBatchMetadataCache::namespace_touched bypass in src/tests/file_changes.rs.",
+  "acceptance": [
+    "Clarify the same-batch Create(Folder)+Modify(Any) coalescing comment in src/tests/file_changes.rs and add a targeted unit test exercising WorkspaceBatchMetadataCache::namespace_touched bypass on a shared ancestor without relying on Subtree short-circuiting."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "testing",
+    "workspace-watch"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

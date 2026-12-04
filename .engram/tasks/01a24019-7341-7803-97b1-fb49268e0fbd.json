@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and installed 674dd7725d80de257474376202e2af06f69d2b90 on origin/master: replaced hardcoded 10s wall-clock recv_timeout deadlines in block_file_change_capture (src/tests/file_changes.rs) with blocking channel recv() synchronization while preserving unwind safety via BlockedFileChangeCapture::drop; passed FULL test-e5602685 (6/6 PASS), release build test-2c7debd6, installed target/release/termal.exe, and independent evaluation 64e6169a2da548078b1a0f2c1202ebb7 (2/2 PASS).",
+    "completed_at": "2026-12-04T17:30:05.357867400Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
