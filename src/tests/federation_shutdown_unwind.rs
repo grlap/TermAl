@@ -58,8 +58,15 @@ async fn federation_shutdown_driver_sets_stop_while_both_workers_wait_for_state(
 fn unwind_child(mode: &str) {
     let module = module_path!().split_once("::").unwrap().1;
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", &format!("{module}::federation_shutdown_unwind_child"), "--nocapture"])
-        .env("TERMAL_TEST_FEDERATION_UNWIND", mode);
+    command
+        .args([
+            "--exact",
+            &format!("{module}::federation_shutdown_unwind_child"),
+            "--nocapture",
+        ])
+        .env("TERMAL_TEST_FEDERATION_UNWIND", mode)
+        .env("RUST_BACKTRACE", "0")
+        .env_remove("TERMAL_TEST_PANIC_JOURNAL");
     let (status, stderr) = phase_sync::CapturedStderrProcess::spawn(&mut command)
         .wait_with_stderr("federation teardown during original unwind");
     assert!(status.success(), "{mode}: {status}\n{stderr}");
