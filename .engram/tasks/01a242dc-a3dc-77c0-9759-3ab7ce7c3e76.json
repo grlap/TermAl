@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed canonical project-agnostic team-roles skill with 6 per-role references and .claude/skills mirror, immediate mechanical stale-READY pre-check rule, per-project single-writer two-section team-roster rule with strict human-owner bootstrap/vacancy/succession and live counterpart verification, byte-identical AGENTS.md/CLAUDE.md, and clean legacy skill reconciliation at origin/master 21af70571b46e150a0c60aaa8efdfbddf0b2dd04.",
+    "completed_at": "2026-12-04T21:55:53.981534300Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

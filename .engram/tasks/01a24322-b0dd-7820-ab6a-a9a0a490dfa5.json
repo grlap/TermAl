@@ -1,0 +1,28 @@
+{
+  "id": "01a24322-b0dd-7820-ab6a-a9a0a490dfa5",
+  "external_ref": null,
+  "title": "Retire carried detached HostObserved custody after durable terminal artifact settlement",
+  "outcome": "Carried detached HostObserved custody entries are retired once their exact registered artifact is durably terminal while preserving historical completion tombstones.",
+  "acceptance": [
+    "When a detached HostObserved test run settles as durably terminal from its registered artifact on disk, its carried-call custody entry in `carried_host_bound_calls` is retired while retaining a completion tombstone in `closed_host_bound_calls` to protect the historical card, so 256+ completed detached runs on one attachment cannot exhaust carried custody capacity.",
+    "Deterministic regressions cover detached HostObserved runs completing after turn close without a turn ID and verify carried slot reclamation plus tombstone retention under committed-input checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "host-recording"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
