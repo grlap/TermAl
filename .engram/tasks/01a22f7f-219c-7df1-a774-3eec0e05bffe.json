@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Cached canonical SQLite coordination schema inventories per version via serialized OnceLock and fast-pathed empty coordination DB opens (landed afbb7aa4a43c8d3cd9bc42011f115b3c99ffd6b2, installed target/release/termal.exe, 5-family focused test-33541b21 101/101 PASS, independent evaluation 96de9511 3/3 PASS).",
+    "completed_at": "2026-12-04T12:31:42.305652100Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
