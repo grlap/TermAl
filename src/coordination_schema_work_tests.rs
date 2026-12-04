@@ -333,3 +333,122 @@ fn coordination_schema_work_empty_open_and_reopen_reuse_cached_canonical_schema(
         "non-empty non-current schema inspection must record historical.lookup: {non_current_samples:?}"
     );
 }
+
+#[test]
+fn coordination_schema_work_concurrent_first_init_compiles_at_most_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    let slot = CoordinationSchemaCacheSlot::new();
+    let builds = AtomicUsize::new(0);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (cold_miss_tx, cold_miss_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+
+    let (first_slice, other_slices) = std::thread::scope(|scope| {
+        let release_guard = ReleaseOnDrop(Some(release_tx));
+        let slot_ref = &slot;
+        let builds_ref = &builds;
+        let first = scope.spawn(move || {
+            slot_ref
+                .get_or_try_init(|| {
+                    builds_ref.fetch_add(1, Ordering::SeqCst);
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                    build_coordination_schema_objects_for_version("1")
+                })
+                .unwrap()
+        });
+
+        entered_rx.recv().unwrap();
+
+        let mut waiters = Vec::new();
+        for _ in 0..3 {
+            let miss_tx = cold_miss_tx.clone();
+            waiters.push(scope.spawn(move || {
+                slot_ref
+                    .get_or_try_init_with_cold_miss_hook(
+                        || {
+                            let _ = miss_tx.send(());
+                        },
+                        || {
+                            builds_ref.fetch_add(1, Ordering::SeqCst);
+                            build_coordination_schema_objects_for_version("1")
+                        },
+                    )
+                    .unwrap()
+            }));
+        }
+        drop(cold_miss_tx);
+
+        // Wait until every contender has observed the cold cache miss while
+        // the first builder still holds initialization, then release it.
+        for _ in 0..3 {
+            cold_miss_rx.recv().unwrap();
+        }
+        drop(release_guard);
+
+        let first_slice = first.join().unwrap();
+        let other_slices: Vec<_> = waiters
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        (first_slice, other_slices)
+    });
+
+    assert_eq!(
+        builds.load(Ordering::SeqCst),
+        1,
+        "concurrent first callers must compile a schema version at most once"
+    );
+    let expected = expected_coordination_schema_objects_for_version("1").unwrap();
+    let cached = slot
+        .get_or_try_init(|| {
+            builds.fetch_add(1, Ordering::SeqCst);
+            build_coordination_schema_objects_for_version("1")
+        })
+        .unwrap();
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
+    assert_eq!(cached, expected.as_slice());
+    assert!(std::ptr::eq(first_slice, cached));
+    for slice in other_slices {
+        assert!(std::ptr::eq(slice, cached));
+    }
+
+    // Transient build failure must not populate or poison the cache slot.
+    let retry_slot = CoordinationSchemaCacheSlot::new();
+    let retry_builds = AtomicUsize::new(0);
+    let err = retry_slot
+        .get_or_try_init(|| {
+            retry_builds.fetch_add(1, Ordering::SeqCst);
+            Err(anyhow::anyhow!("transient failure"))
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("transient failure"));
+    assert_eq!(retry_builds.load(Ordering::SeqCst), 1);
+    let recovered = retry_slot
+        .get_or_try_init(|| {
+            retry_builds.fetch_add(1, Ordering::SeqCst);
+            build_coordination_schema_objects_for_version("1")
+        })
+        .unwrap();
+    assert_eq!(retry_builds.load(Ordering::SeqCst), 2);
+    assert_eq!(recovered, expected.as_slice());
+    let reused = retry_slot
+        .get_or_try_init(|| {
+            retry_builds.fetch_add(1, Ordering::SeqCst);
+            build_coordination_schema_objects_for_version("1")
+        })
+        .unwrap();
+    assert_eq!(retry_builds.load(Ordering::SeqCst), 2);
+    assert!(std::ptr::eq(recovered, reused));
+}

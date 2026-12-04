@@ -256,34 +256,86 @@ const HISTORICAL_COORDINATION_SCHEMA_VERSIONS: &[&str] = &[
     COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR,
 ];
 
+// Pairs a lock-free OnceLock read path with a per-version Mutex<()> for
+// fallible single-flight initialization: build errors are not cached, poison
+// recovery is safe because the mutex guards (), and build() only compiles an
+// in-memory SQLite schema without acquiring another slot or file DB lock.
+struct CoordinationSchemaCacheSlot {
+    value: std::sync::OnceLock<Vec<CoordinationSchemaObject>>,
+    init: std::sync::Mutex<()>,
+}
+
+impl CoordinationSchemaCacheSlot {
+    const fn new() -> Self {
+        Self {
+            value: std::sync::OnceLock::new(),
+            init: std::sync::Mutex::new(()),
+        }
+    }
+
+    fn get_or_try_init<F>(&self, build: F) -> Result<&[CoordinationSchemaObject]>
+    where
+        F: FnOnce() -> Result<Vec<CoordinationSchemaObject>>,
+    {
+        self.get_or_try_init_inner(|| {}, build)
+    }
+
+    #[cfg(test)]
+    fn get_or_try_init_with_cold_miss_hook<H, F>(
+        &self,
+        on_cold_miss: H,
+        build: F,
+    ) -> Result<&[CoordinationSchemaObject]>
+    where
+        H: FnOnce(),
+        F: FnOnce() -> Result<Vec<CoordinationSchemaObject>>,
+    {
+        self.get_or_try_init_inner(on_cold_miss, build)
+    }
+
+    fn get_or_try_init_inner<H, F>(
+        &self,
+        on_cold_miss: H,
+        build: F,
+    ) -> Result<&[CoordinationSchemaObject]>
+    where
+        H: FnOnce(),
+        F: FnOnce() -> Result<Vec<CoordinationSchemaObject>>,
+    {
+        if let Some(cached) = self.value.get() {
+            return Ok(cached.as_slice());
+        }
+        on_cold_miss();
+        let _guard = self
+            .init
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = self.value.get() {
+            return Ok(cached.as_slice());
+        }
+        let built = build()?;
+        Ok(self.value.get_or_init(|| built).as_slice())
+    }
+}
+
 fn coordination_schema_cache_slot(
     version: &str,
-) -> Option<(
-    &'static str,
-    &'static std::sync::OnceLock<Vec<CoordinationSchemaObject>>,
-)> {
-    static V1: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
-    static V2: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
-    static V3: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
-    static V4: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
-    static V5: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
-    static V5_RELAY: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static V6_OUTCOMES: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static DIRECT_PROMPT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static TEST_REQUEST_CUSTODY: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static REMOTE_VERIFICATION: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static CAUSAL_PENDING: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static RELAY_WAKE_FORMAT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static RELAY_INTENTS_PENDING_INDEX: std::sync::OnceLock<Vec<CoordinationSchemaObject>> =
-        std::sync::OnceLock::new();
-    static CURRENT: std::sync::OnceLock<Vec<CoordinationSchemaObject>> = std::sync::OnceLock::new();
+) -> Option<(&'static str, &'static CoordinationSchemaCacheSlot)> {
+    static V1: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static V2: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static V3: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static V4: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static V5: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static V5_RELAY: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static V6_OUTCOMES: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static DIRECT_PROMPT: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static TEST_REQUEST_CUSTODY: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static REMOTE_VERIFICATION: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static CAUSAL_PENDING: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static RELAY_WAKE_FORMAT: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
+    static RELAY_INTENTS_PENDING_INDEX: CoordinationSchemaCacheSlot =
+        CoordinationSchemaCacheSlot::new();
+    static CURRENT: CoordinationSchemaCacheSlot = CoordinationSchemaCacheSlot::new();
     match version {
         "1" => Some(("1", &V1)),
         "2" => Some(("2", &V2)),
@@ -351,15 +403,7 @@ fn cached_coordination_schema_objects_for_version(
             "unknown version {version}"
         )));
     };
-    if let Some(cached) = slot.get() {
-        return Ok(cached.as_slice());
-    }
-    let built = build_coordination_schema_objects_for_version(canonical_version)?;
-    let _ = slot.set(built);
-    Ok(slot
-        .get()
-        .expect("coordination schema cache slot should be populated")
-        .as_slice())
+    slot.get_or_try_init(|| build_coordination_schema_objects_for_version(canonical_version))
 }
 
 fn build_coordination_schema_objects_for_version(
