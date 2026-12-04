@@ -1,0 +1,30 @@
+{
+  "id": "01a242dc-6046-72e2-91e7-6c356bc91150",
+  "external_ref": null,
+  "title": "Standardize canonical team skill, single-writer team-roster, stale-READY pre-check, and coordination TLA+ model",
+  "outcome": "Standardized canonical team-roles skill in TermAl, single-writer per-project team-roster in Engram, stale-READY pre-check procedure, and updated TLC-verified coordination TLA+ model.",
+  "acceptance": [
+    "TermAl holds one canonical, project-agnostic team skill with per-role reference files (separated from project-specific build/test/landing skills), covering the stale-READY pre-check rule and the single-writer per-project team-roster rule, landed and verified on origin/master.",
+    "TermAl's team-roster memory is updated in place by the single TermAl Coordinator to the two-section (authority provenance + active operational team) single-writer schema, legacy hardcoded names in team-responsibilities are cleaned up, and Engram's Coordinator has been handed the exact roster correction (session-26 -> session-21968) and canonical skill copy follow-up.",
+    "The coordination TLA+ specs and TLC configs are updated for autonomous Coder checks, stale-READY pre-check on master advance, and current handoff/landing/recovery transitions, verified with bounded TLC positive and negative controls, and tracked in TermAl."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "epic",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "coordination",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

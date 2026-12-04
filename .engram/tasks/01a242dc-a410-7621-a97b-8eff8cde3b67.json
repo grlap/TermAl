@@ -1,0 +1,38 @@
+{
+  "id": "01a242dc-a410-7621-a97b-8eff8cde3b67",
+  "external_ref": null,
+  "title": "Update TermAl team-roster memory to single-writer two-section schema and clean legacy labels in team-responsibilities",
+  "outcome": "TermAl's team-roster memory reflects both formal authority provenance and live operational team under single-writer Coordinator ownership, with legacy session names removed from team-responsibilities.",
+  "acceptance": [
+    "Termal::Coordinator (session-21968, single writer for TermAl team-roster) revises TermAl's team-roster Engram memory in place (--revise) to the two-section schema: (A) formal authority designations with all existing Greg-word provenance citations preserved intact, and (B) active operational TermAl team verified live from termal_list_sessions, explicitly stating that only the single TermAl Coordinator modifies TermAl team-roster.",
+    "TermAl's team-responsibilities memory is revised in place (or cleanly retired per the memory-cleanup procedure once the canonical skill lands) so no stale legacy session labels (Architect3, Fable2, Merger2, Luna) remain.",
+    "All updated memory entries are read back in full and recorded on this item before completion."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "coordination",
+    "greg-directed",
+    "memory"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Updated TermAl team-roster to revision 4 and team-responsibilities to revision 3. Complete attributed readbacks recorded. Independent acceptance passed all three criteria. Engram memory update only.",
+    "completed_at": "2026-12-04T21:09:09.861504500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

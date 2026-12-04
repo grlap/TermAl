@@ -1,0 +1,28 @@
+{
+  "id": "01a242ef-340f-7c70-9d03-0f6577a7a5e9",
+  "external_ref": null,
+  "title": "Strengthen cross-claim rename predecessor-readback barrier test for named-root continuations",
+  "outcome": "The cross-claim rename continuation barrier test directly exercises and pins the off-lock durable predecessor readback window inside `stage_engram_named_root_selection` so regressing prune order fails the test deterministically.",
+  "acceptance": [
+    "A deterministic test hook inside `stage_engram_named_root_selection`'s off-lock predecessor readback window drives a closing-capture wake and successor drain attempt while a cross-claim rename is in flight, asserting the stale continuation stays at the queue head and the successor opens only after the new selection is staged, with zero wall-clock polling or sleep."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "acceptance",
+    "named-root",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

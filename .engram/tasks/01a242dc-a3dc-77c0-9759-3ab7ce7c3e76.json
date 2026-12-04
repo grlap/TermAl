@@ -1,0 +1,31 @@
+{
+  "id": "01a242dc-a3dc-77c0-9759-3ab7ce7c3e76",
+  "external_ref": null,
+  "title": "Create canonical project-agnostic team skill with per-role references and stale-READY pre-check in TermAl",
+  "outcome": "One canonical, project-agnostic team skill with per-role references (including stale-READY pre-check and single-writer per-project team-roster) landed on TermAl origin/master.",
+  "acceptance": [
+    "TermAl contains one canonical, project-agnostic team skill (SKILL.md plus per-role reference files for coordinator, coder, merger, runner, reviewer-evaluator, and assistant-advisor, mirrored under .claude/skills/) cleanly separated from project-specific build/test/install/landing-authority skills so Engram and other projects can copy it without TermAl-specific edits.",
+    "The canonical skill (and TermAl's integration skill) defines the stale-READY pre-check rule: after each master advance, Merger runs an immediate purely mechanical pre-check on queued READY entries (--no-renames path overlap / clean 6a carry against live origin/master) without waiting for an active FULL slot; collision or broken carry immediately transitions to disposition: returned with one actionable mail to Coder, clean carry stays queued with zero mail, and Coordinator owns recovery if the Coder claim expired or WAIT lapses — preserving FULL-only queueing, autonomous focused/targeted checks, and no-chatter discipline.",
+    "The canonical skill defines the per-project single-writer team-roster rule: each project maintains one team-roster Engram memory entry (formal authority provenance + active operational team), strictly one Coordinator per project owns and modifies it, and sessions still verify live session IDs via termal_list_sessions before routing or honoring authority.",
+    "AGENTS.md and CLAUDE.md remain byte-identical, overlapping legacy role/procedure prose in old skills is cleanly reconciled without widening or losing existing landing/cleanup/verification authority (following authority-text concurrence, Greg notice, and exact-package verification if any authority wording is modified), committed-input check-doc-links.mjs passes with 0 unresolved links, and an independent two-vendor review pair passes with 0 open in-scope Medium+ findings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "coordination",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01a242dc-a461-7752-8cbd-552e71d0b696",
+  "external_ref": null,
+  "title": "Update and land coordination TLA+ specs (Coord.tla / CoordDelivery.tla) for autonomous Coder checks and stale-READY pre-check",
+  "outcome": "Tracked, TLC-verified coordination TLA+ model in TermAl matching autonomous Coder checks, Merger FULL-only queueing, immediate stale-READY pre-check/return on master advance, and Coordinator recovery.",
+  "acceptance": [
+    "The coordination TLA+ specs (Coord.tla, CoordDelivery.tla) and TLC configs—built from the retained baseline in .evidence/tla-delivery-repair/ (reconciling open w-f9cb3e2d1c23 and w-639c1f959daa)—are committed into a tracked TermAl directory alongside the canonical team skill.",
+    "CoordDelivery.tla models current standardized team behavior: (1) autonomous Coder focused checks and review pairs without Scheduler GO queueing (only final FULL gates serialize in Merger's queue); (2) master tip advancing while a READY is queued behind an active FULL gate, with Merger running an immediate mechanical pre-check that keeps clean-carry entries queued with zero mail and immediately returns colliding/broken-carry entries to Coder via mailbox so Coder starts a fresh round in parallel, plus Coordinator recovery on lost wake/expired claim; and (3) preserved safety invariants (including NoStaleCarryAdopted / LandingNeedsApplicableFinalGate on live master) and liveness/progress properties (including StaleReadyProgress).",
+    "Bounded TLC runs pass with exit 0 on the positive configuration(s) with full safety and temporal properties checked, and negative-control configurations fail with the expected invariant/property violations (including a negative control catching the deferred/silent stale-READY bug alongside the existing negative controls), with original TLC logs/exit evidence recorded on the item and an independent two-vendor review pair passed before landing."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "coordination",
+    "greg-directed",
+    "tla"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "team-roster",
+    "revision_id": "c59dfda3493a480589dfbaae75e6e8d4",
+    "previous": "dcad50e62d2745f0ba44a09caae52c2a",
+    "body_sha256": "95f22324be408bdadba8ae8cdb3108f55862f0c5ba3515b3023a70a27cdd31b5",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-04T21:05:32.976962300Z"
+    }
+  },
+  "body": "## A. Formal authority\n\nAuthority-designated roles (changing which live session holds designated Assistant or Engram/TermAl Project Coordinator authority requires Greg's recorded word cited with its exact source below; descriptive `session.role` alone never grants authority):\n- Designated Assistant (human relay for Greg's verbatim commit/push words, escalations, and restart notices): `session-15908` (`Engram::Asistant`, Central, Codex) — provenance: explicitly named as Greg's human relay in audited TermAl `origin/master` commits `93653779f` (`cleanup.md`: TermAl mailbox `588693a8` #2781) and `e55cb2098` (`landing-authority.md` / `test-refs.md` / `ui-assets.md`: TermAl mailboxes `588693a8` #626, #1093, #1187).\n- TermAl Project Coordinator (authority-text concurrence `(a)` / deterministic exact-package check `(c)`, restart coordination): `session-21968` (`Termal::Coordinator`, Central, Codex) — provenance: Greg's direct acting-session confirmation `\"ok, commit\"` in `session-21769` at `2026-12-03T14:01:32Z` (`2026-12-03T06:01:32-08:00`, recorded on `w-4b944aec72e2`) confirming `session-21968` for `team-roster` authority-text concurrence.\n- Engram Project Coordinator (cross-project authority-text concurrence `(a)`, joint restart coordination): `session-21331` (`Engram::Coordinator`, Central, Codex) — provenance: Greg's direct acting-session confirmation `\"ok, commit\"` in `session-21769` at `2026-12-03T14:01:32Z` (`2026-12-03T06:01:32-08:00`, recorded on `w-4b944aec72e2`) confirming `session-21331` for `team-roster` authority-text concurrence.\n\n## B. Operational TermAl team\n\nSingle writer: only the designated TermAl Project Coordinator, Termal::Coordinator `session-21968`, may update this entry. Greg recorded the per-project single-writer rule in Team::Coordinator `session-22606` (decision recorded on `w-6c356bc91150`, note `6d5aa7f46aff4c8f879b872d9b7cc9f6`). This roster is a recovery reference. For dispatch and authority checks, verify the live exact native ID, project and `session.role` via `termal_list_sessions`.\n\n- Central: Termal::Coordinator `session-21968` (Coordinator), Termal::Merger `session-21431` (Merger), Terma::ConstantRead `session-21851` (Coder), Termal::Gemini `session-21463` (Coder::FixTests), Termal::Roles `session-21512` (Coder::Role), Termal::TeamBuilder `session-21769` (role unset), Termal::TestAcceptance `session-22005` (role unset), Termal::TestCleanup `session-21593` (Coder::TestRobustness), Termal::VetoRemove `session-22566` (Coder).\n- DL560: DL560::Termal `session-248` (role unset).\n- S3 Mac: Termal::OpenCode-C6-Mac `session-6210` (role unset).\n\nHost notes (verify live status and session roles via `termal_list_sessions` before dispatching):\n- Central (Windows, host `8c5466d3-f0ef-4a01-99e9-b7b60c82b896`, `C:\\github\\Personal\\TermAl`, `project-6`): primary TermAl/Engram host for builds, tests, reviews, Merger (`role=Merger`), and task-data sync.\n- DL560 (Ubuntu, host `e83d08f4-22ac-4655-a84d-941fc0eeb4f1`): remote Linux runner host for cross-platform checks via qualified native sessions (`host:e83d08f4-22ac-4655-a84d-941fc0eeb4f1::<session-id>`).\n- S3 Mac (`abf8bda6-1ac7-485c-91ce-5a06ac453653`): remote macOS host; verify live session availability via `termal_list_sessions`.\n- Windows B (`932a546b-4ab2-49a7-a5cb-499cbfac2eab`): check `unavailableHosts` in `termal_list_sessions` (peer mailbox link may be 503 unavailable)."
+}
