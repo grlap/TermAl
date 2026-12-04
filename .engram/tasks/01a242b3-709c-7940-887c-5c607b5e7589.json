@@ -1,0 +1,26 @@
+{
+  "id": "01a242b3-709c-7940-887c-5c607b5e7589",
+  "external_ref": null,
+  "title": "Refine historical watcher attribution and section list in docs/features/host-architecture.md",
+  "outcome": "Refine pre-2026-12-04 historical attribution (28e9ed5 vs d63659f58 vs 7e9401887) and include sections 5.2, 11, and 12 in docs/features/host-architecture.md section 1.",
+  "acceptance": [
+    "In docs/features/host-architecture.md section 2.5, distinguish the 28e9ed5 direct state.note_engram_workspace_file_changes call from the later d63659f58 EngramHost facade routing and 7e9401887 arrival-order stamping, and make section 1's watcher-reference section list non-exhaustive or include sections 5.2, 11, and 12."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

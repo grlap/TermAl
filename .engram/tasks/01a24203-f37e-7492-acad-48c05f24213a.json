@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1fd2e-82e3-7dd3-94e4-fe2b556bbcc6",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Removed workspace watcher veto and active-check .tmp/ scratch-alias/overflow machinery from TermAl source-agreement evaluation, carried-check custody, and registered closing baselines so source agreement relies strictly on complete before/after source_id while preserving test outcomes, run/item association, non-watcher custody fences, and normal UI workspace file-change events. Landed on origin/master a86b6625fe9041541d3b79b2b0e289a2def7749c, passed FULL gate test-1a3a83fb-64bc-4aff-b1c5-b76ab27a82a0, installed target/release/termal.exe (62,539,264 bytes, no restart), and passed independent acceptance evaluation b75349943cbe4129a83cef735f9c5b3c (5/5).",
+    "completed_at": "2026-12-04T19:56:48.508864500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
