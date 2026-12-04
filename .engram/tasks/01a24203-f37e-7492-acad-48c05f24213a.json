@@ -1,0 +1,31 @@
+{
+  "id": "01a24203-f37e-7492-acad-48c05f24213a",
+  "external_ref": null,
+  "title": "Remove workspace watcher veto from source evidence and test credit",
+  "outcome": "Remove the workspace watcher veto from TermAl source-agreement evaluation, carried-check launch/custody, and registered closing baselines so source agreement uses only the complete before/after source_id, while preserving test outcomes, run/item association, and normal UI workspace file-change events without adding SQLite filters, scans, or hashes.",
+  "acceptance": [
+    "Workspace watcher notifications and active-check .tmp/ scratch-alias/overflow handling no longer veto, fence, or withhold source evidence, carried checks, or registered closing baselines across src/workspace_watch*.rs, src/engram_carried_checks.rs, src/engram_reported_ends.rs, src/engram_registered_closing_baseline.rs, src/engram_turn_checks.rs, src/engram_host.rs, and src/test_run_registration.rs; no SQLite filter, extra scan, or file hash is added.",
+    "Test outcomes, run/item association, and two-point complete source_id agreement before and after execution are preserved: behaviour tests verify that watcher notifications (including previously false-vetoed edits restored before closing capture and .tmp/ churn during active checks) do not fence or withhold credit or registered closing baselines when before/after complete source_id matches, while differing before/after complete source_id still refuses credit.",
+    "Normal workspace file-change notifications for UI panels and active-turn file-change summaries remain intact (including nested watched worktrees under .tmp/ and covering removals), without active-check .tmp/ scratch-overflow tracking or diagnostics.",
+    "Current behaviour documentation (docs/features/engram-host-adapter.md, docs/workspace-watch.md, docs/features/watcher-credit-diagnostics.md, docs/test.md) is updated alongside the code to reflect removal of the watcher veto and two-point complete source_id source agreement.",
+    "Independent read-only review pair has zero outstanding in-scope Medium-or-higher findings, focused checks pass, and the exact landed candidate passes the required full integration gate and lands on master."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "source-identity"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1fd2e-82e3-7dd3-94e4-fe2b556bbcc6",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
