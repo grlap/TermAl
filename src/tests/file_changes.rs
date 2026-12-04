@@ -65,6 +65,15 @@ impl Drop for BlockedFileChangeCapture {
     }
 }
 
+struct ResetFileChangeCaptureHooksOnDrop;
+
+impl Drop for ResetFileChangeCaptureHooksOnDrop {
+    fn drop(&mut self) {
+        PATH_NORMALIZATION_TEST_HOOK.with(|hook| *hook.borrow_mut() = None);
+        FILE_CHANGE_DELETED_OWNER_TEST_HOOK.with(|hook| *hook.borrow_mut() = None);
+    }
+}
+
 fn block_file_change_capture(
     state: &Arc<AppState>,
     events: Vec<WorkspaceFileChangeEvent>,
@@ -73,6 +82,7 @@ fn block_file_change_capture(
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
+        let _reset_hooks = ResetFileChangeCaptureHooksOnDrop;
         let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&dropped);
         FILE_CHANGE_DELETED_OWNER_TEST_HOOK.with(|hook| {
@@ -80,25 +90,26 @@ fn block_file_change_capture(
                 counter.store(count, std::sync::atomic::Ordering::SeqCst);
             }));
         });
-        let first = std::cell::Cell::new(true);
+        let gate = std::cell::Cell::new(Some((entered_tx, release_rx)));
         PATH_NORMALIZATION_TEST_HOOK.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move |_| {
-                if first.replace(false) {
-                    entered_tx.send(()).unwrap();
-                    release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                if let Some((entered_tx, release_rx)) = gate.take() {
+                    if entered_tx.send(()).is_ok() {
+                        let _ = release_rx.recv();
+                    }
                 }
             }));
         });
         state.record_active_turn_file_changes(&events);
-        PATH_NORMALIZATION_TEST_HOOK.with(|hook| *hook.borrow_mut() = None);
-        FILE_CHANGE_DELETED_OWNER_TEST_HOOK.with(|hook| *hook.borrow_mut() = None);
         dropped.load(std::sync::atomic::Ordering::SeqCst)
     });
     let blocked = BlockedFileChangeCapture {
         release: Some(release_tx),
         worker: Some(worker),
     };
-    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    entered_rx.recv().expect(
+        "blocked file change capture worker exited before entering path normalization hook",
+    );
     blocked
 }
 
@@ -2861,5 +2872,43 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
     assert!(
         pending.oldest.is_none(),
         "removed .tmp session subtree must be ignored again after reconcile"
+    );
+}
+
+#[test]
+fn block_file_change_capture_early_worker_exit_disconnects_without_hanging() {
+    let (state, _owner, _path) = file_change_capture_fixture();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        block_file_change_capture(&state, Vec::new());
+    }));
+    assert!(
+        result.is_err(),
+        "empty event batch exits worker before hook and must fail fast on channel disconnect"
+    );
+}
+
+#[test]
+fn block_file_change_capture_drop_on_unwind_releases_and_joins_worker() {
+    let (state, owner, path) = file_change_capture_fixture();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _capture = block_file_change_capture(
+            &state,
+            vec![file_change_capture_event(
+                &owner,
+                &path,
+                WorkspaceFileChangeKind::Created,
+            )],
+        );
+        panic!("simulated failure while capture worker is parked");
+    }));
+    assert!(
+        result.is_err(),
+        "simulated unwind must propagate after releasing and joining the capture worker"
+    );
+    let inner = state.inner.lock().unwrap();
+    assert_eq!(
+        inner.sessions[0].active_turn_file_changes.get(&path),
+        Some(&WorkspaceFileChangeKind::Created),
+        "Drop during unwind must release the parked worker so it completes and joins"
     );
 }
