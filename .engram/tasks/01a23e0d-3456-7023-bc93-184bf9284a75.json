@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Isolated Antigravity's ~54 KiB session-wide eager MCP schema budget across attached servers, added `--compact-tools` to `termal delegation-mcp` (enabled automatically for `Agent::Gemini` ACP sessions while preserving all other runtimes, JSON Schema constraints, capability filtering, validation, authority, and mailbox idempotency), landed `911d8a97b7525b8d1199f21cf2a446ffe9fff7c5` on `origin/master` after FULL PASS (`test-c387f434-c6ea-40ba-bc5b-525fbcfe6940`) and installed `target/release/termal.exe`, verified end-to-end under normal TermAl ACP startup (`d0c800fa2fa84902814df813a8871b3c`), and passed independent post-landing acceptance evaluation `d9687afcd7084816aac483502ba7312d` (2/2 PASS).",
+    "completed_at": "2026-12-04T02:10:27.324709800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
