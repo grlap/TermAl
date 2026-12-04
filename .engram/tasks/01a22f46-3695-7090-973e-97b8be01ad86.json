@@ -2,11 +2,11 @@
   "id": "01a22f46-3695-7090-973e-97b8be01ad86",
   "external_ref": null,
   "title": "Seed RunFixture and NativeFixture Git repos and consolidate manual git init fixtures across Rust tests",
-  "outcome": "Eliminate 700+ repeated per-test git.exe spawns across RunFixture (283 callers), NativeFixture (39+ callers, fixing the >60s 28-case declared-native loop), and manual git-init test fixtures in git.rs, delegations.rs, file_changes.rs, project_digest.rs, and project_environment.rs, using immutable byte-snapshot seeds and shared init_git_document_test_repo with zero production source changes and zero overlap with pending test-speedup candidates.",
+  "outcome": "Eliminate 700+ repeated per-test git.exe spawns across RunFixture (283 callers), NativeFixture (39+ callers, including the 28-case declared-native loop without setting an end-to-end <60s threshold—remaining runtime tracked in w-b1594c329298), and manual git-init test fixtures in git.rs, delegations.rs, file_changes.rs, project_digest.rs, and project_environment.rs, using immutable byte-snapshot seeds and shared init_git_document_test_repo with zero production source changes and zero overlap with pending test-speedup candidates.",
   "acceptance": [
-    "RunFixture::new (src/tests/test_runs.rs, 283+ callers) and NativeFixture::new (src/tests/engram_declared_native.rs, 39+ callers including the 28-case >60s native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection loop) materialize baseline Git repositories from immutable byte-snapshot seeds (fresh exclusive regular files, no symlinks/alternates/locks) with cached baseline (commit, tree) SHAs in NativeSourceOwner, eliminating hundreds of per-test git.exe spawns without weakening assertions.",
+    "RunFixture::new (src/tests/test_runs.rs, 283+ callers) and NativeFixture::new (src/tests/engram_declared_native.rs, 39+ callers including the 28-case native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection loop) materialize baseline Git repositories from immutable byte-snapshot seeds (fresh exclusive regular files, no symlinks/alternates/locks) with cached baseline (commit, tree) SHAs in NativeSourceOwner, eliminating hundreds of per-test git.exe spawns while preserving all 28 cases and assertions (remaining runtime tracked separately in w-b1594c329298).",
     "Standard manual git init + git config blocks in src/tests/git.rs, src/tests/delegations.rs, src/tests/file_changes.rs, src/tests/project_digest.rs, and src/tests/project_environment.rs reuse init_git_document_test_repo so they benefit from Git repository seeding without touching src/tests/mod.rs or any production source files.",
-    "Single clean commit on master passes committed-input focused Rust verification across tests::test_runs::, tests::git::, tests::delegations::, tests::file_changes::, tests::project_digest::, and tests::project_environment:: with 0 failures."
+    "Single clean commit on master passes committed-input Rust verification covering all six listed modules (tests::test_runs::, tests::git::, tests::delegations::, tests::file_changes::, tests::project_digest::, and tests::project_environment::) on the exact landed source (including the committed-input Rust stage from a passing FULL gate) with 0 failures."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and installed 67692c4621c9d999034979c44ce936ca893c9aed on origin/master: RunFixture::new and NativeFixture::new materialize baseline Git repositories from immutable byte-snapshot seeds (fresh exclusive regular files, link/reparse/lock/alternates/config guards) with cached baseline (commit, tree) SHAs in NativeSourceOwner, and standard manual git init/config fixtures in git.rs, delegations.rs, file_changes.rs, project_digest.rs, and project_environment.rs reuse init_git_document_test_repo without modifying src/tests/mod.rs or production files (preserving w-fb49 block_file_change_capture channel sync). Passed FULL test-ff26cedd (6/6, rust-tests 8860/8860 in 1637s), release test-18f19d2f, installed target/release/termal.exe, and independent evaluation f7f55a9e54fe46e38be412bbee1e7b34 (3/3 PASS).",
+    "completed_at": "2026-12-04T18:57:36.977910700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,32 @@
+{
+  "id": "01a2428d-6995-7981-a8f4-fbc05e251dfe",
+  "external_ref": null,
+  "title": "Reuse one validated Git checkout in the 28-case declared-native opening test",
+  "outcome": "Remove redundant checkout and Git snapshot work from the declared-native opening regression while preserving each case's isolated application state and assertion coverage.",
+  "acceptance": [
+    "The 28-case declared-native opening regression uses one Git checkout validated through the real pinned Git and declaration snapshot path before the loop, preserving all cases, assertions, capture behavior and independent AppState and SQLite state per case. The change stays in test fixtures.",
+    "The owner records the tested before/after Git process counts for the repeated snapshot work and a comparable focused runtime measurement, with environment/cache caveats. Test assertions impose no time threshold.",
+    "Committed-input focused Rust verification and independent review pair cover the exact candidate. The required FULL passes on the landed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "performance",
+    "rust-tests",
+    "test-durations"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
