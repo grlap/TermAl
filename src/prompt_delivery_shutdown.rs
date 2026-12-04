@@ -108,17 +108,30 @@ impl AppState {
         let record = inner
             .session_mut_by_index(index)
             .expect("session index checked");
+        let is_named_root_continuation = record
+            .engram
+            .non_requeueable_named_root_receipts
+            .contains(&prompt);
         let delivery = record
             .prompt_deliveries
             .get_mut(&prompt)
             .expect("receipt checked");
-        if unknown {
-            // No provider send follows, but a previously recorded uncertainty
-            // stays held. It is never rewritten to not_started or re-enqueued.
-            delivery.disposition = PromptDeliveryDisposition::Ambiguous;
+        if unknown || is_named_root_continuation {
+            // No provider send follows. Retained unknown effect evidence stays
+            // ambiguous; a one-shot named-root continuation is retired rather
+            // than restored as an unscoped Orchestrator row on restart.
+            delivery.disposition = if unknown {
+                PromptDeliveryDisposition::Ambiguous
+            } else {
+                PromptDeliveryDisposition::Rejected
+            };
             delivery.resume = None;
-            delivery.reason =
-                Some("host shutdown held the carrier; retained effect evidence is unknown".into());
+            delivery.entry = None;
+            delivery.reason = Some(if unknown {
+                "host shutdown held the carrier; retained effect evidence is unknown".into()
+            } else {
+                "host shutdown before runtime delivery retired this one-shot named-root continuation; retry `termal_evaluate_acceptance` after restart".into()
+            });
             retire_queued_prompt(record, &prompt);
         } else {
             delivery.disposition = PromptDeliveryDisposition::Pending;

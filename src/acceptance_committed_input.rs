@@ -680,14 +680,18 @@ pub(crate) fn acceptance_committed_input_record_acknowledged(
 pub(crate) struct AcceptanceCurrentClaim {
     pub(crate) claim_id: String,
     pub(crate) claim_fence: i64,
+    pub(crate) focused: bool,
+    pub(crate) another_held_focused: bool,
     pub(crate) binding: Option<EngramControlWorkBinding>,
 }
 
 impl AcceptanceCurrentClaim {
-    pub(crate) fn of_held(claim: &EngramHeldClaim) -> Self {
+    pub(crate) fn of_held(claim: &EngramHeldClaim, another_held_focused: bool) -> Self {
         Self {
             claim_id: claim.claim_id.clone(),
             claim_fence: claim.claim_fence,
+            focused: claim.focused,
+            another_held_focused,
             binding: claim.control_binding.clone(),
         }
     }
@@ -944,6 +948,7 @@ impl AppState {
         now: &impl Fn() -> std::time::Instant,
         dispositions: &[AcceptanceRetiredCheckDisposition],
         retired_snapshot: Option<&AcceptanceRetiredCheckSnapshot>,
+        allow_continuation: bool,
     ) -> Result<
         (
             Option<AcceptanceCommittedInputAdmission>,
@@ -988,6 +993,7 @@ impl AppState {
                         root,
                         deadline,
                         now,
+                        false,
                     )?;
                 }
                 Ok((Some(admission), selection))
@@ -1007,6 +1013,7 @@ impl AppState {
                     root,
                     deadline,
                     now,
+                    allow_continuation,
                 )
                 .map(|()| (None, None))
             }

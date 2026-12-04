@@ -67,6 +67,7 @@ pub(crate) struct StartedTurnMessageDelta {
 pub(crate) struct OrphanedWorkflowDispatch {
     pub(crate) dispatch: TurnDispatch,
     pub(crate) queued: QueuedPromptRecord,
+    pub(crate) is_named_root_continuation: bool,
 }
 
 pub(crate) fn engram_context_runtime_prompt(context: &str, runtime_prompt: &str) -> String {
@@ -76,6 +77,12 @@ pub(crate) fn engram_context_runtime_prompt(context: &str, runtime_prompt: &str)
 pub(crate) struct StartedQueuedTurn {
     pub(crate) dispatch: TurnDispatch,
     pub(crate) queued: QueuedPromptRecord,
+    pub(crate) is_named_root_continuation: bool,
+}
+
+enum InnerQueuedTurnStep {
+    Done(Option<StartedQueuedTurn>),
+    ReenterHumanDrain(Option<QueuedDrainOwner>),
 }
 
 pub(crate) fn ordinary_queue_dispatch_is_held(
@@ -297,7 +304,13 @@ impl AppState {
         index: usize,
         allow_blocked_dispatch: bool,
     ) -> Result<Option<StartedTurn>> {
-        self.start_next_queued_turn_with_engram_locked(inner, index, allow_blocked_dispatch, None)
+        self.start_next_queued_turn_with_engram_locked(
+            inner,
+            index,
+            allow_blocked_dispatch,
+            None,
+            None,
+        )
     }
 
     fn start_next_queued_turn_with_engram_locked(
@@ -306,6 +319,7 @@ impl AppState {
         index: usize,
         allow_blocked_dispatch: bool,
         checked_engram_mcp: Option<Option<EngramMcpRuntimeConfig>>,
+        validated_named_root_continuation: Option<(&str, &EngramControlWorkBinding)>,
     ) -> Result<Option<StartedTurn>> {
         let record = &inner.sessions[index];
         if engram_named_selection_capture_pending(record)
@@ -335,8 +349,40 @@ impl AppState {
             return Ok(None);
         }
         // Human sends retain their off-lock reset and exact selected owner.
+        // Named-root acceptance continuations require off-lock claim and
+        // sighting-wait revalidation before promotion.
+        let continuation = record
+            .engram
+            .named_root_continuations
+            .get(&queued.pending_prompt.id)
+            .cloned();
+        let validated_continuation_binding =
+            match (&continuation, validated_named_root_continuation) {
+                (Some(_), Some((validated_id, binding)))
+                    if validated_id == queued.pending_prompt.id.as_str() =>
+                {
+                    Some(binding)
+                }
+                (Some(_), _) => return Ok(None),
+                (None, _) => None,
+            };
+        if let (Some(cont), Some(binding)) = (&continuation, validated_continuation_binding) {
+            if !inner.boot_queue_predecessors_ready
+                || !engram_named_root_continuation_matches_local_locked(
+                    inner,
+                    &inner.sessions[index].session.id,
+                    cont,
+                )
+                || engram_named_root_continuation_authority_unresolved_locked(inner, cont)
+                || binding.work_id != cont.work_id
+                || binding.claim_id != cont.claim_id
+                || binding.claim_fence != cont.claim_fence
+            {
+                return Ok(None);
+            }
+        }
         if queued.source == QueuedPromptSource::Human
-            || queued_prompt_held_for_durability(record, &queued)
+            || queued_prompt_held_for_durability(&inner.sessions[index], &queued)
             || !self.prompt_delivery_gate_locked(inner, index, &queued.pending_prompt.id, true)
         {
             return Ok(None);
@@ -350,37 +396,56 @@ impl AppState {
         if *host_shutdown {
             return Ok(None);
         }
+        let previous_continuation_opening = if let (Some(cont), Some(binding)) =
+            (&continuation, validated_continuation_binding)
+        {
+            let previous = (
+                inner.sessions[index].engram.work_binding.clone(),
+                inner.sessions[index].engram.named_root.clone(),
+            );
+            if !ensure_named_root_continuation_opening_binding_locked(inner, index, cont, binding) {
+                return Ok(None);
+            }
+            Some(previous)
+        } else {
+            None
+        };
         let read_only_git = session_is_read_only_delegation_child_locked(inner, &session_id);
         let project_environment = project_environment_for_session_locked(inner, &session_id);
         let expanded_prompt =
             worker_queued_followup_expanded_text(inner, &session_id, &queued.pending_prompt);
-        let mut started = self
-            .start_turn_on_record_with_environment(
-                inner
-                    .session_mut_by_index(index)
-                    .expect("session index should be valid"),
-                queued.pending_prompt.id.clone(),
-                queued.pending_prompt.text.clone(),
-                queued.attachments.clone(),
-                expanded_prompt,
-                queued.pending_prompt.source.clone(),
-                engram_mcp,
-                host_mcp_servers_only,
-                project_environment,
-                read_only_git,
-            )
-            .map_err(|error| {
-                annotate_queued_followup_start_failure(
+        let mut started = match self.start_turn_on_record_with_environment(
+            inner
+                .session_mut_by_index(index)
+                .expect("session index should be valid"),
+            queued.pending_prompt.id.clone(),
+            queued.pending_prompt.text.clone(),
+            queued.attachments.clone(),
+            expanded_prompt,
+            queued.pending_prompt.source.clone(),
+            engram_mcp,
+            host_mcp_servers_only,
+            project_environment,
+            read_only_git,
+        ) {
+            Ok(started) => started,
+            Err(error) => {
+                if let Some((previous_binding, previous_root)) = previous_continuation_opening {
+                    inner.sessions[index].engram.work_binding = previous_binding;
+                    inner.sessions[index].engram.named_root = previous_root;
+                }
+                return Err(annotate_queued_followup_start_failure(
                     inner,
                     index,
                     anyhow!("failed to dispatch queued prompt: {}", error.message),
-                )
-            })?;
+                ));
+            }
+        };
         drop(host_shutdown);
         EngramHost::turn_started(inner, index);
-        let record = inner
-            .session_mut_by_index(index)
-            .expect("session index should be valid");
+        inner.stamp_session_at_index(index);
+        let active_roots = &inner.engram_work_source_roots;
+        let record = &mut inner.sessions[index];
         mark_prompt_delivery_promoted(
             record,
             &queued,
@@ -400,6 +465,16 @@ impl AppState {
             entry.promoted_message_index = Some(started.message_delta.message_index);
         } else {
             record.queued_prompts.remove(position);
+        }
+        if let Some(cont) = &continuation
+            && cont.kind == EngramNamedRootContinuationKind::SettleSighting
+        {
+            record_settled_named_root_continuation(
+                &mut record.engram.settled_named_root_continuations,
+                active_roots,
+                &session_id,
+                cont.settled_key(),
+            );
         }
         sync_pending_prompts(record);
         started.message_delta.session_mutation_stamp = record.mutation_stamp;
@@ -1070,11 +1145,12 @@ impl AppState {
                                 );
                             }
                             QueuedPromptSource::Orchestrator => {
-                                if let Err(requeue_err) = self
-                                    .requeue_rejected_orphaned_workflow_prompt(
-                                        &session_id,
-                                        started.queued,
-                                    )
+                                if !started.is_named_root_continuation
+                                    && let Err(requeue_err) = self
+                                        .requeue_rejected_orphaned_workflow_prompt(
+                                            &session_id,
+                                            started.queued,
+                                        )
                                 {
                                     eprintln!(
                                         "startup> failed restoring rejected orphaned workflow prompt for `{session_id}`: {requeue_err:#}"
@@ -1129,6 +1205,7 @@ impl AppState {
         Ok(Some(OrphanedWorkflowDispatch {
             dispatch: started.dispatch,
             queued: started.queued,
+            is_named_root_continuation: started.is_named_root_continuation,
         }))
     }
 
@@ -1211,7 +1288,9 @@ impl AppState {
                         "startup> failed retrying recovered mailbox wake before orphaned workflow for `{session_id}`: {}",
                         err.message
                     );
-                    if started.queued.source == QueuedPromptSource::Orchestrator {
+                    if started.queued.source == QueuedPromptSource::Orchestrator
+                        && !started.is_named_root_continuation
+                    {
                         if let Err(requeue_err) = self
                             .requeue_rejected_orphaned_workflow_prompt(session_id, started.queued)
                         {
@@ -1273,7 +1352,9 @@ impl AppState {
     ) -> TurnDispatchDeliveryOutcome {
         let session_id = started.dispatch.session_id().to_owned();
         let outcome = deliver_turn_dispatch(self, started.dispatch);
-        if matches!(&outcome, TurnDispatchDeliveryOutcome::Rejected(_)) {
+        if matches!(&outcome, TurnDispatchDeliveryOutcome::Rejected(_))
+            && !started.is_named_root_continuation
+        {
             if let Err(error) =
                 self.requeue_rejected_workflow_prompt(&session_id, started.queued, true)
             {
@@ -1416,116 +1497,128 @@ impl AppState {
         session_id: &str,
         allow_blocked_dispatch: bool,
         orphaned_workflow_only: bool,
-        owner: Option<QueuedDrainOwner>,
+        mut owner: Option<QueuedDrainOwner>,
     ) -> Result<Option<StartedQueuedTurn>> {
-        if let Some(
-            QueuedDrainOwner::Resume {
-                queue: expected, ..
-            }
-            | QueuedDrainOwner::Activation(expected),
-        ) = &owner
-        {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            if inner
-                .find_session_index(session_id)
-                .is_none_or(|index| !expected.matches(&inner.sessions[index]))
+        loop {
+            if let Some(
+                QueuedDrainOwner::Resume {
+                    queue: expected, ..
+                }
+                | QueuedDrainOwner::Activation(expected),
+            ) = &owner
             {
-                return Ok(None);
-            }
-        }
-        let mut selected_human = None;
-        let human_owner = match owner.as_ref() {
-            None => true,
-            Some(
-                QueuedDrainOwner::Resume { queue: owner, .. } | QueuedDrainOwner::Activation(owner),
-            ) => {
                 let inner = self.inner.lock().expect("state mutex poisoned");
-                inner.find_session_index(session_id).is_some_and(|index| {
-                    let record = &inner.sessions[index];
-                    let eligible = owner.matches(record)
-                        && dispatch_queue_position(&inner, index)
-                            .and_then(|position| record.queued_prompts.get(position))
-                            .is_some_and(|head| head.source == QueuedPromptSource::Human);
-                    if eligible {
-                        selected_human = HumanResumeOwner::capture(record, owner.clone());
-                    }
-                    selected_human.is_some()
-                })
-            }
-            _ => false,
-        };
-        if human_owner && !orphaned_workflow_only {
-            #[cfg(test)]
-            let _drain_completion = selected_human
-                .as_ref()
-                .and_then(|_| run_test_human_drain_capture_hook(self, session_id));
-            // Ordinary/peer Send also uses allow_blocked_dispatch for its own
-            // legacy queue policy. It is not an explicit Human Resume. Only
-            // the exact receipted Resume owner may carry that pause bypass;
-            // explicit Human UI actions call their own promotion path.
-            let human_resume = allow_blocked_dispatch
-                && matches!(owner.as_ref(), Some(QueuedDrainOwner::Resume { .. }));
-            let intake = match owner.as_ref() {
-                Some(QueuedDrainOwner::Resume {
-                    intent: QueuedResumeIntent::HumanSend(intake),
-                    ..
-                }) => Some(*intake),
-                _ => None,
-            };
-            let drained = self.start_human_queued_turn_owned(
-                session_id,
-                human_resume,
-                selected_human.as_mut(),
-                intake,
-            );
-            let drained = match drained {
-                Err(error)
-                    if selected_human.is_some()
-                        && error.downcast_ref::<HumanPromptOwnerChanged>().is_some() =>
+                if inner
+                    .find_session_index(session_id)
+                    .is_none_or(|index| !expected.matches(&inner.sessions[index]))
                 {
                     return Ok(None);
                 }
-                other => other?,
+            }
+            let mut selected_human = None;
+            let human_owner = match owner.as_ref() {
+                None => true,
+                Some(
+                    QueuedDrainOwner::Resume { queue: owner, .. }
+                    | QueuedDrainOwner::Activation(owner),
+                ) => {
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    inner.find_session_index(session_id).is_some_and(|index| {
+                        let record = &inner.sessions[index];
+                        let eligible = owner.matches(record)
+                            && dispatch_queue_position(&inner, index)
+                                .and_then(|position| record.queued_prompts.get(position))
+                                .is_some_and(|head| head.source == QueuedPromptSource::Human);
+                        if eligible {
+                            selected_human = HumanResumeOwner::capture(record, owner.clone());
+                        }
+                        selected_human.is_some()
+                    })
+                }
+                _ => false,
             };
-            match drained {
-                HumanPromptDrain::Started(started) => return Ok(Some(started)),
-                HumanPromptDrain::Held => return Ok(None),
-                HumanPromptDrain::Absent => {}
+            if human_owner && !orphaned_workflow_only {
+                #[cfg(test)]
+                let _drain_completion = selected_human
+                    .as_ref()
+                    .and_then(|_| run_test_human_drain_capture_hook(self, session_id));
+                // Ordinary/peer Send also uses allow_blocked_dispatch for its own
+                // legacy queue policy. It is not an explicit Human Resume. Only
+                // the exact receipted Resume owner may carry that pause bypass;
+                // explicit Human UI actions call their own promotion path.
+                let human_resume = allow_blocked_dispatch
+                    && matches!(owner.as_ref(), Some(QueuedDrainOwner::Resume { .. }));
+                let intake = match owner.as_ref() {
+                    Some(QueuedDrainOwner::Resume {
+                        intent: QueuedResumeIntent::HumanSend(intake),
+                        ..
+                    }) => Some(*intake),
+                    _ => None,
+                };
+                let drained = self.start_human_queued_turn_owned(
+                    session_id,
+                    human_resume,
+                    selected_human.as_mut(),
+                    intake,
+                );
+                let drained = match drained {
+                    Err(error)
+                        if selected_human.is_some()
+                            && error.downcast_ref::<HumanPromptOwnerChanged>().is_some() =>
+                    {
+                        return Ok(None);
+                    }
+                    other => other?,
+                };
+                match drained {
+                    HumanPromptDrain::Started(started) => return Ok(Some(started)),
+                    HumanPromptDrain::Held => return Ok(None),
+                    HumanPromptDrain::Absent => {}
+                }
             }
-        }
-        if let Some(QueuedDrainOwner::Activation(owner)) = &owner {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            if inner.find_session_index(session_id).is_none_or(|index| {
-                let record = &inner.sessions[index];
-                !owner.matches(record)
-                    || record.orchestrator_auto_dispatch_blocked
-                    || matches!(
-                        record.session.status,
-                        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
-                    )
-                    || record.runtime_stop_in_progress
-                    || session_resource_reset_in_progress(&inner, record)
-            }) {
-                return Ok(None);
+            if let Some(QueuedDrainOwner::Activation(owner)) = &owner {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                if inner.find_session_index(session_id).is_none_or(|index| {
+                    let record = &inner.sessions[index];
+                    !owner.matches(record)
+                        || record.orchestrator_auto_dispatch_blocked
+                        || matches!(
+                            record.session.status,
+                            SessionStatus::Active
+                                | SessionStatus::Approval
+                                | SessionStatus::Stopping
+                        )
+                        || record.runtime_stop_in_progress
+                        || session_resource_reset_in_progress(&inner, record)
+                }) {
+                    return Ok(None);
+                }
             }
+            // Where the session writes, for the overlap marks its turn start
+            // makes under the lock.
+            self.engram_host().turn_starting(session_id);
+            let step = match self.start_next_queued_turn_inner_step_off_lock(
+                session_id,
+                allow_blocked_dispatch,
+                orphaned_workflow_only,
+                owner,
+            ) {
+                Ok(InnerQueuedTurnStep::ReenterHumanDrain(next_owner)) => {
+                    owner = next_owner;
+                    continue;
+                }
+                Ok(InnerQueuedTurnStep::Done(started)) => Ok(started),
+                Err(error) => Err(error),
+            };
+            let result = self.settle_unstarted_queued_turn(consume_mailbox_relay_hold(step));
+            // A promotion that started nothing may have left a delegation child
+            // held (a failed promotion, a parked queued admission); a started turn
+            // reaches the delivery path, which refreshes it there.
+            if !matches!(result, Ok(Some(_))) {
+                self.sync_delegation_attempt_for_child_session(session_id);
+            }
+            return result;
         }
-        // Where the session writes, for the overlap marks its turn start
-        // makes under the lock.
-        self.engram_host().turn_starting(session_id);
-        let result = self.start_next_queued_turn_inner_off_lock(
-            session_id,
-            allow_blocked_dispatch,
-            orphaned_workflow_only,
-            owner,
-        );
-        let result = self.settle_unstarted_queued_turn(consume_mailbox_relay_hold(result));
-        // A promotion that started nothing may have left a delegation child
-        // held (a failed promotion, a parked queued admission); a started turn
-        // reaches the delivery path, which refreshes it there.
-        if !matches!(result, Ok(Some(_))) {
-            self.sync_delegation_attempt_for_child_session(session_id);
-        }
-        result
     }
 
     fn settle_unstarted_queued_turn(
@@ -1568,7 +1661,12 @@ impl AppState {
             return Ok(None);
         };
         let queued = inner.sessions[index].queued_prompts[position].clone();
-        if queued.source == QueuedPromptSource::Human {
+        if queued.source == QueuedPromptSource::Human
+            || inner.sessions[index]
+                .engram
+                .named_root_continuations
+                .contains_key(&queued.pending_prompt.id)
+        {
             return Ok(None);
         }
         let snapshot = inner.sessions[index].capture_queue_promotion_snapshot();
@@ -1644,8 +1742,26 @@ impl AppState {
         session_id: &str,
         allow_blocked_dispatch: bool,
         orphaned_workflow_only: bool,
-        mut owner: Option<QueuedDrainOwner>,
+        owner: Option<QueuedDrainOwner>,
     ) -> Result<Option<StartedQueuedTurn>> {
+        match self.start_next_queued_turn_inner_step_off_lock(
+            session_id,
+            allow_blocked_dispatch,
+            orphaned_workflow_only,
+            owner,
+        )? {
+            InnerQueuedTurnStep::Done(started) => Ok(started),
+            InnerQueuedTurnStep::ReenterHumanDrain(_) => Ok(None),
+        }
+    }
+
+    fn start_next_queued_turn_inner_step_off_lock(
+        &self,
+        session_id: &str,
+        allow_blocked_dispatch: bool,
+        orphaned_workflow_only: bool,
+        mut owner: Option<QueuedDrainOwner>,
+    ) -> Result<InnerQueuedTurnStep> {
         // Only an automatic, non-bypassing drain treats an existing hold as
         // a successful no-op. Explicit owners keep their original errors.
         let automatic_queue = (owner.is_none() && !allow_blocked_dispatch).then_some(false);
@@ -1659,6 +1775,11 @@ impl AppState {
             Some(QueuedDrainOwner::Resume { intent, .. }) => Some(*intent),
             _ => None,
         };
+        let had_activation_owner = matches!(&owner, Some(QueuedDrainOwner::Activation(_)));
+        let had_non_human_owner = matches!(
+            &owner,
+            Some(QueuedDrainOwner::FederationWake(_) | QueuedDrainOwner::MailboxRelay(_))
+        );
         let ordinary_owner = match owner.as_mut() {
             Some(
                 QueuedDrainOwner::Resume { queue: owner, .. } | QueuedDrainOwner::Activation(owner),
@@ -1674,9 +1795,9 @@ impl AppState {
             )?,
             RuntimeResetPreparation::Held
         ) {
-            return Ok(None);
+            return Ok(InnerQueuedTurnStep::Done(None));
         }
-        let activation_owner = match &owner {
+        let mut activation_owner = match &owner {
             Some(QueuedDrainOwner::Activation(owner)) => Some(owner.clone()),
             _ => None,
         };
@@ -1707,14 +1828,14 @@ impl AppState {
         let explicit_claude = if explicit_human {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             };
             let record = &inner.sessions[index];
             if !bypass_owner
                 .as_ref()
                 .is_some_and(|owner| owner.matches(record))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             is_local_root_claude_locked(&inner, index)
                 && ordinary_queue_position(record).is_some_and(|position| {
@@ -1732,6 +1853,7 @@ impl AppState {
             None
         };
         let mut rechecked_launch = false;
+        let mut validated_continuation: Option<(String, EngramControlWorkBinding)> = None;
         // Context is advisory. Only already available local context is composed
         // into this prompt; no refresh or ownership wait precedes enqueue.
         loop {
@@ -1745,7 +1867,7 @@ impl AppState {
                 .map_err(mailbox_relay_admission_held)?;
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             };
             self.validate_front_mailbox_relay_authority_locked(
                 &inner,
@@ -1757,36 +1879,36 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             if relay_owner
                 .as_ref()
                 .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             if activation_owner
                 .as_ref()
                 .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             if automatic_owner
                 .as_ref()
                 .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             if allow_blocked_dispatch
                 && !bypass_owner
                     .as_ref()
                     .is_some_and(|owner| owner.matches(&inner.sessions[index]))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             let record = &inner.sessions[index];
             if ordinary_queue_dispatch_is_held(&inner, record, allow_blocked_dispatch) {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             if orphaned_workflow_only
                 && !(record.is_local_session()
@@ -1797,14 +1919,74 @@ impl AppState {
                     && matches!(record.runtime, SessionRuntime::None)
                     && queue_has_orphaned_workflow(record))
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             let Some(queued) = dispatch_queue_position(&inner, index)
                 .and_then(|position| record.queued_prompts.get(position))
                 .cloned()
             else {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             };
+            let is_named_root_continuation = record
+                .engram
+                .named_root_continuations
+                .contains_key(&queued.pending_prompt.id);
+            if let Some(continuation) = record
+                .engram
+                .named_root_continuations
+                .get(&queued.pending_prompt.id)
+                .cloned()
+            {
+                let mut gate_ctx = NamedRootContinuationDrainContext {
+                    orphaned_workflow_only,
+                    resume_intent,
+                    had_activation_owner,
+                    had_non_human_owner,
+                    allow_blocked_dispatch,
+                    automatic_owner: &mut automatic_owner,
+                    bypass_owner: &mut bypass_owner,
+                    activation_owner: &mut activation_owner,
+                    validated_continuation: &mut validated_continuation,
+                };
+                match self.gate_named_root_continuation_locked(
+                    &mut inner,
+                    index,
+                    session_id,
+                    &queued,
+                    &continuation,
+                    &mut gate_ctx,
+                ) {
+                    NamedRootContinuationLockedGate::Proceed => {}
+                    NamedRootContinuationLockedGate::Done => {
+                        return Ok(InnerQueuedTurnStep::Done(None));
+                    }
+                    NamedRootContinuationLockedGate::ReenterHumanDrain(next_owner) => {
+                        drop(inner);
+                        drop(_relay_link);
+                        return Ok(InnerQueuedTurnStep::ReenterHumanDrain(next_owner));
+                    }
+                    NamedRootContinuationLockedGate::Retry => continue,
+                    NamedRootContinuationLockedGate::CheckOffLock => {
+                        drop(inner);
+                        drop(_relay_link);
+                        match self.resolve_named_root_continuation_off_lock(
+                            session_id,
+                            &queued.pending_prompt.id,
+                            &continuation,
+                            &mut gate_ctx,
+                        ) {
+                            NamedRootContinuationOffLockStep::Done => {
+                                return Ok(InnerQueuedTurnStep::Done(None));
+                            }
+                            NamedRootContinuationOffLockStep::ReenterHumanDrain(next_owner) => {
+                                return Ok(InnerQueuedTurnStep::ReenterHumanDrain(next_owner));
+                            }
+                            NamedRootContinuationOffLockStep::Retry => continue,
+                        }
+                    }
+                }
+            }
+            let record = &inner.sessions[index];
             if record.session.agent == Agent::Codex
                 && if bypass_owner.is_some() {
                     self.codex_account.check_dispatch().is_err()
@@ -1818,7 +2000,7 @@ impl AppState {
                         .workflow_dispatch_is_held(record, &queued, owner)
                 }
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             let checked_engram_mcp = if explicit_human
                 && is_local_root_claude_locked(&inner, index)
@@ -1843,7 +2025,7 @@ impl AppState {
                         )?,
                         RuntimeResetPreparation::Held
                     ) {
-                        return Ok(None);
+                        return Ok(InnerQueuedTurnStep::Done(None));
                     }
                     engram_declaration =
                         self.prepare_engram_declaration_for_claude_launch_off_lock(session_id);
@@ -1864,7 +2046,7 @@ impl AppState {
                     false,
                 )
             {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             }
             let promotion_snapshot = inner.sessions[index].capture_queue_promotion_snapshot();
             let Some(started) = self.start_next_queued_turn_with_engram_locked(
@@ -1872,9 +2054,12 @@ impl AppState {
                 index,
                 allow_blocked_dispatch,
                 checked_engram_mcp,
+                validated_continuation
+                    .as_ref()
+                    .map(|(id, binding)| (id.as_str(), binding)),
             )?
             else {
-                return Ok(None);
+                return Ok(InnerQueuedTurnStep::Done(None));
             };
             let revision = match self.commit_persisted_session_delta_locked(&mut inner, session_id)
             {
@@ -1914,7 +2099,11 @@ impl AppState {
             } = started;
             self.publish_started_turn_message_delta(&inner, revision, message_delta);
             drop(inner);
-            return Ok(Some(StartedQueuedTurn { dispatch, queued }));
+            return Ok(InnerQueuedTurnStep::Done(Some(StartedQueuedTurn {
+                dispatch,
+                queued,
+                is_named_root_continuation,
+            })));
         }
     }
 

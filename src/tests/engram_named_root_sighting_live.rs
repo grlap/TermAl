@@ -96,6 +96,7 @@ fn live_preflight(
         root,
         std::time::Instant::now() + DEADLOCK_GUARD,
         &std::time::Instant::now,
+        false,
     )
 }
 

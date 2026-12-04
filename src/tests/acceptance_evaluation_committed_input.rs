@@ -431,6 +431,8 @@ fn current_claim(fence: i64, binding: Option<EngramControlWorkBinding>) -> Accep
     AcceptanceCurrentClaim {
         claim_id: "claim-task".to_owned(),
         claim_fence: fence,
+        focused: true,
+        another_held_focused: false,
         binding,
     }
 }

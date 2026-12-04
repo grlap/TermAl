@@ -1,0 +1,1420 @@
+// Host-owned one-shot continuation when acceptance evaluation needs a later
+// turn (or closing sighting settlement) in a newly named source root.
+// Reuses the session's existing Orchestrator pending-prompt queue without
+// starting an evaluator outside `termal_evaluate_acceptance` or bypassing
+// any Stop, pause, FIFO, claim, root or sighting check.
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EngramNamedRootContinuationKind {
+    /// Queued when an evaluation request arrives during the turn that named
+    /// the root (`named_root_turn_pending`).
+    OpenNamedRoot,
+    /// Queued at most once per `(store, claim_id, generation)` when an
+    /// eligible turn has already opened in the named root, its closing report
+    /// can supply the measured sighting, and Engram has no sighting yet.
+    SettleSighting,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EngramNamedRootSettledKey {
+    pub(crate) store: EngramAuthorityStoreKey,
+    pub(crate) claim_id: String,
+    pub(crate) generation: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EngramNamedRootContinuation {
+    pub(crate) store: EngramAuthorityStoreKey,
+    pub(crate) work_id: String,
+    pub(crate) work_ref: String,
+    pub(crate) claim_id: String,
+    pub(crate) claim_fence: i64,
+    pub(crate) generation: u64,
+    pub(crate) root: String,
+    pub(crate) origin_turn_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wait_for_turn_ref: Option<String>,
+    pub(crate) kind: EngramNamedRootContinuationKind,
+}
+
+impl EngramNamedRootContinuation {
+    pub(crate) fn settled_key(&self) -> EngramNamedRootSettledKey {
+        EngramNamedRootSettledKey {
+            store: self.store.clone(),
+            claim_id: self.claim_id.clone(),
+            generation: self.generation,
+        }
+    }
+
+    fn same_request_key(&self, other: &Self) -> bool {
+        let same_scope = self.store == other.store
+            && self.work_id == other.work_id
+            && self.claim_id == other.claim_id
+            && self.claim_fence == other.claim_fence
+            && self.generation == other.generation
+            && self.root == other.root
+            && self.kind == other.kind;
+        match self.kind {
+            EngramNamedRootContinuationKind::OpenNamedRoot => {
+                same_scope && self.origin_turn_ref == other.origin_turn_ref
+            }
+            // SettleSighting is strictly one-shot per (store, claim, generation)
+            // across turns, so an intervening FIFO turn in the same root cannot
+            // append a second pending SettleSighting continuation.
+            EngramNamedRootContinuationKind::SettleSighting => same_scope,
+        }
+    }
+}
+
+pub(crate) fn prune_obsolete_settled_named_root_continuations_locked(
+    settled: &mut Vec<EngramNamedRootSettledKey>,
+    active_roots: &[EngramWorkSourceRoot],
+    session_id: &str,
+) {
+    settled.retain(|key| {
+        active_roots.iter().any(|entry| {
+            entry.store == key.store
+                && entry.claim_id == key.claim_id
+                && entry.generation == key.generation
+                && entry.named_by_session == session_id
+        })
+    });
+}
+
+/// Records a consumed `SettleSighting` fence for an active named root while
+/// retiring keys whose root identity is no longer active. Because TermAl caps
+/// live named roots at `ENGRAM_WORK_SOURCE_ROOT_LIMIT`, every current claim/root
+/// retains its one-shot fence without evicting live entries.
+pub(crate) fn record_settled_named_root_continuation(
+    settled: &mut Vec<EngramNamedRootSettledKey>,
+    active_roots: &[EngramWorkSourceRoot],
+    session_id: &str,
+    key: EngramNamedRootSettledKey,
+) {
+    prune_obsolete_settled_named_root_continuations_locked(settled, active_roots, session_id);
+    if !settled.contains(&key) {
+        settled.push(key);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NamedRootContinuationDropOutcome {
+    Dropped { owner_invalidated: bool },
+    NotFound,
+    PersistFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EngramNamedRootContinuationQueueOutcome {
+    NotEligible,
+    Queued { paused: bool },
+    AlreadyQueued { paused: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NamedRootContinuationDispatchCheck {
+    Ready(EngramControlWorkBinding),
+    WaitingForObservation,
+    DropStale,
+    DropUnverified(String),
+}
+
+pub(crate) fn engram_turn_observation_delivery_pending(
+    record: &SessionRecord,
+    turn_ref: &str,
+) -> bool {
+    if record
+        .engram
+        .unadmitted_active_turn
+        .as_ref()
+        .is_some_and(|trace| trace.host_turn_ref == turn_ref)
+    {
+        return true;
+    }
+    if record
+        .engram
+        .unadmitted_closing_jobs
+        .iter()
+        .any(|job| job.trace.host_turn_ref == turn_ref && job.terminal_failure.is_none())
+    {
+        return true;
+    }
+    record
+        .engram
+        .unadmitted_reports
+        .iter()
+        .any(|report| report.host_turn_ref == turn_ref && !report.is_settled())
+}
+
+pub(crate) fn engram_named_root_continuation_waiting(
+    record: &SessionRecord,
+    continuation: &EngramNamedRootContinuation,
+) -> bool {
+    continuation
+        .wait_for_turn_ref
+        .as_deref()
+        .is_some_and(|turn_ref| engram_turn_observation_delivery_pending(record, turn_ref))
+}
+
+pub(crate) fn engram_has_settled_named_root_continuation_wait(
+    record: &SessionRecord,
+    turn_ref: &str,
+) -> bool {
+    !engram_turn_observation_delivery_pending(record, turn_ref)
+        && record
+            .engram
+            .named_root_continuations
+            .values()
+            .any(|continuation| continuation.wait_for_turn_ref.as_deref() == Some(turn_ref))
+}
+
+pub(crate) fn engram_has_ready_named_root_continuation_for_boot(record: &SessionRecord) -> bool {
+    !record.orchestrator_auto_dispatch_blocked
+        && record
+            .queued_prompts
+            .iter()
+            .filter(|queued| ordinary_queue_entry_is_runnable(record, queued))
+            .find(|queued| !queued.source.is_mailbox())
+            .and_then(|entry| {
+                record
+                    .engram
+                    .named_root_continuations
+                    .get(&entry.pending_prompt.id)
+            })
+            .is_some_and(|continuation| {
+                !engram_named_root_continuation_waiting(record, continuation)
+            })
+}
+
+fn binding_matches_continuation(
+    binding: &EngramControlWorkBinding,
+    work_id: &str,
+    claim_id: &str,
+    claim_fence: i64,
+) -> bool {
+    binding.work_id == work_id && binding.claim_id == claim_id && binding.claim_fence == claim_fence
+}
+
+fn pending_selection_matches_continuation(
+    selection: &EngramPendingNamingSelection,
+    store: &EngramAuthorityStoreKey,
+    work_id: &str,
+    claim_id: &str,
+    claim_fence: i64,
+    root: &str,
+    generation: u64,
+) -> bool {
+    selection.store == *store
+        && binding_matches_continuation(&selection.binding, work_id, claim_id, claim_fence)
+        && matches!(
+            &selection.root,
+            EngramNamedRootState::Bound {
+                workspace_id,
+                generation: selected_generation,
+                ..
+            } if workspace_id == root && *selected_generation == generation as i64
+        )
+}
+
+fn session_is_delegation_child_locked(inner: &StateInner, session_id: &str) -> bool {
+    inner
+        .delegations
+        .iter()
+        .any(|delegation| delegation.child_session_id == session_id)
+}
+
+pub(crate) fn engram_named_root_continuation_matches_local_locked(
+    inner: &StateInner,
+    session_id: &str,
+    continuation: &EngramNamedRootContinuation,
+) -> bool {
+    let Some(index) = inner.find_visible_session_index(session_id) else {
+        return false;
+    };
+    let record = &inner.sessions[index];
+    if !record.is_local_session()
+        || session_is_delegation_child_locked(inner, session_id)
+        || record.runtime_stop_in_progress
+        || record.engram.observation_delete_requested
+        || session_resource_reset_in_progress(inner, record)
+        || record_has_archived_codex_thread(record)
+    {
+        return false;
+    }
+    if continuation.kind == EngramNamedRootContinuationKind::SettleSighting
+        && record
+            .engram
+            .settled_named_root_continuations
+            .contains(&continuation.settled_key())
+    {
+        return false;
+    }
+    let store_matches = engram_project_for_session_locked(inner, session_id)
+        .and_then(|project| project.engram.as_ref())
+        .is_some_and(|settings| {
+            settings.is_base_enabled()
+                && settings.authority_store_key.as_ref() == Some(&continuation.store)
+        });
+    if !store_matches {
+        return false;
+    }
+    let root_matches = engram_work_source_root_for_claim(
+        &inner.engram_work_source_roots,
+        &continuation.store,
+        &continuation.work_id,
+        &continuation.claim_id,
+    )
+    .is_some_and(|entry| {
+        entry.named_by_session == session_id
+            && entry.generation == continuation.generation
+            && entry.root == continuation.root
+            && entry.claim_fence == continuation.claim_fence
+    });
+    if !root_matches {
+        return false;
+    }
+    let matches_binding = record.engram.work_binding.as_ref().is_some_and(|binding| {
+        binding_matches_continuation(
+            binding,
+            &continuation.work_id,
+            &continuation.claim_id,
+            continuation.claim_fence,
+        )
+    });
+    let matches_pending =
+        record
+            .engram
+            .pending_naming_selection
+            .as_ref()
+            .is_some_and(|selection| {
+                pending_selection_matches_continuation(
+                    selection,
+                    &continuation.store,
+                    &continuation.work_id,
+                    &continuation.claim_id,
+                    continuation.claim_fence,
+                    &continuation.root,
+                    continuation.generation,
+                )
+            });
+    if record.engram.pending_naming_selection.is_some() && !matches_pending {
+        return false;
+    }
+    if record.engram.work_binding.is_some() && !matches_binding && !matches_pending {
+        return false;
+    }
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NamedRootContinuationAuthorityState {
+    Settled,
+    NamingInFlight,
+    Unresolved(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EngramNamingInFlightEntry {
+    pub(crate) count: usize,
+    pub(crate) wake_sessions: BTreeSet<String>,
+}
+
+pub(crate) struct EngramNamingWorkInFlightGuard {
+    state: AppState,
+    key: (EngramAuthorityStoreKey, String),
+    session_id: String,
+}
+
+impl EngramNamingWorkInFlightGuard {
+    pub(crate) fn enter(
+        state: &AppState,
+        store: &EngramAuthorityStoreKey,
+        work_id: &str,
+        session_id: &str,
+    ) -> Self {
+        let key = (store.clone(), work_id.to_owned());
+        {
+            let mut inner = state.inner.lock().expect("state mutex poisoned");
+            inner
+                .engram_naming_in_flight
+                .entry(key.clone())
+                .or_default()
+                .count += 1;
+        }
+        Self {
+            state: state.clone(),
+            key,
+            session_id: session_id.to_owned(),
+        }
+    }
+
+    pub(crate) fn mark_wake_session_locked(&self, inner: &mut StateInner) {
+        if let Some(entry) = inner.engram_naming_in_flight.get_mut(&self.key) {
+            entry.wake_sessions.insert(self.session_id.clone());
+        }
+    }
+}
+
+impl Drop for EngramNamingWorkInFlightGuard {
+    fn drop(&mut self) {
+        let wake_sessions = {
+            let mut inner = match self.state.inner.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let settled_wakes = match inner.engram_naming_in_flight.get_mut(&self.key) {
+                Some(entry) if entry.count > 1 => {
+                    entry.count -= 1;
+                    None
+                }
+                Some(_) => inner
+                    .engram_naming_in_flight
+                    .remove(&self.key)
+                    .map(|entry| entry.wake_sessions),
+                None => Some(BTreeSet::new()),
+            };
+            let Some(pending_wakes) = settled_wakes else {
+                return;
+            };
+            if !inner.boot_queue_predecessors_ready {
+                inner.engram_post_naming_boot_wakes.extend(pending_wakes);
+                Vec::new()
+            } else {
+                inner
+                    .sessions
+                    .iter()
+                    .filter(|record| {
+                        !ordinary_queue_dispatch_is_held(&inner, record, false)
+                            && !record.queued_prompts.is_empty()
+                            && (pending_wakes.contains(&record.session.id)
+                                || ordinary_queue_position(record)
+                                    .and_then(|pos| record.queued_prompts.get(pos))
+                                    .and_then(|head| {
+                                        record
+                                            .engram
+                                            .named_root_continuations
+                                            .get(&head.pending_prompt.id)
+                                    })
+                                    .is_some_and(|cont| {
+                                        cont.store == self.key.0
+                                            && cont.work_id == self.key.1
+                                            && !engram_named_root_continuation_waiting(record, cont)
+                                    }))
+                    })
+                    .map(|record| record.session.id.clone())
+                    .collect::<Vec<_>>()
+            }
+        };
+        for session in wake_sessions {
+            let state = self.state.clone();
+            let session_for_wake = session.clone();
+            if let Err(error) = self.state.capture_lifetime.spawn_observer(
+                "termal-named-root-post-naming-wake",
+                move || {
+                    state.dispatch_after_named_predecessor_settlement(&session_for_wake);
+                },
+            ) {
+                eprintln!(
+                    "engram> named-root post-naming queue wake failed for `{session}`: {error}"
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn mark_named_root_in_flight_wake_locked(
+    inner: &mut StateInner,
+    store: &EngramAuthorityStoreKey,
+    work_id: &str,
+    session_id: &str,
+) -> bool {
+    if let Some(entry) = inner
+        .engram_naming_in_flight
+        .get_mut(&(store.clone(), work_id.to_owned()))
+    {
+        entry.wake_sessions.insert(session_id.to_owned());
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn engram_named_root_continuation_authority_state_locked(
+    inner: &StateInner,
+    continuation: &EngramNamedRootContinuation,
+) -> NamedRootContinuationAuthorityState {
+    let in_flight = inner
+        .engram_naming_in_flight
+        .contains_key(&(continuation.store.clone(), continuation.work_id.clone()));
+    if in_flight {
+        return NamedRootContinuationAuthorityState::NamingInFlight;
+    }
+    match engram_authority_work_unresolved_reason(inner, &continuation.store, &continuation.work_id)
+    {
+        None => NamedRootContinuationAuthorityState::Settled,
+        Some(reason) => NamedRootContinuationAuthorityState::Unresolved(format!(
+            "named-root authority is unresolved ({reason:?})"
+        )),
+    }
+}
+
+pub(crate) fn engram_named_root_continuation_authority_unresolved_locked(
+    inner: &StateInner,
+    continuation: &EngramNamedRootContinuation,
+) -> bool {
+    !matches!(
+        engram_named_root_continuation_authority_state_locked(inner, continuation),
+        NamedRootContinuationAuthorityState::Settled
+    )
+}
+
+/// Restores a reloaded session's runtime `work_binding` and `named_root` right
+/// before promoting a validated named-root continuation so `EngramHost::turn_started`
+/// opens the turn in the exact verified claim and named root. Requires settled
+/// work authority and a confirmed root capture (`engram_root_capture_explained_locked`),
+/// rolling back any tentative assignment and returning `false` otherwise.
+pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
+    inner: &mut StateInner,
+    index: usize,
+    continuation: &EngramNamedRootContinuation,
+    validated_binding: &EngramControlWorkBinding,
+) -> bool {
+    if engram_named_root_continuation_authority_unresolved_locked(inner, continuation) {
+        return false;
+    }
+    let session_id = inner.sessions[index].session.id.clone();
+    let Some(entry) = engram_work_source_root_for_claim(
+        &inner.engram_work_source_roots,
+        &continuation.store,
+        &continuation.work_id,
+        &continuation.claim_id,
+    )
+    .filter(|entry| {
+        entry.named_by_session == session_id
+            && entry.generation == continuation.generation
+            && entry.root == continuation.root
+            && entry.claim_fence == continuation.claim_fence
+    })
+    .cloned() else {
+        return false;
+    };
+    if !binding_matches_continuation(
+        validated_binding,
+        &continuation.work_id,
+        &continuation.claim_id,
+        continuation.claim_fence,
+    ) {
+        return false;
+    }
+    if inner.sessions[index]
+        .engram
+        .pending_naming_selection
+        .is_some()
+    {
+        return inner.sessions[index]
+            .engram
+            .pending_naming_selection
+            .as_ref()
+            .is_some_and(|selection| {
+                pending_selection_matches_continuation(
+                    selection,
+                    &continuation.store,
+                    &continuation.work_id,
+                    &continuation.claim_id,
+                    continuation.claim_fence,
+                    &continuation.root,
+                    continuation.generation,
+                )
+            });
+    }
+    let previous_binding = inner.sessions[index].engram.work_binding.clone();
+    let previous_root = inner.sessions[index].engram.named_root.clone();
+    if inner.sessions[index].engram.work_binding.is_none() {
+        inner.sessions[index].engram.work_binding = Some(validated_binding.clone());
+        inner.sessions[index].engram.named_root = Some(EngramNamedRootState::Bound {
+            workspace_id: entry.root,
+            generation: entry.generation as i64,
+            named_at: entry.named_at,
+        });
+    }
+    let matches_binding = inner.sessions[index]
+        .engram
+        .work_binding
+        .as_ref()
+        .is_some_and(|binding| {
+            binding_matches_continuation(
+                binding,
+                &continuation.work_id,
+                &continuation.claim_id,
+                continuation.claim_fence,
+            )
+        });
+    if !matches_binding || engram_root_capture_explained_locked(inner, &session_id).is_err() {
+        inner.sessions[index].engram.work_binding = previous_binding;
+        inner.sessions[index].engram.named_root = previous_root;
+        return false;
+    }
+    true
+}
+
+pub(crate) fn prune_invalid_named_root_continuations_for_work_locked(
+    record: &mut SessionRecord,
+    store: &EngramAuthorityStoreKey,
+    work_id: &str,
+    claim_id: &str,
+    kept: Option<&EngramWorkSourceRoot>,
+) -> bool {
+    let settled_before = record.engram.settled_named_root_continuations.len();
+    record
+        .engram
+        .settled_named_root_continuations
+        .retain(|key| {
+            !(key.store == *store
+                && key.claim_id == claim_id
+                && !kept.is_some_and(|entry| entry.generation == key.generation))
+        });
+    let pruned_settled = record.engram.settled_named_root_continuations.len() != settled_before;
+    let invalid_ids: HashSet<String> = record
+        .engram
+        .named_root_continuations
+        .iter()
+        .filter(|(_, continuation)| {
+            continuation.store == *store
+                && continuation.work_id == work_id
+                && continuation.claim_id == claim_id
+                && !kept.is_some_and(|entry| {
+                    entry.generation == continuation.generation
+                        && entry.root == continuation.root
+                        && entry.claim_fence == continuation.claim_fence
+                })
+        })
+        .map(|(prompt_id, _)| prompt_id.clone())
+        .collect();
+    if invalid_ids.is_empty() {
+        return pruned_settled;
+    }
+    let preserved_head = handing_off_head(record).map(|(prompt_id, _)| prompt_id);
+    let before = record.queued_prompts.len();
+    record.queued_prompts.retain(|queued| {
+        !invalid_ids.contains(&queued.pending_prompt.id)
+            || preserved_head.as_deref() == Some(queued.pending_prompt.id.as_str())
+    });
+    for prompt_id in &invalid_ids {
+        if preserved_head.as_deref() != Some(prompt_id.as_str()) {
+            record.engram.named_root_continuations.remove(prompt_id);
+        }
+    }
+    if record.queued_prompts.len() != before {
+        sync_pending_prompts(record);
+        return true;
+    }
+    pruned_settled
+}
+
+fn build_named_root_continuation_prompt(continuation: &EngramNamedRootContinuation) -> String {
+    let display_root = engram_source_root_display(&continuation.root);
+    match continuation.kind {
+        EngramNamedRootContinuationKind::OpenNamedRoot => format!(
+            "[TermAl] Host-owned continuation for `{}` (named source root generation {}): \
+             this turn opened in {display_root}. Retry `termal_evaluate_acceptance` for `{}` \
+             now if you still hold the focused claim and are ready to evaluate.",
+            continuation.work_ref, continuation.generation, continuation.work_ref
+        ),
+        EngramNamedRootContinuationKind::SettleSighting => format!(
+            "[TermAl] Host-owned continuation for `{}` (named source root generation {}): \
+             the prior turn in {display_root} has settled its observation. Retry \
+             `termal_evaluate_acceptance` for `{}` now if you still hold the focused claim \
+             and are ready to evaluate.",
+            continuation.work_ref, continuation.generation, continuation.work_ref
+        ),
+    }
+}
+
+pub(crate) fn engram_named_root_continuation_notice_suffix(
+    outcome: EngramNamedRootContinuationQueueOutcome,
+    kind: EngramNamedRootContinuationKind,
+) -> &'static str {
+    match (outcome, kind) {
+        (EngramNamedRootContinuationQueueOutcome::NotEligible, _) => "",
+        (
+            EngramNamedRootContinuationQueueOutcome::Queued { paused: false },
+            EngramNamedRootContinuationKind::OpenNamedRoot,
+        ) => {
+            " TermAl queued a one-shot host continuation for your next turn so it can open in the \
+             named root; end this turn without asking the user for a manual prompt, then retry \
+             acceptance evaluation when that turn opens."
+        }
+        (
+            EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: false },
+            EngramNamedRootContinuationKind::OpenNamedRoot,
+        ) => {
+            " A one-shot host continuation for this named root is already queued for your next \
+             turn; end this turn without asking the user for a manual prompt, then retry \
+             acceptance evaluation when that turn opens."
+        }
+        (
+            EngramNamedRootContinuationQueueOutcome::Queued { paused: true }
+            | EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: true },
+            EngramNamedRootContinuationKind::OpenNamedRoot,
+        ) => {
+            " A one-shot host continuation for this named root is queued behind your paused \
+             queue; resume the queue when ready to open the next turn in the named root."
+        }
+        (
+            EngramNamedRootContinuationQueueOutcome::Queued { paused: false },
+            EngramNamedRootContinuationKind::SettleSighting,
+        ) => {
+            " This turn is already open in the named root; TermAl queued a one-shot host \
+             continuation that will run after this turn closes and settles its source sighting. \
+             End this turn without asking the user for a manual prompt, then retry acceptance \
+             evaluation in that next turn."
+        }
+        (
+            EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: false },
+            EngramNamedRootContinuationKind::SettleSighting,
+        ) => {
+            " A one-shot host continuation for this turn's sighting settlement is already queued; \
+             end this turn without asking the user for a manual prompt, then retry acceptance \
+             evaluation in that next turn."
+        }
+        (
+            EngramNamedRootContinuationQueueOutcome::Queued { paused: true }
+            | EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: true },
+            EngramNamedRootContinuationKind::SettleSighting,
+        ) => {
+            " A one-shot host continuation for this turn's sighting settlement is queued behind \
+             your paused queue; resume the queue when ready."
+        }
+    }
+}
+
+impl AppState {
+    pub(crate) fn queue_named_root_acceptance_continuation(
+        &self,
+        parent_session_id: &str,
+        store: &EngramAuthorityStoreKey,
+        task: &AcceptanceEvaluationTask,
+        root: &AcceptanceEvaluationSourceRoot,
+        kind: EngramNamedRootContinuationKind,
+    ) -> EngramNamedRootContinuationQueueOutcome {
+        // Require positive focus on the exact held claim so moving Engram focus
+        // to an unclaimed item or holding unfocused siblings never queues a
+        // continuation for an unfocused claim.
+        let Some(current_claim) = task.current_claim.as_ref().filter(|claim| {
+            claim.focused && !claim.another_held_focused && claim.claim_id == root.claim_id
+        }) else {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        };
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_visible_session_index(parent_session_id) else {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        };
+        let Some(entry) = engram_work_source_root_for_claim(
+            &inner.engram_work_source_roots,
+            store,
+            &root.work_id,
+            &root.claim_id,
+        )
+        .filter(|entry| {
+            entry.named_by_session == parent_session_id
+                && entry.generation == root.generation
+                && entry.root == root.root
+                && entry.claim_fence == current_claim.claim_fence
+        })
+        .cloned() else {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        };
+        let store_matches = engram_project_for_session_locked(&inner, parent_session_id)
+            .and_then(|project| project.engram.as_ref())
+            .is_some_and(|settings| {
+                settings.is_base_enabled() && settings.authority_store_key.as_ref() == Some(store)
+            });
+        if !store_matches || session_is_delegation_child_locked(&inner, parent_session_id) {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
+        let observation_enabled = ordinary_runtime_observation_enabled(&inner, parent_session_id);
+        let record = &inner.sessions[index];
+        if !record.is_local_session()
+            || !matches!(
+                record.session.status,
+                SessionStatus::Active | SessionStatus::Approval
+            )
+            || record.runtime_stop_in_progress
+            || record.engram.observation_delete_requested
+            || session_resource_reset_in_progress(&inner, record)
+            || record_has_archived_codex_thread(record)
+        {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
+        let Some(origin_turn_ref) = record.engram.observed_turn_ref().map(str::to_owned) else {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        };
+        let matches_binding = record.engram.work_binding.as_ref().is_some_and(|binding| {
+            binding_matches_continuation(
+                binding,
+                &entry.work_id,
+                &entry.claim_id,
+                entry.claim_fence,
+            )
+        });
+        let matches_pending =
+            record
+                .engram
+                .pending_naming_selection
+                .as_ref()
+                .is_some_and(|selection| {
+                    pending_selection_matches_continuation(
+                        selection,
+                        store,
+                        &entry.work_id,
+                        &entry.claim_id,
+                        entry.claim_fence,
+                        &entry.root,
+                        entry.generation,
+                    )
+                });
+        let wait_for_turn_ref = match kind {
+            EngramNamedRootContinuationKind::OpenNamedRoot => {
+                if record.engram.pending_naming_selection.is_some() && !matches_pending {
+                    return EngramNamedRootContinuationQueueOutcome::NotEligible;
+                }
+                if !matches_binding && !matches_pending {
+                    return EngramNamedRootContinuationQueueOutcome::NotEligible;
+                }
+                if matches_binding
+                    && record.engram.pending_naming_selection.is_none()
+                    && observation_enabled
+                {
+                    Some(origin_turn_ref.clone())
+                } else {
+                    None
+                }
+            }
+            EngramNamedRootContinuationKind::SettleSighting => {
+                if !observation_enabled
+                    || !matches_binding
+                    || record.engram.pending_naming_selection.is_some()
+                {
+                    return EngramNamedRootContinuationQueueOutcome::NotEligible;
+                }
+                let opened_cleanly =
+                    record
+                        .engram
+                        .unadmitted_active_turn
+                        .as_ref()
+                        .is_some_and(|trace| {
+                            trace.generation == record.active_turn_generation
+                                && !trace.source_attribution_uncertain
+                                && trace.opening_root.as_ref().is_some_and(|opening| {
+                                    opening.store == *store
+                                        && binding_matches_continuation(
+                                            &opening.binding,
+                                            &entry.work_id,
+                                            &entry.claim_id,
+                                            entry.claim_fence,
+                                        )
+                                        && opening.source_root.as_ref().is_some_and(|source_root| {
+                                            source_root.root == entry.root
+                                                && source_root.claim_id == entry.claim_id
+                                                && source_root.generation == entry.generation
+                                        })
+                                })
+                        });
+                if !opened_cleanly {
+                    return EngramNamedRootContinuationQueueOutcome::NotEligible;
+                }
+                Some(origin_turn_ref.clone())
+            }
+        };
+
+        let continuation = EngramNamedRootContinuation {
+            store: store.clone(),
+            work_id: entry.work_id.clone(),
+            work_ref: task.work_ref.clone(),
+            claim_id: entry.claim_id.clone(),
+            claim_fence: entry.claim_fence,
+            generation: entry.generation,
+            root: entry.root.clone(),
+            origin_turn_ref,
+            wait_for_turn_ref,
+            kind,
+        };
+        let paused = record.orchestrator_auto_dispatch_blocked;
+        let already_queued = record.queued_prompts.iter().any(|queued| {
+            record
+                .engram
+                .named_root_continuations
+                .get(&queued.pending_prompt.id)
+                .is_some_and(|existing| existing.same_request_key(&continuation))
+        });
+        if already_queued {
+            return EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused };
+        }
+        let settle_fence_key = continuation.settled_key();
+        if kind == EngramNamedRootContinuationKind::SettleSighting
+            && record
+                .engram
+                .settled_named_root_continuations
+                .contains(&settle_fence_key)
+        {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
+
+        let prompt_text = build_named_root_continuation_prompt(&continuation);
+        let message_id = inner.next_message_id();
+        let original = inner.sessions[index].clone();
+        {
+            let record = inner
+                .session_mut_by_index(index)
+                .expect("parent session index should be valid");
+            queue_receipted_orchestrator_prompt_on_record(
+                record,
+                PendingPrompt {
+                    engram_interrupted: false,
+                    is_engram_retained: false,
+                    attachments: Vec::new(),
+                    id: message_id.clone(),
+                    timestamp: stamp_now(),
+                    text: prompt_text,
+                    expanded_text: None,
+                    source: None,
+                },
+                Vec::new(),
+            );
+            record
+                .engram
+                .named_root_continuations
+                .insert(message_id.clone(), continuation);
+            record
+                .engram
+                .non_requeueable_named_root_receipts
+                .insert(message_id.clone());
+        }
+        if let Err(error) = self.commit_session_locked(&mut inner, parent_session_id) {
+            inner.sessions[index] = original;
+            inner.stamp_session_at_index(index);
+            eprintln!(
+                "acceptance evaluation> failed persisting named-root continuation for `{parent_session_id}`: {error:#}"
+            );
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
+        drop(inner);
+        if !self.request_queued_prompt_durability(parent_session_id, &message_id) {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if let Some(index) = inner.find_session_index(parent_session_id) {
+                let record = inner
+                    .session_mut_by_index(index)
+                    .expect("parent session index should be valid");
+                let still_unacknowledged = record
+                    .queued_prompt_durability_holds
+                    .get(&message_id)
+                    .is_some_and(|hold| !hold.acknowledged);
+                if still_unacknowledged {
+                    record
+                        .queued_prompts
+                        .retain(|queued| queued.pending_prompt.id != message_id);
+                    record.engram.named_root_continuations.remove(&message_id);
+                    record.queued_prompt_durability_holds.remove(&message_id);
+                    record.prompt_deliveries.remove(&message_id);
+                    record
+                        .engram
+                        .non_requeueable_named_root_receipts
+                        .remove(&message_id);
+                    sync_pending_prompts(record);
+                    if let Err(commit_error) =
+                        self.commit_session_locked(&mut inner, parent_session_id)
+                    {
+                        eprintln!(
+                            "acceptance evaluation> failed persisting rollback of unacknowledged named-root continuation `{message_id}` in `{parent_session_id}`: {commit_error:#}"
+                        );
+                    }
+                }
+            }
+            eprintln!(
+                "acceptance evaluation> could not request durability acknowledgement for named-root continuation `{message_id}` in `{parent_session_id}`"
+            );
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
+        EngramNamedRootContinuationQueueOutcome::Queued { paused }
+    }
+
+    pub(crate) fn check_named_root_continuation_for_dispatch_off_lock(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+    ) -> NamedRootContinuationDispatchCheck {
+        let (target, continuation) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_session_index(session_id) else {
+                return NamedRootContinuationDispatchCheck::DropStale;
+            };
+            let record = &inner.sessions[index];
+            let Some(continuation) = record
+                .engram
+                .named_root_continuations
+                .get(prompt_id)
+                .cloned()
+            else {
+                return NamedRootContinuationDispatchCheck::DropStale;
+            };
+            if !engram_named_root_continuation_matches_local_locked(
+                &inner,
+                session_id,
+                &continuation,
+            ) {
+                return NamedRootContinuationDispatchCheck::DropStale;
+            }
+            if !inner.boot_queue_predecessors_ready
+                || engram_named_root_continuation_waiting(record, &continuation)
+            {
+                return NamedRootContinuationDispatchCheck::WaitingForObservation;
+            }
+            match engram_named_root_continuation_authority_state_locked(&inner, &continuation) {
+                NamedRootContinuationAuthorityState::Settled => {}
+                NamedRootContinuationAuthorityState::NamingInFlight => {
+                    return NamedRootContinuationDispatchCheck::WaitingForObservation;
+                }
+                NamedRootContinuationAuthorityState::Unresolved(reason) => {
+                    return NamedRootContinuationDispatchCheck::DropUnverified(reason);
+                }
+            }
+            let target = match Self::engram_source_root_target_locked(&inner, session_id) {
+                Ok(Some(target)) => target,
+                Ok(None) => return NamedRootContinuationDispatchCheck::DropStale,
+                Err(reason) => {
+                    return NamedRootContinuationDispatchCheck::DropUnverified(reason);
+                }
+            };
+            if target.settings.authority_store_key.as_ref() != Some(&continuation.store) {
+                return NamedRootContinuationDispatchCheck::DropStale;
+            }
+            (target, continuation)
+        };
+        let timeout = target.settings.call_timeout();
+        let held = match target.adapter.read_held_claims(&target.connection, timeout) {
+            Ok(held) => held,
+            Err(error) => {
+                return NamedRootContinuationDispatchCheck::DropUnverified(error.to_string());
+            }
+        };
+        let exact_claim = held.items.iter().find(|claim| {
+            claim.work_id == continuation.work_id
+                && claim.claim_id == continuation.claim_id
+                && claim.claim_fence == continuation.claim_fence
+        });
+        let Some(exact_claim) = exact_claim else {
+            return NamedRootContinuationDispatchCheck::DropStale;
+        };
+        // Require positive focus on this exact held claim; if focus moved to an
+        // unclaimed item or another held claim, drop the stale continuation.
+        let another_focused = held
+            .items
+            .iter()
+            .any(|claim| claim.focused && claim.claim_id != continuation.claim_id);
+        if !exact_claim.focused || another_focused {
+            return NamedRootContinuationDispatchCheck::DropStale;
+        }
+        let Some(live_binding) = exact_claim.control_binding.as_ref().filter(|binding| {
+            binding_matches_continuation(
+                binding,
+                &continuation.work_id,
+                &continuation.claim_id,
+                continuation.claim_fence,
+            )
+        }) else {
+            return NamedRootContinuationDispatchCheck::DropStale;
+        };
+        // Verify prospective post-reload capture confirmation before returning
+        // Ready so an unconfirmed capture drops cleanly with a transcript
+        // notice instead of silently parking at the promotion lock.
+        {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if let Some(index) = inner.find_session_index(session_id) {
+                match engram_named_root_continuation_authority_state_locked(&inner, &continuation) {
+                    NamedRootContinuationAuthorityState::Settled => {}
+                    NamedRootContinuationAuthorityState::NamingInFlight => {
+                        return NamedRootContinuationDispatchCheck::WaitingForObservation;
+                    }
+                    NamedRootContinuationAuthorityState::Unresolved(reason) => {
+                        return NamedRootContinuationDispatchCheck::DropUnverified(reason);
+                    }
+                }
+                if inner.sessions[index]
+                    .engram
+                    .pending_naming_selection
+                    .is_none()
+                    && inner.sessions[index].engram.work_binding.is_none()
+                {
+                    let prev_binding = inner.sessions[index].engram.work_binding.clone();
+                    let prev_root = inner.sessions[index].engram.named_root.clone();
+                    let explained = ensure_named_root_continuation_opening_binding_locked(
+                        &mut inner,
+                        index,
+                        &continuation,
+                        live_binding,
+                    );
+                    inner.sessions[index].engram.work_binding = prev_binding;
+                    inner.sessions[index].engram.named_root = prev_root;
+                    if !explained {
+                        return NamedRootContinuationDispatchCheck::DropUnverified(
+                            "named-root opening capture could not be confirmed".to_owned(),
+                        );
+                    }
+                }
+            }
+        }
+        NamedRootContinuationDispatchCheck::Ready(live_binding.clone())
+    }
+
+    pub(crate) fn drop_stale_named_root_continuation_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        prompt_id: &str,
+        automatic_owner: &mut Option<QueuedTurnOwner>,
+        bypass_owner: &mut Option<QueuedTurnOwner>,
+        activation_owner: &mut Option<QueuedTurnOwner>,
+        allow_blocked_dispatch: bool,
+        unverified_reason: Option<&str>,
+    ) -> NamedRootContinuationDropOutcome {
+        let Some(position) = inner.sessions[index]
+            .queued_prompts
+            .iter()
+            .position(|queued| queued.pending_prompt.id == prompt_id)
+        else {
+            return NamedRootContinuationDropOutcome::NotFound;
+        };
+        let original = inner.sessions[index].clone();
+        let original_automatic_owner = automatic_owner.clone();
+        let original_bypass_owner = bypass_owner.clone();
+        let original_activation_owner = activation_owner.clone();
+        let continuation = inner.sessions[index]
+            .engram
+            .named_root_continuations
+            .get(prompt_id)
+            .cloned();
+        let notice_message = unverified_reason.and_then(|reason| {
+            continuation.as_ref().map(|cont| Message::Text {
+                attachments: Vec::new(),
+                id: inner.next_message_id(),
+                timestamp: stamp_now(),
+                author: Author::System,
+                text: format!(
+                    "Named-root acceptance continuation for `{}` (generation {}) was dropped \
+                     without running because TermAl could not verify the live focused claim: \
+                     {reason}. Retry `termal_evaluate_acceptance` when Engram is reachable.",
+                    cont.work_ref, cont.generation
+                ),
+                expanded_text: None,
+                source: None,
+            })
+        });
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        let removed_head = (position == 0).then(|| handing_off_head(record)).flatten();
+        record.queued_prompts.remove(position);
+        record.engram.named_root_continuations.remove(prompt_id);
+        settle_removed_handing_off_head(record, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
+        sync_pending_prompts(record);
+        if let Some(message) = notice_message {
+            push_message_on_record(record, message);
+        }
+        let next_record = &inner.sessions[index];
+        let mut owner_invalidated = false;
+        let mut advance_owner = |slot: &mut Option<QueuedTurnOwner>,
+                                 original_slot: &Option<QueuedTurnOwner>,
+                                 permit_paused: bool| {
+            if let Some(old) = original_slot
+                .as_ref()
+                .filter(|old| old.prompt_id == prompt_id)
+            {
+                if !old.matches(&original)
+                    || (!permit_paused && next_record.orchestrator_auto_dispatch_blocked)
+                    || next_record.runtime_stop_in_progress
+                    || next_record.runtime_stop_generation != old.stop_generation
+                    || next_record.auto_dispatch_pause_epoch != old.pause_epoch
+                {
+                    owner_invalidated = true;
+                    return;
+                }
+                if let Some(next_owner) =
+                    QueuedTurnOwner::capture(next_record).and_then(|mut next| {
+                        next.required_queued_prompt = old.required_queued_prompt.clone();
+                        next.capacity_nonce = old.capacity_nonce.clone();
+                        next.matches(next_record).then_some(next)
+                    })
+                {
+                    *slot = Some(next_owner);
+                } else {
+                    owner_invalidated = true;
+                }
+            }
+        };
+        advance_owner(automatic_owner, &original_automatic_owner, false);
+        advance_owner(bypass_owner, &original_bypass_owner, allow_blocked_dispatch);
+        advance_owner(activation_owner, &original_activation_owner, false);
+        let session_id = inner.sessions[index].session.id.clone();
+        if let Err(error) = self.commit_session_locked(inner, &session_id) {
+            inner.sessions[index] = original;
+            *automatic_owner = original_automatic_owner;
+            *bypass_owner = original_bypass_owner;
+            *activation_owner = original_activation_owner;
+            inner.stamp_session_at_index(index);
+            eprintln!(
+                "acceptance evaluation> failed persisting stale named-root continuation drop for `{session_id}`: {error:#}"
+            );
+            return NamedRootContinuationDropOutcome::PersistFailed;
+        }
+        NamedRootContinuationDropOutcome::Dropped { owner_invalidated }
+    }
+
+    /// Evaluates the locked pre-dispatch gate for a named-root continuation at
+    /// the queue head. Holds the head through any in-flight naming boundary
+    /// before checking local root match so a rename never exposes its FIFO
+    /// successor while naming still owns the transition.
+    pub(crate) fn gate_named_root_continuation_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        session_id: &str,
+        queued: &QueuedPromptRecord,
+        continuation: &EngramNamedRootContinuation,
+        ctx: &mut NamedRootContinuationDrainContext<'_>,
+    ) -> NamedRootContinuationLockedGate {
+        let prompt_id = queued.pending_prompt.id.as_str();
+        if mark_named_root_in_flight_wake_locked(
+            inner,
+            &continuation.store,
+            &continuation.work_id,
+            session_id,
+        ) {
+            return NamedRootContinuationLockedGate::Done;
+        }
+        if !engram_named_root_continuation_matches_local_locked(inner, session_id, continuation) {
+            return self.drop_and_decide_named_root_continuation_locked(
+                inner, index, prompt_id, ctx, None,
+            );
+        }
+        if !inner.boot_queue_predecessors_ready
+            || engram_named_root_continuation_waiting(&inner.sessions[index], continuation)
+        {
+            return NamedRootContinuationLockedGate::Done;
+        }
+        match engram_named_root_continuation_authority_state_locked(inner, continuation) {
+            NamedRootContinuationAuthorityState::Settled => {}
+            NamedRootContinuationAuthorityState::NamingInFlight => {
+                mark_named_root_in_flight_wake_locked(
+                    inner,
+                    &continuation.store,
+                    &continuation.work_id,
+                    session_id,
+                );
+                return NamedRootContinuationLockedGate::Done;
+            }
+            NamedRootContinuationAuthorityState::Unresolved(reason) => {
+                return self.drop_and_decide_named_root_continuation_locked(
+                    inner,
+                    index,
+                    prompt_id,
+                    ctx,
+                    Some(&reason),
+                );
+            }
+        }
+        if queued_prompt_held_for_durability(&inner.sessions[index], queued) {
+            return NamedRootContinuationLockedGate::Done;
+        }
+        if ctx
+            .validated_continuation
+            .as_ref()
+            .map(|(id, _)| id.as_str())
+            != Some(prompt_id)
+        {
+            return NamedRootContinuationLockedGate::CheckOffLock;
+        }
+        NamedRootContinuationLockedGate::Proceed
+    }
+
+    /// Runs the off-lock live claim check for a named-root continuation and
+    /// applies the resulting drop or retry under lock, rechecking the
+    /// in-flight naming boundary before retiring any stale or unverified head.
+    pub(crate) fn resolve_named_root_continuation_off_lock(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        continuation: &EngramNamedRootContinuation,
+        ctx: &mut NamedRootContinuationDrainContext<'_>,
+    ) -> NamedRootContinuationOffLockStep {
+        match self.check_named_root_continuation_for_dispatch_off_lock(session_id, prompt_id) {
+            NamedRootContinuationDispatchCheck::Ready(binding) => {
+                *ctx.validated_continuation = Some((prompt_id.to_owned(), binding));
+                NamedRootContinuationOffLockStep::Retry
+            }
+            NamedRootContinuationDispatchCheck::WaitingForObservation => {
+                NamedRootContinuationOffLockStep::Done
+            }
+            NamedRootContinuationDispatchCheck::DropStale => self
+                .apply_off_lock_named_root_continuation_drop(
+                    session_id,
+                    prompt_id,
+                    continuation,
+                    ctx,
+                    None,
+                ),
+            NamedRootContinuationDispatchCheck::DropUnverified(reason) => self
+                .apply_off_lock_named_root_continuation_drop(
+                    session_id,
+                    prompt_id,
+                    continuation,
+                    ctx,
+                    Some(&reason),
+                ),
+        }
+    }
+
+    fn apply_off_lock_named_root_continuation_drop(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        continuation: &EngramNamedRootContinuation,
+        ctx: &mut NamedRootContinuationDrainContext<'_>,
+        unverified_reason: Option<&str>,
+    ) -> NamedRootContinuationOffLockStep {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session_id) else {
+            *ctx.validated_continuation = None;
+            return NamedRootContinuationOffLockStep::Retry;
+        };
+        if mark_named_root_in_flight_wake_locked(
+            &mut inner,
+            &continuation.store,
+            &continuation.work_id,
+            session_id,
+        ) {
+            return NamedRootContinuationOffLockStep::Done;
+        }
+        if inner.sessions[index]
+            .engram
+            .named_root_continuations
+            .get(prompt_id)
+            != Some(continuation)
+        {
+            *ctx.validated_continuation = None;
+            return NamedRootContinuationOffLockStep::Retry;
+        }
+        match self.drop_and_decide_named_root_continuation_locked(
+            &mut inner,
+            index,
+            prompt_id,
+            ctx,
+            unverified_reason,
+        ) {
+            NamedRootContinuationLockedGate::Done => NamedRootContinuationOffLockStep::Done,
+            NamedRootContinuationLockedGate::ReenterHumanDrain(next_owner) => {
+                NamedRootContinuationOffLockStep::ReenterHumanDrain(next_owner)
+            }
+            NamedRootContinuationLockedGate::Retry
+            | NamedRootContinuationLockedGate::Proceed
+            | NamedRootContinuationLockedGate::CheckOffLock => {
+                NamedRootContinuationOffLockStep::Retry
+            }
+        }
+    }
+
+    fn drop_and_decide_named_root_continuation_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        prompt_id: &str,
+        ctx: &mut NamedRootContinuationDrainContext<'_>,
+        unverified_reason: Option<&str>,
+    ) -> NamedRootContinuationLockedGate {
+        match self.drop_stale_named_root_continuation_locked(
+            inner,
+            index,
+            prompt_id,
+            ctx.automatic_owner,
+            ctx.bypass_owner,
+            ctx.activation_owner,
+            ctx.allow_blocked_dispatch,
+            unverified_reason,
+        ) {
+            NamedRootContinuationDropOutcome::PersistFailed
+            | NamedRootContinuationDropOutcome::Dropped {
+                owner_invalidated: true,
+            } => NamedRootContinuationLockedGate::Done,
+            NamedRootContinuationDropOutcome::Dropped {
+                owner_invalidated: false,
+            }
+            | NamedRootContinuationDropOutcome::NotFound => {
+                if let Some(next_owner) = ctx.reenter_human_owner_if_head(inner, index) {
+                    return NamedRootContinuationLockedGate::ReenterHumanDrain(next_owner);
+                }
+                *ctx.validated_continuation = None;
+                NamedRootContinuationLockedGate::Retry
+            }
+        }
+    }
+}
+
+pub(crate) struct NamedRootContinuationDrainContext<'a> {
+    pub(crate) orphaned_workflow_only: bool,
+    pub(crate) resume_intent: Option<QueuedResumeIntent>,
+    pub(crate) had_activation_owner: bool,
+    pub(crate) had_non_human_owner: bool,
+    pub(crate) allow_blocked_dispatch: bool,
+    pub(crate) automatic_owner: &'a mut Option<QueuedTurnOwner>,
+    pub(crate) bypass_owner: &'a mut Option<QueuedTurnOwner>,
+    pub(crate) activation_owner: &'a mut Option<QueuedTurnOwner>,
+    pub(crate) validated_continuation: &'a mut Option<(String, EngramControlWorkBinding)>,
+}
+
+impl NamedRootContinuationDrainContext<'_> {
+    fn reenter_human_owner_if_head(
+        &self,
+        inner: &StateInner,
+        index: usize,
+    ) -> Option<Option<QueuedDrainOwner>> {
+        if self.orphaned_workflow_only {
+            return None;
+        }
+        let is_human = dispatch_queue_position(inner, index)
+            .and_then(|pos| inner.sessions[index].queued_prompts.get(pos))
+            .is_some_and(|head| head.source == QueuedPromptSource::Human);
+        if !is_human {
+            return None;
+        }
+        match self.resume_intent {
+            Some(intent) => self
+                .bypass_owner
+                .clone()
+                .map(|queue| Some(QueuedDrainOwner::Resume { queue, intent })),
+            None if self.had_activation_owner => self
+                .activation_owner
+                .clone()
+                .map(|queue| Some(QueuedDrainOwner::Activation(queue))),
+            None if !self.had_non_human_owner => Some(None),
+            None => None,
+        }
+    }
+}
+
+pub(crate) enum NamedRootContinuationLockedGate {
+    Proceed,
+    CheckOffLock,
+    Done,
+    ReenterHumanDrain(Option<QueuedDrainOwner>),
+    Retry,
+}
+
+pub(crate) enum NamedRootContinuationOffLockStep {
+    Done,
+    ReenterHumanDrain(Option<QueuedDrainOwner>),
+    Retry,
+}

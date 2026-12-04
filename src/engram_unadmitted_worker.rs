@@ -584,7 +584,7 @@ impl AppState {
         }
     }
 
-    fn dispatch_after_named_predecessor_settlement(&self, session_id: &str) {
+    pub(crate) fn dispatch_after_named_predecessor_settlement(&self, session_id: &str) {
         match self.dispatch_next_queued_turn_with_prompt(session_id, false) {
             Ok(Some(started)) => {
                 self.deliver_queued_turn_dispatch(started);
@@ -622,6 +622,11 @@ impl AppState {
         let Some(index) = inner.find_session_index(session_id) else {
             return Ok(());
         };
+        let original_for_continuation_rollback = (!inner.sessions[index]
+            .engram
+            .named_root_continuations
+            .is_empty())
+        .then(|| inner.sessions[index].clone());
         // Recovery may have started while off-lock capture was in flight.
         // Its completion re-kicks this worker; do not spend an attempt or
         // install a stale policy/report/error while that fence is raised.
@@ -811,6 +816,10 @@ impl AppState {
             }
         }
         let predecessor_released = settle_engram_named_predecessor_locked(&mut inner, index, None);
+        let continuation_released = engram_has_settled_named_root_continuation_wait(
+            &inner.sessions[index],
+            &expected.trace.host_turn_ref,
+        );
         let has_diagnostic = diagnostic.is_some() || predecessor_released;
         if let Some(text) = diagnostic {
             let message = Message::Text {
@@ -825,15 +834,27 @@ impl AppState {
             push_message_on_record(&mut inner.sessions[index], message);
         }
         inner.stamp_session_at_index(index);
-        if has_diagnostic {
-            self.commit_session_locked(&mut inner, session_id)?;
+        let persist_result = if has_diagnostic {
+            self.commit_session_locked(&mut inner, session_id)
+                .map(|_| ())
         } else {
-            self.persist_session_internal_locked(&inner, session_id)?;
+            self.persist_session_internal_locked(&inner, session_id)
+        };
+        if let Err(error) = persist_result {
+            if let Some(original) = original_for_continuation_rollback {
+                // Keep the awaited closing job/report unsettled in memory so
+                // the worker retries durability instead of stranding waiting
+                // continuations on an unsaved in-memory state.
+                inner.sessions[index] = original;
+                inner.stamp_session_at_index(index);
+            }
+            return Err(error);
         }
         let focus_generation = inner.sessions[index].active_turn_generation;
+        let wake_continuation = continuation_released && inner.boot_queue_predecessors_ready;
         drop(inner);
         drop(_install);
-        if predecessor_released {
+        if predecessor_released || wake_continuation {
             self.dispatch_after_named_predecessor_settlement(session_id);
         }
         // Both fields live in the same session row: a prospective cache
@@ -950,12 +971,20 @@ impl AppState {
             &next,
             envelope_index,
         );
+        let settled_turn_ref = next.host_turn_ref.clone();
+        let original_for_continuation_rollback = (!inner.sessions[index]
+            .engram
+            .named_root_continuations
+            .is_empty())
+        .then(|| inner.sessions[index].clone());
         let record = &mut inner.sessions[index];
         record.engram.unadmitted_reports[position] = next;
         engram_evict_discharged_reports(&mut record.engram.unadmitted_reports);
         if let Some(baseline) = baseline {
             record.engram.runtime_checkpoint = Some(baseline);
         }
+        let continuation_released =
+            engram_has_settled_named_root_continuation_wait(record, &settled_turn_ref);
         let message = diagnostic.map(|text| Message::Text {
             attachments: Vec::new(),
             id: inner.next_message_id(),
@@ -980,29 +1009,54 @@ impl AppState {
             )
         });
         inner.stamp_session_at_index(index);
-        if let Some((message, message_index, message_count, preview, status, stamp, session_seq)) =
-            event
+        let persist_result = if let Some((
+            message,
+            message_index,
+            message_count,
+            preview,
+            status,
+            stamp,
+            session_seq,
+        )) = event
         {
-            let revision = self.commit_persisted_session_delta_locked(&mut inner, session_id)?;
-            self.publish_delta_locked(
-                &inner,
-                DeltaEvent::MessageCreated {
-                    revision,
-                    session_id: session_id.to_owned(),
-                    message_id: message.id().to_owned(),
-                    message_index,
-                    message_count,
-                    message,
-                    preview,
-                    status,
-                    session_queue: None,
-                    session_mutation_stamp: Some(stamp),
-                    session_seq: Some(session_seq),
-                    body_seq_epoch: Some(self.server_instance_id.clone()),
-                },
-            );
+            self.commit_persisted_session_delta_locked(&mut inner, session_id)
+                .map(|revision| {
+                    self.publish_delta_locked(
+                        &inner,
+                        DeltaEvent::MessageCreated {
+                            revision,
+                            session_id: session_id.to_owned(),
+                            message_id: message.id().to_owned(),
+                            message_index,
+                            message_count,
+                            message,
+                            preview,
+                            status,
+                            session_queue: None,
+                            session_mutation_stamp: Some(stamp),
+                            session_seq: Some(session_seq),
+                            body_seq_epoch: Some(self.server_instance_id.clone()),
+                        },
+                    );
+                })
         } else {
-            self.persist_session_internal_locked(&inner, session_id)?;
+            self.persist_session_internal_locked(&inner, session_id)
+        };
+        if let Err(error) = persist_result {
+            if let Some(original) = original_for_continuation_rollback {
+                // Keep any awaited report unsettled in memory across non-final
+                // and final envelopes so the worker retries both durability and
+                // the dependent continuation wake.
+                inner.sessions[index] = original;
+                inner.stamp_session_at_index(index);
+            }
+            return Err(error);
+        }
+        let wake_continuation = continuation_released && inner.boot_queue_predecessors_ready;
+        drop(inner);
+        drop(_install);
+        if wake_continuation {
+            self.dispatch_after_named_predecessor_settlement(session_id);
         }
         Ok(())
     }
@@ -1030,6 +1084,36 @@ impl AppState {
         };
         for session in sessions {
             self.start_runtime_observation_worker(&session);
+        }
+    }
+
+    pub(crate) fn resume_ready_named_root_continuations_after_boot(&self) {
+        let continuation_sessions = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            inner.boot_queue_predecessors_ready = true;
+            let deferred_post_naming = std::mem::take(&mut inner.engram_post_naming_boot_wakes);
+            inner
+                .sessions
+                .iter()
+                .filter(|record| {
+                    !ordinary_queue_dispatch_is_held(&inner, record, false)
+                        && (engram_has_ready_named_root_continuation_for_boot(record)
+                            || (!record.queued_prompts.is_empty()
+                                && deferred_post_naming.contains(&record.session.id)))
+                })
+                .map(|record| record.session.id.clone())
+                .collect::<Vec<_>>()
+        };
+        for session in continuation_sessions {
+            let state = self.clone();
+            if let Err(error) = self.capture_lifetime.spawn_observer(
+                "termal-named-root-continuation-boot",
+                move || {
+                    state.dispatch_after_named_predecessor_settlement(&session);
+                },
+            ) {
+                eprintln!("engram> named-root continuation boot wake failed: {error}");
+            }
         }
     }
 }

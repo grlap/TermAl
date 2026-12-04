@@ -2121,6 +2121,18 @@ pub(crate) struct StateInner {
     /// record only from a look begun at or after that place
     /// (test_run_wait_records.rs).
     pub(crate) test_run_look_sequence: u64,
+    /// Process-local: set to `true` after post-listen boot has materialized
+    /// unread mailbox wakes and restart-recovery prompts so named-root
+    /// continuations never race ahead of older FIFO boot predecessors.
+    pub(crate) boot_queue_predecessors_ready: bool,
+    /// Process-local active `name_engram_source_root` calls and pending
+    /// post-pruning wakes per `(store, work_id)` so continuation drains hold
+    /// while naming is in flight and wake once the last overlapping call exits.
+    pub(crate) engram_naming_in_flight:
+        HashMap<(EngramAuthorityStoreKey, String), EngramNamingInFlightEntry>,
+    /// Process-local sessions whose post-pruning naming wake fired before
+    /// `boot_queue_predecessors_ready`, drained once boot predecessors settle.
+    pub(crate) engram_post_naming_boot_wakes: BTreeSet<String>,
     /// Process-local: how many rescans have installed their index since this
     /// host started (`refresh_test_runs`).
     pub(crate) test_run_scan_generation: u64,
@@ -2293,6 +2305,9 @@ impl StateInner {
             test_run_unassociated_receipts: HashMap::new(),
             test_run_record_pending: HashMap::new(),
             test_run_look_sequence: 0,
+            boot_queue_predecessors_ready: true,
+            engram_naming_in_flight: HashMap::new(),
+            engram_post_naming_boot_wakes: BTreeSet::new(),
             test_run_scan_generation: 0,
             test_run_record_final_at_scan: HashMap::new(),
             test_run_record_bodies_built: HashSet::new(),
@@ -2671,6 +2686,9 @@ pub(crate) struct QueuePromotionSnapshot {
     pub(crate) work_binding: Option<EngramControlWorkBinding>,
     pub(crate) named_root: Option<EngramNamedRootState>,
     pub(crate) pending_naming_selection: Option<EngramPendingNamingSelection>,
+    pub(crate) named_root_continuations: BTreeMap<String, EngramNamedRootContinuation>,
+    pub(crate) settled_named_root_continuations: Vec<EngramNamedRootSettledKey>,
+    pub(crate) non_requeueable_named_root_receipts: BTreeSet<String>,
     pub(crate) restart_recovery: Option<SessionRestartRecovery>,
     pub(crate) unadmitted_active_turn: Option<EngramRuntimeObservedTurn>,
     queue_order: Vec<String>,
@@ -2845,6 +2863,12 @@ impl SessionRecord {
             work_binding: self.engram.work_binding.clone(),
             named_root: self.engram.named_root.clone(),
             pending_naming_selection: self.engram.pending_naming_selection.clone(),
+            named_root_continuations: self.engram.named_root_continuations.clone(),
+            settled_named_root_continuations: self.engram.settled_named_root_continuations.clone(),
+            non_requeueable_named_root_receipts: self
+                .engram
+                .non_requeueable_named_root_receipts
+                .clone(),
             restart_recovery: self.restart_recovery.clone(),
             unadmitted_active_turn: self.engram.unadmitted_active_turn.clone(),
             queue_order: self
@@ -2927,6 +2951,10 @@ impl SessionRecord {
         // Holds of entries still queued come back; sync prunes the rest.
         self.queued_prompt_durability_holds = snapshot.queued_prompt_durability_holds;
         self.prompt_deliveries = snapshot.prompt_deliveries;
+        self.engram.named_root_continuations = snapshot.named_root_continuations;
+        self.engram.settled_named_root_continuations = snapshot.settled_named_root_continuations;
+        self.engram.non_requeueable_named_root_receipts =
+            snapshot.non_requeueable_named_root_receipts;
         sync_pending_prompts(self);
         self.session.status = snapshot.status;
         self.restart_recovery = snapshot.restart_recovery;

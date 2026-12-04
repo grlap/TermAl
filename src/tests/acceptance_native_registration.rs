@@ -134,6 +134,8 @@ fn decision(
     task.current_claim = Some(AcceptanceCurrentClaim {
         claim_id: start.binding.claim_id.clone(),
         claim_fence: start.binding.claim_fence,
+        focused: true,
+        another_held_focused: false,
         binding: Some(start.binding.clone()),
     });
     native.fixture.state.acceptance_committed_input_decision(

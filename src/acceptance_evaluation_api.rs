@@ -1492,12 +1492,16 @@ impl AppState {
                     "engram work core held: requested work has more than one claim row",
                 ));
             }
+            let another_held_focused = held
+                .items
+                .iter()
+                .any(|other| other.focused && other.claim_id != claim.claim_id);
             requested_claim = Some(AcceptanceEvaluationSourceClaim {
                 work_id: claim.work_id.clone(),
                 claim_id: claim.claim_id.clone(),
                 named_generation_at_request: None,
             });
-            current_claim = Some(AcceptanceCurrentClaim::of_held(claim));
+            current_claim = Some(AcceptanceCurrentClaim::of_held(claim, another_held_focused));
         }
         if requested_claim.is_none() && held.omitted > 0 {
             return Err(ApiError::conflict(
@@ -1989,6 +1993,7 @@ impl AppState {
                 &now,
                 dispositions,
                 retired_snapshot,
+                !automatic,
             )?;
         if let Some(recorded_reader) = recorded_reader {
             let inner = self.inner.lock().expect("state mutex poisoned");

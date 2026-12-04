@@ -642,6 +642,9 @@ impl PersistedState {
             test_run_unassociated_receipts: HashMap::new(),
             test_run_record_pending: HashMap::new(),
             test_run_look_sequence: 0,
+            boot_queue_predecessors_ready: false,
+            engram_naming_in_flight: HashMap::new(),
+            engram_post_naming_boot_wakes: BTreeSet::new(),
             test_run_scan_generation: 0,
             test_run_record_final_at_scan: HashMap::new(),
             test_run_record_bodies_built: HashSet::new(),
@@ -972,6 +975,12 @@ pub(crate) struct PersistedSessionRecord {
     /// Immutable observation history survives a host restart; no grant is restored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) engram_runtime_checkpoint: Option<EngramRuntimeCheckpointBasis>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) engram_named_root_continuations: BTreeMap<String, EngramNamedRootContinuation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) engram_settled_named_root_continuations: Vec<EngramNamedRootSettledKey>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) engram_non_requeueable_named_root_receipts: BTreeSet<String>,
     /// Optional comparison data; older readers may omit it conservatively.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) engram_evaluation_checkpoint: Option<EngramEvaluationCheckpoint>,
@@ -1088,6 +1097,13 @@ impl PersistedSessionRecord {
             engram_operator_paused: self.engram_operator_paused.clone(),
             engram_observation_delete_requested: self.engram_observation_delete_requested,
             engram_runtime_checkpoint: self.engram_runtime_checkpoint.clone(),
+            engram_named_root_continuations: self.engram_named_root_continuations.clone(),
+            engram_settled_named_root_continuations: self
+                .engram_settled_named_root_continuations
+                .clone(),
+            engram_non_requeueable_named_root_receipts: self
+                .engram_non_requeueable_named_root_receipts
+                .clone(),
             engram_evaluation_checkpoint: self.engram_evaluation_checkpoint.clone(),
             engram_unadmitted_active_turn: self.engram_unadmitted_active_turn.clone(),
             engram_unadmitted_closing_jobs: self.engram_unadmitted_closing_jobs.clone(),
@@ -1158,6 +1174,15 @@ impl PersistedSessionRecord {
                 .map(EngramCarriedCheck::marker)
                 .collect(),
             engram_runtime_checkpoint: record.engram.runtime_checkpoint.clone(),
+            engram_named_root_continuations: record.engram.named_root_continuations.clone(),
+            engram_settled_named_root_continuations: record
+                .engram
+                .settled_named_root_continuations
+                .clone(),
+            engram_non_requeueable_named_root_receipts: record
+                .engram
+                .non_requeueable_named_root_receipts
+                .clone(),
             engram_evaluation_checkpoint: record.engram.evaluation_checkpoint.clone(),
             engram_unadmitted_active_turn: record.engram.unadmitted_active_turn.clone(),
             engram_unadmitted_closing_jobs: record.engram.unadmitted_closing_jobs.clone(),
@@ -1397,6 +1422,10 @@ impl PersistedSessionRecord {
             engram: EngramSessionState {
                 historical_control: self.historical_control,
                 runtime_checkpoint: self.engram_runtime_checkpoint,
+                named_root_continuations: self.engram_named_root_continuations,
+                settled_named_root_continuations: self.engram_settled_named_root_continuations,
+                non_requeueable_named_root_receipts: self
+                    .engram_non_requeueable_named_root_receipts,
                 evaluation_checkpoint: self.engram_evaluation_checkpoint,
                 unadmitted_active_turn: self.engram_unadmitted_active_turn,
                 unadmitted_closing_jobs: self.engram_unadmitted_closing_jobs,

@@ -1126,6 +1126,7 @@ impl AppState {
                 StartedQueuedTurn {
                     dispatch: started.dispatch,
                     queued,
+                    is_named_root_continuation: false,
                 },
                 fence,
                 unsent,

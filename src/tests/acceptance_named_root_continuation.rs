@@ -1,0 +1,3129 @@
+//! Deterministic end-to-end and regression coverage for host-owned one-shot
+//! continuation when acceptance evaluation needs a later turn (or closing
+//! sighting settlement) in a newly named source root.
+use super::*;
+
+fn uuid_control_work_binding(seed: u128, revision: i64) -> EngramControlWorkBinding {
+    let base: u128 = 0x01a0_b6c5_4b4f_7b41_9e32_1000_0000_0000;
+    EngramControlWorkBinding {
+        root_execution_id: Uuid::from_u128(base + seed * 16 + 1).to_string(),
+        work_id: Uuid::from_u128(base + seed * 16 + 2).to_string(),
+        run_id: Uuid::from_u128(base + seed * 16 + 3).to_string(),
+        work_revision: revision,
+        claim_id: Uuid::from_u128(base + seed * 16 + 4).to_string(),
+        claim_fence: revision.saturating_mul(10),
+    }
+}
+
+struct ContinuationPersistControl {
+    hold_after_write_ahead: AtomicBool,
+    write_ahead_persisted: AtomicBool,
+    held_delta_tx: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+impl ContinuationPersistControl {
+    fn attach(state: &mut AppState) -> Arc<Self> {
+        let (tx, rx) = mpsc::channel::<PersistRequest>();
+        state.persist_tx = tx;
+        let control = Arc::new(Self {
+            hold_after_write_ahead: AtomicBool::new(false),
+            write_ahead_persisted: AtomicBool::new(false),
+            held_delta_tx: Mutex::new(None),
+        });
+        let worker_control = control.clone();
+        let inner = state.inner.clone();
+        let path = state.persistence_path.clone();
+        let worker = std::thread::Builder::new()
+            .name("termal-continuation-persist-test".to_owned())
+            .spawn(move || {
+                let mut cache = SqlitePersistConnectionCache::new();
+                let mut fences = PersistFenceBatch::default();
+                let mut watermark = 0;
+                while let Ok(request) = rx.recv() {
+                    let shutdown =
+                        matches!(fences.accept(request), PersistWorkerWaitOutcome::Shutdown);
+                    let (shutdown, _) = fences.drain_observed(&rx, shutdown);
+                    if shutdown {
+                        fences.fail(PersistFenceError::WorkerStopped);
+                        break;
+                    }
+                    if worker_control.hold_after_write_ahead.load(Ordering::SeqCst)
+                        && worker_control.write_ahead_persisted.load(Ordering::SeqCst)
+                    {
+                        if let Some(tx) = worker_control.held_delta_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        continue;
+                    }
+                    fences.mark_in_tick();
+                    let saw_write_ahead = fences.pending.iter().any(|fence| {
+                        matches!(
+                            fence.target,
+                            PersistFenceTarget::PromptDeliveryWriteAhead { .. }
+                        )
+                    });
+                    let delta = collect_persist_delta_from_shared_state(&inner, watermark);
+                    let mut timings = PersistTickTimings::default();
+                    let result = persist_delta_with_fences_timed(
+                        &mut cache,
+                        &path,
+                        &delta,
+                        &mut fences,
+                        &mut timings,
+                    );
+                    if result.is_ok() {
+                        watermark = delta.watermark;
+                        if saw_write_ahead {
+                            worker_control
+                                .write_ahead_persisted
+                                .store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+            })
+            .expect("continuation test persist worker should spawn");
+        *state.persist_thread_handle.lock().unwrap() = Some(worker);
+        control
+    }
+
+    fn arm_hold_after_write_ahead(&self) -> mpsc::Receiver<()> {
+        let (tx, rx) = mpsc::channel();
+        *self.held_delta_tx.lock().unwrap() = Some(tx);
+        self.write_ahead_persisted.store(false, Ordering::SeqCst);
+        self.hold_after_write_ahead.store(true, Ordering::SeqCst);
+        rx
+    }
+}
+
+struct ContinuationFixture {
+    turn: EOCheckedTurn,
+    binding: EngramControlWorkBinding,
+    work_ref: String,
+    project_id: String,
+    worker_phases: Mutex<mpsc::Receiver<&'static str>>,
+    durability_settled_rx: Mutex<Option<mpsc::Receiver<()>>>,
+    persist_control: Arc<ContinuationPersistControl>,
+}
+
+impl Drop for ContinuationFixture {
+    fn drop(&mut self) {
+        self.persist_control
+            .hold_after_write_ahead
+            .store(false, Ordering::SeqCst);
+        if std::thread::panicking() {
+            let _ = self.turn.state.persist_tx.send(PersistRequest::Shutdown);
+            if let Ok(mut guard) = self.turn.state.persist_thread_handle.lock()
+                && let Some(handle) = guard.take()
+            {
+                let _ = handle.join();
+            }
+        } else {
+            self.turn.state.shutdown_persist_blocking();
+        }
+    }
+}
+
+impl ContinuationFixture {
+    fn new(label: &str) -> Self {
+        let mut turn = EOCheckedTurn::idle(label, true);
+        let persist_control = ContinuationPersistControl::attach(&mut turn.state);
+        let binding = uuid_control_work_binding(1, 1);
+        turn.record_mut(|record| {
+            record.engram.work_binding = Some(binding.clone());
+        });
+        turn.transport
+            .set_current_work_binding(Some(binding.clone()));
+        turn.transport
+            .enable_named_roots(&turn.session_id, &binding);
+        let session_project_id = turn.record(|record| record.session.project_id.clone());
+        let project_id = {
+            let mut inner = turn.state.inner.lock().unwrap();
+            let project = inner
+                .projects
+                .iter_mut()
+                .find(|project| Some(project.id.as_str()) == session_project_id.as_deref())
+                .expect("fixture project exists");
+            let engram = project.engram.as_mut().expect("fixture engram settings");
+            let project_id = engram
+                .authority_store_key
+                .as_ref()
+                .expect("fixture authority store")
+                .project_id
+                .clone();
+            let database = work_database_path(&turn.root, &project_id);
+            fs::create_dir_all(database.parent().unwrap()).unwrap();
+            fs::write(&database, "established fixture store").unwrap();
+            engram.authority_store_key = Some(EngramAuthorityStoreKey {
+                database_path: normalize_user_facing_path(&fs::canonicalize(&database).unwrap()),
+                project_id: project_id.clone(),
+            });
+            project_id
+        };
+        // Explicit worker phase channel: synchronizes tests on real worker
+        // transitions without any polling or sleep.
+        let (phase_tx, phase_rx) = mpsc::channel();
+        *turn
+            .state
+            .runtime_observation_lifetime
+            .install_hook
+            .lock()
+            .unwrap() = Some(Arc::new(move |phase: &'static str| {
+            let _ = phase_tx.send(phase);
+        }));
+        let fixture = Self {
+            turn,
+            binding,
+            work_ref: "w-cont-task".to_owned(),
+            project_id,
+            worker_phases: Mutex::new(phase_rx),
+            durability_settled_rx: Mutex::new(None),
+            persist_control,
+        };
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim]);
+        fixture.turn.acknowledge_unnamed_root();
+        fixture
+    }
+
+    fn wait_for_queued_durability_settled(&self) {
+        if let Some(rx) = self.durability_settled_rx.lock().unwrap().take() {
+            phase_sync::receive(&rx, "queued continuation durability settlement");
+        }
+        self.turn.record(|record| {
+            assert!(
+                record
+                    .queued_prompt_durability_holds
+                    .values()
+                    .all(|hold| hold.acknowledged),
+                "queued continuation durability holds must be acknowledged after settlement"
+            );
+        });
+    }
+
+    fn set_held_claims(&self, items: Vec<EngramHeldClaim>) {
+        self.turn
+            .transport
+            .replace_held_claims([Ok(EngramHeldClaims { items, omitted: 0 })]);
+    }
+
+    fn focused_claim(&self) -> EngramHeldClaim {
+        EngramHeldClaim {
+            work_id: self.binding.work_id.clone(),
+            short_ref: self.work_ref.clone(),
+            claim_id: self.binding.claim_id.clone(),
+            claim_fence: self.binding.claim_fence,
+            focused: true,
+            control_binding: Some(self.binding.clone()),
+        }
+    }
+
+    fn store_key(&self) -> EngramAuthorityStoreKey {
+        let inner = self.turn.state.inner.lock().unwrap();
+        engram_project_for_session_locked(&inner, &self.turn.session_id)
+            .and_then(|project| project.engram.as_ref())
+            .and_then(|settings| settings.authority_store_key.clone())
+            .expect("fixture store key")
+    }
+
+    fn pending_observation_report(
+        &self,
+        turn_ref: &str,
+        envelopes: Vec<Value>,
+    ) -> EngramRuntimeObservationReport {
+        let connection = {
+            let inner = self.turn.state.inner.lock().unwrap();
+            AppState::engram_source_root_target_locked(&inner, &self.turn.session_id)
+                .expect("fixture target")
+                .expect("fixture target present")
+                .connection
+        };
+        EngramRuntimeObservationReport {
+            host_turn_ref: turn_ref.to_owned(),
+            adopted_at: stamp_now(),
+            notice_message_id: format!("notice-{turn_ref}"),
+            generation: 1,
+            version: 1,
+            observing_session: self.turn.session_id.clone(),
+            connection,
+            store: self.store_key(),
+            call_timeout_ms: 5_000,
+            attempts: 0,
+            retry_at: stamp_now(),
+            store_wait_notice_posted: false,
+            envelopes: envelopes
+                .into_iter()
+                .map(|request| EngramRuntimeObservationEnvelope {
+                    request,
+                    delivery: EngramRuntimeObservationDelivery::Pending { last_error: None },
+                })
+                .collect(),
+        }
+    }
+
+    fn add_clean_worktree(&self, name: &str) -> PathBuf {
+        let dir = self.turn.root.join(".worktrees").join(name);
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        run_git_test_command(
+            &self.turn.root,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                name,
+                dir.to_str().unwrap(),
+            ],
+        );
+        dir
+    }
+
+    fn name_root(&self, work_id: &str, path: Option<&FsPath>) -> EngramSourceRootResponse {
+        self.turn
+            .state
+            .name_engram_source_root(
+                &self.turn.session_id,
+                EngramSourceRootRequest {
+                    work: work_id.to_owned(),
+                    path: path.map(|path| Some(path.to_string_lossy().into_owned())),
+                },
+            )
+            .expect("source-root naming should succeed")
+    }
+
+    fn request_evaluation(
+        &self,
+        work_ref: &str,
+        binding: &EngramControlWorkBinding,
+        held_json: Value,
+    ) -> Result<AcceptanceEvaluationRequestResponse, ApiError> {
+        let work_ref_owned = work_ref.to_owned();
+        let binding = binding.clone();
+        self.turn.state.request_acceptance_evaluation_with_runner(
+            &self.turn.session_id,
+            RequestAcceptanceEvaluationRequest {
+                reuse_delegation_id: None,
+                work_ref: work_ref.to_owned(),
+                agent: Some(Agent::Codex),
+                model: None,
+                criterion_evidence: Vec::new(),
+                retired_check_dispositions: Vec::new(),
+                rejected_check_disposition: None,
+            },
+            move |_connection, args, _timeout| {
+                if args.iter().any(|arg| arg == "inspect") {
+                    Ok(json!({
+                        "status": {
+                            "work": {
+                                "short_ref": work_ref_owned,
+                                "revision": binding.work_revision,
+                                "work_id": binding.work_id,
+                                "active_run_id": binding.run_id
+                            }
+                        },
+                        "run": {
+                            "work_id": binding.work_id,
+                            "run_id": binding.run_id,
+                            "root_execution_id": binding.root_execution_id,
+                            "generation": 1
+                        },
+                        "control_binding": null
+                    }))
+                } else if args.first().map(String::as_str) == Some("control-policy") {
+                    Ok(json!({
+                        "policy": "p1",
+                        "acceptance_evaluation": {
+                            "allowed_modes": ["independent_session"]
+                        }
+                    }))
+                } else if args.iter().any(|arg| arg == "held") {
+                    Ok(held_json.clone())
+                } else if args.iter().any(|arg| arg == "--full") {
+                    Ok(json!({
+                        "work": {
+                            "short_ref": work_ref_owned,
+                            "title": "Verify named-root continuation",
+                            "outcome": "Acceptance runs on the observed root.",
+                            "revision": binding.work_revision,
+                            "acceptance": ["The route passes on the observed root"]
+                        }
+                    }))
+                } else {
+                    Ok(json!({
+                        "acceptance_basis": binding.work_revision,
+                        "evidence_basis": 42,
+                        "status": {
+                            "work": {
+                                "short_ref": work_ref_owned,
+                                "title": "Verify named-root continuation",
+                                "outcome": "Acceptance runs on the observed root.",
+                                "acceptance": ["The route passes on the observed root"],
+                                "kind": "task",
+                                "priority": 1,
+                                "lifecycle": "open"
+                            },
+                            "availability": "held"
+                        },
+                        "notes": [
+                            {
+                                "locator": "aaaaaaaa1111",
+                                "kind": "note",
+                                "family": "notes",
+                                "body_bytes": 12,
+                                "by": "greg/codex",
+                                "created_at": "2026-12-04T00:00:00Z",
+                                "non_holder": false,
+                                "summary": "Prepared clean worktree"
+                            }
+                        ],
+                        "notes_omitted": 0
+                    }))
+                }
+            },
+        )
+    }
+
+    fn held_json_for(claims: &[EngramHeldClaim]) -> Value {
+        json!({
+            "items": claims.iter().map(|claim| json!({
+                "work_id": claim.work_id,
+                "short_ref": claim.short_ref,
+                "claim_id": claim.claim_id,
+                "claim_fence": claim.claim_fence,
+                "focused": claim.focused,
+                "control_binding": claim.control_binding,
+            })).collect::<Vec<_>>(),
+            "omitted": 0
+        })
+    }
+
+    fn sighting_reply(
+        &self,
+        binding: &EngramControlWorkBinding,
+        root: &str,
+        generation: u64,
+        sighting: Value,
+    ) -> Value {
+        json!({
+            "schema_version": 1,
+            "project_id": self.project_id,
+            "work_id": binding.work_id,
+            "run_id": binding.run_id,
+            "read_cut": 42,
+            "head_cut": 42,
+            "current_binding": "fixture-named-event",
+            "binding_changed": false,
+            "root": {
+                "state": "bound",
+                "workspace_id": root,
+                "generation": generation,
+                "binding_event": "fixture-named-event",
+                "binding_position": 1,
+                "sighting": sighting,
+            }
+        })
+    }
+
+    fn present_sighting_from_observed(observed: &Value) -> Value {
+        let source_id = &observed["occurrence"]["source_basis"]["source_id"];
+        json!({
+            "state": "present",
+            "record": "fixture-observed-sighting",
+            "position": 2,
+            "source_id_summary": {
+                "commit": source_id["commit"],
+                "tree": source_id["tree"],
+                "changes": 0,
+                "submodules": 0
+            }
+        })
+    }
+
+    fn refuse_evaluation(
+        &self,
+        work_ref: &str,
+        binding: &EngramControlWorkBinding,
+        held_json: Value,
+        case: &str,
+    ) -> ApiError {
+        let (tx, rx) = mpsc::channel();
+        TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| {
+            *slot.borrow_mut() = Some(Arc::new(move |phase| {
+                if phase == "released" {
+                    let _ = tx.send(());
+                }
+            }));
+        });
+        let result = self.request_evaluation(work_ref, binding, held_json);
+        let consumed =
+            TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| slot.borrow_mut().take().is_none());
+        if consumed {
+            *self.durability_settled_rx.lock().unwrap() = Some(rx);
+        }
+        match result {
+            Err(error) => error,
+            Ok(_) => panic!("{case}: expected refusal, got Ok"),
+        }
+    }
+
+    fn receive_next_prompt(&self, phase: &str) -> CodexPromptCommand {
+        match receive(&self.turn._runtime_rx.lock().unwrap(), phase) {
+            CodexRuntimeCommand::Prompt {
+                session_id,
+                command,
+            } => {
+                assert_eq!(session_id, self.turn.session_id);
+                command
+            }
+            _ => panic!("{phase}: expected provider prompt"),
+        }
+    }
+
+    fn assert_no_provider_prompt_dispatched(&self) {
+        let rx = self.turn._runtime_rx.lock().unwrap();
+        assert!(
+            matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "no provider prompt should have been dispatched"
+        );
+    }
+
+    fn wait_for_turn_report_settled(&self, turn_ref: &str) -> Vec<Value> {
+        let rx = self.worker_phases.lock().unwrap();
+        loop {
+            if let Some(requests) = self.turn.record(|record| {
+                if engram_turn_observation_delivery_pending(record, turn_ref) {
+                    return None;
+                }
+                Some(
+                    record
+                        .engram
+                        .unadmitted_reports
+                        .iter()
+                        .find(|report| report.host_turn_ref == turn_ref)
+                        .map(|report| {
+                            report
+                                .envelopes
+                                .iter()
+                                .map(|envelope| envelope.request.clone())
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default(),
+                )
+            }) {
+                return requests;
+            }
+            rx.recv_timeout(DEADLOCK_GUARD)
+                .expect("observation worker phase event before turn report settled");
+        }
+    }
+
+    fn wait_for_idle_worker(&self) {
+        let rx = self.worker_phases.lock().unwrap();
+        loop {
+            let idle = self.turn.record(|record| {
+                !record.engram.unadmitted_worker_running
+                    && record
+                        .engram
+                        .unadmitted_closing_jobs
+                        .iter()
+                        .all(|job| job.terminal_failure.is_some())
+                    && record
+                        .engram
+                        .unadmitted_reports
+                        .iter()
+                        .all(EngramRuntimeObservationReport::is_settled)
+            });
+            if idle {
+                return;
+            }
+            rx.recv_timeout(DEADLOCK_GUARD)
+                .expect("observation worker phase event before worker became idle");
+        }
+    }
+
+    fn sighting_read_count(&self) -> usize {
+        self.turn
+            .transport
+            .requests()
+            .into_iter()
+            .filter(|recorded| recorded.request["operation"] == "named_root_sighting_read")
+            .count()
+    }
+}
+
+#[test]
+fn real_naming_turn_pending_advances_through_host_continuation_and_admits_evaluation_after_sighting()
+ {
+    let fixture = ContinuationFixture::new("e2e-named-root-continuation");
+    let claim = fixture.focused_claim();
+    fixture.set_held_claims(vec![claim.clone()]);
+
+    // Turn 1 opens in the session workdir before the named root exists.
+    fixture.turn.begin("Initial turn before naming worktree.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+
+    // Name a clean linked worktree mid-Turn 1 through the real naming path.
+    let worktree = fixture.add_clean_worktree("wt-clean-e2e");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    let named_root = named.root.clone().expect("named root path");
+    assert!(named.generation > 0);
+
+    // Same-turn acceptance request hits 409 named_root_turn_pending, starts no
+    // evaluator, makes zero sighting reads, and queues ONE host continuation.
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    let first_error = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json.clone(),
+        "same-turn evaluation must refuse with named_root_turn_pending",
+    );
+    assert_eq!(
+        first_error.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending),
+        "unexpected refusal: {}",
+        first_error.message
+    );
+    assert_eq!(first_error.status, StatusCode::CONFLICT);
+    assert!(
+        first_error.message.contains("(named_root_turn_pending)")
+            && first_error
+                .message
+                .contains("queued a one-shot host continuation"),
+        "{}",
+        first_error.message
+    );
+    assert_eq!(fixture.sighting_read_count(), 0);
+    assert!(
+        fixture
+            .turn
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .delegations
+            .is_empty()
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        assert_eq!(
+            record.queued_prompts[0].source,
+            QueuedPromptSource::Orchestrator
+        );
+        let cont = record
+            .engram
+            .named_root_continuations
+            .get(&record.queued_prompts[0].pending_prompt.id)
+            .expect("continuation metadata matches queued prompt");
+        assert_eq!(cont.kind, EngramNamedRootContinuationKind::OpenNamedRoot);
+        assert_eq!(cont.generation, named.generation);
+        assert_eq!(cont.claim_id, fixture.binding.claim_id);
+        assert_eq!(cont.wait_for_turn_ref.as_deref(), Some(turn1_ref.as_str()));
+    });
+
+    // Retrying in the same turn must not create a duplicate continuation.
+    let retry_error = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json.clone(),
+        "same-turn retry must still refuse before sighting",
+    );
+    assert_eq!(
+        retry_error.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending)
+    );
+    assert!(
+        retry_error.message.contains("already queued"),
+        "{}",
+        retry_error.message
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(
+            record.queued_prompts.len(),
+            1,
+            "retries must not create duplicate continuations"
+        );
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
+    });
+
+    // End Turn 1 with NO manual user prompt, NO mailbox relay, and NO sleep.
+    // TermAl settles Turn 1's closing source_sighting for the named root and
+    // automatically advances into Turn 2 with the host-owned continuation.
+    fixture.turn.end();
+    let turn1_requests = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let sighting_request = turn1_requests
+        .iter()
+        .find(|request| request["occurrence"]["kind"] == "source_sighting")
+        .unwrap_or_else(|| {
+            panic!(
+                "Turn 1 close must emit a real measured source_sighting for the named root: {turn1_requests:#?}"
+            )
+        });
+    assert_eq!(
+        sighting_request["occurrence"]["source_basis"]["workspace_id"],
+        named_root
+    );
+    assert_eq!(
+        sighting_request["occurrence"]["source_basis"]["source_root_generation"],
+        named.generation
+    );
+    assert_eq!(
+        sighting_request["occurrence"]["source_basis"]["source_root_state"],
+        "named"
+    );
+
+    let next_prompt = fixture.receive_next_prompt("host-owned named-root continuation");
+    assert!(
+        next_prompt.prompt.contains(&fixture.work_ref)
+            && next_prompt.prompt.contains("termal_evaluate_acceptance"),
+        "{}",
+        next_prompt.prompt
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Active);
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Turn 2 opened with an observed root");
+        assert_eq!(opening.binding.claim_id, fixture.binding.claim_id);
+        let source_root = opening.source_root.as_ref().expect("Turn 2 source root");
+        assert_eq!(source_root.root, named_root);
+        assert_eq!(source_root.generation, named.generation);
+    });
+
+    // Script Engram's sighting read from the real Turn 1 source_sighting and
+    // request acceptance evaluation through the normal entry point in Turn 2.
+    let reply = fixture.sighting_reply(
+        &fixture.binding,
+        &named_root,
+        named.generation,
+        ContinuationFixture::present_sighting_from_observed(sighting_request),
+    );
+    fixture.turn.transport.script_sighting_reads([Ok(reply)]);
+    let admitted = fixture
+        .request_evaluation(&fixture.work_ref, &fixture.binding, held_json)
+        .expect("evaluation in Turn 2 should be admitted on the observed root");
+    assert!(matches!(
+        admitted,
+        AcceptanceEvaluationRequestResponse::Spawned { .. }
+    ));
+    assert_eq!(fixture.sighting_read_count(), 1);
+    let inner = fixture.turn.state.inner.lock().unwrap();
+    assert_eq!(inner.delegations.len(), 1);
+    let eval_target = inner.delegations[0]
+        .acceptance_evaluation
+        .as_ref()
+        .expect("spawned acceptance evaluation target");
+    assert_eq!(
+        eval_target
+            .source_root
+            .as_ref()
+            .map(|root| root.root.as_str()),
+        Some(named_root.as_str())
+    );
+    assert_eq!(
+        eval_target
+            .source_root
+            .as_ref()
+            .map(|root| root.claim_id.as_str()),
+        Some(fixture.binding.claim_id.as_str())
+    );
+}
+
+#[test]
+fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops() {
+    let fixture = ContinuationFixture::new("claim-switch-settle-no-loop");
+    let claim_a = fixture.focused_claim();
+    let binding_b = uuid_control_work_binding(2, 1);
+    let work_ref_b = "w-cont-b".to_owned();
+    let claim_b = EngramHeldClaim {
+        work_id: binding_b.work_id.clone(),
+        short_ref: work_ref_b.clone(),
+        claim_id: binding_b.claim_id.clone(),
+        claim_fence: binding_b.claim_fence,
+        focused: true,
+        control_binding: Some(binding_b.clone()),
+    };
+    fixture.turn.transport.register_named_root_run(&binding_b);
+
+    // Turn 1 opens under Claim A.
+    fixture.set_held_claims(vec![claim_a.clone()]);
+    fixture.turn.begin("Turn 1 under claim A.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+
+    // Mid-Turn 1, focus moves to Claim B and names a clean worktree for B.
+    let mut claim_a_unfocused = claim_a.clone();
+    claim_a_unfocused.focused = false;
+    fixture.set_held_claims(vec![claim_b.clone(), claim_a_unfocused.clone()]);
+    let worktree_b = fixture.add_clean_worktree("wt-claim-b");
+    let named_b = fixture.name_root(&binding_b.work_id, Some(&worktree_b));
+    let root_b = named_b.root.clone().expect("named root B");
+    let held_b_json =
+        ContinuationFixture::held_json_for(&[claim_b.clone(), claim_a_unfocused.clone()]);
+
+    // Same-turn acceptance on focused Claim B hits named_root_turn_pending and
+    // queues an OpenNamedRoot continuation.
+    let err1 = fixture.refuse_evaluation(
+        &work_ref_b,
+        &binding_b,
+        held_b_json.clone(),
+        "Turn 1 must refuse Claim B before a turn opens in root B",
+    );
+    assert_eq!(
+        err1.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending),
+        "unexpected refusal: {}",
+        err1.message
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        let cont = record
+            .engram
+            .named_root_continuations
+            .get(&record.queued_prompts[0].pending_prompt.id)
+            .unwrap();
+        assert_eq!(cont.kind, EngramNamedRootContinuationKind::OpenNamedRoot);
+        assert_eq!(cont.claim_id, binding_b.claim_id);
+        assert_eq!(cont.wait_for_turn_ref, None);
+    });
+
+    // End Turn 1 -> Turn 1 closes under Claim A; once durable, Turn 2 opens
+    // automatically under Claim B in root B.
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let _turn2_prompt = fixture.receive_next_prompt("Turn 2 opens in Claim B named root");
+    let turn2_ref = observed_turn_ref(&fixture.turn);
+    fixture.turn.record(|record| {
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Turn 2 opened in Claim B");
+        assert_eq!(opening.binding.claim_id, binding_b.claim_id);
+        assert_eq!(opening.source_root.as_ref().unwrap().root, root_b);
+    });
+
+    // Queue an older FIFO prompt ahead of SettleSighting so we prove BOTH
+    // same-turn deduplication AND cross-turn pending deduplication while an
+    // intervening FIFO turn runs in the same named root.
+    let queued_older = fixture
+        .turn
+        .state
+        .dispatch_turn(
+            &fixture.turn.session_id,
+            SendMessageRequest {
+                text: "Older FIFO prompt ahead of SettleSighting.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source_session_id: None,
+                source_mailbox: None,
+            },
+        )
+        .expect("older FIFO prompt queues behind active Turn 2");
+    assert!(matches!(queued_older, DispatchTurnResult::Queued));
+    let absent_reply = fixture.sighting_reply(
+        &binding_b,
+        &root_b,
+        named_b.generation,
+        json!({"state": "absent"}),
+    );
+    fixture.turn.transport.script_sighting_reads([
+        Ok(absent_reply.clone()),
+        Ok(absent_reply.clone()),
+        Ok(absent_reply.clone()),
+    ]);
+    let err2 = fixture.refuse_evaluation(
+        &work_ref_b,
+        &binding_b,
+        held_b_json.clone(),
+        "Turn 2 must refuse while sighting is absent",
+    );
+    assert_eq!(
+        err2.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+    );
+    assert!(
+        err2.message.contains("queued a one-shot host continuation"),
+        "{}",
+        err2.message
+    );
+    let err2_retry = fixture.refuse_evaluation(
+        &work_ref_b,
+        &binding_b,
+        held_b_json.clone(),
+        "Turn 2 retry must still refuse",
+    );
+    assert_eq!(
+        err2_retry.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+    );
+    assert!(
+        err2_retry.message.contains("already queued"),
+        "{}",
+        err2_retry.message
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 2);
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
+        let cont = record
+            .engram
+            .named_root_continuations
+            .get(&record.queued_prompts[1].pending_prompt.id)
+            .unwrap();
+        assert_eq!(cont.kind, EngramNamedRootContinuationKind::SettleSighting);
+        assert_eq!(cont.wait_for_turn_ref.as_deref(), Some(turn2_ref.as_str()));
+    });
+
+    // Configure observation transport for Claim B before Turn 2 closes so Turn 2
+    // produces a real source_sighting for Claim B and advances the older FIFO
+    // prompt first (Turn 2.5) while SettleSighting stays pending behind it.
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(binding_b.clone()));
+    fixture
+        .turn
+        .transport
+        .enable_named_roots(&fixture.turn.session_id, &binding_b);
+    fixture.turn.end();
+    let turn2_requests = fixture.wait_for_turn_report_settled(&turn2_ref);
+    let sighting_b = turn2_requests
+        .iter()
+        .find(|request| request["occurrence"]["kind"] == "source_sighting")
+        .unwrap_or_else(|| {
+            panic!("Turn 2 close must emit a source_sighting for Claim B: {turn2_requests:#?}")
+        });
+    let intervening_prompt =
+        fixture.receive_next_prompt("older FIFO prompt runs before pending SettleSighting");
+    assert!(
+        intervening_prompt
+            .prompt
+            .contains("Older FIFO prompt ahead of SettleSighting"),
+        "{:?}",
+        intervening_prompt.prompt
+    );
+    let intervening_turn_ref = observed_turn_ref(&fixture.turn);
+    assert_ne!(intervening_turn_ref, turn2_ref);
+
+    // Request evaluation again during the intervening FIFO turn (different
+    // origin_turn_ref) while the original SettleSighting continuation is still
+    // pending: cross-turn dedupe must reuse it instead of appending a second one.
+    let err_intervening = fixture.refuse_evaluation(
+        &work_ref_b,
+        &binding_b,
+        held_b_json.clone(),
+        "intervening FIFO turn must still refuse while sighting script is absent",
+    );
+    assert_eq!(
+        err_intervening.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+    );
+    assert!(
+        err_intervening.message.contains("already queued"),
+        "{}",
+        err_intervening.message
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(
+            record.queued_prompts.len(),
+            1,
+            "cross-turn pending SettleSighting dedupe must not enqueue a second entry"
+        );
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
+    });
+
+    // Finish the intervening FIFO turn -> the single SettleSighting continuation
+    // promotes as Turn 3.
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&intervening_turn_ref);
+    let _turn3_prompt = fixture.receive_next_prompt("Turn 3 opens after intervening FIFO turn");
+
+    // Verify durable one-shot fence survived promotion and blocks looping.
+    fixture.turn.record(|record| {
+        assert_eq!(record.engram.settled_named_root_continuations.len(), 1);
+        assert_eq!(
+            record.engram.settled_named_root_continuations[0].claim_id,
+            binding_b.claim_id
+        );
+        assert_eq!(
+            record.engram.settled_named_root_continuations[0].generation,
+            named_b.generation
+        );
+    });
+    let persisted = fixture.turn.record(PersistedSessionRecord::from_record);
+    let restored: PersistedSessionRecord =
+        serde_json::from_value(serde_json::to_value(&persisted).unwrap()).unwrap();
+    assert_eq!(
+        restored
+            .into_record()
+            .unwrap()
+            .engram
+            .settled_named_root_continuations
+            .len(),
+        1,
+        "consumed SettleSighting fence must survive persistence roundtrip"
+    );
+
+    // If Engram STILL returns absent in Turn 3, TermAl refuses cleanly and
+    // queues ZERO additional continuations.
+    fixture
+        .turn
+        .transport
+        .script_sighting_reads([Ok(absent_reply)]);
+    let err3 = fixture.refuse_evaluation(
+        &work_ref_b,
+        &binding_b,
+        held_b_json.clone(),
+        "Turn 3 with absent sighting must refuse without looping",
+    );
+    assert_eq!(
+        err3.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+    );
+    assert!(
+        !err3.message.contains("queued a one-shot host continuation"),
+        "{}",
+        err3.message
+    );
+    fixture.turn.record(|record| {
+        assert!(
+            record.queued_prompts.is_empty(),
+            "one-shot sighting fence must prevent continuation loops"
+        );
+    });
+
+    // Now return the real Claim B sighting: evaluation is admitted on root B.
+    let present_b = fixture.sighting_reply(
+        &binding_b,
+        &root_b,
+        named_b.generation,
+        ContinuationFixture::present_sighting_from_observed(sighting_b),
+    );
+    fixture
+        .turn
+        .transport
+        .script_sighting_reads([Ok(present_b)]);
+    let admitted = fixture
+        .request_evaluation(&work_ref_b, &binding_b, held_b_json)
+        .expect("Turn 3 evaluation must succeed once Claim B sighting is present");
+    assert!(matches!(
+        admitted,
+        AcceptanceEvaluationRequestResponse::Spawned { .. }
+    ));
+}
+
+#[test]
+fn changed_expired_or_unfocused_claim_does_not_authorize_or_dispatch_old_continuation() {
+    // Subcase A: expired/released claim drops queued continuation before dispatch.
+    {
+        let fixture = ContinuationFixture::new("expired-claim-drop");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 before claim expires.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        let wt = fixture.add_clean_worktree("wt-expired");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn request refuses",
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        fixture.set_held_claims(Vec::new());
+        fixture.wait_for_queued_durability_settled();
+        fixture.turn.end();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        fixture.wait_for_idle_worker();
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+                .unwrap()
+                .is_none()
+        );
+        fixture.assert_no_provider_prompt_dispatched();
+        fixture.turn.record(|record| {
+            assert!(record.queued_prompts.is_empty());
+            assert!(record.engram.named_root_continuations.is_empty());
+            assert_eq!(record.session.status, SessionStatus::Idle);
+        });
+    }
+
+    // Subcase B: raised claim_fence (changed/recovered claim) drops stale continuation.
+    {
+        let fixture = ContinuationFixture::new("changed-fence-drop");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 before claim fence changes.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        let wt = fixture.add_clean_worktree("wt-fence");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn request refuses",
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        let mut recovered_claim = claim.clone();
+        recovered_claim.claim_fence += 1;
+        if let Some(binding) = recovered_claim.control_binding.as_mut() {
+            binding.claim_fence += 1;
+        }
+        fixture.set_held_claims(vec![recovered_claim]);
+        fixture.wait_for_queued_durability_settled();
+        fixture.turn.end();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        fixture.wait_for_idle_worker();
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+                .unwrap()
+                .is_none()
+        );
+        fixture.assert_no_provider_prompt_dispatched();
+        fixture.turn.record(|record| {
+            assert!(record.queued_prompts.is_empty());
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+    }
+
+    // Subcase C: focus moved to an unclaimed item (all held claims unfocused)
+    // neither enqueues a new continuation nor dispatches a previously queued one.
+    {
+        let fixture = ContinuationFixture::new("unfocused-no-sibling-drop");
+        let mut claim = fixture.focused_claim();
+        claim.focused = false;
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture
+            .turn
+            .begin("Turn 1 when Engram focus is on an unclaimed item.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        let wt = fixture.add_clean_worktree("wt-unclaimed-focus");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let unfocused_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let err = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            unfocused_json,
+            "unfocused claim must not enqueue a continuation",
+        );
+        assert_eq!(
+            err.kind,
+            Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending)
+        );
+        assert!(
+            !err.message.contains("queued a one-shot host continuation"),
+            "{}",
+            err.message
+        );
+        assert!(fixture.turn.record(|r| r.queued_prompts.is_empty()));
+
+        // Now focus the claim to enqueue, then move focus away to an unclaimed item.
+        let focused = fixture.focused_claim();
+        fixture.set_held_claims(vec![focused.clone()]);
+        let focused_json = ContinuationFixture::held_json_for(std::slice::from_ref(&focused));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            focused_json,
+            "focused claim queues continuation",
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        // Move focus to an unclaimed item (all held rows unfocused) before dispatch.
+        fixture.set_held_claims(vec![claim]);
+        fixture.wait_for_queued_durability_settled();
+        fixture.turn.end();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        fixture.wait_for_idle_worker();
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+                .unwrap()
+                .is_none()
+        );
+        fixture.assert_no_provider_prompt_dispatched();
+        fixture.turn.record(|record| {
+            assert!(record.queued_prompts.is_empty());
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+    }
+
+    // Subcase D: multi-claim focus isolation — unfocused sibling cannot queue a
+    // continuation, and moving focus to that sibling drops the old continuation.
+    {
+        let fixture = ContinuationFixture::new("multi-claim-focus-isolation");
+        let claim_a = fixture.focused_claim();
+        let binding_b = uuid_control_work_binding(3, 1);
+        let work_ref_b = "w-sibling-b".to_owned();
+        let claim_b_unfocused = EngramHeldClaim {
+            work_id: binding_b.work_id.clone(),
+            short_ref: work_ref_b.clone(),
+            claim_id: binding_b.claim_id.clone(),
+            claim_fence: binding_b.claim_fence,
+            focused: false,
+            control_binding: Some(binding_b.clone()),
+        };
+        fixture.turn.transport.register_named_root_run(&binding_b);
+        fixture.set_held_claims(vec![claim_a.clone(), claim_b_unfocused.clone()]);
+        fixture.turn.begin("Turn 1 with focused A and unfocused B.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        let wt_a = fixture.add_clean_worktree("wt-focus-a");
+        let wt_b = fixture.add_clean_worktree("wt-unfocus-b");
+        let _named_b = fixture.name_root(&binding_b.work_id, Some(&wt_b));
+        let _named_a = fixture.name_root(&fixture.binding.work_id, Some(&wt_a));
+        let held_json =
+            ContinuationFixture::held_json_for(&[claim_a.clone(), claim_b_unfocused.clone()]);
+
+        let err_b = fixture.refuse_evaluation(
+            &work_ref_b,
+            &binding_b,
+            held_json.clone(),
+            "unfocused B refuses",
+        );
+        assert_eq!(
+            err_b.kind,
+            Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending)
+        );
+        assert!(
+            !err_b
+                .message
+                .contains("queued a one-shot host continuation"),
+            "{}",
+            err_b.message
+        );
+        assert!(fixture.turn.record(|r| r.queued_prompts.is_empty()));
+
+        let err_a = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "focused A refuses and queues continuation",
+        );
+        assert_eq!(
+            err_a.kind,
+            Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending)
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        let mut claim_a_unfocused = claim_a;
+        claim_a_unfocused.focused = false;
+        let mut claim_b_focused = claim_b_unfocused;
+        claim_b_focused.focused = true;
+        fixture.set_held_claims(vec![claim_b_focused, claim_a_unfocused]);
+        fixture.wait_for_queued_durability_settled();
+
+        fixture.turn.end();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        fixture.wait_for_idle_worker();
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+                .unwrap()
+                .is_none()
+        );
+        fixture.assert_no_provider_prompt_dispatched();
+        fixture.turn.record(|record| {
+            assert!(record.queued_prompts.is_empty());
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+    }
+}
+
+#[test]
+fn superseded_or_cleared_named_root_invalidates_queued_continuation() {
+    // Subcase A: naming a newer root supersedes and prunes the old continuation.
+    {
+        let fixture = ContinuationFixture::new("superseded-root-prunes");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 before root rename.");
+        let wt1 = fixture.add_clean_worktree("wt-first");
+        let wt2 = fixture.add_clean_worktree("wt-second");
+        let named1 = fixture.name_root(&fixture.binding.work_id, Some(&wt1));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn request queues gen 1 continuation",
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        let named2 = fixture.name_root(&fixture.binding.work_id, Some(&wt2));
+        assert!(named2.generation > named1.generation);
+        fixture.turn.record(|record| {
+            assert!(
+                record.queued_prompts.is_empty(),
+                "superseded root must immediately prune old continuation"
+            );
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+        fixture.turn.end();
+        fixture.wait_for_idle_worker();
+        fixture.assert_no_provider_prompt_dispatched();
+    }
+
+    // Subcase B: clearing the named root invalidates and prunes the continuation.
+    {
+        let fixture = ContinuationFixture::new("cleared-root-prunes");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 before root clear.");
+        let wt1 = fixture.add_clean_worktree("wt-clearable");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt1));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn request queues continuation",
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        let _cleared = fixture.name_root(&fixture.binding.work_id, None);
+        fixture.turn.record(|record| {
+            assert!(
+                record.queued_prompts.is_empty(),
+                "clearing named root must prune queued continuation"
+            );
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+        fixture.turn.end();
+        fixture.wait_for_idle_worker();
+        fixture.assert_no_provider_prompt_dispatched();
+    }
+}
+
+#[test]
+fn stop_paused_queue_and_older_pending_work_are_respected() {
+    // Subcase A: older pending work runs first in strict FIFO order.
+    {
+        let fixture = ContinuationFixture::new("fifo-older-work-first");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 with older queued work.");
+        let older_text = "Older pending user prompt must run first.";
+        let queued = fixture
+            .turn
+            .state
+            .dispatch_turn(
+                &fixture.turn.session_id,
+                SendMessageRequest {
+                    text: older_text.to_owned(),
+                    expanded_text: None,
+                    attachments: Vec::new(),
+                    source_session_id: None,
+                    source_mailbox: None,
+                },
+            )
+            .unwrap();
+        assert!(matches!(queued, DispatchTurnResult::Queued));
+
+        let wt = fixture.add_clean_worktree("wt-fifo");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn evaluation queues continuation behind older work",
+        );
+        fixture.turn.record(|record| {
+            assert_eq!(record.queued_prompts.len(), 2);
+            assert_eq!(record.queued_prompts[0].pending_prompt.text, older_text);
+            assert!(
+                record
+                    .engram
+                    .named_root_continuations
+                    .contains_key(&record.queued_prompts[1].pending_prompt.id)
+            );
+        });
+
+        fixture.turn.end();
+        let first_dispatched = fixture.receive_next_prompt("older pending prompt runs first");
+        assert!(
+            first_dispatched.prompt.contains(older_text),
+            "older pending work must dispatch ahead of continuation: {}",
+            first_dispatched.prompt
+        );
+        fixture.turn.record(|record| {
+            assert_eq!(record.queued_prompts.len(), 1);
+            assert!(
+                record
+                    .engram
+                    .named_root_continuations
+                    .contains_key(&record.queued_prompts[0].pending_prompt.id)
+            );
+        });
+    }
+
+    // Subcase B: paused queue holds continuation without auto-dispatching.
+    {
+        let fixture = ContinuationFixture::new("paused-queue-respected");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 on paused queue.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        fixture.turn.record_mut(|record| {
+            record.set_auto_dispatch_blocked(true);
+        });
+        let wt = fixture.add_clean_worktree("wt-paused");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let err = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn evaluation refuses",
+        );
+        assert!(
+            err.message.contains("paused queue"),
+            "paused queue must be disclosed: {}",
+            err.message
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        fixture.turn.end();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        fixture.wait_for_idle_worker();
+        fixture.assert_no_provider_prompt_dispatched();
+        fixture.turn.record(|record| {
+            assert_eq!(
+                record.queued_prompts.len(),
+                1,
+                "paused queue must keep continuation parked"
+            );
+            assert_eq!(record.session.status, SessionStatus::Idle);
+        });
+    }
+
+    // Subcase C: Stop clears queued continuation and pauses automatic dispatch.
+    {
+        let fixture = ContinuationFixture::new("stop-clears-continuation");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 interrupted by Stop.");
+        let wt = fixture.add_clean_worktree("wt-stop");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn evaluation queues continuation",
+        );
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+
+        let _ = fixture
+            .turn
+            .state
+            .stop_session(&fixture.turn.session_id)
+            .expect("Stop should succeed");
+        fixture.turn.record(|record| {
+            assert!(
+                record.queued_prompts.is_empty(),
+                "Stop must drop queued Orchestrator continuation"
+            );
+            assert!(record.engram.named_root_continuations.is_empty());
+            assert!(record.orchestrator_auto_dispatch_blocked);
+        });
+        fixture.wait_for_idle_worker();
+        fixture.assert_no_provider_prompt_dispatched();
+    }
+}
+
+#[test]
+fn direct_send_behind_parked_continuation_transient_read_and_reload_recovery_work_cleanly() {
+    // Subcase A: Direct send to an idle session whose queue head is a parked
+    // named-root continuation queues cleanly without an internal error and wakes
+    // the off-lock continuation drain.
+    {
+        let fixture = ContinuationFixture::new("direct-send-behind-parked-continuation");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture
+            .turn
+            .begin("Turn 1 before idle parked continuation.");
+        let wt = fixture.add_clean_worktree("wt-parked-head");
+        let named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn evaluation queues continuation",
+        );
+        // Simulate an idle session with the continuation parked at the head
+        // (e.g. restored at boot or between turns with no pending observation).
+        fixture.turn.record_mut(|record| {
+            record.session.status = SessionStatus::Idle;
+            record.engram.unadmitted_active_turn = None;
+            for cont in record.engram.named_root_continuations.values_mut() {
+                cont.wait_for_turn_ref = None;
+            }
+        });
+        let dispatched = fixture
+            .turn
+            .state
+            .dispatch_turn(
+                &fixture.turn.session_id,
+                SendMessageRequest {
+                    text: "Direct user follow-up behind parked continuation.".to_owned(),
+                    expanded_text: None,
+                    attachments: Vec::new(),
+                    source_session_id: None,
+                    source_mailbox: None,
+                },
+            )
+            .expect("direct send behind parked continuation must not fail with internal error");
+        assert!(matches!(dispatched, DispatchTurnResult::Queued));
+        // The off-lock wake dispatches the validated continuation head first,
+        // keeping the newer user prompt queued behind it in FIFO order.
+        let first = fixture.receive_next_prompt("off-lock wake dispatches parked continuation");
+        assert!(
+            first.prompt.contains(&fixture.work_ref)
+                && first.prompt.contains(&named.generation.to_string()),
+            "{}",
+            first.prompt
+        );
+        fixture.turn.record(|record| {
+            assert_eq!(record.queued_prompts.len(), 1);
+            assert_eq!(
+                record.queued_prompts[0].pending_prompt.text,
+                "Direct user follow-up behind parked continuation."
+            );
+        });
+    }
+
+    // Subcase B: Transient Engram held-claim read error drops the unverified
+    // continuation with an explicit system notice and does not wedge the queue.
+    {
+        let fixture = ContinuationFixture::new("transient-held-read-notice");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 before transient Engram error.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        let wt = fixture.add_clean_worktree("wt-transient");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn evaluation queues continuation",
+        );
+
+        fixture
+            .turn
+            .transport
+            .replace_held_claims([Err(EngramTransportError::transport(
+                "transient Engram timeout",
+            ))]);
+        fixture.wait_for_queued_durability_settled();
+        fixture.turn.end();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        fixture.wait_for_idle_worker();
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+                .unwrap()
+                .is_none()
+        );
+        fixture.assert_no_provider_prompt_dispatched();
+        fixture.turn.record(|record| {
+            assert!(record.queued_prompts.is_empty());
+            assert!(record.engram.named_root_continuations.is_empty());
+            assert!(
+                record.session.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Text {
+                        author: Author::System,
+                        text,
+                        ..
+                    } if text.contains("could not verify the live focused claim")
+                        && text.contains("transient Engram timeout")
+                )),
+                "transient verification failure must surface a visible system notice"
+            );
+        });
+    }
+
+    // Subcase C: Reload drops runtime work_binding; dispatching a restored
+    // continuation re-establishes work_binding/named_root so the turn opens
+    // in the real named root, and rollback restores continuation metadata.
+    {
+        let fixture = ContinuationFixture::new("reload-restores-opening-binding");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture.turn.begin("Turn 1 before host reload.");
+        let wt = fixture.add_clean_worktree("wt-reload");
+        let named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let root = named.root.clone().expect("named root");
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json.clone(),
+            "same-turn evaluation queues continuation",
+        );
+
+        // Simulate host reload via PersistedSessionRecord round-trip: runtime
+        // work_binding and named_root default to None while the queued prompt
+        // and its continuation metadata survive.
+        let persisted = fixture.turn.record(PersistedSessionRecord::from_record);
+        let decoded: PersistedSessionRecord =
+            serde_json::from_value(serde_json::to_value(&persisted).unwrap()).unwrap();
+        let mut restored = decoded.into_record().unwrap();
+        assert!(restored.engram.work_binding.is_none());
+        assert!(restored.engram.named_root.is_none());
+        assert_eq!(restored.engram.named_root_continuations.len(), 1);
+        restored.session.status = SessionStatus::Idle;
+        restored.engram.unadmitted_active_turn = None;
+        for cont in restored.engram.named_root_continuations.values_mut() {
+            cont.wait_for_turn_ref = None;
+        }
+
+        // Verify QueuePromotionSnapshot rollback restores continuation metadata
+        // and settled fence atomically.
+        let snap = restored.capture_queue_promotion_snapshot();
+        let popped = restored.queued_prompts.pop_front().unwrap();
+        restored
+            .engram
+            .settled_named_root_continuations
+            .push(EngramNamedRootSettledKey {
+                store: restored
+                    .engram
+                    .named_root_continuations
+                    .values()
+                    .next()
+                    .unwrap()
+                    .store
+                    .clone(),
+                claim_id: fixture.binding.claim_id.clone(),
+                generation: named.generation,
+            });
+        sync_pending_prompts(&mut restored);
+        assert!(restored.engram.named_root_continuations.is_empty());
+        restored.restore_queue_promotion(snap, popped, "uncommitted-msg-id");
+        assert_eq!(restored.engram.named_root_continuations.len(), 1);
+        assert!(restored.engram.settled_named_root_continuations.is_empty());
+
+        // Install the reloaded record (keeping the live Codex runtime handle)
+        // and drive normal off-lock dispatch: TermAl re-establishes work_binding
+        // and opens the restored continuation turn in the exact named root.
+        let live_runtime = fixture
+            .turn
+            .record_mut(|record| std::mem::replace(&mut record.runtime, SessionRuntime::None));
+        restored.runtime = live_runtime;
+        fixture.turn.record_mut(|record| *record = restored);
+        // First dispatch begins write-ahead for the receipted continuation; the
+        // live SQLite persistence worker acknowledges the hand-off record and
+        // `dispatch_after_write_ahead` promotes and delivers it to the provider.
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+                .unwrap()
+                .is_none(),
+            "receipted continuation must wait for write-ahead acknowledgement before promotion"
+        );
+        let _prompt = fixture.receive_next_prompt("restored continuation dispatched");
+        fixture.turn.record(|record| {
+            let opening = record
+                .engram
+                .unadmitted_active_turn
+                .as_ref()
+                .and_then(|trace| trace.opening_root.as_ref())
+                .expect("restored continuation turn must capture an opening_root");
+            assert_eq!(opening.binding.claim_id, fixture.binding.claim_id);
+            let source_root = opening
+                .source_root
+                .as_ref()
+                .expect("restored turn must open in the named root");
+            assert_eq!(source_root.root, root);
+            assert_eq!(source_root.generation, named.generation);
+        });
+
+        // Verify mismatched sighting generation still blocks evaluation after Turn 2 opens.
+        let mismatched = fixture.sighting_reply(
+            &fixture.binding,
+            &root,
+            named.generation + 99,
+            json!({
+                "state": "present",
+                "record": "wrong-generation",
+                "position": 2,
+                "source_id_summary": {
+                    "commit": "a".repeat(40),
+                    "tree": "b".repeat(40),
+                    "changes": 0,
+                    "submodules": 0
+                }
+            }),
+        );
+        fixture
+            .turn
+            .transport
+            .script_sighting_reads([Ok(mismatched)]);
+        let err = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "mismatched sighting generation must still refuse evaluation",
+        );
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert!(
+            fixture
+                .turn
+                .state
+                .inner
+                .lock()
+                .unwrap()
+                .delegations
+                .is_empty(),
+            "no evaluator may start before a matching sighting"
+        );
+    }
+
+    // Subcase D: Rejected delivery of a named-root continuation never requeues
+    // it as an unscoped Orchestrator prompt.
+    {
+        let fixture = ContinuationFixture::new("rejected-continuation-no-unscoped-requeue");
+        let claim = fixture.focused_claim();
+        fixture.set_held_claims(vec![claim.clone()]);
+        fixture
+            .turn
+            .begin("Turn 1 before rejected continuation delivery.");
+        let wt = fixture.add_clean_worktree("wt-rejected");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "same-turn evaluation queues continuation",
+        );
+        fixture.wait_for_queued_durability_settled();
+        fixture.turn.record_mut(|record| {
+            record.session.status = SessionStatus::Idle;
+            record.engram.unadmitted_active_turn = None;
+            for cont in record.engram.named_root_continuations.values_mut() {
+                cont.wait_for_turn_ref = None;
+            }
+            for delivery in record.prompt_deliveries.values_mut() {
+                delivery.disposition = PromptDeliveryDisposition::HandingOff;
+                delivery.write_ahead_acknowledged = true;
+            }
+        });
+        let mut started = fixture
+            .turn
+            .state
+            .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+            .unwrap()
+            .expect("continuation promotes");
+        assert!(started.is_named_root_continuation);
+        // Mark the promoted prompt as a restart-recovery prompt and disconnect
+        // its runtime sender so deliver_queued_turn_dispatch observes a
+        // rejected handoff.
+        fixture.turn.record_mut(|record| {
+            record.restart_recovery = Some(SessionRestartRecovery {
+                notice: "test restart recovery".to_owned(),
+                restarted_at: stamp_now(),
+                queued_prompt_count: 1,
+                prompt_id: Some(started.queued.pending_prompt.id.clone()),
+            });
+        });
+        match &mut started.dispatch {
+            TurnDispatch::PersistentCodex { sender, .. } => {
+                let (dead_tx, dead_rx) = mpsc::channel();
+                drop(dead_rx);
+                *sender = dead_tx;
+            }
+            _ => panic!("expected PersistentCodex turn dispatch"),
+        }
+        let outcome = fixture.turn.state.deliver_queued_turn_dispatch(started);
+        assert!(matches!(outcome, TurnDispatchDeliveryOutcome::Rejected(_)));
+        fixture.turn.record(|record| {
+            assert!(
+                record.queued_prompts.is_empty(),
+                "rejected continuation must never be requeued as an unscoped Orchestrator prompt"
+            );
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+    }
+}
+
+#[test]
+fn nonfinal_observation_persist_failure_rolls_back_waiting_continuation_state() {
+    let mut fixture = ContinuationFixture::new("nonfinal-persist-rollback");
+    let claim = fixture.focused_claim();
+    fixture
+        .turn
+        .begin("Turn 1 before non-final envelope persistence failure.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let wt = fixture.add_clean_worktree("wt-nonfinal");
+    let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    let _ = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json,
+        "same-turn evaluation queues waiting continuation",
+    );
+
+    // Seed a two-envelope pending observation report for Turn 1 and inject a
+    // persistence failure on the FIRST (non-final) envelope so continuation_released
+    // is false while a continuation is waiting on Turn 1.
+    let report = fixture.pending_observation_report(
+        &turn1_ref,
+        vec![json!({"envelope": 0}), json!({"envelope": 1})],
+    );
+    fixture.turn.record_mut(|record| {
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        record.engram.unadmitted_reports.push(report.clone());
+    });
+
+    let mut nonfinal_next = report.clone();
+    nonfinal_next.envelopes[0].delivery = EngramRuntimeObservationDelivery::Recorded {
+        receipt: json!({"record_id": "rec-env-0"}),
+    };
+    assert!(
+        !nonfinal_next.is_settled(),
+        "envelope 1 is still pending, so continuation_released must be false"
+    );
+
+    let failing_path = fixture.turn.root.join("failing-persist-dir");
+    fs::create_dir_all(&failing_path).expect("failing persistence dir");
+    let original_path = fixture.turn.state.persistence_path.clone();
+    fixture.turn.state.shutdown_persist_blocking();
+    fixture.turn.state.persistence_path = Arc::new(failing_path);
+
+    let err = fixture
+        .turn
+        .state
+        .install_runtime_observation_result(
+            &fixture.turn.session_id,
+            &report,
+            nonfinal_next.clone(),
+            0,
+        )
+        .expect_err("non-final envelope persistence must fail against directory path");
+    assert!(!err.to_string().is_empty());
+
+    // In-memory state must have rolled back to the exact pre-failure report so
+    // the worker can retry instead of stranding the waiting continuation.
+    fixture.turn.record(|record| {
+        let retained = record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .find(|r| r.host_turn_ref == turn1_ref)
+            .expect("waiting report must still be retained");
+        assert_eq!(
+            retained, &report,
+            "failed non-final persist must restore the exact pre-failure report"
+        );
+    });
+
+    fixture.turn.state.persistence_path = original_path;
+}
+
+#[test]
+fn unsettled_naming_authority_blocks_continuation_at_before_naming_selection_and_reload() {
+    let fixture = ContinuationFixture::new("authority-boundary");
+    let claim = fixture.focused_claim();
+    fixture
+        .turn
+        .begin("Turn 1 before naming authority boundary.");
+    let wt1 = fixture.add_clean_worktree("wt-auth-1");
+    let wt2 = fixture.add_clean_worktree("wt-auth-2");
+    let named1 = fixture.name_root(&fixture.binding.work_id, Some(&wt1));
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    let _ = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json,
+        "same-turn evaluation queues continuation for generation 1",
+    );
+
+    // Move session to Idle with the gen-1 continuation ready (wait cleared)
+    // AND queue a follow-up prompt behind it so we verify BOTH that:
+    // 1. at before_naming_selection the obsolete gen-1 continuation is NOT promoted, AND
+    // 2. once the rename completes and prunes gen-1, the post-naming wake
+    //    immediately drains the follow-up prompt behind it instead of stranding it.
+    {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        let follow_id = inner.next_message_id();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        let record = inner.session_mut_by_index(index).unwrap();
+        let mut follow = record.queued_prompts[0].clone();
+        follow.source = QueuedPromptSource::User;
+        follow.pending_prompt.id = follow_id;
+        follow.pending_prompt.text =
+            "Follow-up prompt queued behind renamed continuation.".to_owned();
+        follow.pending_prompt.expanded_text = None;
+        follow.pending_prompt.source = None;
+        record.queued_prompts.push_back(follow);
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        for cont in record.engram.named_root_continuations.values_mut() {
+            cont.wait_for_turn_ref = None;
+        }
+        sync_pending_prompts(record);
+    }
+
+    let boundary_hit = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let state_for_hook = fixture.turn.state.clone();
+    let session_for_hook = fixture.turn.session_id.clone();
+    let hit_for_hook = boundary_hit.clone();
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = Some(Arc::new(move |boundary| {
+        if boundary != "before_naming_selection" {
+            return;
+        }
+        hit_for_hook.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Engram has already acknowledged the rename to wt2, journal.pending is
+        // staged, and the old local row (wt1) is still installed. Attempting to
+        // drain the gen-1 continuation here MUST refuse to promote.
+        let promoted = state_for_hook
+            .dispatch_next_queued_turn_with_prompt(&session_for_hook, false)
+            .expect("drain during unsettled naming authority must not error");
+        assert!(
+            promoted.is_none(),
+            "continuation must never promote against an obsolete row at before_naming_selection"
+        );
+    }));
+
+    let named2 = fixture.name_root(&fixture.binding.work_id, Some(&wt2));
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = None;
+    assert!(
+        boundary_hit.load(std::sync::atomic::Ordering::SeqCst),
+        "rename must have exercised before_naming_selection"
+    );
+    assert_ne!(named2.generation, named1.generation);
+    let post_naming_prompt =
+        fixture.receive_next_prompt("follow-up prompt drains automatically after rename pruning");
+    assert!(
+        post_naming_prompt
+            .prompt
+            .contains("Follow-up prompt queued behind renamed continuation."),
+        "{:?}",
+        post_naming_prompt.prompt
+    );
+    fixture.turn.record(|record| {
+        assert!(
+            record.queued_prompts.is_empty(),
+            "completed rename must prune the obsolete gen-1 continuation and drain its successor"
+        );
+        assert!(record.engram.named_root_continuations.is_empty());
+    });
+    // Verify global mutation stamp allocator invariant after queued promotion.
+    {
+        let inner = fixture.turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        assert!(
+            inner.sessions[index].mutation_stamp <= inner.last_mutation_stamp,
+            "promoted turn stamp must come from StateInner's global allocator"
+        );
+    }
+
+    // Also verify that non-in-flight unresolved authority at an idle head drops
+    // the continuation with an explicit System notice and immediately drains
+    // prompts queued behind it (no silent FIFO stranding), AND that
+    // ensure_named_root_continuation_opening_binding_locked fails closed.
+    let cont = EngramNamedRootContinuation {
+        store: fixture.store_key(),
+        work_id: fixture.binding.work_id.clone(),
+        work_ref: fixture.work_ref.clone(),
+        claim_id: fixture.binding.claim_id.clone(),
+        claim_fence: fixture.binding.claim_fence,
+        generation: named2.generation,
+        root: named2.root.clone().unwrap(),
+        origin_turn_ref: "turn-reloaded".to_owned(),
+        wait_for_turn_ref: None,
+        kind: EngramNamedRootContinuationKind::OpenNamedRoot,
+    };
+    let successor_id = {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        let cont_id = inner.next_message_id();
+        let succ_id = inner.next_message_id();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        inner.sessions[index].session.status = SessionStatus::Idle;
+        inner.sessions[index].engram.unadmitted_active_turn = None;
+        inner.sessions[index].engram.work_binding = None;
+        inner.sessions[index].engram.named_root = None;
+        inner.sessions[index].engram.pending_naming_selection = None;
+        inner.engram_work_naming_history.clear();
+        let applied = ensure_named_root_continuation_opening_binding_locked(
+            &mut inner,
+            index,
+            &cont,
+            &fixture.binding,
+        );
+        assert!(
+            !applied,
+            "missing naming authority history must refuse post-reload binding"
+        );
+        assert!(inner.sessions[index].engram.work_binding.is_none());
+        assert!(inner.sessions[index].engram.named_root.is_none());
+        let record = inner.session_mut_by_index(index).unwrap();
+        record.queued_prompts.push_back(QueuedPromptRecord {
+            source: QueuedPromptSource::Orchestrator,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                id: cont_id.clone(),
+                timestamp: stamp_now(),
+                text: "Parked continuation with missing authority.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        });
+        record.engram.named_root_continuations.insert(cont_id, cont);
+        record.queued_prompts.push_back(QueuedPromptRecord {
+            source: QueuedPromptSource::User,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                id: succ_id.clone(),
+                timestamp: stamp_now(),
+                text: "Queued work behind unverified authority continuation.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        });
+        sync_pending_prompts(record);
+        succ_id
+    };
+    let drained = fixture
+        .turn
+        .state
+        .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+        .expect("drain on non-in-flight unresolved authority must succeed")
+        .expect("successor prompt behind dropped unverified continuation must drain");
+    assert_eq!(drained.queued.pending_prompt.id, successor_id);
+    fixture.turn.record(|record| {
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(
+            record.session.messages.iter().any(|message| {
+                matches!(
+                    message,
+                    Message::Text { author: Author::System, text, .. }
+                        if text.contains("named-root authority is unresolved")
+                )
+            }),
+            "dropping an unverified-authority continuation must post an explicit System notice"
+        );
+    });
+}
+
+#[test]
+fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_dropped_continuation_drains()
+ {
+    // Subcase A: Before boot materializes unread predecessors, a ready
+    // continuation is NOT prematurely dispatched; once boot inserts an older
+    // prompt ahead of it and calls resume_ready_named_root_continuations_after_boot,
+    // FIFO ordering preserves the older prompt at the head.
+    {
+        let fixture = ContinuationFixture::new("boot-fifo-defer");
+        let claim = fixture.focused_claim();
+        fixture
+            .turn
+            .begin("Turn 1 before simulated boot settlement.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
+        let wt = fixture.add_clean_worktree("wt-boot-fifo");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "queues continuation waiting on Turn 1",
+        );
+
+        let report =
+            fixture.pending_observation_report(&turn1_ref, vec![json!({"envelope": "final"})]);
+        {
+            let mut inner = fixture.turn.state.inner.lock().unwrap();
+            inner.boot_queue_predecessors_ready = false;
+            let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+            inner.sessions[index].session.status = SessionStatus::Idle;
+            inner.sessions[index].engram.unadmitted_active_turn = None;
+            inner.sessions[index]
+                .engram
+                .unadmitted_reports
+                .push(report.clone());
+        }
+
+        let mut settled = report.clone();
+        settled.envelopes[0].delivery = EngramRuntimeObservationDelivery::Recorded {
+            receipt: json!({"record_id": "rec-boot-final"}),
+        };
+        fixture
+            .turn
+            .state
+            .install_runtime_observation_result(&fixture.turn.session_id, &report, settled, 0)
+            .expect("settling report during boot succeeds");
+
+        // While boot_queue_predecessors_ready is false, BOTH the observation
+        // worker wake AND the shared drain boundary must hold the continuation
+        // so direct enqueues cannot promote it ahead of unread boot predecessors.
+        assert!(
+            fixture
+                .turn
+                .state
+                .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+                .expect("shared drain during pre-boot must not error")
+                .is_none(),
+            "shared drain must hold ready continuation while boot_queue_predecessors_ready is false"
+        );
+        fixture.turn.record(|record| {
+            assert_eq!(record.session.status, SessionStatus::Idle);
+            assert_eq!(record.queued_prompts.len(), 1);
+        });
+
+        // Simulate boot materializing an older unread wakeup ahead of the
+        // continuation, then completing boot predecessor readiness.
+        {
+            let mut inner = fixture.turn.state.inner.lock().unwrap();
+            let older_id = inner.next_message_id();
+            let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+            let record = inner.session_mut_by_index(index).unwrap();
+            let mut older = record.queued_prompts[0].clone();
+            older.source = QueuedPromptSource::Mailbox;
+            older.pending_prompt.id = older_id;
+            older.pending_prompt.text = "Older unread mailbox wake recovered at boot.".to_owned();
+            older.pending_prompt.expanded_text = None;
+            older.pending_prompt.source = None;
+            record.queued_prompts.push_front(older);
+            sync_pending_prompts(record);
+        }
+        fixture
+            .turn
+            .state
+            .resume_ready_named_root_continuations_after_boot();
+        fixture.turn.record(|record| {
+            assert_eq!(
+                record.queued_prompts.len(),
+                2,
+                "boot continuation wake must not skip ahead of the older boot mailbox wake"
+            );
+            assert!(
+                record.queued_prompts[0]
+                    .pending_prompt
+                    .text
+                    .contains("Older unread mailbox wake")
+            );
+        });
+    }
+
+    // Subcase B: Dropping a stale continuation ahead of a durable human prompt
+    // on an idle session immediately re-enters the shared human-aware drain
+    // instead of stranding the human prompt at the queue head.
+    {
+        let fixture = ContinuationFixture::new("human-behind-stale-continuation");
+        let claim = fixture.focused_claim();
+        fixture
+            .turn
+            .begin("Turn 1 before queueing stale continuation + human prompt.");
+        let wt = fixture.add_clean_worktree("wt-human-after-drop");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "queues continuation ahead of human prompt",
+        );
+        fixture.wait_for_queued_durability_settled();
+
+        let human_prompt_id = {
+            let mut inner = fixture.turn.state.inner.lock().unwrap();
+            let id = inner.next_message_id();
+            let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+            let record = inner.session_mut_by_index(index).unwrap();
+            let mut human = record.queued_prompts[0].clone();
+            human.source = QueuedPromptSource::Human;
+            human.pending_prompt.id = id.clone();
+            human.pending_prompt.text = "Human follow-up behind stale continuation.".to_owned();
+            human.pending_prompt.expanded_text = None;
+            human.pending_prompt.source = None;
+            record.queued_prompts.push_back(human);
+            record.session.status = SessionStatus::Idle;
+            record.engram.unadmitted_active_turn = None;
+            for cont in record.engram.named_root_continuations.values_mut() {
+                cont.wait_for_turn_ref = None;
+            }
+            sync_pending_prompts(record);
+            id
+        };
+        // Make the claim unfocused in Engram so the continuation drops as stale
+        // during the off-lock check, exposing the queued Human prompt at head.
+        let mut unfocused = fixture.focused_claim();
+        unfocused.focused = false;
+        fixture.set_held_claims(vec![unfocused]);
+
+        let started = fixture
+            .turn
+            .state
+            .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+            .expect("drain after dropping stale continuation must succeed")
+            .expect("human prompt behind dropped continuation must promote without stranding");
+        assert_eq!(started.queued.source, QueuedPromptSource::Human);
+        assert_eq!(started.queued.pending_prompt.id, human_prompt_id);
+        assert!(!started.is_named_root_continuation);
+        let outcome = fixture.turn.state.deliver_queued_turn_dispatch(started);
+        assert!(matches!(outcome, TurnDispatchDeliveryOutcome::Delivered));
+        let delivered = fixture.receive_next_prompt("human prompt delivered after drop");
+        assert!(
+            delivered
+                .prompt
+                .contains("Human follow-up behind stale continuation."),
+            "{:?}",
+            delivered.prompt
+        );
+        fixture.turn.record(|record| {
+            assert!(record.engram.named_root_continuations.is_empty());
+            assert!(
+                record
+                    .queued_prompts
+                    .iter()
+                    .all(|queued| queued.engram_ordinary_handoff),
+                "durable human prompt remains only as its promoted handoff record"
+            );
+        });
+    }
+
+    // Subcase C: Advancing a queue owner with `required_queued_prompt` across
+    // a stale continuation drop preserves the exact activation fence: an intact
+    // required prompt stays attached, while a cancelled/edited required prompt
+    // invalidates the owner instead of promoting an unrelated successor.
+    {
+        let fixture = ContinuationFixture::new("stale-drop-required-prompt-fence");
+        let claim = fixture.focused_claim();
+        fixture
+            .turn
+            .begin("Turn 1 before required-prompt fence test.");
+        let wt = fixture.add_clean_worktree("wt-req-fence");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "queues continuation ahead of unrelated + required prompts",
+        );
+
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        let unrelated_id = inner.next_message_id();
+        let required_id = inner.next_message_id();
+        let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        let record = inner.session_mut_by_index(index).unwrap();
+        let cont_id = record.queued_prompts[0].pending_prompt.id.clone();
+        let mut unrelated = record.queued_prompts[0].clone();
+        unrelated.source = QueuedPromptSource::User;
+        unrelated.pending_prompt.id = unrelated_id;
+        unrelated.pending_prompt.text = "Unrelated queued prompt.".to_owned();
+        unrelated.pending_prompt.expanded_text = None;
+        unrelated.pending_prompt.source = None;
+        let mut required = unrelated.clone();
+        required.source = QueuedPromptSource::Human;
+        required.pending_prompt.id = required_id.clone();
+        required.pending_prompt.text = "Original human send.".to_owned();
+        let original_required_intent = receipted_prompt_intent(&required);
+        record.queued_prompts.push_back(unrelated);
+        record.queued_prompts.push_back(required);
+        record.session.status = SessionStatus::Idle;
+        sync_pending_prompts(record);
+
+        let mut intact_owner = QueuedTurnOwner::capture(record).expect("capture owner");
+        intact_owner.required_queued_prompt =
+            Some((required_id.clone(), original_required_intent.clone()));
+        let mut edited_owner = intact_owner.clone();
+        edited_owner.required_queued_prompt =
+            Some((required_id.clone(), "different-edited-intent".to_owned()));
+
+        let mut auto_owner = None;
+        let mut bypass_intact = Some(intact_owner.clone());
+        let mut activation_edited = Some(edited_owner);
+        let outcome = fixture
+            .turn
+            .state
+            .drop_stale_named_root_continuation_locked(
+                &mut inner,
+                index,
+                &cont_id,
+                &mut auto_owner,
+                &mut bypass_intact,
+                &mut activation_edited,
+                true,
+                None,
+            );
+        assert_eq!(
+            outcome,
+            NamedRootContinuationDropOutcome::Dropped {
+                owner_invalidated: true
+            },
+            "invalidated activation owner must stop the drain instead of clearing the fence"
+        );
+        assert_eq!(
+            bypass_intact
+                .as_ref()
+                .and_then(|owner| owner.required_queued_prompt.clone()),
+            Some((required_id, original_required_intent)),
+            "intact required_queued_prompt must be preserved across stale continuation drop"
+        );
+        assert_eq!(
+            activation_edited
+                .as_ref()
+                .map(|owner| owner.prompt_id.as_str()),
+            Some(cont_id.as_str()),
+            "invalidated owner remains pinned to the dropped prompt id rather than becoming None"
+        );
+    }
+
+    // Subcase D: Drain-level verification that an Activation owner whose
+    // `required_queued_prompt` is edited concurrently (or pause/stop changes)
+    // drops the stale continuation and stops the drain WITHOUT promoting the
+    // unrelated successor behind it. Also verify overlapping naming guards
+    // retain pending post-pruning wakes until the last guard exits.
+    {
+        let fixture = ContinuationFixture::new("drain-invalidated-activation-and-overlap-wake");
+        let claim = fixture.focused_claim();
+        fixture
+            .turn
+            .begin("Turn 1 before drain-level activation fence test.");
+        let wt = fixture.add_clean_worktree("wt-drain-act");
+        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+        let _ = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            &fixture.binding,
+            held_json,
+            "queues continuation ahead of unrelated + required prompts",
+        );
+        fixture.wait_for_queued_durability_settled();
+
+        let (owner, unrelated_id) = {
+            let mut inner = fixture.turn.state.inner.lock().unwrap();
+            let unrel_id = inner.next_message_id();
+            let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
+            let record = inner.session_mut_by_index(index).unwrap();
+            let cont_id = record.queued_prompts[0].pending_prompt.id.clone();
+            let cont_intent = receipted_prompt_intent(&record.queued_prompts[0]);
+            let mut unrelated = record.queued_prompts[0].clone();
+            unrelated.source = QueuedPromptSource::User;
+            unrelated.pending_prompt.id = unrel_id.clone();
+            unrelated.pending_prompt.text = "Unrelated prompt must NOT promote.".to_owned();
+            unrelated.pending_prompt.expanded_text = None;
+            unrelated.pending_prompt.source = None;
+            record.queued_prompts.push_back(unrelated);
+            record.session.status = SessionStatus::Idle;
+            record.engram.unadmitted_active_turn = None;
+            for cont in record.engram.named_root_continuations.values_mut() {
+                cont.wait_for_turn_ref = None;
+            }
+            sync_pending_prompts(record);
+            // Attach required_queued_prompt pinned to the continuation itself so
+            // owner.matches passes at drain entry, the stale continuation drops
+            // cleanly, and advancing the owner fails next.matches(next_record)
+            // -> owner_invalidated: true must stop the drain without promoting
+            // the unrelated successor behind it.
+            let mut owner = QueuedTurnOwner::capture(record).expect("capture owner");
+            owner.required_queued_prompt = Some((cont_id, cont_intent));
+            (owner, unrel_id)
+        };
+        let mut unfocused = fixture.focused_claim();
+        unfocused.focused = false;
+        fixture.set_held_claims(vec![unfocused]);
+
+        let drained = fixture
+            .turn
+            .state
+            .start_next_queued_turn_off_lock_for_owner(
+                &fixture.turn.session_id,
+                false,
+                false,
+                Some(QueuedDrainOwner::Activation(owner)),
+            )
+            .expect("invalidated activation drain must not error");
+        assert!(
+            drained.is_none(),
+            "invalidated activation owner must NOT promote the unrelated successor"
+        );
+        fixture.turn.record(|record| {
+            assert_eq!(record.queued_prompts.len(), 1);
+            assert_eq!(
+                record.queued_prompts[0].pending_prompt.id, unrelated_id,
+                "unrelated prompt must remain unpromoted at head when owner is invalidated"
+            );
+            assert!(record.engram.named_root_continuations.is_empty());
+        });
+
+        // Overlapping naming guards for the same work while boot is still
+        // materializing predecessors: the first guard marks wake_session and
+        // drops while the second is active; the second drops while
+        // boot_queue_predecessors_ready is false -> wake is deferred into
+        // engram_post_naming_boot_wakes (nothing drains early); once
+        // resume_ready_named_root_continuations_after_boot runs, the deferred
+        // wake drains the ordinary queued successor cleanly.
+        {
+            let mut inner = fixture.turn.state.inner.lock().unwrap();
+            inner.boot_queue_predecessors_ready = false;
+        }
+        let store = fixture.store_key();
+        let guard1 = EngramNamingWorkInFlightGuard::enter(
+            &fixture.turn.state,
+            &store,
+            &fixture.binding.work_id,
+            &fixture.turn.session_id,
+        );
+        let guard2 = EngramNamingWorkInFlightGuard::enter(
+            &fixture.turn.state,
+            &store,
+            &fixture.binding.work_id,
+            &fixture.turn.session_id,
+        );
+        {
+            let mut inner = fixture.turn.state.inner.lock().unwrap();
+            guard1.mark_wake_session_locked(&mut inner);
+        }
+        drop(guard1);
+        // First guard exited while second is still alive: nothing woke yet, and
+        // pending wake_sessions must still retain the session id.
+        {
+            let inner = fixture.turn.state.inner.lock().unwrap();
+            let entry = inner
+                .engram_naming_in_flight
+                .get(&(store.clone(), fixture.binding.work_id.clone()))
+                .expect("second guard keeps work in flight");
+            assert_eq!(entry.count, 1);
+            assert!(entry.wake_sessions.contains(&fixture.turn.session_id));
+        }
+        drop(guard2);
+        // Last guard exited before boot_queue_predecessors_ready: wake must be
+        // carried into engram_post_naming_boot_wakes rather than discarded or
+        // dispatched early.
+        {
+            let inner = fixture.turn.state.inner.lock().unwrap();
+            assert!(inner.engram_naming_in_flight.is_empty());
+            assert!(
+                inner
+                    .engram_post_naming_boot_wakes
+                    .contains(&fixture.turn.session_id),
+                "pre-boot post-pruning wake must be carried across the boot barrier"
+            );
+        }
+        fixture.turn.record(|record| {
+            assert_eq!(record.session.status, SessionStatus::Idle);
+            assert_eq!(record.queued_prompts.len(), 1);
+        });
+        fixture
+            .turn
+            .state
+            .resume_ready_named_root_continuations_after_boot();
+        let woken = fixture.receive_next_prompt("boot readiness drains deferred post-naming wake");
+        assert!(
+            woken.prompt.contains("Unrelated prompt must NOT promote."),
+            "{:?}",
+            woken.prompt
+        );
+    }
+}
+
+#[test]
+fn settled_sighting_fences_retain_all_live_roots_past_32_and_retire_on_invalidation() {
+    let store = EngramAuthorityStoreKey {
+        database_path: PathBuf::from("test-db"),
+        project_id: "test-project".to_owned(),
+    };
+    let session_id = "session-settled-fence";
+    let mut active_roots = Vec::new();
+    let mut settled = Vec::new();
+    for generation in 1..=40u64 {
+        let claim_id = format!("claim-{generation}");
+        active_roots.push(EngramWorkSourceRoot {
+            store: store.clone(),
+            work_id: format!("work-{generation}"),
+            short_ref: format!("item-{generation}"),
+            claim_id: claim_id.clone(),
+            claim_fence: 1,
+            root: format!("C:\\repo\\wt-{generation}"),
+            common_dir_key: "common".to_owned(),
+            named_by_session: session_id.to_owned(),
+            named_at: "2026-12-04T00:00:00Z".to_owned(),
+            generation,
+        });
+        record_settled_named_root_continuation(
+            &mut settled,
+            &active_roots,
+            session_id,
+            EngramNamedRootSettledKey {
+                store: store.clone(),
+                claim_id,
+                generation,
+            },
+        );
+    }
+    // Every live root (all 40, past the old 32-entry ring cap) must keep its
+    // consumed one-shot fence.
+    assert_eq!(settled.len(), 40);
+    assert!(settled.contains(&EngramNamedRootSettledKey {
+        store: store.clone(),
+        claim_id: "claim-1".to_owned(),
+        generation: 1,
+    }));
+
+    // Retiring claim-1 from active_roots must prune claim-1's fence on the next
+    // record while keeping all remaining active roots intact.
+    active_roots.retain(|entry| entry.claim_id != "claim-1");
+    record_settled_named_root_continuation(
+        &mut settled,
+        &active_roots,
+        session_id,
+        EngramNamedRootSettledKey {
+            store: store.clone(),
+            claim_id: "claim-2".to_owned(),
+            generation: 2,
+        },
+    );
+    assert_eq!(settled.len(), 39);
+    assert!(!settled.contains(&EngramNamedRootSettledKey {
+        store,
+        claim_id: "claim-1".to_owned(),
+        generation: 1,
+    }));
+}
+
+#[test]
+fn live_persistence_crash_after_handoff_never_replays_settle_sighting_and_blocks_requeue() {
+    let fixture = ContinuationFixture::new("crash-after-handoff-settle-sighting");
+    let claim = fixture.focused_claim();
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    fixture.set_held_claims(vec![claim.clone()]);
+
+    // Turn 1 names the worktree and opens Turn 2 inside it.
+    fixture
+        .turn
+        .begin("Turn 1 names worktree before crash-replay test.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let wt = fixture.add_clean_worktree("wt-crash-replay");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+    let _ = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json.clone(),
+        "Turn 1 queues OpenNamedRoot",
+    );
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let _turn2_prompt = fixture.receive_next_prompt("Turn 2 opens in named root");
+    let turn2_ref = observed_turn_ref(&fixture.turn);
+
+    // Turn 2 is open in the named root with no sighting yet; requesting
+    // evaluation queues the receipted one-shot SettleSighting continuation.
+    let named_root = named.root.clone().expect("named root path");
+    let absent_reply = fixture.sighting_reply(
+        &fixture.binding,
+        &named_root,
+        named.generation,
+        json!({"state": "absent"}),
+    );
+    fixture
+        .turn
+        .transport
+        .script_sighting_reads([Ok(absent_reply)]);
+    let err = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json.clone(),
+        "Turn 2 queues SettleSighting",
+    );
+    assert_eq!(
+        err.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+    );
+    assert!(
+        err.message
+            .contains("queued a one-shot host continuation that will run after this turn closes"),
+        "{}",
+        err.message
+    );
+    fixture.wait_for_queued_durability_settled();
+    let settle_prompt_id = fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        let id = record.queued_prompts[0].pending_prompt.id.clone();
+        assert_eq!(
+            record
+                .prompt_deliveries
+                .get(&id)
+                .map(|delivery| delivery.disposition),
+            Some(PromptDeliveryDisposition::Pending)
+        );
+        id
+    });
+
+    // Hold post-promotion PersistRequest::Delta writes after the write-ahead
+    // HandingOff record hits SQLite, modeling a host crash right after provider
+    // handoff and before the promotion delta reaches disk.
+    let held_delta_rx = fixture.persist_control.arm_hold_after_write_ahead();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn2_ref);
+    let _turn3_prompt =
+        fixture.receive_next_prompt("SettleSighting hands off to provider after write-ahead");
+    phase_sync::receive(
+        &held_delta_rx,
+        "post-promotion delta held back to simulate crash before promotion commit",
+    );
+
+    // Reload directly from SQLite as of the crash: the durable write-ahead
+    // HandingOff row must settle Ambiguous, retire the queued prompt so boot
+    // never replays it, and preserve the SettleSighting one-shot fence.
+    let reloaded_inner = load_state(&fixture.turn.state.persistence_path)
+        .expect("SQLite load after simulated crash should succeed")
+        .expect("persisted state should exist");
+    let reloaded_record = reloaded_inner
+        .sessions
+        .iter()
+        .find(|record| record.session.id == fixture.turn.session_id)
+        .expect("reloaded session should exist");
+    assert!(
+        reloaded_record.queued_prompts.is_empty(),
+        "crash-reloaded HandingOff continuation must be retired and never replayed"
+    );
+    assert!(
+        reloaded_record.engram.named_root_continuations.is_empty(),
+        "retired continuation metadata must be cleared"
+    );
+    assert_eq!(
+        reloaded_record
+            .prompt_deliveries
+            .get(&settle_prompt_id)
+            .map(|delivery| delivery.disposition),
+        Some(PromptDeliveryDisposition::Ambiguous),
+        "durable HandingOff row must settle Ambiguous on restart"
+    );
+    assert!(
+        reloaded_record
+            .engram
+            .settled_named_root_continuations
+            .contains(&EngramNamedRootSettledKey {
+                store: fixture.store_key(),
+                claim_id: fixture.binding.claim_id.clone(),
+                generation: named.generation,
+            }),
+        "Ambiguous crash settlement must preserve the one-shot SettleSighting fence"
+    );
+
+    // Also verify manual requeue_rejected_prompt refuses a rejected named-root
+    // continuation so it can never re-enter as an unscoped Orchestrator prompt.
+    fixture.turn.record_mut(|record| {
+        if let Some(delivery) = record.prompt_deliveries.get_mut(&settle_prompt_id) {
+            delivery.disposition = PromptDeliveryDisposition::Rejected;
+        }
+    });
+    let requeue_err = fixture
+        .turn
+        .state
+        .requeue_rejected_prompt_delivery(&fixture.turn.session_id, &settle_prompt_id)
+        .expect_err(
+            "requeue_rejected_prompt_delivery must refuse one-shot named-root continuations",
+        );
+    assert!(
+        requeue_err.to_string().contains("one-shot"),
+        "{requeue_err:#}"
+    );
+}
+
+#[test]
+fn rename_in_flight_holds_stale_continuation_until_selection_staged_and_rechecks_off_lock_drop() {
+    let fixture = ContinuationFixture::new("rename-in-flight-holds-successor");
+    let claim = fixture.focused_claim();
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    fixture.set_held_claims(vec![claim.clone()]);
+
+    fixture
+        .turn
+        .begin("Turn 1 names wt1 and queues continuation.");
+    let wt1 = fixture.add_clean_worktree("wt-rename-hold-1");
+    let wt2 = fixture.add_clean_worktree("wt-rename-hold-2");
+    let named1 = fixture.name_root(&fixture.binding.work_id, Some(&wt1));
+    let _ = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json,
+        "Turn 1 queues gen-1 continuation",
+    );
+    fixture.wait_for_queued_durability_settled();
+
+    // Queue a Human successor behind the gen-1 continuation, make the session
+    // idle with the continuation ready (no waiting turn), and pause rename at
+    // `after_naming_publication` — AFTER `engram_work_source_roots` already
+    // holds gen 2 (`wt2`) and StateInner is released, BEFORE
+    // `stage_engram_named_root_selection` runs.
+    let successor_id = fixture.turn.record_mut(|record| {
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        for cont in record.engram.named_root_continuations.values_mut() {
+            cont.wait_for_turn_ref = None;
+        }
+        let succ_id = "human-behind-rename".to_owned();
+        record.queued_prompts.push_back(QueuedPromptRecord {
+            source: QueuedPromptSource::Human,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                engram_interrupted: false,
+                is_engram_retained: false,
+                attachments: Vec::new(),
+                id: succ_id.clone(),
+                timestamp: stamp_now(),
+                text: "Human successor must wait until wt2 selection is staged.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        });
+        sync_pending_prompts(record);
+        succ_id
+    });
+
+    let boundary_hit = Arc::new(AtomicBool::new(false));
+    let state_for_hook = fixture.turn.state.clone();
+    let session_for_hook = fixture.turn.session_id.clone();
+    let hit_for_hook = boundary_hit.clone();
+    let succ_for_hook = successor_id.clone();
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = Some(Arc::new(move |boundary| {
+        if boundary != "after_naming_publication" {
+            return;
+        }
+        hit_for_hook.store(true, Ordering::SeqCst);
+        // The replacement row (wt2, gen 2) is already installed in
+        // `engram_work_source_roots`, so local-root matching for gen 1 is
+        // false, yet `stage_engram_named_root_selection` has not run. A drain
+        // here MUST hold the head rather than dropping gen 1 and launching the
+        // Human successor with an old/unconfirmed selection.
+        let promoted = state_for_hook
+            .dispatch_next_queued_turn_with_prompt(&session_for_hook, false)
+            .expect("drain during after_naming_publication must not error");
+        assert!(
+            promoted.is_none(),
+            "drain during in-flight rename must hold the head and not launch the successor"
+        );
+        let inner = state_for_hook.inner.lock().unwrap();
+        let idx = inner.find_session_index(&session_for_hook).unwrap();
+        let rec = &inner.sessions[idx];
+        assert_eq!(
+            rec.queued_prompts.len(),
+            2,
+            "old continuation must remain parked at the head while naming is in flight"
+        );
+        assert_eq!(rec.queued_prompts[1].pending_prompt.id, succ_for_hook);
+    }));
+
+    let named2 = fixture.name_root(&fixture.binding.work_id, Some(&wt2));
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = None;
+    assert!(
+        boundary_hit.load(Ordering::SeqCst),
+        "rename must have exercised after_naming_publication"
+    );
+    assert_ne!(named2.generation, named1.generation);
+
+    // Once naming finishes staging wt2 (gen 2) and releases the in-flight
+    // guard, the post-naming wake prunes/drains the Human successor WITH wt2
+    // as its confirmed opening root!
+    let successor_prompt = fixture
+        .receive_next_prompt("Human successor drains after rename finishes staging wt2 selection");
+    assert!(
+        successor_prompt
+            .prompt
+            .contains("Human successor must wait until wt2 selection is staged."),
+        "{:?}",
+        successor_prompt.prompt
+    );
+    fixture.turn.record(|record| {
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Human successor turn must open with staged opening_root");
+        let source_root = opening
+            .source_root
+            .as_ref()
+            .expect("Human successor must open in the renamed wt2 root");
+        assert_eq!(source_root.generation, named2.generation);
+        assert_eq!(source_root.root, named2.root.as_deref().unwrap());
+    });
+}
+
+#[test]
+fn boot_gives_continuation_single_startup_owner_so_human_successor_never_strands() {
+    let fixture = ContinuationFixture::new("boot-single-startup-owner-human-successor");
+    let claim = fixture.focused_claim();
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    fixture.set_held_claims(vec![claim]);
+
+    fixture.turn.begin("Turn 1 before restart.");
+    let wt = fixture.add_clean_worktree("wt-boot-single-owner");
+    let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+    let _ = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json,
+        "Turn 1 queues continuation",
+    );
+    fixture.wait_for_queued_durability_settled();
+
+    // Simulate reload with a stale continuation ahead of a durable Human
+    // prompt (e.g., claim expired/root table no longer matches gen 1) and
+    // `boot_queue_predecessors_ready = false`.
+    let human_id = {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        inner.boot_queue_predecessors_ready = false;
+        inner.engram_work_source_roots.clear();
+        let idx = inner.find_session_index(&fixture.turn.session_id).unwrap();
+        let record = &mut inner.sessions[idx];
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        for cont in record.engram.named_root_continuations.values_mut() {
+            cont.wait_for_turn_ref = None;
+        }
+        let human_id = "durable-human-after-stale-cont".to_owned();
+        record.queued_prompts.push_back(QueuedPromptRecord {
+            source: QueuedPromptSource::Human,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                engram_interrupted: false,
+                is_engram_retained: false,
+                attachments: Vec::new(),
+                id: human_id.clone(),
+                timestamp: stamp_now(),
+                text: "Durable human prompt must never strand behind stale continuation."
+                    .to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        });
+        sync_pending_prompts(record);
+        assert!(
+            !queue_has_orphaned_workflow(record),
+            "named-root continuation must not qualify for orphaned-workflow startup drain"
+        );
+        assert!(
+            engram_has_ready_named_root_continuation_for_boot(record),
+            "continuation must be owned exclusively by resume_ready_named_root_continuations_after_boot"
+        );
+        human_id
+    };
+
+    // Even if `dispatch_orphaned_workflow_prompts` runs before or concurrently
+    // with `resume_ready_named_root_continuations_after_boot`, it must leave
+    // the continuation alone so the boot continuation drain drops the stale
+    // head and re-enters the human-aware drain cleanly.
+    fixture.turn.state.dispatch_orphaned_workflow_prompts();
+    fixture.turn.record(|record| {
+        assert_eq!(
+            record.queued_prompts.len(),
+            2,
+            "orphaned-workflow pass must not consume the stale continuation"
+        );
+        assert_eq!(record.queued_prompts[1].pending_prompt.id, human_id);
+    });
+
+    fixture
+        .turn
+        .state
+        .resume_ready_named_root_continuations_after_boot();
+    fixture.turn.state.dispatch_orphaned_workflow_prompts();
+
+    let delivered =
+        fixture.receive_next_prompt("durable human prompt delivered by single startup owner");
+    assert!(
+        delivered
+            .prompt
+            .contains("Durable human prompt must never strand behind stale continuation."),
+        "{:?}",
+        delivered.prompt
+    );
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+    });
+}
+
+#[test]
+fn graceful_shutdown_retires_promoted_continuation_instead_of_restoring_unscoped_prompt() {
+    let fixture = ContinuationFixture::new("graceful-shutdown-retires-continuation");
+    let claim = fixture.focused_claim();
+    let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
+    fixture.set_held_claims(vec![claim]);
+
+    fixture
+        .turn
+        .begin("Turn 1 queues continuation before graceful shutdown.");
+    let wt = fixture.add_clean_worktree("wt-shutdown-retire");
+    let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+    let _ = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        &fixture.binding,
+        held_json,
+        "Turn 1 queues continuation",
+    );
+    fixture.wait_for_queued_durability_settled();
+
+    let cont_prompt_id = fixture.turn.record_mut(|record| {
+        let id = record.queued_prompts[0].pending_prompt.id.clone();
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        for cont in record.engram.named_root_continuations.values_mut() {
+            cont.wait_for_turn_ref = None;
+        }
+        for delivery in record.prompt_deliveries.values_mut() {
+            delivery.disposition = PromptDeliveryDisposition::HandingOff;
+            delivery.write_ahead_acknowledged = true;
+        }
+        id
+    });
+
+    // Promote the receipted continuation (leaving it HandingOff before provider
+    // send) and invoke graceful shutdown retention.
+    let started = fixture
+        .turn
+        .state
+        .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+        .unwrap()
+        .expect("continuation promotes after acknowledged write-ahead");
+    assert!(started.is_named_root_continuation);
+    assert_eq!(started.queued.pending_prompt.id, cont_prompt_id);
+
+    fixture
+        .turn
+        .state
+        .hold_unsent_dispatch_for_shutdown(&started.dispatch);
+
+    fixture.turn.record(|record| {
+        assert!(
+            record.queued_prompts.is_empty(),
+            "graceful shutdown must retire the one-shot continuation instead of restoring an unscoped Orchestrator row"
+        );
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(!queue_has_orphaned_workflow(record));
+        let delivery = record
+            .prompt_deliveries
+            .get(&cont_prompt_id)
+            .expect("retired continuation keeps terminal receipt");
+        assert_eq!(delivery.disposition, PromptDeliveryDisposition::Rejected);
+        assert!(delivery.entry.is_none());
+    });
+    let err = fixture
+        .turn
+        .state
+        .requeue_rejected_prompt_delivery(&fixture.turn.session_id, &cont_prompt_id)
+        .expect_err("retired shutdown continuation must not be manually re-queued");
+    assert!(err.to_string().contains("one-shot"), "{err:#}");
+}
+
+#[test]
+fn cross_claim_rename_keeps_stale_continuation_as_barrier_until_selection_staged() {
+    let fixture = ContinuationFixture::new("cross-claim-rename-barrier");
+    let claim_a = fixture.focused_claim();
+    let binding_b = uuid_control_work_binding(4, 1);
+    let work_ref_b = "w-cross-claim-b".to_owned();
+    let claim_b = EngramHeldClaim {
+        work_id: binding_b.work_id.clone(),
+        short_ref: work_ref_b.clone(),
+        claim_id: binding_b.claim_id.clone(),
+        claim_fence: binding_b.claim_fence,
+        focused: true,
+        control_binding: Some(binding_b.clone()),
+    };
+    let mut claim_a_unfocused = claim_a.clone();
+    claim_a_unfocused.focused = false;
+    fixture.turn.transport.register_named_root_run(&binding_b);
+
+    // Turn 1 opens bound to claim A, then focus moves to claim B, which names
+    // wt_b1 (creating a cross-claim pending_naming_selection) and queues an
+    // OpenNamedRoot continuation for claim B plus a queued follow-up prompt.
+    fixture
+        .turn
+        .begin("Turn 1 bound to claim A while renaming claim B.");
+    fixture.set_held_claims(vec![claim_a_unfocused.clone(), claim_b.clone()]);
+    let wt_b1 = fixture.add_clean_worktree("wt-cross-b1");
+    let wt_b2 = fixture.add_clean_worktree("wt-cross-b2");
+    let named_b1 = fixture.name_root(&binding_b.work_id, Some(&wt_b1));
+    let held_b_json =
+        ContinuationFixture::held_json_for(&[claim_a_unfocused.clone(), claim_b.clone()]);
+    let _ = fixture.refuse_evaluation(
+        &work_ref_b,
+        &binding_b,
+        held_b_json,
+        "Turn 1 queues cross-claim OpenNamedRoot continuation for B",
+    );
+    fixture.wait_for_queued_durability_settled();
+
+    let successor_id = fixture.turn.record_mut(|record| {
+        let succ_id = "cross-claim-successor".to_owned();
+        record.queued_prompts.push_back(QueuedPromptRecord {
+            source: QueuedPromptSource::User,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                engram_interrupted: false,
+                is_engram_retained: false,
+                attachments: Vec::new(),
+                id: succ_id.clone(),
+                timestamp: stamp_now(),
+                text: "Cross-claim successor waits until B wt_b2 selection is staged.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        });
+        sync_pending_prompts(record);
+        succ_id
+    });
+
+    // While renaming B from wt_b1 -> wt_b2 (claim A still bound!), the stale
+    // B continuation MUST stay at the queue head through after_naming_publication
+    // and stage_engram_named_root_selection's predecessor readback; only after
+    // selection staging finishes is the stale B continuation pruned.
+    let boundary_hit = Arc::new(AtomicBool::new(false));
+    let state_for_hook = fixture.turn.state.clone();
+    let session_for_hook = fixture.turn.session_id.clone();
+    let hit_for_hook = boundary_hit.clone();
+    let succ_for_hook = successor_id.clone();
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = Some(Arc::new(move |boundary| {
+        if boundary != "after_naming_publication" {
+            return;
+        }
+        hit_for_hook.store(true, Ordering::SeqCst);
+        let inner = state_for_hook.inner.lock().unwrap();
+        let idx = inner.find_session_index(&session_for_hook).unwrap();
+        let rec = &inner.sessions[idx];
+        assert_eq!(
+            rec.queued_prompts.len(),
+            2,
+            "stale cross-claim continuation must stay at head until selection staging completes"
+        );
+        assert_eq!(rec.engram.named_root_continuations.len(), 1);
+        assert_eq!(rec.queued_prompts[1].pending_prompt.id, succ_for_hook);
+    }));
+
+    let named_b2 = fixture.name_root(&binding_b.work_id, Some(&wt_b2));
+    fixture
+        .turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = None;
+    assert!(boundary_hit.load(Ordering::SeqCst));
+    assert_ne!(named_b2.generation, named_b1.generation);
+
+    fixture.turn.record(|record| {
+        assert_eq!(
+            record.queued_prompts.len(),
+            1,
+            "stale B continuation is pruned once wt_b2 selection staging succeeds"
+        );
+        assert_eq!(record.queued_prompts[0].pending_prompt.id, successor_id);
+        assert!(record.engram.named_root_continuations.is_empty());
+        let pending = record
+            .engram
+            .pending_naming_selection
+            .as_ref()
+            .expect("cross-claim wt_b2 selection must be staged");
+        assert_eq!(pending.binding.claim_id, binding_b.claim_id);
+        assert!(matches!(
+            &pending.root,
+            EngramNamedRootState::Bound { generation, .. } if *generation == named_b2.generation as i64
+        ));
+    });
+}

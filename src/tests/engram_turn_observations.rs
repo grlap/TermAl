@@ -13,6 +13,9 @@ mod source_root_naming;
 #[path = "engram_named_root_turn_sighting.rs"]
 mod named_root_turn_sighting;
 
+#[path = "acceptance_named_root_continuation.rs"]
+mod acceptance_named_root_continuation;
+
 #[path = "engram_unclaimed_closing_scope.rs"]
 mod unclaimed_closing_scope;
 

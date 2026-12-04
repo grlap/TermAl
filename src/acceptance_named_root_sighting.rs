@@ -11,6 +11,10 @@
 
 use super::*;
 
+#[path = "acceptance_named_root_continuation.rs"]
+mod acceptance_named_root_continuation;
+pub(crate) use acceptance_named_root_continuation::*;
+
 /// Engram's answer to `named_root_sighting_read`, schema version 1. Its shape
 /// is closed: serde does not refuse unknown fields inside internally tagged
 /// variants, so an answer is accepted only when it serializes back to exactly
@@ -419,13 +423,20 @@ const ACCEPTANCE_NAMED_ROOT_TURN_PENDING_CODE: &str = "named_root_turn_pending";
 /// The refusal for an evaluation requested before any turn opened in the
 /// newly named root. Its kind types it for in-process callers and tests; its
 /// text carries a stable reason code for remote ones.
-fn acceptance_named_root_turn_pending(query: &AcceptanceSightingQuery<'_>) -> ApiError {
+fn acceptance_named_root_turn_pending(
+    query: &AcceptanceSightingQuery<'_>,
+    continuation: EngramNamedRootContinuationQueueOutcome,
+) -> ApiError {
+    let suffix = engram_named_root_continuation_notice_suffix(
+        continuation,
+        EngramNamedRootContinuationKind::OpenNamedRoot,
+    );
     ApiError::conflict(format!(
         "`{}`'s {} was named during a turn of the naming session, and no turn has opened in \
          it since, so Engram has not sighted it; no evaluator was started \
          ({ACCEPTANCE_NAMED_ROOT_TURN_PENDING_CODE}). A named root takes effect at that \
          session's next turn, and Engram sights it when that turn opens in it. Request the \
-         evaluation from that next turn or a later one, not from the turn the root was named in.",
+         evaluation from that next turn or a later one, not from the turn the root was named in.{suffix}",
         query.work_ref,
         query.local_root(),
     ))
@@ -450,6 +461,7 @@ impl AppState {
         root: Option<&AcceptanceEvaluationSourceRoot>,
         deadline: std::time::Instant,
         now: &impl Fn() -> std::time::Instant,
+        allow_continuation: bool,
     ) -> Result<(), ApiError> {
         let work_id = task
             .canonical_work_id()
@@ -493,10 +505,22 @@ impl AppState {
             }
             // Known locally, before the read: a root named during the naming
             // session's current turn has no opening Engram could have sighted.
-            if root
-                .is_some_and(|root| acceptance_named_root_turn_pending_locked(&inner, store, root))
+            if let Some(root) =
+                root.filter(|root| acceptance_named_root_turn_pending_locked(&inner, store, root))
             {
-                return Err(acceptance_named_root_turn_pending(&query));
+                drop(inner);
+                let continuation = if allow_continuation {
+                    self.queue_named_root_acceptance_continuation(
+                        parent_session_id,
+                        store,
+                        task,
+                        root,
+                        EngramNamedRootContinuationKind::OpenNamedRoot,
+                    )
+                } else {
+                    EngramNamedRootContinuationQueueOutcome::NotEligible
+                };
+                return Err(acceptance_named_root_turn_pending(&query, continuation));
             }
             inner.engram_host_adapter.clone()
         };
@@ -555,7 +579,33 @@ impl AppState {
                 engram_source_root_evaluation_notice_locked(&inner, &entry.named_by_session)
             })
         });
-        acceptance_sighting_decision(&read, &query, evaluation_notice)?;
-        Ok(())
+        let decision = acceptance_sighting_decision(&read, &query, evaluation_notice);
+        drop(inner);
+        match decision {
+            Ok(()) => Ok(()),
+            Err(mut error) => {
+                if allow_continuation
+                    && error.kind
+                        == Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+                    && let Some(root) = root
+                {
+                    let continuation = self.queue_named_root_acceptance_continuation(
+                        parent_session_id,
+                        store,
+                        task,
+                        root,
+                        EngramNamedRootContinuationKind::SettleSighting,
+                    );
+                    let suffix = engram_named_root_continuation_notice_suffix(
+                        continuation,
+                        EngramNamedRootContinuationKind::SettleSighting,
+                    );
+                    if !suffix.is_empty() {
+                        error.message.push_str(suffix);
+                    }
+                }
+                Err(error)
+            }
+        }
     }
 }

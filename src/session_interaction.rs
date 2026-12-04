@@ -316,6 +316,10 @@ pub(crate) fn sync_pending_prompts(record: &mut SessionRecord) {
     record
         .queued_peer_messages
         .retain(|prompt_id, _| live_prompt_ids.contains(&prompt_id.as_str()));
+    record
+        .engram
+        .named_root_continuations
+        .retain(|prompt_id, _| live_prompt_ids.contains(&prompt_id.as_str()));
     prune_queued_prompt_durability_holds(record);
     prune_prompt_deliveries(record);
     record.session.pending_prompts = projected_pending_prompts(record);

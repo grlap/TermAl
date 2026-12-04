@@ -658,6 +658,10 @@ pub(crate) fn prune_prompt_deliveries(record: &mut SessionRecord) {
             record.prompt_deliveries.remove(&prompt_id);
         }
     }
+    record
+        .engram
+        .non_requeueable_named_root_receipts
+        .retain(|prompt_id| record.prompt_deliveries.contains_key(prompt_id));
     sync_prompt_delivery_view(record);
 }
 
@@ -679,6 +683,20 @@ pub(crate) fn settle_prompt_deliveries_after_load(record: &mut SessionRecord) {
             );
             delivery.entry = None;
             ambiguous.push(prompt_id.clone());
+        }
+    }
+    for prompt_id in &ambiguous {
+        if let Some(continuation) = record.engram.named_root_continuations.get(prompt_id)
+            && continuation.kind == EngramNamedRootContinuationKind::SettleSighting
+        {
+            let key = continuation.settled_key();
+            if !record
+                .engram
+                .settled_named_root_continuations
+                .contains(&key)
+            {
+                record.engram.settled_named_root_continuations.push(key);
+            }
         }
     }
     if record
@@ -782,6 +800,13 @@ fn apply_prompt_delivery_outcome_for_prompt(
         PromptDeliveryOutcome::Rejected(reason) => {
             delivery.disposition = PromptDeliveryDisposition::Rejected;
             delivery.reason = Some(reason);
+            if record
+                .engram
+                .non_requeueable_named_root_receipts
+                .contains(&prompt_id)
+            {
+                delivery.entry = None;
+            }
         }
         PromptDeliveryOutcome::Ambiguous(reason) => {
             delivery.disposition = PromptDeliveryDisposition::Ambiguous;
@@ -789,6 +814,18 @@ fn apply_prompt_delivery_outcome_for_prompt(
             delivery.resume = None;
             delivery.entry = None;
             if still_queued {
+                if let Some(continuation) = record.engram.named_root_continuations.get(&prompt_id)
+                    && continuation.kind == EngramNamedRootContinuationKind::SettleSighting
+                {
+                    let key = continuation.settled_key();
+                    if !record
+                        .engram
+                        .settled_named_root_continuations
+                        .contains(&key)
+                    {
+                        record.engram.settled_named_root_continuations.push(key);
+                    }
+                }
                 retire_queued_prompt(record, &prompt_id);
             }
         }
@@ -1452,9 +1489,38 @@ impl AppState {
         session_id: &str,
     ) -> DispatchTurnResult {
         let wake = receipted_head_awaiting_write_ahead(&inner.sessions[index]);
+        let wake_named_root_continuation = {
+            let record = &inner.sessions[index];
+            inner.boot_queue_predecessors_ready
+                && !ordinary_queue_dispatch_is_held(&inner, record, false)
+                && ordinary_queue_position(record)
+                    .and_then(|position| record.queued_prompts.get(position))
+                    .and_then(|head| {
+                        record
+                            .engram
+                            .named_root_continuations
+                            .get(&head.pending_prompt.id)
+                    })
+                    .is_some_and(|continuation| {
+                        !engram_named_root_continuation_waiting(record, continuation)
+                    })
+        };
         drop(inner);
         if let Some(prompt_id) = wake {
             self.wake_receipted_head_after_commit(session_id, &prompt_id);
+        } else if wake_named_root_continuation {
+            let state = self.clone();
+            let session = session_id.to_owned();
+            if let Err(error) = self.capture_lifetime.spawn_observer(
+                "termal-named-root-continuation-wake",
+                move || {
+                    state.dispatch_after_named_predecessor_settlement(&session);
+                },
+            ) {
+                eprintln!(
+                    "acceptance evaluation> named-root continuation wake failed for `{session_id}`: {error}"
+                );
+            }
         }
         DispatchTurnResult::Queued
     }
@@ -1829,6 +1895,15 @@ impl AppState {
             let record = inner
                 .session_mut_by_index(index)
                 .expect("session index should be valid");
+            if record
+                .engram
+                .non_requeueable_named_root_receipts
+                .contains(prompt_id)
+            {
+                bail!(
+                    "named-root continuation `{prompt_id}` is one-shot and cannot be re-queued; retry `termal_evaluate_acceptance`"
+                );
+            }
             let delivery = record
                 .prompt_deliveries
                 .get_mut(prompt_id)

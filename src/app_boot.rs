@@ -491,6 +491,9 @@ impl AppState {
         }
         let mut inner =
             loaded_state.unwrap_or_else(|| bootstrap_default_local_state(&default_workdir));
+        // Real boot keeps named-root continuations fenced until post-listen
+        // boot has materialized unread mailbox wakes and restart-recovery prompts.
+        inner.boot_queue_predecessors_ready = false;
         if inner
             .metadata_predecessor
             .load(std::sync::atomic::Ordering::Acquire)
@@ -1074,6 +1077,10 @@ impl AppState {
         // the workflow activation drains the recovered mailbox wake first.
         self.reconcile_unread_mailbox_wakeups_after_boot();
         self.resume_interrupted_root_sessions_after_boot();
+        // Activate persisted or newly settled named-root continuations only
+        // after boot has materialized unread mailbox wakes and restart-recovery
+        // prompts ahead of them in FIFO order.
+        self.resume_ready_named_root_continuations_after_boot();
         if let Err(err) = self.reconcile_delegation_waits_after_boot() {
             eprintln!("delegation wait> failed reconciling pending waits after boot: {err:#}");
         }

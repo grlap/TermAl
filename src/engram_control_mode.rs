@@ -64,7 +64,13 @@ pub(crate) fn queue_has_orphaned_workflow(record: &SessionRecord) -> bool {
         .iter()
         .filter(|queued| ordinary_queue_entry_is_runnable(record, queued))
         .find(|queued| !queued.source.is_mailbox())
-        .is_some_and(|queued| queued.source == QueuedPromptSource::Orchestrator)
+        .is_some_and(|queued| {
+            queued.source == QueuedPromptSource::Orchestrator
+                && !record
+                    .engram
+                    .named_root_continuations
+                    .contains_key(&queued.pending_prompt.id)
+        })
 }
 
 pub(crate) fn dispatch_queue_position(inner: &StateInner, index: usize) -> Option<usize> {

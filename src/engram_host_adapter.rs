@@ -2432,6 +2432,20 @@ pub(crate) struct EngramSessionState {
     /// the grant is still active and its turn did not open in the root, no
     /// turn has (`acceptance_named_root_sighting.rs`). In memory only.
     pub(crate) roots_named_in_turn: Vec<EngramRootNamedInTurn>,
+    /// Host-owned one-shot acceptance continuations keyed by queued `prompt_id`
+    /// (`acceptance_named_root_continuation.rs`). Revalidated before dispatch
+    /// and pruned with `queued_prompts`.
+    pub(crate) named_root_continuations: BTreeMap<String, EngramNamedRootContinuation>,
+    /// One-shot sighting-settlement fence `(store, claim_id, generation)` so a
+    /// turn opened in a named root never loops on repeated absent sightings.
+    /// Retained only while the matching named root is active (bounded by
+    /// `ENGRAM_WORK_SOURCE_ROOT_LIMIT`) and persisted alongside
+    /// `named_root_continuations`.
+    pub(crate) settled_named_root_continuations: Vec<EngramNamedRootSettledKey>,
+    /// Prompt ids of one-shot named-root continuations whose delivery receipt
+    /// must never be manually re-queued as an unscoped Orchestrator prompt.
+    /// Pruned alongside `prompt_deliveries`.
+    pub(crate) non_requeueable_named_root_receipts: BTreeSet<String>,
     /// Host lines put before the agent's prompt about where its turns on
     /// claimed work are measured (`engram_source_root_line`), one per line,
     /// until the runtime accepts a prompt that carried them: a dispatch
@@ -2550,6 +2564,9 @@ impl Default for EngramSessionState {
             runtime_closed_turn_ref: None,
             named_root: None,
             roots_named_in_turn: Vec::new(),
+            named_root_continuations: BTreeMap::new(),
+            settled_named_root_continuations: Vec::new(),
+            non_requeueable_named_root_receipts: BTreeSet::new(),
             pending_source_root_line: None,
             uncredited_feedback_revision: 0,
             retained_history_repair_origins: Vec::new(),

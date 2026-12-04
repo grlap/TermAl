@@ -2426,6 +2426,11 @@ impl AppState {
             Some(claim.claim_fence),
             claim.control_binding.as_ref(),
         )?;
+        // Register the in-flight guard before any authority read/preparation
+        // that can move this work into `Prepared` so a concurrent continuation
+        // drain holds until naming settles instead of dropping as unverified.
+        let _naming_in_flight =
+            EngramNamingWorkInFlightGuard::enter(self, &store, &claim.work_id, session_id);
         let target =
             engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
                 self.bind_fresh_engram_source_root_for_naming_until(
@@ -3227,6 +3232,42 @@ impl AppState {
             &association.binding,
             &naming,
         )?;
+        // Keep any stale continuation as the FIFO barrier until selection
+        // staging finishes (including any off-lock cross-claim predecessor
+        // readback), then prune invalidated continuations and mark the session
+        // to wake when `_naming_in_flight` exits.
+        if let Some(index) = inner.find_session_index(session_id) {
+            let current_named_root = engram_work_source_root_for_claim(
+                &inner.engram_work_source_roots,
+                &store,
+                &claim.work_id,
+                &claim.claim_id,
+            )
+            .cloned();
+            let pruned_continuations = prune_invalid_named_root_continuations_for_work_locked(
+                inner
+                    .session_mut_by_index(index)
+                    .expect("session index should be valid"),
+                &store,
+                &claim.work_id,
+                &claim.claim_id,
+                current_named_root.as_ref(),
+            );
+            // Keeping the in-memory prune on a commit failure is safe: dispatch
+            // revalidates every continuation against the persisted root table via
+            // `engram_named_root_continuation_matches_local_locked` and drops any
+            // reloaded stale entry before promotion.
+            if pruned_continuations
+                && let Err(error) = self.commit_session_locked(&mut inner, session_id)
+            {
+                eprintln!(
+                    "engram> failed persisting pruned named-root continuations for `{session_id}`: {error:#}"
+                );
+            }
+            if pruned_continuations {
+                _naming_in_flight.mark_wake_session_locked(&mut inner);
+            }
+        }
         let (root, source_basis, unmeasured) = match (&validated, basis) {
             (Some((root, _)), Some(basis)) => (Some(root.clone()), Some(basis), None),
             (Some((root, _)), None) => (
