@@ -2,13 +2,14 @@
 // A local npm CLI witness exercises the real owned command and stage boundary;
 // these tests do not download packages, run Cargo or contact a live host.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
   symlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createRun, executeRun, recoverRun, summarize } from "./test-launcher.mjs";
 import { runOwnedCommand } from "./test-process-owner.mjs";
@@ -18,11 +19,12 @@ import { removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 import { withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
 import { writeUiBootstrapFixture } from "./test-ui-bootstrap-fixtures.mjs";
 
+const execFileAsync = promisify(execFile);
 const sourceRoot = realpathSync.native(fileURLToPath(new URL("../", import.meta.url)));
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const capacity = { statfs: () => ({ bavail: 200n * 1024n ** 3n, bsize: 1n }) };
 
-function fixture(t) {
+async function fixture(t) {
   const directory = join(sourceRoot, ".tmp", "ui-bootstrap-fixtures");
   mkdirSync(directory, { recursive: true });
   const canonical = realpathSync.native(directory);
@@ -36,20 +38,20 @@ function fixture(t) {
     ...process.env, TERMAL_BASE_URL: "http://127.0.0.1:0",
     TERMAL_SESSION_ID: "ui-bootstrap-fixture", TERMAL_CLI: process.execPath,
   });
-  const git = (args, cwd = main) => execFileSync("git", args, {
+  const git = async (args, cwd = main) => (await execFileAsync("git", args, {
     cwd, env, encoding: "utf8", windowsHide: true,
-  });
-  git(["init", "--quiet", "--template="]);
+  })).stdout;
+  await git(["init", "--quiet", "--template="]);
   for (const [key, value] of [
     ["user.name", "TermAl Test"], ["user.email", "test@example.invalid"],
     ["core.autocrlf", "false"], ["core.hooksPath", process.platform === "win32" ? "NUL" : "/dev/null"],
-  ]) git(["config", key, value]);
+  ]) await git(["config", key, value]);
   Object.assign(env, writeUiBootstrapFixture(main, join(main, ".git")));
-  git(["add", "--", ".gitignore", "ui/package.json", "ui/package-lock.json"]);
-  git(["commit", "--quiet", "--no-gpg-sign", "-m", "fixture"]);
+  await git(["add", "--", ".gitignore", "ui/package.json", "ui/package-lock.json"]);
+  await git(["commit", "--quiet", "--no-gpg-sign", "-m", "fixture"]);
   const root = join(base, "fresh candidate");
-  git(["worktree", "add", "--quiet", "--detach", root, "HEAD"]);
-  const admin = realpathSync.native(git(["rev-parse", "--absolute-git-dir"], root).trim());
+  await git(["worktree", "add", "--quiet", "--detach", root, "HEAD"]);
+  const admin = realpathSync.native((await git(["rev-parse", "--absolute-git-dir"], root)).trim());
   env.FIXTURE_UI_CWD = join(root, "ui");
   const events = env.FIXTURE_UI_EVENTS;
   const stages = uiDependencyFiles.map((name, index) => ({
@@ -57,12 +59,13 @@ function fixture(t) {
     args: [join(root, "ui", name)], cwd: join(root, "ui"),
   }));
   assert.equal(existsSync(join(root, "ui/node_modules")), false);
-  assert.equal(git(["status", "--porcelain"], root), "");
+  assert.equal(await git(["status", "--porcelain"], root), "");
   return { root, main, base, admin, env, events, stages, git };
 }
 
+describe("ui-bootstrap", { concurrency: 4 }, () => {
 test("a fresh linked worktree bootstraps before readiness and either UI stage", async (t) => {
-  const { root, env, events, stages, git } = fixture(t);
+  const { root, env, events, stages, git } = await fixture(t);
   await withHostedRegistrationFixture(root, env, async (hosted) => {
     const lock = readFileSync(join(root, "ui/package-lock.json"));
     const runDir = await createRun({ root, full: true, stages,
@@ -85,13 +88,13 @@ test("a fresh linked worktree bootstraps before readiness and either UI stage", 
     assert.ok(setup.processOwner?.ledger, "the real setup uses owned process execution");
     assert.match(readFileSync(setup.log, "utf8"), /locked development dependencies/u);
     assert.deepEqual(readFileSync(join(root, "ui/package-lock.json")), lock);
-    assert.equal(git(["status", "--porcelain"], root), "");
+    assert.equal(await git(["status", "--porcelain"], root), "");
     assert.equal(result.before, result.after);
   });
 });
 
 test("npm setup failure is terminal before readiness with both UI stages unrun", async (t) => {
-  const { root, env, events, stages } = fixture(t);
+  const { root, env, events, stages } = await fixture(t);
   await withHostedRegistrationFixture(root, { ...env, FIXTURE_UI_MODE: "fail" }, async (hosted) => {
     const runDir = await createRun({ root, full: true, stages }, hosted);
     let ready = false;
@@ -114,7 +117,7 @@ test("npm setup failure is terminal before readiness with both UI stages unrun",
 });
 
 test("missing npm records its setup phase even though no process log exists", async (t) => {
-  const { root, env, stages } = fixture(t);
+  const { root, env, stages } = await fixture(t);
   await withHostedRegistrationFixture(root, env, async (hosted) => {
     const runDir = await createRun({ root, full: true, stages }, hosted);
     let ready = false;
@@ -130,7 +133,7 @@ test("missing npm records its setup phase even though no process log exists", as
 });
 
 test("a missing TypeScript entrypoint becomes a durable setup failure before readiness", async (t) => {
-  const { root, env, stages } = fixture(t);
+  const { root, env, stages } = await fixture(t);
   await withHostedRegistrationFixture(root, { ...env, FIXTURE_UI_MODE: "missing-entrypoints" }, async (hosted) => {
     const runDir = await createRun({ root, full: true, stages }, hosted);
     let ready = false;
@@ -151,7 +154,7 @@ test("a missing TypeScript entrypoint becomes a durable setup failure before rea
 });
 
 test("focused execution does not install UI dependencies", async (t) => {
-  const { root, env, events } = fixture(t);
+  const { root, env, events } = await fixture(t);
   await withHostedRegistrationFixture(root, env, async (hosted) => {
     const runDir = await createRun({ root, full: false, scope: "focused", stages: [
       { name: "focused", command: process.execPath, args: ["-e", "console.log('focused fixture')"] },
@@ -165,8 +168,8 @@ test("focused execution does not install UI dependencies", async (t) => {
 });
 
 test("bootstrap refuses an untracked lockfile before invoking npm", async (t) => {
-  const { root, env, admin, git } = fixture(t);
-  git(["rm", "--cached", "--", "ui/package-lock.json"], root);
+  const { root, env, admin, git } = await fixture(t);
+  await git(["rm", "--cached", "--", "ui/package-lock.json"], root);
   let ran = false;
   await assert.rejects(bootstrapUiDependencies(root, {
     env, log: join(admin, "setup.log"), run: () => { ran = true; },
@@ -175,7 +178,7 @@ test("bootstrap refuses an untracked lockfile before invoking npm", async (t) =>
 });
 
 test("bootstrap refuses a shared node_modules junction before invoking npm", async (t) => {
-  const { root, main, env, admin } = fixture(t);
+  const { root, main, env, admin } = await fixture(t);
   const shared = join(main, "ui/node_modules");
   mkdirSync(shared);
   const marker = join(shared, "untouched");
@@ -193,7 +196,7 @@ test("bootstrap refuses a shared node_modules junction before invoking npm", asy
 // must perform no npm operation, and a stale lock must leave its bytes intact.
 for (const stale of [false, true]) {
   test(`an existing installation with an inbound link is ${stale ? "refused unchanged when stale" : "reused without npm when locked"}`, async (t) => {
-    const { root, main, env, admin } = fixture(t);
+    const { root, main, env, admin } = await fixture(t);
     const ui = join(root, "ui"), modules = join(ui, "node_modules");
     const dependency = { version: "1.0.0", integrity: "fixture-integrity", dev: true };
     const lock = json(join(ui, "package-lock.json"));
@@ -227,8 +230,9 @@ for (const stale of [false, true]) {
 }
 
 test("interrupting owned UI setup records interruption and leaves stages unrun", async (t) => {
-  const { root, env, stages } = fixture(t);
-  await withHostedRegistrationFixture(root, env, async (hosted) => {
+  const { root, env, stages } = await fixture(t);
+  const waitEnv = { ...env, FIXTURE_UI_MODE: "wait", FIXTURE_UI_OWNER: String(process.pid) };
+  await withHostedRegistrationFixture(root, waitEnv, async (hosted) => {
     const runDir = await createRun({ root, full: true, stages }, hosted);
     const controller = new AbortController();
     let ready = false;
@@ -253,8 +257,8 @@ test("interrupting owned UI setup records interruption and leaves stages unrun",
 
 test("Windows cleanup requires command release even after job accounting is empty", {
   skip: process.platform !== "win32",
-}, (t) => {
-  const { root, admin, env } = fixture(t);
+}, async (t) => {
+  const { root, admin, env } = await fixture(t);
   const scratch = join(admin, "compiler");
   mkdirSync(scratch);
   const probe = join(admin, "release-order.ps1");
@@ -296,7 +300,7 @@ try {
 `);
   const powershell = join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:/Windows",
     "System32/WindowsPowerShell/v1.0/powershell.exe");
-  const output = execFileSync(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive",
+  const { stdout: output } = await execFileAsync(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive",
     "-ExecutionPolicy", "Bypass", "-File", probe,
     "-Source", join(sourceRoot, "scripts/test-process-owner-windows.cs"),
     "-Node", process.execPath, "-Directory", root], {
@@ -308,7 +312,7 @@ try {
 
 for (const matchingNonce of [false, true]) {
   test(`setup recovery waits for its owner then ${matchingNonce ? "imports exact cleanup" : "rejects a foreign cleanup ledger"}`, async (t) => {
-    const { root, env, stages } = fixture(t);
+    const { root, env, stages } = await fixture(t);
     await withHostedRegistrationFixture(root, env, async (hosted) => {
       const runDir = await createRun({ root, full: true, stages, notifyTo: "fixture-coordinator" }, hosted);
       const resultPath = join(runDir, "results.json");
@@ -346,7 +350,7 @@ for (const matchingNonce of [false, true]) {
 
 for (const mode of ["missing-entrypoints", "changed-lockfile"]) {
   test(`successful npm exit cannot hide ${mode}`, async (t) => {
-    const { root, env, admin } = fixture(t);
+    const { root, env, admin } = await fixture(t);
     await assert.rejects(bootstrapUiDependencies(root, {
       env, log: join(admin, "setup.log"), npmCli: () => "fixture-npm-cli.js",
       run: async () => {
@@ -368,8 +372,8 @@ for (const mode of ["missing-entrypoints", "changed-lockfile"]) {
   });
 }
 
-test("npm resolution uses standard Node installation layouts without shell shims", (t) => {
-  const { base } = fixture(t);
+test("npm resolution uses standard Node installation layouts without shell shims", async (t) => {
+  const { base } = await fixture(t);
   const node = join(base, "toolchain", process.platform === "win32" ? "node.exe" : "node");
   const cli = join(dirname(node), "node_modules/npm/bin/npm-cli.js");
   mkdirSync(dirname(cli), { recursive: true });
@@ -382,8 +386,8 @@ test("npm resolution uses standard Node installation layouts without shell shims
   assert.throws(() => resolveNpmCli({ PATH: "" }, missing), /npm CLI is unavailable/u);
 });
 
-test("npm resolution supports lib layouts and skips non-npm inherited entrypoints", (t) => {
-  const { base } = fixture(t);
+test("npm resolution supports lib layouts and skips non-npm inherited entrypoints", async (t) => {
+  const { base } = await fixture(t);
   const node = join(base, "prefix/bin/node");
   const cli = join(base, "prefix/lib/node_modules/npm/bin/npm-cli.js");
   mkdirSync(dirname(node), { recursive: true });
@@ -399,8 +403,8 @@ test("npm resolution supports lib layouts and skips non-npm inherited entrypoint
   assert.equal(resolveNpmCli({ PATH: "", npm_execpath: inherited }, node), realpathSync(inherited));
 });
 
-test("npm resolution follows a POSIX PATH npm symlink", { skip: process.platform === "win32" }, (t) => {
-  const { base } = fixture(t);
+test("npm resolution follows a POSIX PATH npm symlink", { skip: process.platform === "win32" }, async (t) => {
+  const { base } = await fixture(t);
   const node = join(base, "node-only/node");
   const cli = join(base, "separate/npm-cli.js"), bin = join(base, "path-bin");
   mkdirSync(dirname(node), { recursive: true });
@@ -410,4 +414,5 @@ test("npm resolution follows a POSIX PATH npm symlink", { skip: process.platform
   writeFileSync(cli, "fixture npm");
   symlinkSync(cli, join(bin, "npm"));
   assert.equal(resolveNpmCli({ PATH: bin }, node), realpathSync(cli));
+});
 });

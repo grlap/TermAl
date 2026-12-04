@@ -119,6 +119,7 @@ export const helperSupportFiles = Object.freeze([
   "scripts/test-launcher-registration-fixtures.mjs",
   "scripts/test-launcher-source-owner-fixture.mjs",
   "scripts/test-launcher-lifecycle-tests.mjs",
+  "scripts/test-launcher-test-fixtures.mjs",
   "scripts/test-process-owner.mjs",
   "scripts/test-process-owner-windows.mjs",
   "scripts/test-process-owner-posix.mjs",

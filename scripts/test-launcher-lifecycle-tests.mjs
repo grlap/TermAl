@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, symlinkSync, writeFileSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import test from "node:test";
+import { basename, dirname, join, resolve } from "node:path";
+import test, { describe } from "node:test";
 import { promisify } from "node:util";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -20,6 +20,46 @@ const gone = (pid) => {
   try { process.kill(pid, 0); return false; }
   catch (error) { return error.code === "ESRCH"; }
 };
+// Inspect a live PID's command line to distinguish our witness from a recycled
+// PID. Fast-path ESRCH; treat POSIX zombies as still unreaped ("alive"),
+// require positive replacement evidence (a readable non-empty command line
+// lacking our marker) or a follow-up ESRCH before reporting "gone", and fail
+// closed ("unknown") on unreadable or erroring probes.
+const processCommandLine = (pid) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return { kind: "error" };
+  if (process.platform === "win32") {
+    const query = spawnSync("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-Command",
+      `$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; $p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction Stop; if ($null -eq $p) { [Console]::Out.Write('EXITED') } elseif ($null -eq $p.CommandLine -or $p.CommandLine.Length -eq 0) { [Console]::Out.Write('UNREADABLE') } else { [Console]::Out.Write('CMD:' + $p.CommandLine) }`,
+    ], { encoding: "utf8", windowsHide: true });
+    if (query.error || query.status !== 0 || query.stderr.trim() !== "") return { kind: "error" };
+    if (query.stdout === "EXITED") return { kind: "exited" };
+    if (query.stdout === "UNREADABLE") return { kind: "unreadable" };
+    if (query.stdout.startsWith("CMD:")) return { kind: "command", value: query.stdout.slice(4) };
+    return { kind: "error" };
+  }
+  const query = spawnSync("ps", ["-ww", "-o", "stat=,args=", "-p", String(pid)], { encoding: "utf8" });
+  if (query.error || query.stderr.trim() !== "") return { kind: "error" };
+  if (query.status !== 0) return { kind: "exited" };
+  const match = query.stdout.trim().match(/^(\S+)(?:\s+(.*))?$/su);
+  if (!match) return { kind: "unreadable" };
+  const [, stat, args = ""] = match;
+  if (stat.startsWith("Z")) return { kind: "zombie" };
+  if (args.length === 0 || (args.startsWith("[") && args.endsWith("]"))) return { kind: "unreadable" };
+  return { kind: "command", value: args };
+};
+const witnessState = (pid, marker, { probeCommandLine = processCommandLine, isGone = gone } = {}) => {
+  if (isGone(pid)) return "gone";
+  const observed = probeCommandLine(pid);
+  if (observed.kind === "zombie") return "alive";
+  if (observed.kind === "command") {
+    return observed.value.includes(marker) ? "alive" : "gone";
+  }
+  if (observed.kind === "exited") {
+    return isGone(pid) ? "gone" : "unknown";
+  }
+  return "unknown";
+};
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 async function waitForFile(path, signal) {
   while (!existsSync(path)) {
@@ -34,6 +74,8 @@ async function waitForFile(path, signal) {
 // Readiness and release files are barriers; elapsed time decides no assertion.
 function processTree(t, root, env) {
   const path = (name) => join(root, ".git", `lifecycle-${name}`);
+  const witnessToken = `termal-lifecycle-witness-${randomBytes(12).toString("hex")}`;
+  const markerFor = (name) => `${witnessToken}-${name}`;
   const leaf = path("leaf.cjs");
   writeFileSync(leaf, [
     "const fs = require('node:fs');",
@@ -44,6 +86,7 @@ function processTree(t, root, env) {
     "setInterval(() => { if (fs.existsSync(release) || !ownerAlive()) process.exit(0); }, 10);",
   ].join("\n"));
   const command = path("command.cjs");
+  const commandArgs = [command, markerFor("command")];
   writeFileSync(command, [
     "const fs = require('node:fs');",
     "const { spawn } = require('node:child_process');",
@@ -53,7 +96,7 @@ function processTree(t, root, env) {
     // private Windows job kills ordinary Node children when this Node parent
     // exits. Skipping that extra job models a native Cargo/test descendant;
     // it does not request breakaway from a strict enclosing launcher job.
-    `spawn(process.execPath, [${JSON.stringify(leaf)}, ${JSON.stringify(path("grandchild.pid"))}, ${JSON.stringify(path("release-grandchild"))}, String(owner)], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' });`,
+    `spawn(process.execPath, [${JSON.stringify(leaf)}, ${JSON.stringify(path("grandchild.pid"))}, ${JSON.stringify(path("release-grandchild"))}, String(owner), ${JSON.stringify(markerFor("grandchild"))}], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' });`,
     "fs.writeSync(1, 'running 1 test\\n');",
     `fs.writeFileSync(${JSON.stringify(path("command.pid") + ".partial")}, JSON.stringify({ pid: process.pid, parent: process.ppid }));`,
     `fs.renameSync(${JSON.stringify(path("command.pid") + ".partial")}, ${JSON.stringify(path("command.pid"))});`,
@@ -67,9 +110,15 @@ function processTree(t, root, env) {
     "}, 10);",
   ].join("\n"));
   const sibling = spawn(process.execPath, [
-    leaf, path("sibling.pid"), path("release-sibling"), String(process.pid),
+    leaf, path("sibling.pid"), path("release-sibling"), String(process.pid), markerFor("sibling"),
   ], { cwd: dirname(root), env, windowsHide: true, stdio: "ignore" });
   const siblingClosed = new Promise((resolve) => sibling.once("close", resolve));
+  const state = (name, pid) => {
+    if (name === "sibling") {
+      return sibling.exitCode !== null || sibling.signalCode !== null || gone(pid) ? "gone" : "alive";
+    }
+    return witnessState(pid, markerFor(name));
+  };
   const release = (name) => writeFileSync(path(`release-${name}`), "release");
   const releaseAll = () => {
     for (const name of ["command", "grandchild", "sibling"]) release(name);
@@ -84,13 +133,20 @@ function processTree(t, root, env) {
     for (const name of ["command", "grandchild"]) {
       if (!existsSync(path(`${name}.pid`))) continue;
       const { pid } = JSON.parse(readFileSync(path(`${name}.pid`), "utf8"));
-      while (!gone(pid)) await tick();
+      while (true) {
+        const current = state(name, pid);
+        assert.notEqual(current, "unknown", `unable to verify cleanup of ${name} pid ${pid}`);
+        if (current === "gone") break;
+        await tick();
+      }
     }
     t.signal.removeEventListener("abort", releaseAll);
   })();
   t.after(cleanup);
   return {
     command,
+    commandArgs,
+    state,
     release,
     cleanup,
     path,
@@ -116,7 +172,53 @@ function processTree(t, root, env) {
 }
 
 export function registerLauncherLifecycleTests({ repository, stage, json, isolatedDetachedRepository, copiedLauncherFiles }) {
-  test("detached focused CLI reports verification only after committed worker startup", { timeout: 120_000 }, async (t) => {
+  // Keep agent-created fixture files inside this checkout under Greg's rule,
+  // even when an outer runner selected a user/system temporary managed root.
+  // The repository helper removes passing fixtures and preserves failed ones
+  // here for the holder's explicit PID audit and failure investigation.
+  const fixtureDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".tmp", "launcher-lifecycle");
+  const lifecycleRepository = (t, callback) => {
+    mkdirSync(fixtureDirectory, { recursive: true });
+    return repository(t, callback, undefined, fixtureDirectory);
+  };
+
+  describe("lifecycle-early", { concurrency: 4 }, () => {
+  test("witness liveness distinguishes our marker, PID reuse, zombies, and fail-closed unreadable probes", async () => {
+    const marker = `termal-witness-live-${randomBytes(12).toString("hex")}`;
+    const otherMarker = `termal-witness-other-${randomBytes(12).toString("hex")}`;
+    const child = spawn(process.execPath, [
+      "-e", "process.on('disconnect', () => process.exit(0)); setInterval(() => {}, 1000);", marker,
+    ], {
+      windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+    const closed = new Promise((resolveClose) => child.once("close", resolveClose));
+    try {
+      assert.equal(witnessState(child.pid, marker), "alive");
+      assert.equal(witnessState(child.pid, otherMarker), "gone");
+      assert.equal(witnessState(child.pid, marker, {
+        probeCommandLine: () => ({ kind: "zombie" }),
+        isGone: () => false,
+      }), "alive");
+      assert.equal(witnessState(child.pid, marker, {
+        probeCommandLine: () => ({ kind: "unreadable" }),
+        isGone: () => false,
+      }), "unknown");
+      assert.equal(witnessState(child.pid, marker, {
+        probeCommandLine: () => ({ kind: "error" }),
+        isGone: () => false,
+      }), "unknown");
+      assert.equal(witnessState(child.pid, marker, {
+        probeCommandLine: () => ({ kind: "exited" }),
+        isGone: () => false,
+      }), "unknown");
+    } finally {
+      child.kill("SIGKILL");
+      await closed;
+    }
+    assert.equal(witnessState(child.pid, marker), "gone");
+  });
+
+  test("detached focused CLI reports verification only after committed worker startup", async (t) => {
     await isolatedDetachedRepository(t, async (root, env) => {
       const scripts = join(root, "scripts");
       mkdirSync(scripts);
@@ -157,17 +259,8 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
     });
   });
 
-  // Keep agent-created fixture files inside this checkout under Greg's rule,
-  // even when an outer runner selected a user/system temporary managed root.
-  // The repository helper removes passing fixtures and preserves failed ones
-  // here for the holder's explicit PID audit and failure investigation.
-  const fixtureDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".tmp", "launcher-lifecycle");
-  const lifecycleRepository = (t, callback) => {
-    mkdirSync(fixtureDirectory, { recursive: true });
-    return repository(t, callback, undefined, fixtureDirectory);
-  };
   if (process.platform === "win32") {
-    test("focused lifecycle: owned Git Bash captures stdout and stderr", { timeout: 15_000 }, async (t) => {
+    test("focused lifecycle: owned Git Bash captures stdout and stderr", async (t) => {
       await lifecycleRepository(t, async (root, env) => {
         const { command } = requiredStages(process.platform, env).find((entry) => entry.name === "rust-tests");
         const log = join(root, ".git", "owned-bash.log");
@@ -514,6 +607,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       }
     });
   }
+  });
 
   test("focused lifecycle: failed stall and resume saves recover without more output and allow episode two", async (t) => {
     await lifecycleRepository(t, async (root) => {
@@ -561,7 +655,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       const tree = processTree(t, root, env);
       const controller = new AbortController();
       const runDir = await createRun({ root, stages: [{
-        name: "focused", command: process.execPath, args: [tree.command],
+        name: "focused", command: process.execPath, args: tree.commandArgs,
       }] }, env);
       const running = executeRun(runDir, env, { signal: controller.signal });
       try {
@@ -573,9 +667,9 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         // command; the grandchild must still be reaped by the owner.
         tree.release("command");
         const result = await running;
-        assert.equal(gone(pids.grandchild), true,
+        assert.equal(tree.state("grandchild", pids.grandchild), "gone",
           `launcher returned with its real grandchild ${pids.grandchild} still alive`);
-        assert.equal(gone(pids.sibling), false, "an unrelated process must survive");
+        assert.equal(tree.state("sibling", pids.sibling), "alive", "an unrelated process must survive");
         const [stage] = result.stages;
         const owner = json(stage.processOwner.ledger);
         assert.equal(owner.nonce, stage.processOwner.nonce);
@@ -621,7 +715,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       delete env.NODE_TEST_CONTEXT;
       const tree = processTree(t, root, env);
       const runDir = await createRun({ root, stages: [{
-        name: "focused", command: process.execPath, args: [tree.command],
+        name: "focused", command: process.execPath, args: tree.commandArgs,
       }] }, env);
       let clock = 0;
       const notices = [];
@@ -646,8 +740,8 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         assert.equal(stalled.stages[0].stall?.state, "stalled",
           "a quiet active test must leave a durable stall observation");
         assert.equal(stalled.state, "running");
-        assert.equal(gone(pids.command), false);
-        assert.equal(gone(pids.grandchild), false);
+        assert.equal(tree.state("command", pids.command), "alive");
+        assert.equal(tree.state("grandchild", pids.grandchild), "alive");
         assert.equal(notices.length, 1, "one notice, not one per polling tick");
         assert.equal(notices[0].pid, pids.command);
         assert.equal(notices[0].runId, stalled.runId);
@@ -774,7 +868,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       delete env.NODE_TEST_CONTEXT;
       const tree = processTree(t, root, env);
       const runDir = await createRun({ root, stages: [{
-        name: "cancellation-witness", command: process.execPath, args: [tree.command],
+        name: "cancellation-witness", command: process.execPath, args: tree.commandArgs,
       }] }, env);
       const launcher = fileURLToPath(new URL("./test-launcher.mjs", import.meta.url));
       const key = randomBytes(32).toString("hex");
@@ -863,9 +957,9 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         assert.equal(result.cancelled, true);
         assert.equal(result.reason, "cancelled");
         assert.equal(result.stages[0].cleanup.state, "reaped");
-        assert.equal(gone(pids.command), true);
-        assert.equal(gone(pids.grandchild), true);
-        assert.equal(gone(pids.sibling), false);
+        assert.equal(tree.state("command", pids.command), "gone");
+        assert.equal(tree.state("grandchild", pids.grandchild), "gone");
+        assert.equal(tree.state("sibling", pids.sibling), "alive");
         const summary = await summarize(runDir);
         assert.match(summary, /^CANCELLED /u);
         assert.doesNotMatch(summary, /INVESTIGATION REQUIRED/u);
@@ -886,7 +980,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       delete env.NODE_TEST_CONTEXT;
       const tree = processTree(t, root, env);
       const runDir = await createRun({ root, detached: true, stages: [{
-        name: "focused", command: process.execPath, args: [tree.command],
+        name: "focused", command: process.execPath, args: tree.commandArgs,
       }] }, env);
       const key = randomBytes(32).toString("hex");
       const launcher = fileURLToPath(new URL("./test-launcher.mjs", import.meta.url));
@@ -910,9 +1004,9 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         const exit = await waitForExit();
         assert.equal(exit.code, 1);
         assert.equal(json(join(runDir, "results.json")).cancelled, true);
-        assert.equal(gone(pids.command), true);
-        assert.equal(gone(pids.grandchild), true);
-        assert.equal(gone(pids.sibling), false);
+        assert.equal(tree.state("command", pids.command), "gone");
+        assert.equal(tree.state("grandchild", pids.grandchild), "gone");
+        assert.equal(tree.state("sibling", pids.sibling), "alive");
       } finally {
         tree.release("command");
         tree.release("grandchild");
@@ -940,7 +1034,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
     await lifecycleRepository(t, async (root, sourceEnv) => {
       const env = { ...sourceEnv }; delete env.NODE_TEST_CONTEXT;
       const tree = processTree(t, root, env);
-      const runDir = await createRun({ root, stages: [{ name: "focused", command: process.execPath, args: [tree.command] }] }, env);
+      const runDir = await createRun({ root, stages: [{ name: "focused", command: process.execPath, args: tree.commandArgs }] }, env);
       const running = executeRun(runDir, env);
       try {
         const pids = await tree.ready(running);
@@ -949,8 +1043,8 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         assert.equal(result.state, "passed", JSON.stringify(result));
         assert.equal(result.stages[0].cleanup.trigger, "command-exit");
         assert.equal(result.stages[0].cleanup.state, "reaped");
-        assert.equal(gone(pids.grandchild), true);
-        assert.equal(gone(pids.sibling), false);
+        assert.equal(tree.state("grandchild", pids.grandchild), "gone");
+        assert.equal(tree.state("sibling", pids.sibling), "alive");
         t.diagnostic(`normal-exit root=${pids.command}, leaf=${pids.grandchild} gone; sibling=${pids.sibling} survives`);
       } finally { tree.release("command"); tree.release("grandchild"); await running; await tree.cleanup(); }
     });
@@ -961,7 +1055,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       const env = { ...sourceEnv };
       delete env.NODE_TEST_CONTEXT;
       const tree = processTree(t, root, env);
-      const command = spawn(process.execPath, [tree.command], {
+      const command = spawn(process.execPath, tree.commandArgs, {
         cwd: dirname(root), env, windowsHide: true, stdio: "ignore",
       });
       const commandClosed = new Promise((resolveClose) => command.once("close", resolveClose));
@@ -970,9 +1064,9 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         assert.equal(pids.command, command.pid);
         tree.release("command");
         await commandClosed;
-        assert.equal(gone(pids.grandchild), false,
+        assert.equal(tree.state("grandchild", pids.grandchild), "alive",
           "the fixture must expose a surviving descendant when no launcher owns its tree");
-        assert.equal(gone(pids.sibling), false);
+        assert.equal(tree.state("sibling", pids.sibling), "alive");
         t.diagnostic(`control parent=${pids.command} exited; independent grandchild=${pids.grandchild} still alive; sibling=${pids.sibling}`);
       } finally {
         tree.release("command");
@@ -990,7 +1084,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         delete env.NODE_TEST_CONTEXT;
         const tree = processTree(t, root, env);
         const runDir = await createRun({ root, stages: [{
-          name: "focused", command: process.execPath, args: [tree.command],
+          name: "focused", command: process.execPath, args: tree.commandArgs,
         }] }, env);
         const launcher = fileURLToPath(new URL("./test-launcher.mjs", import.meta.url));
         const worker = spawn(process.execPath, [launcher, "_run", runDir], {
@@ -1014,6 +1108,19 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
           const pids = await tree.ready(closed);
           const owner = json(join(runDir, "results.json")).stages[0].processOwner;
           assert.ok(owner.pid > 0 && owner.pid !== pids.command);
+          // Capture this exact Windows PowerShell bootstrap's unique -CompilerScratch
+          // path while it is guaranteed alive holding the command job, so PID reuse
+          // by another concurrent launcher owner cannot collide on the script name.
+          let bootstrapMarker;
+          if (Number.isSafeInteger(owner.bootstrapPid) && owner.bootstrapPid > 0) {
+            const bootstrapProbe = processCommandLine(owner.bootstrapPid);
+            assert.equal(bootstrapProbe.kind, "command",
+              `unable to inspect live bootstrap pid ${owner.bootstrapPid}: ${bootstrapProbe.kind}`);
+            const scratchMatch = bootstrapProbe.value.match(/-CompilerScratch\s+(?:"([^"]+)"|(\S+))/u);
+            assert.ok(scratchMatch,
+              `missing unique -CompilerScratch argument on bootstrap pid ${owner.bootstrapPid}`);
+            bootstrapMarker = scratchMatch[1] ?? scratchMatch[2];
+          }
           worker.kill(termination); // Only the exact fixture ChildProcess handle.
           await closed;
           const ledger = JSON.parse(await waitForFile(owner.ledger, t.signal));
@@ -1021,17 +1128,32 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
           // merely asking a reusable PID to stop.
           assert.equal(ledger.nonce, owner.nonce);
           assert.equal(ledger.cleanup.state, "reaped", JSON.stringify(ledger));
-          assert.equal(gone(pids.command), true);
-          assert.equal(gone(pids.grandchild), true);
-          assert.equal(gone(pids.sibling), false);
-          while (!gone(owner.pid)) await tick();
+          assert.equal(tree.state("command", pids.command), "gone");
+          assert.equal(tree.state("grandchild", pids.grandchild), "gone");
+          assert.equal(tree.state("sibling", pids.sibling), "alive");
+          const guardianMarker = (pid) => (
+            pid === owner.bootstrapPid ? bootstrapMarker : basename(runDir)
+          );
+          for (const guardianPid of [owner.pid, owner.bootstrapPid].filter(
+            (pid) => Number.isSafeInteger(pid) && pid > 0,
+          )) {
+            while (true) {
+              const guardianState = witnessState(guardianPid, guardianMarker(guardianPid));
+              assert.notEqual(guardianState, "unknown", `unable to inspect process owner pid ${guardianPid}`);
+              if (guardianState === "gone") break;
+              t.signal.throwIfAborted();
+              await tick();
+            }
+          }
           const current = json(join(runDir, "results.json"));
           assert.notEqual(current.state, "passed");
           if (termination !== "SIGKILL" && process.platform !== "win32") {
             assert.equal(current.interrupted, true, "native signal must pass through the launcher's abort handler");
           }
           if (!current.ended) {
-            await recoverRun(runDir, env);
+            await recoverRun(runDir, env, {
+              isAlive: (pid) => witnessState(pid, guardianMarker(pid)) !== "gone",
+            });
             const recovered = json(join(runDir, "results.json"));
             assert.equal(recovered.state, "failed");
             assert.equal(recovered.interrupted, true);

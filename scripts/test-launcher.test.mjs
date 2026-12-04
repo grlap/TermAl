@@ -1,6 +1,7 @@
 // Exercises the shared test-launcher contract without running product gates.
 import assert from "node:assert/strict";
-import childProcess, { execFileSync, spawn } from "node:child_process";
+import childProcess, { execFile, execFileSync, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { runOwnedCommand } from "./test-process-owner.mjs";
@@ -25,7 +26,7 @@ import fs, {
 } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
-import test, { after } from "node:test";
+import test, { describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   categoryRequiredFiles,
@@ -63,18 +64,29 @@ import { isolatedGitEnvironment } from "./git-environment.mjs";
 import { cargoConfigTexts, focusedCountSummaryLines, focusedTestCounts, focusedTestThreads } from "./test-counts.mjs";
 import { removeFixture, removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 import { testTempDirectory } from "./test-temp-root.mjs";
-import { registerLauncherRegistrationTests, withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
-import { registerLauncherLifecycleTests } from "./test-launcher-lifecycle-tests.mjs";
-import { writeUiBootstrapFixture } from "./test-ui-bootstrap-fixtures.mjs";
+import { withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
+import {
+  capacity,
+  copiedLauncherFiles,
+  fixtureEnv,
+  GiB,
+  isolatedDetachedRepository,
+  json,
+  launcherScript,
+  logPath,
+  nativeStatfsSync,
+  ownerAliveSource,
+  processGone,
+  projectRoot,
+  repository,
+  sourceMetadataRepository,
+  stage,
+  untilFileExistsSource,
+  workerExit,
+  writeDiskCapacityFixture,
+} from "./test-launcher-test-fixtures.mjs";
 import * as launcherSourceMetadata from "./test-launcher.mjs";
 
-const fixtureEnv = {
-  ...process.env,
-  // A missed fixture override must fail locally, never reach the live host.
-  TERMAL_BASE_URL: "http://127.0.0.1:0",
-  TERMAL_SESSION_ID: "fixture-owner",
-  TERMAL_CLI: process.execPath,
-};
 // Writes a fixture-owned stand-in for a toolchain executable that runs this
 // Node. Windows gets a copy of node.exe, which is self-contained. Elsewhere a
 // copied binary may not start: Homebrew's macOS node loads libnode through an
@@ -89,31 +101,6 @@ function writeNodeStandIn(path) {
   writeFileSync(path, `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`);
   chmodSync(path, 0o755);
 }
-const launcherScript = fileURLToPath(new URL("./test-launcher.mjs", import.meta.url));
-const projectRoot = fileURLToPath(new URL("../", import.meta.url));
-// Private launcher copies must include its complete runtime dependency
-// closure, including the native helpers selected only when a stage executes.
-const copiedLauncherFiles = Object.freeze([
-  "test-launcher.mjs", "test-launcher-source.mjs", "test-launcher-input.mjs", "test-launcher-dart-report.mjs",
-  "test-launcher-helper-plan.json",
-  "test-run-registration.mjs", "test-ui-bootstrap.mjs",
-  "source-id-budget.mjs", "source-id-budget-ms.json", "engram-call-budget-ms.json",
-  "git-environment.mjs",
-  "test-temp-root.mjs", "test-durations.mjs", "node-test-duration-reporter.mjs",
-  "test-categories-plan.mjs", "test-counts.mjs", "test-process-owner.mjs",
-  "test-command-progress.mjs", "test-run-cancellation.mjs", "test-process-owner-posix.mjs",
-  "test-process-owner-windows.mjs",
-  "test-process-owner-windows.ps1", "test-process-owner-windows.cs",
-]);
-const stage = (name, source = "") => ({
-  name,
-  command: process.execPath,
-  args: ["-e", source],
-});
-const json = (path) => JSON.parse(readFileSync(path, "utf8"));
-const logPath = (runDir, entry) => isAbsolute(entry.log) ? entry.log : join(runDir, entry.log);
-const GiB = 1024n ** 3n;
-const capacity = (bytes) => ({ bavail: bytes, bsize: 1n });
 
 function dartSdkFixture(root, env) {
   const windows = process.platform === "win32";
@@ -131,16 +118,16 @@ function dartSdkFixture(root, env) {
     "  if (path.basename(process.argv[1]) === 'test') args.unshift('test');",
     "  const reporterIndex = args.indexOf('--file-reporter');",
     "  const report = reporterIndex === -1 ? undefined : args[reporterIndex + 1];",
-    "  const { DART_FIXTURE_RELEASE, DART_FIXTURE_ARGV, DART_FIXTURE_EXIT } = process.env;",
+    "  const { DART_FIXTURE_RELEASE, DART_FIXTURE_OWNER, DART_FIXTURE_ARGV, DART_FIXTURE_EXIT } = process.env;",
     "  fs.writeFileSync(DART_FIXTURE_ARGV, JSON.stringify(args));",
     "  if (DART_FIXTURE_RELEASE) {",
-    "    await new Promise((resolve, reject) => {",
-    "      const timer = setTimeout(() => { watcher.close(); reject(new Error('fixture release timed out')); }, 20000);",
-    "      const check = () => {",
-    "        if (!fs.existsSync(DART_FIXTURE_RELEASE)) return;",
-    "        clearTimeout(timer); watcher.close(); resolve();",
-    "      };",
+    "    const owner = Number(DART_FIXTURE_OWNER);",
+    "    const ownerAlive = () => { if (!Number.isInteger(owner) || owner <= 0) return true; try { process.kill(owner, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };",
+    "    await new Promise((resolve) => {",
+    "      const finish = () => { clearInterval(poll); watcher.close(); resolve(); };",
+    "      const check = () => { if (fs.existsSync(DART_FIXTURE_RELEASE) || !ownerAlive()) finish(); };",
     "      const watcher = fs.watch(path.dirname(DART_FIXTURE_RELEASE), check);",
+    "      const poll = setInterval(check, 25);",
     "      check();",
     "    });",
     "  } else if (report?.startsWith('json:')) {",
@@ -177,6 +164,7 @@ async function sdkRun(root, command, env, args) {
   }, env);
 }
 
+describe("launcher-dart-sdk", { concurrency: 6 }, () => {
 test("focused Dart SDK forwards native argv and retains its own reporter", async (t) => {
   await repository(t, async (root, env) => {
     const { sdk, childEnv, bytes, runnerSource } = dartSdkFixture(root, env);
@@ -219,13 +207,48 @@ test("focused Dart SDK overlapping runs cannot adopt another run's reporter", as
   await repository(t, async (root, env) => {
     const { sdk, childEnv, bytes } = dartSdkFixture(root, env);
     const release = join(sdk, "release-first");
-    const firstEnv = { ...childEnv, DART_FIXTURE_ARGV: join(sdk, "first.json"), DART_FIXTURE_RELEASE: release };
+    const firstEnv = {
+      ...childEnv,
+      DART_FIXTURE_ARGV: join(sdk, "first.json"),
+      DART_FIXTURE_RELEASE: release,
+      DART_FIXTURE_OWNER: String(process.pid),
+    };
     const nextEnv = { ...childEnv, DART_FIXTURE_ARGV: join(sdk, "next.json") };
     const firstDir = await sdkRun(root, "flutter", firstEnv, ["--plain-name", "first"]);
     const nextDir = await sdkRun(root, "flutter", nextEnv, ["--plain-name", "second"]);
     let markStarted;
     const started = new Promise((resolve) => { markStarted = resolve; });
-    const firstResult = executeRun(firstDir, firstEnv, { progress: { onWatching: markStarted } });
+    const firstController = new AbortController();
+    let firstSettled = false;
+    const firstResult = executeRun(firstDir, firstEnv, {
+      signal: firstController.signal,
+      progress: { onWatching: markStarted },
+    }).finally(() => { firstSettled = true; });
+    let releaseAttempted = false;
+    const releaseFirst = () => {
+      if (releaseAttempted) return;
+      releaseAttempted = true;
+      try {
+        writeFileSync(release, "");
+      } catch (error) {
+        firstController.abort("fixture release write failed");
+        throw error;
+      }
+    };
+    t.after(async () => {
+      let releaseError;
+      try {
+        releaseFirst();
+      } catch (error) {
+        releaseError = error;
+      }
+      if (!firstSettled) {
+        if (t.signal.aborted) firstController.abort("test cancelled");
+        await firstResult.catch(() => {});
+      }
+      if (releaseError) throw releaseError;
+    });
+    let threw = true;
     try {
       await Promise.race([
         started,
@@ -235,8 +258,19 @@ test("focused Dart SDK overlapping runs cannot adopt another run's reporter", as
       assert.equal(next.state, "passed", next.stages[0].error ?? next.error);
       assert.ok(next.stages[0].dartReportDigest);
       assert.deepEqual(readFileSync(join(nextDir, "focused.dart.json")), bytes);
+      threw = false;
     } finally {
-      writeFileSync(release, "");
+      let releaseError;
+      try {
+        releaseFirst();
+      } catch (error) {
+        releaseError = error;
+      }
+      if (threw || releaseError) {
+        if (threw && !releaseError) firstController.abort("fixture overlap failed");
+        await firstResult.catch(() => {});
+      }
+      if (releaseError && !threw) throw releaseError;
     }
     const first = await firstResult;
     assert.equal(first.state, "passed", first.stages[0].error ?? first.error);
@@ -313,165 +347,7 @@ test("focused Dart SDK refuses renamed Unix executables", {
     }
   });
 });
-// The native capacity reader, captured before any fixture mocks it, so the
-// native smoke test can tell a leaked fixture mock from a real measurement.
-const nativeStatfsSync = fs.statfsSync;
-// Test contexts whose fixture capacity mock repository() already installed.
-const statfsMockedContexts = new WeakSet();
-
-// Only isolated fixture processes get this filesystem observation. The outer
-// maintained gate reads real capacity; there is no supported override flag.
-function writeDiskCapacityFixture(root, bytes = 200n * GiB) {
-  const path = join(root, ".git", "disk-capacity-fixture.mjs");
-  writeFileSync(path, [
-    "import fs from 'node:fs';",
-    bytes === null ? "fs.statfsSync = () => { throw new Error('fixture unavailable'); };"
-      : `fs.statfsSync = () => ({ bavail: ${bytes}n, bsize: 1n });`,
-  ].join("\n"));
-  return pathToFileURL(path).href;
-}
-
-// The tests wait for their processes by events (exit, close, readiness, a
-// barrier file), never by a deadline: a slow host makes them slower, not
-// failed. A hang is the runner's to report (HELPER_TEST_HANG_GUARD_MS), and
-// the runner then exits the test process (--test-force-exit).
-// Fixture processes that wait on a barrier stop once their owner, this test
-// process, is gone, so a timed-out or interrupted run leaves none behind; that
-// is their only exit besides the barrier. The liveness rule (only ESRCH means
-// gone) is processMayBeAlive's in scripts/test-temp-root.mjs; keep the two in
-// step. `owner` is a JavaScript expression evaluated in the fixture process.
-const ownerAliveSource = (owner = String(process.pid)) => [
-  `const owner = ${owner};`,
-  "const ownerAlive = () => { try { process.kill(owner, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };",
-];
-const untilFileExistsSource = (path, owner) => [
-  "const fs = require('node:fs');",
-  ...ownerAliveSource(owner),
-  `while (!fs.existsSync(${JSON.stringify(path)})) {`,
-  "  if (!ownerAlive()) process.exit(4);",
-  "  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);",
-  "}",
-].join("\n");
-const processGone = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return error.code === "ESRCH";
-  }
-};
-// startDetachedRun unreferences its worker, as the product must, so a test
-// awaiting that worker's exit holds the event loop open itself meanwhile.
-// The interval does nothing and decides nothing.
-async function workerExit(detached) {
-  const open = setInterval(() => {}, 60_000);
-  try {
-    return await detached.completion;
-  } finally {
-    clearInterval(open);
-  }
-}
-
-// The seed is never handed to a test. Only its committed files and independent
-// Git storage are copied; each test creates its own runtime metadata below.
-let repositorySeed;
-let repositorySeedError;
-after(() => {
-  if (repositorySeed) removeFixture(repositorySeed);
 });
-
-function repositorySeedRoot() {
-  if (repositorySeedError) throw repositorySeedError;
-  if (repositorySeed) return repositorySeed;
-  const directory = join(projectRoot, ".tmp");
-  mkdirSync(directory, { recursive: true });
-  repositorySeed = mkdtempSync(join(directory, "launcher-repository-seed-"));
-  try {
-    initializeRepositorySeed(repositorySeed);
-  } catch (error) {
-    repositorySeedError = error;
-    throw error;
-  }
-  return repositorySeed;
-}
-
-function initializeRepositorySeed(root, sourceEnv = fixtureEnv) {
-  const env = isolatedGitEnvironment(sourceEnv);
-  const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
-  execFileSync("git", ["init", "--quiet", "--template="], { cwd: root, env });
-  for (const [name, value] of [
-    ["user.email", "termal-test@example.invalid"],
-    ["user.name", "TermAl Test"],
-    ["core.autocrlf", "false"],
-    ["core.hooksPath", nullDevice],
-  ]) {
-    execFileSync("git", ["config", name, value], { cwd: root, env });
-  }
-  writeFileSync(join(root, "tracked.txt"), "baseline\n");
-  Object.assign(env, writeUiBootstrapFixture(root, join(root, ".git")));
-  execFileSync("git", ["add", "--", "tracked.txt", ".gitignore", "ui/package.json", "ui/package-lock.json"], { cwd: root, env });
-  execFileSync("git", ["commit", "--quiet", "--no-gpg-sign", "-m", "baseline"], {
-    cwd: root,
-    env,
-  });
-}
-
-async function repository(t, callback, sourceEnv = fixtureEnv, directory = testTempDirectory()) {
-  const root = mkdtempSync(join(directory, "launcher-fixture-"));
-  removeFixtureOnPass(t, root);
-  if (sourceEnv !== fixtureEnv) {
-    // The hostile-environment witness must still exercise Git construction,
-    // including its hook-capable commit, under the isolated caller environment.
-    initializeRepositorySeed(root, sourceEnv);
-  } else {
-    copyRepositorySeed(root);
-  }
-  const env = isolatedGitEnvironment(sourceEnv);
-  Object.assign(env, writeUiBootstrapFixture(root, join(root, ".git")));
-  // Mock once per test context: MockTracker restores in creation order, so a
-  // second mock in the same context would restore to the first mock and leak
-  // it into every later test of this file.
-  if (!statfsMockedContexts.has(t)) {
-    statfsMockedContexts.add(t);
-    t.mock.method(fs, "statfsSync", () => capacity(200n * GiB));
-  }
-  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import=${writeDiskCapacityFixture(root)}`.trim();
-  await withHostedRegistrationFixture(root, env, (hostedEnv) => callback(root, hostedEnv));
-}
-
-function copyRepositorySeed(root) {
-  const seed = repositorySeedRoot();
-  // No clone, links, alternates, reflogs or seed-owned npm/run state. Index,
-  // config, refs and object files belong to this copy even when tests mutate
-  // them or add a linked worktree.
-  for (const name of ["tracked.txt", ".gitignore", "ui", ".git/HEAD", ".git/config",
-    ".git/index", ".git/objects", ".git/refs"]) {
-    cpSync(join(seed, name), join(root, name), {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-      filter(path) {
-        const entry = lstatSync(path);
-        if (!entry.isFile() && !entry.isDirectory()) {
-          throw new Error(`Repository seed contains a non-regular entry: ${path}`);
-        }
-        return true;
-      },
-    });
-  }
-}
-
-async function sourceMetadataRepository(t, callback) {
-  await repository(t, async (root, env) => {
-    mkdirSync(join(root, "scripts"));
-    copyFileSync(launcherScript, join(root, "scripts", "test-launcher.mjs"));
-    for (const args of [["add", "scripts/test-launcher.mjs"],
-      ["commit", "--quiet", "--no-gpg-sign", "-m", "launcher source fixture"]]) {
-      execFileSync("git", args, { cwd: root, env, windowsHide: true });
-    }
-    await callback(root, env);
-  });
-}
 
 const sourceMetadataPlatform = {
   os: { win32: "windows", darwin: "macos", linux: "linux" }[process.platform],
@@ -845,6 +721,7 @@ test("launcher source metadata: a sibling rustc that differs from PATH's is neve
   });
 });
 
+describe("launcher-source-and-stages", { concurrency: 6 }, () => {
 test("launcher source metadata: a worker startup failure keeps the measured source", async (t) => {
   await sourceMetadataRepository(t, async (root, env) => {
     const runDir = await createRun({ root, stages: [stage("source-witness")] }, env);
@@ -913,35 +790,7 @@ test("recorded stage entries equal those rebuilt from the run's host bindings", 
         reporterUrl: result.hostBindings.durationReporterUrl, executables: result.hostBindings.executables }));
   });
 });
-
-async function isolatedDetachedRepository(t, callback) {
-  await repository(t, async (root, env) => {
-    const notificationMarker = join(root, ".git", "notifications.jsonl");
-    writeFileSync(join(root, "mailbox"), [
-      "const fs = require('node:fs');",
-      "const path = require('node:path');",
-      "const marker = process.env.FIXTURE_NOTIFICATION_MARKER;",
-      "const expected = Number(process.env.FIXTURE_NOTIFICATION_BARRIER || '1');",
-      "fs.writeFileSync(path.join(path.dirname(marker), `notify-ready-${process.pid}`), 'ready');",
-      ...ownerAliveSource(),
-      "while (fs.readdirSync(path.dirname(marker)).filter((name) => name.startsWith('notify-ready-')).length < expected) {",
-      "  if (!ownerAlive()) throw new Error('notification fixture barrier: its test process is gone');",
-      "  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);",
-      "}",
-      "const args = process.argv.slice(2);",
-      "const messageFile = args[args.indexOf('--message-file') + 1];",
-      "fs.appendFileSync(marker, `${JSON.stringify({ args, body: fs.readFileSync(messageFile, 'utf8') })}\\n`);",
-    ].join("\n"));
-    await callback(
-      root,
-      { ...env, FIXTURE_NOTIFICATION_MARKER: notificationMarker },
-      notificationMarker,
-    );
-  });
-}
-
-registerLauncherRegistrationTests({ repository, isolatedDetachedRepository, stage, workerExit, copiedLauncherFiles });
-registerLauncherLifecycleTests({ repository, stage, json, isolatedDetachedRepository, copiedLauncherFiles });
+});
 
 test("disk space native filesystem smoke reports capacity without imposing a threshold", () => {
   assert.equal(fs.statfsSync, nativeStatfsSync, "a fixture statfs mock leaked into the native smoke test");
@@ -1225,6 +1074,7 @@ test("disk space warning permits the exact full-gate floor and does not block a 
   });
 });
 
+describe("launcher-core", { concurrency: 6 }, () => {
 test("required stages preserve the TermAl six-gate order and direct JavaScript entrypoints", () => {
   for (const platform of ["win32", "linux"]) {
     const stages = requiredStages(platform, { ...process.env, ProgramFiles: "C:\\Program Files" });
@@ -1280,7 +1130,7 @@ for (const formatted of [false, true]) {
       const before = readFileSync(path);
       // Prepare Cargo's own lockfile before source admission. Only build
       // output is ignored; the lockfile and Rust source remain measured.
-      execFileSync(env.TERMAL_TEST_CARGO?.trim() || "cargo", ["generate-lockfile", "--offline"],
+      await promisify(execFile)(env.TERMAL_TEST_CARGO?.trim() || "cargo", ["generate-lockfile", "--offline"],
         { cwd: root, env, windowsHide: true });
       // Run the maintained prefix against a real dependency-free Rust crate.
       // The positive control distinguishes formatting failure from setup failure.
@@ -2453,6 +2303,7 @@ test("an oversized optional duration summary keeps the complete raw artifact and
     assert.ok(statSync(join(runDir, "results.json")).size <= RUN_RECORD_JSON_BYTES);
   });
 });
+});
 
 // Missing named tests produce a long stage diagnostic. The failing stage
 // also changes the Git delta so terminal publication records both conditions.
@@ -2783,6 +2634,7 @@ const fixtureRunnerOptions = (base, env) => {
   return { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
 };
 
+describe("launcher-recovery-and-counts", { concurrency: 6 }, () => {
 test("a failed or hung test keeps its fixture directory and names it; a passing test removes it", async (t) => {
   const base = mkdtempSync(join(testTempDirectory(), "launcher-keep-"));
   removeFixtureOnPass(t, base);
@@ -3959,6 +3811,7 @@ test("focused native Node launcher writes real TAP/spec success and failure coun
       }, fixtureEnv, directory);
     }
   }
+});
 });
 
 function clearTempOverrides(sourceEnv, sentinelTemp) {

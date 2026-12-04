@@ -1,4 +1,4 @@
-// Test-only registration witnesses mounted by scripts/test-launcher.test.mjs.
+// Test-only registration witnesses mounted by scripts/test-launcher-registration.test.mjs.
 // Owns the held host acknowledgement and execution barriers; it does not own
 // registration, run indexing, credit, or restart policy in the product.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, join, relative } from "node:path";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createRun, executeRun, startDetachedRun } from "./test-launcher.mjs";
 import { registerTestRun, validateRunRegistration, boundedStateLockEvidence, registrationBudgetMs, sourceRegistrationBudgetMs } from "./test-run-registration.mjs";
@@ -206,6 +206,42 @@ async function refusedLaunch(root, env, detached, workerExit, expectedReason = /
 }
 
 export function registerLauncherRegistrationTests({ repository, isolatedDetachedRepository, stage, workerExit, copiedLauncherFiles }) {
+  async function pendingRepository(t, callback) {
+    // Respect the maintained wrapper when present. A plain, filtered Node
+    // invocation needs no environment prefix or writes to the OS temp folder.
+    if (process.env.TERMAL_TEST_USER_TEMP) return repository(t, callback);
+    let directory = fileURLToPath(new URL("../", import.meta.url));
+    for (const component of [".tmp", "launcher-pending"]) {
+      directory = join(directory, component);
+      try { mkdirSync(directory); } catch (error) { if (error.code !== "EEXIST") throw error; }
+      const entry = lstatSync(directory);
+      if (entry.isSymbolicLink() || !entry.isDirectory()) {
+        throw new Error(`Pending fixture parent must be a plain directory: ${directory}`);
+      }
+    }
+    return repository(t, callback, undefined, directory);
+  }
+
+  function pendingRegistration(request) {
+    const fields = ["runId", "root", "stages", "notifyTo", "full", "scope", "detached",
+      "creatorPid", "owner", "started", "requiredBinaryEnv", "prerequisiteFiles", "needsCargo", "liveEngram"];
+    const ordered = (value) => Array.isArray(value) ? value.map(ordered)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered(value[key])])) : value;
+    const immutable = Object.fromEntries(fields.map((key) => [key, request[key] ?? null]));
+    if (request.input !== undefined) immutable.input = request.input;
+    if (request.sourceOwner !== undefined) immutable.sourceOwner = request.sourceOwner;
+    return {
+      error: "Durability is pending; retry the unchanged original request.",
+      contract: "termal-durability-pending", version: 1, code: "durability_pending", outcome: "pending",
+      operation: "test_run_registration",
+      identity: { runId: request.runId, ownerSessionId: request.owner,
+        requestDigest: createHash("sha256").update(JSON.stringify(ordered(immutable))).digest("hex") },
+      retry: { mode: "same_request" },
+    };
+  }
+
+  describe("registration-basic", { concurrency: 4 }, () => {
   test("registered committed run survives an in-place source producer update",
     { skip: process.platform === "darwin" && "appending to a signed Mach-O invalidates its signature" }, async (t) => {
       await repository(t, async (root, env) => {
@@ -309,41 +345,6 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
     });
   });
 
-  async function pendingRepository(t, callback) {
-    // Respect the maintained wrapper when present. A plain, filtered Node
-    // invocation needs no environment prefix or writes to the OS temp folder.
-    if (process.env.TERMAL_TEST_USER_TEMP) return repository(t, callback);
-    let directory = fileURLToPath(new URL("../", import.meta.url));
-    for (const component of [".tmp", "launcher-pending"]) {
-      directory = join(directory, component);
-      try { mkdirSync(directory); } catch (error) { if (error.code !== "EEXIST") throw error; }
-      const entry = lstatSync(directory);
-      if (entry.isSymbolicLink() || !entry.isDirectory()) {
-        throw new Error(`Pending fixture parent must be a plain directory: ${directory}`);
-      }
-    }
-    return repository(t, callback, undefined, directory);
-  }
-
-  function pendingRegistration(request) {
-    const fields = ["runId", "root", "stages", "notifyTo", "full", "scope", "detached",
-      "creatorPid", "owner", "started", "requiredBinaryEnv", "prerequisiteFiles", "needsCargo", "liveEngram"];
-    const ordered = (value) => Array.isArray(value) ? value.map(ordered)
-      : value && typeof value === "object"
-        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered(value[key])])) : value;
-    const immutable = Object.fromEntries(fields.map((key) => [key, request[key] ?? null]));
-    if (request.input !== undefined) immutable.input = request.input;
-    if (request.sourceOwner !== undefined) immutable.sourceOwner = request.sourceOwner;
-    return {
-      error: "Durability is pending; retry the unchanged original request.",
-      contract: "termal-durability-pending", version: 1, code: "durability_pending", outcome: "pending",
-      operation: "test_run_registration",
-      identity: { runId: request.runId, ownerSessionId: request.owner,
-        requestDigest: createHash("sha256").update(JSON.stringify(ordered(immutable))).digest("hex") },
-      retry: { mode: "same_request" },
-    };
-  }
-
   test("durability pending registration remains recoverable after the bounded identical replay", async (t) => {
     await pendingRepository(t, async (root, env) => {
       let pending;
@@ -392,6 +393,7 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
         return pending;
       } });
     });
+  });
   });
 
   test("durability pending registration recovers a delayed commit before executing its stage once", async (t) => {
@@ -1082,6 +1084,7 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
     }
   }
 
+  describe("registration-detached", { concurrency: 4 }, () => {
   for (const detached of [false, true]) {
     const fixture = detached ? isolatedDetachedRepository : repository;
     const mode = detached ? "detached" : "foreground";
@@ -1538,4 +1541,5 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
       });
     });
   }
+  });
 }

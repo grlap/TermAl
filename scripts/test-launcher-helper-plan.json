@@ -6,6 +6,8 @@
     "scripts/test-categories-plan.test.mjs",
     "scripts/test-durations.test.mjs",
     "scripts/test-launcher.test.mjs",
+    "scripts/test-launcher-registration.test.mjs",
+    "scripts/test-launcher-lifecycle.test.mjs",
     "scripts/test-launcher-request-message.test.mjs",
     "scripts/test-launcher-panic-journal.test.mjs",
     "scripts/test-launcher-plan.test.mjs",

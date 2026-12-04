@@ -27,6 +27,11 @@ export function writeUiBootstrapFixture(root, metadata) {
     "console.log('fixture npm ci: locked development dependencies');",
     "if (process.env.FIXTURE_UI_MODE === 'fail') { console.error('fixture install error'); process.exit(23); }",
     "if (process.env.FIXTURE_UI_MODE === 'missing-entrypoints') process.exit(0);",
+    "if (process.env.FIXTURE_UI_MODE === 'wait') {",
+    "  const owner = Number(process.env.FIXTURE_UI_OWNER);",
+    "  if (!Number.isInteger(owner) || owner <= 0) { console.error('FIXTURE_UI_MODE=wait requires a valid positive integer FIXTURE_UI_OWNER'); process.exit(2); }",
+    "  setInterval(() => { try { process.kill(owner, 0); } catch (error) { if (error.code === 'ESRCH') process.exit(0); } }, 10);",
+    "} else {",
     ...uiDependencyFiles.map((name) => `{
       const target = path.join(process.cwd(), ${JSON.stringify(name)});
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -34,6 +39,7 @@ export function writeUiBootstrapFixture(root, metadata) {
     }`),
     "const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')); delete lock.packages[''];",
     "fs.writeFileSync('node_modules/.package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: lock.packages }));",
+    "}",
   ].join("\n"));
   return {
     npm_execpath: npm, FIXTURE_UI_CWD: ui,

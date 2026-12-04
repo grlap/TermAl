@@ -4,13 +4,14 @@ import { sourceIdsEqual, captureCommitInputStatus as captureOwnerStatus } from "
 // Disposable Git repositories live under this worktree's .tmp/; stages are
 // plain Node commands, so no product or Cargo test runs.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
   writeFileSync, renameSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import test from "node:test";
+import test, { after, describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
 import {
@@ -24,10 +25,11 @@ import {
 } from "./test-launcher.mjs";
 import { registrationHost, withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
 import { fixtureObservationPath, fixtureSourceEnvironment } from "./test-launcher-source-owner-fixture.mjs";
-import { removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
+import { removeFixture, removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 
 import { writeUiBootstrapFixture } from "./test-ui-bootstrap-fixtures.mjs";
 
+const execFileAsync = promisify(execFile);
 const capacity = { statfs: () => ({ bavail: 200n * 1024n ** 3n, bsize: 1n }) };
 const sourceRoot = realpathSync.native(fileURLToPath(new URL("../", import.meta.url)));
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -50,22 +52,33 @@ function fixtureEnv() {
   return fixtureSourceEnvironment(env);
 }
 
-function gitRepository(t, files = {}, { full = false, objectFormat } = {}) {
-  const directory = join(sourceRoot, ".tmp", "launcher-commit-input-fixtures");
-  mkdirSync(directory, { recursive: true });
-  const canonical = realpathSync.native(directory);
-  const fromSource = relative(sourceRoot, canonical);
-  assert.ok(fromSource && !isAbsolute(fromSource) && !fromSource.split(/[\\/]/u).includes(".."));
-  const root = mkdtempSync(join(canonical, "commit-input-"));
-  removeFixtureOnPass(t, root);
-  const env = fixtureEnv();
-  const git = (args) => execFileSync("git", args, { cwd: root, env, encoding: "utf8", windowsHide: true });
-  git(["init", "--quiet", "--template=", ...(objectFormat ? [`--object-format=${objectFormat}`] : [])]);
+const commitInputSeeds = new Map();
+const commitInputSeedRoots = [];
+after(() => {
+  const errors = [];
+  for (const root of commitInputSeedRoots) {
+    try {
+      removeFixture(root);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, "Failed to clean up commit-input seeds");
+});
+
+const execGit = async (args, cwd, env) => (await execFileAsync("git", args, {
+  cwd, env, encoding: "utf8", windowsHide: true,
+})).stdout;
+
+async function initializeCommitInputRepository(root, env, files, { full, objectFormat }) {
+  const git = (args) => execGit(args, root, env);
+  await git(["init", "--quiet", "--template=", ...(objectFormat ? [`--object-format=${objectFormat}`] : [])]);
   for (const [key, value] of [
     ["user.name", "TermAl Test"], ["user.email", "test@example.invalid"],
     ["core.autocrlf", "false"],
     ["core.hooksPath", process.platform === "win32" ? "NUL" : "/dev/null"],
-  ]) git(["config", key, value]);
+  ]) await git(["config", key, value]);
   writeFileSync(join(root, ".gitignore"), "/.tmp/\nignored-*\n");
   const uiFiles = [];
   if (full) {
@@ -81,21 +94,79 @@ function gitRepository(t, files = {}, { full = false, objectFormat } = {}) {
   }
   mkdirSync(join(root, ".git", "info"), { recursive: true });
   writeFileSync(join(root, ".git", "info", "exclude"), "excluded.txt\n");
-  git(["add", "--", ".gitignore", "tracked.txt", ...Object.keys(files), ...uiFiles]);
-  git(["commit", "--quiet", "--no-gpg-sign", "-m", "baseline"]);
-  const head = git(["rev-parse", "--verify", "HEAD^{commit}"]).trim();
-  const admin = git(["rev-parse", "--absolute-git-dir"]).trim();
+  await git(["add", "--", ".gitignore", "tracked.txt", ...Object.keys(files), ...uiFiles]);
+  await git(["commit", "--quiet", "--no-gpg-sign", "-m", "baseline"]);
+  const head = (await git(["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+  const admin = (await git(["rev-parse", "--absolute-git-dir"])).trim();
+  return { git, head, admin };
+}
+
+function commitInputSeed(canonical, full) {
+  const key = full ? "full" : "focused";
+  const existing = commitInputSeeds.get(key);
+  if (existing) return existing;
+  const root = mkdtempSync(join(canonical, `commit-input-seed-${key}-`));
+  commitInputSeedRoots.push(root);
+  const env = fixtureEnv();
+  const pending = initializeCommitInputRepository(root, env, {}, { full, objectFormat: undefined })
+    .then(({ head }) => ({ root, head, full }));
+  commitInputSeeds.set(key, pending);
+  return pending;
+}
+
+function copyCommitInputSeed(seed, root, env) {
+  const entries = [
+    ".gitignore", "tracked.txt", ...(seed.full ? ["ui"] : []),
+    ".git/HEAD", ".git/config", ".git/index", ".git/objects", ".git/refs", ".git/info/exclude",
+  ];
+  for (const name of entries) {
+    cpSync(join(seed.root, name), join(root, name), {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter(path) {
+        const entry = lstatSync(path);
+        if (!entry.isFile() && !entry.isDirectory()) {
+          throw new Error(`Commit-input seed contains a non-regular entry: ${path}`);
+        }
+        return true;
+      },
+    });
+  }
+  if (seed.full) {
+    Object.assign(env, writeUiBootstrapFixture(root, join(root, ".git")));
+    writeFileSync(join(root, ".gitignore"), "/.tmp/\nignored-*\n/ui/node_modules/\n");
+  }
+}
+
+async function gitRepository(t, files = {}, { full = false, objectFormat } = {}) {
+  const directory = join(sourceRoot, ".tmp", "launcher-commit-input-fixtures");
+  mkdirSync(directory, { recursive: true });
+  const canonical = realpathSync.native(directory);
+  const fromSource = relative(sourceRoot, canonical);
+  assert.ok(fromSource && !isAbsolute(fromSource) && !fromSource.split(/[\\/]/u).includes(".."));
+  const root = mkdtempSync(join(canonical, "commit-input-"));
+  removeFixtureOnPass(t, root);
+  const env = fixtureEnv();
+  const git = (args) => execGit(args, root, env);
+  if (Object.keys(files).length === 0 && !objectFormat) {
+    const seed = await commitInputSeed(canonical, full);
+    copyCommitInputSeed(seed, root, env);
+    return { root, env, git, head: seed.head, admin: join(root, ".git") };
+  }
+  const { head, admin } = await initializeCommitInputRepository(root, env, files, { full, objectFormat });
   return { root, env, git, head, admin };
 }
 
 async function hosted(t, callback, files, options) {
-  const repository = gitRepository(t, files, options);
+  const repository = await gitRepository(t, files, options);
   await withHostedRegistrationFixture(repository.root, repository.env,
     (env) => callback({ ...repository, env }));
 }
 
 const executed = (admin) => existsSync(join(admin, marker));
 
+describe("commit-input", { concurrency: 4 }, () => {
 test("a clean commit records its commit, stays clean and is eligible when stages pass", async (t) => {
   await hosted(t, async ({ root, env, head, admin }) => {
     const runDir = await createRun({ root, stages: [markingStage(admin)], input: "commit" }, env);
@@ -116,7 +187,7 @@ test("a clean commit records its commit, stays clean and is eligible when stages
 
 for (const full of [false, true]) {
   test(`automatic clean ${full ? "full" : "focused"} admission is chosen before immutable registration`, async (t) => {
-    const { root, env, head, admin } = gitRepository(t, {}, { full });
+    const { root, env, head, admin } = await gitRepository(t, {}, { full });
     await registrationHost(async (host) => {
       let captures = 0;
       const runDir = await createRun({ root, full, stages: [markingStage(admin)], automaticInput: true,
@@ -173,7 +244,7 @@ for (const [full, code] of [[false, 0], [true, 0], [false, 7], [true, 7]]) {
 }
 
 test("automatic registration refusal preserves its cause and names explicit plain without downgrading", async (t) => {
-  const { root, env, admin } = gitRepository(t);
+  const { root, env, admin } = await gitRepository(t);
   await registrationHost(async (host) => {
     const hostEnv = { ...env, TERMAL_BASE_URL: host.url };
     let refusedDir;
@@ -249,7 +320,7 @@ for (const [name, dirty] of [
 ]) {
   for (const code of [0, 7]) {
     test(`automatic ${name} input runs plainly and preserves command exit ${code}`, async (t) => {
-      const { root, env, admin } = gitRepository(t);
+      const { root, env, admin } = await gitRepository(t);
       dirty(root);
       await registrationHost(async (host) => {
         const stage = markingStage(admin);
@@ -299,8 +370,8 @@ for (const [name, configure, reason] of [
 test("a source owner refusal for a SHA-256 root stops committed input before any stage", async (t) => {
   await hosted(t, async ({ root, env, git, head, admin }) => {
     assert.equal(head.length, 64);
-    git(["update-index", "--add", "--cacheinfo", `160000,${head},dep`]);
-    git(["commit", "--quiet", "--no-gpg-sign", "-m", "add gitlink"]);
+    await git(["update-index", "--add", "--cacheinfo", `160000,${head},dep`]);
+    await git(["commit", "--quiet", "--no-gpg-sign", "-m", "add gitlink"]);
     const runDir = await createRun({ root, input: "commit", stages: [markingStage(admin)] }, env);
     const refused = await executeRun(runDir, env);
     assert.equal(refused.state, "failed");
@@ -312,11 +383,11 @@ test("a source owner refusal for a SHA-256 root stops committed input before any
 });
 
 test("initialized pinned clean submodules earn the existing automatic committed-input record", async (t) => {
-  const dependency = gitRepository(t);
+  const dependency = await gitRepository(t);
   await hosted(t, async ({ root, env, git, admin }) => {
-    git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
-    git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
-    assert.equal(git(["status", "--porcelain=v1", "--ignore-submodules=none"]), "");
+    await git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
+    await git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
+    assert.equal(await git(["status", "--porcelain=v1", "--ignore-submodules=none"]), "");
     const runDir = await createRun({ root, automaticInput: true, stages: [markingStage(admin)] }, env);
     assert.equal(json(join(runDir, "request.json")).input, "commit");
     const result = await executeRun(runDir, env);
@@ -331,20 +402,20 @@ test("initialized pinned clean submodules earn the existing automatic committed-
 
 for (const change of ["tracked", "untracked", "off-pin", "uninitialized"]) {
   test(`submodule ${change} refuses explicit commit before a stage starts`, async (t) => {
-    const dependency = gitRepository(t);
+    const dependency = await gitRepository(t);
     await hosted(t, async ({ root, env, git, admin }) => {
-      git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
-      git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
+      await git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
+      await git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
       const child = join(root, "dep");
-      const childGit = (args) => execFileSync("git", args, { cwd: child, env, encoding: "utf8", windowsHide: true });
+      const childGit = (args) => execGit(args, child, env);
       if (change === "tracked") writeFileSync(join(child, "tracked.txt"), "dirty child\n");
       if (change === "untracked") writeFileSync(join(child, "new.txt"), "new child file\n");
       if (change === "off-pin") {
-        childGit(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "off pin"]);
+        await childGit(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "off pin"]);
       }
       if (change === "uninitialized") {
-        git(["submodule", "deinit", "--force", "--", "dep"]);
-        assert.match(git(["submodule", "status", "--", "dep"]), /^-/u);
+        await git(["submodule", "deinit", "--force", "--", "dep"]);
+        assert.match(await git(["submodule", "status", "--", "dep"]), /^-/u);
         writeFileSync(fixtureObservationPath(admin), JSON.stringify({ refusal: "Fixture dependency is uninitialized" }));
       }
       const runDir = await createRun({ root, input: "commit", stages: [markingStage(admin)] }, env);
@@ -360,35 +431,35 @@ for (const change of ["tracked", "untracked", "off-pin", "uninitialized"]) {
 }
 
   test("a nested pinned submodule is admitted and nested dirt is rejected", async (t) => {
-    const dependency = gitRepository(t);
+    const dependency = await gitRepository(t);
     await hosted(t, async ({ root, env, git, admin }) => {
-      git(["-c", "core.autocrlf=false", "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
-      git(["commit", "--quiet", "-m", "pin child"]);
+      await git(["-c", "core.autocrlf=false", "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
+      await git(["commit", "--quiet", "-m", "pin child"]);
       const child = join(root, "dep");
-      const childGit = (args) => execFileSync("git", args, { cwd: child, env, encoding: "utf8", windowsHide: true });
-        childGit(["-c", "core.autocrlf=false", "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "nested"]);
-        childGit(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-am", "nested pin"]);
-        git(["add", "--", "dep"]);
-        git(["commit", "--quiet", "-m", "pin nested parent"]);
+      const childGit = (args) => execGit(args, child, env);
+        await childGit(["-c", "core.autocrlf=false", "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "nested"]);
+        await childGit(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-am", "nested pin"]);
+        await git(["add", "--", "dep"]);
+        await git(["commit", "--quiet", "-m", "pin nested parent"]);
       const runDir = await createRun({ root, input: "commit", stages: [markingStage(admin)] }, env);
       const result = await executeRun(runDir, env);
       assert.equal(result.state, "passed", result.error);
       assert.equal(result.input.eligible, true);
       assert.equal(executed(admin), true);
         writeFileSync(join(child, "nested", "tracked.txt"), "nested dirt\n");
-        childGit(["config", "diff.ignoreSubmodules", "all"]);
+        await childGit(["config", "diff.ignoreSubmodules", "all"]);
         assert.equal(commitInputStatusClean(await captureOwnerStatus(root, env)), false);
     });
   });
 
 test("a child's local status setting cannot hide untracked input", async (t) => {
-  const dependency = gitRepository(t);
+  const dependency = await gitRepository(t);
   await hosted(t, async ({ root, env, git, admin }) => {
-    git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
-    git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
-    execFileSync("git", ["config", "status.showUntrackedFiles", "no"], { cwd: join(root, "dep"), env, windowsHide: true });
+    await git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
+    await git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
+    await execGit(["config", "status.showUntrackedFiles", "no"], join(root, "dep"), env);
     writeFileSync(join(root, "dep", "new.txt"), "untracked child input\n");
-    assert.equal(git(["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]), "",
+    assert.equal(await git(["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]), "",
       "the root's command-line untracked option does not override child configuration");
     const runDir = await createRun({ root, input: "commit", stages: [markingStage(admin)] }, env);
     const result = await executeRun(runDir, env);
@@ -431,12 +502,12 @@ for (const boundary of ["before execution", "after exit 0", "after exit 7"]) {
 }
 
 test("a child dirtied by an actual stage preserves its exit but loses committed eligibility", async (t) => {
-  const dependency = gitRepository(t);
+  const dependency = await gitRepository(t);
   await hosted(t, async ({ root, env, git, admin }) => {
-    git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
-    git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
+    await git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", dependency.root, "dep"]);
+    await git(["commit", "--quiet", "--no-gpg-sign", "-m", "pin dependency"]);
     // Even a repository-level ignore=all must not conceal child dirt.
-    git(["config", "submodule.dep.ignore", "all"]);
+    await git(["config", "submodule.dep.ignore", "all"]);
     const runDir = await createRun({ root, automaticInput: true, stages: [markingStage(admin, "dirty-child",
       `require('node:fs').writeFileSync(${JSON.stringify(join(root, "dep", "new.txt"))}, 'child debris');`)] }, env);
     const result = await executeRun(runDir, env);
@@ -453,8 +524,8 @@ test("a child dirtied by an actual stage preserves its exit but loses committed 
 
 test("automatic fallback does not bypass plain's readable HEAD precondition", async (t) => {
   await hosted(t, async ({ root, env, git, admin }) => {
-    const original = git(["symbolic-ref", "HEAD"]).trim();
-    git(["symbolic-ref", "HEAD", "refs/heads/unborn-fixture"]);
+    const original = (await git(["symbolic-ref", "HEAD"])).trim();
+    await git(["symbolic-ref", "HEAD", "refs/heads/unborn-fixture"]);
     try {
       const runDir = await createRun({ root, automaticInput: true, stages: [markingStage(admin)] }, env);
       assert.equal(Object.hasOwn(json(join(runDir, "request.json")), "input"), false);
@@ -464,7 +535,7 @@ test("automatic fallback does not bypass plain's readable HEAD precondition", as
       assert.equal(executed(admin), false);
       assert.ok(result.stages.every((entry) => entry.state === "unrun"));
     } finally {
-      git(["symbolic-ref", "HEAD", original]);
+      await git(["symbolic-ref", "HEAD", original]);
     }
   });
 });
@@ -472,8 +543,8 @@ test("automatic fallback does not bypass plain's readable HEAD precondition", as
 test("an automatic plain run compares the full post-run source_id", async (t) => {
   await hosted(t, async ({ root, env, git, admin }) => {
     writeFileSync(join(root, "tracked.txt"), "dirty before\n");
-    const commit = git(["rev-parse", "HEAD"]).trim();
-    const tree = git(["rev-parse", "HEAD^{tree}"]).trim();
+    const commit = (await git(["rev-parse", "HEAD"])).trim();
+    const tree = (await git(["rev-parse", "HEAD^{tree}"])).trim();
     const closingObservation = {
       version: 1, status: "not_clean", source: `git-commit:${commit}`, tree,
       entries: [{ status: " M", path: "tracked.txt" }], refusal: null,
@@ -544,7 +615,7 @@ test("a path only .git/info/exclude hides before the run leaves the checkout cle
 
 test("an inconsistent compact gitlink is refused at source admission", async (t) => {
   await hosted(t, async ({ root, env, head, git, admin }) => {
-    const tree = git(["rev-parse", "HEAD^{tree}"]).trim();
+    const tree = (await git(["rev-parse", "HEAD^{tree}"])).trim();
     writeFileSync(fixtureObservationPath(admin), JSON.stringify({
       version: 1, status: "not_clean", source: `git-commit:${head}`, tree,
       entries: [{ status: " M", path: "dep" }], refusal: null,
@@ -564,9 +635,9 @@ test("an inconsistent compact gitlink is refused at source admission", async (t)
 });
 
 test("a closing observation of another root cannot become the run's after source", async (t) => {
-  const other = gitRepository(t);
+  const other = await gitRepository(t);
   await hosted(t, async ({ root, env, head, git, admin }) => {
-    const tree = git(["rev-parse", "HEAD^{tree}"]).trim();
+    const tree = (await git(["rev-parse", "HEAD^{tree}"])).trim();
     const closingObservation = JSON.stringify({
       version: 1, status: "clean", root: other.root, source: `git-commit:${head}`, tree,
       entries: [], refusal: null, source_id: { commit: head, tree,
@@ -705,10 +776,10 @@ test("an unchanged dirty source qualifies but later source changes refuse a plai
 });
 
 test("status entries and outcomes classify renames, staged additions and debris", async (t) => {
-  const { root, env, git, head } = gitRepository(t);
-  git(["mv", "tracked.txt", "renamed.txt"]);
+  const { root, env, git, head } = await gitRepository(t);
+  await git(["mv", "tracked.txt", "renamed.txt"]);
   writeFileSync(join(root, "added.txt"), "added\n");
-  git(["add", "--", "added.txt"]);
+  await git(["add", "--", "added.txt"]);
   writeFileSync(join(root, "loose.txt"), "loose\n");
   const status = await captureOwnerStatus(root, env);
   assert.equal(status.commit, head);
@@ -731,7 +802,7 @@ test("status entries and outcomes classify renames, staged additions and debris"
 // stays strict; other `--input` values are refused before a run exists.
 test("the command line selects automatically, preserves strict --input commit and refuses other values", async (t) => {
   const files = Object.fromEntries(helperSupportFiles.map((path) => [path, join(sourceRoot, path)]));
-  const { root, env, admin } = gitRepository(t, files);
+  const { root, env, git, admin } = await gitRepository(t, files);
   const cli = (args, hostEnv) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [join(root, "scripts", "test-launcher.mjs"), ...args],
       { cwd: root, env: hostEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -748,7 +819,7 @@ test("the command line selects automatically, preserves strict --input commit an
   assert.equal(existsSync(join(admin, "review-runs")), false);
   await registrationHost(async (host) => {
     const hostEnv = { ...env, TERMAL_BASE_URL: host.url };
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env, encoding: "utf8" }).trim();
+    const head = (await git(["rev-parse", "HEAD"])).trim();
     const passed = await cli(["focused", "--input", "commit", "--", process.execPath, "-e", ""], hostEnv);
     assert.equal(passed.code, 0, `${passed.stdout}\n${passed.stderr}`);
     const runDir = /^RUN (.+)$/mu.exec(passed.stdout)[1].trim();
@@ -788,4 +859,5 @@ test("the command line selects automatically, preserves strict --input commit an
     assert.equal(refused.code, 1, `${refused.stdout}\n${refused.stderr}`);
     assert.match(refused.stdout, /^input: refused, not clean before the run: 1 path\(s\)$/mu);
   }, { autoAcknowledge: true });
+});
 });

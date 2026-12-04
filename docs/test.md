@@ -430,7 +430,7 @@ only reports capacity; it never deletes build output.
 For an authorized focused check, pass an argument array after `--`:
 
 ```bash
-node scripts/test-launcher.mjs focused -- node --test scripts/test-launcher.test.mjs
+node scripts/test-launcher.mjs focused -- node --test scripts/test-launcher.test.mjs scripts/test-launcher-registration.test.mjs scripts/test-launcher-lifecycle.test.mjs
 ```
 
 For named UI test files on Windows, run Vitest's JavaScript entrypoint from
@@ -1073,7 +1073,9 @@ product and run directory components must not be symlinks or junctions.
 The full gate's `node-helper-tests` stage runs the maintained suites listed
 in `helperTestFiles` in `scripts/test-launcher.mjs` on the gate host.
 
-The launcher's own tests (`scripts/test-launcher.test.mjs`) wait for the
+The launcher's own tests (`scripts/test-launcher.test.mjs`,
+`scripts/test-launcher-registration.test.mjs`, and
+`scripts/test-launcher-lifecycle.test.mjs`) wait for the
 processes they start by events: an exit or close, a readiness message, or a
 barrier file. No deadline decides whether one passed, so a slow host makes them
 slower, not failed. A hang in any helper test is surfaced by one liveness

@@ -8,7 +8,7 @@ import {
   realpathSync, writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
 import { HELPER_TEST_HANG_GUARD_MS } from "./test-launcher.mjs";
@@ -155,6 +155,7 @@ async function launch(root, admin, env, preload, execute) {
   return JSON.parse(reports[0].slice("GIT_PATH_FIXTURE_RESULT ".length));
 }
 
+describe("git-path", { concurrency: 4 }, () => {
 const layouts = [{ linked: false, longRun: false }, { linked: true, longRun: false }];
 if (process.platform === "win32") layouts.push({ linked: true, longRun: true });
 for (const { linked, longRun } of layouts) {
@@ -234,3 +235,4 @@ for (const [name, reply] of [
       }, { autoAcknowledge: true });
     });
 }
+});

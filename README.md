@@ -411,7 +411,7 @@ authorized focused check:
 node scripts/test-launcher.mjs focused -- COMMAND ARG...
 ```
 
-For example, `node scripts/test-launcher.mjs focused -- node --test scripts/test-launcher.test.mjs`
+For example, `node scripts/test-launcher.mjs focused -- node --test scripts/test-launcher.test.mjs scripts/test-launcher-registration.test.mjs scripts/test-launcher-lifecycle.test.mjs`
 runs the launcher helper suite. The launcher saves complete logs and terminal
 results under Git metadata and prints a bounded summary. See [Testing](docs/test.md)
 for prerequisites, platform details, detached runs, and result recovery.

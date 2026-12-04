@@ -2,16 +2,16 @@
 // fixtures. No live host, native verification credit or product gate is minted.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after, describe } from "node:test";
 import { execFileSync, spawn } from "node:child_process";
 import { createRun, executeRun, startDetachedRun, summarize } from "./test-launcher.mjs";
 import { registerTestRun, validateRunRegistration, validateRequestMessageId } from "./test-run-registration.mjs";
 import { registrationHost } from "./test-launcher-registration-fixtures.mjs";
 import { fixtureSourceEnvironment } from "./test-launcher-source-owner-fixture.mjs";
-import { removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
+import { removeFixture, removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
 import { testTempDirectory } from "./test-temp-root.mjs";
 
@@ -37,15 +37,51 @@ function env(host) {
   });
 }
 
-function initializeRepository(root) {
-  const options = { cwd: root, env: isolatedGitEnvironment(process.env), windowsHide: true, stdio: "pipe" };
-  execFileSync("git", ["init", "--quiet"], options);
-  writeFileSync(join(root, ".gitignore"), "/run\n");
-  execFileSync("git", ["add", "--", ".gitignore"], options);
-  execFileSync("git", ["-c", "user.name=TermAl fixture", "-c", "user.email=fixture@example.invalid",
-    "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture"], options);
+let requestMessageRepoSeed;
+let requestMessageRepoSeedError;
+after(() => {
+  if (requestMessageRepoSeed) removeFixture(requestMessageRepoSeed);
+});
+
+function requestMessageRepoSeedRoot() {
+  if (requestMessageRepoSeedError) throw requestMessageRepoSeedError;
+  if (requestMessageRepoSeed) return requestMessageRepoSeed;
+  const seedRoot = mkdtempSync(join(testTempDirectory(), "request-message-repo-seed-"));
+  try {
+    const options = { cwd: seedRoot, env: isolatedGitEnvironment(process.env), windowsHide: true, stdio: "pipe" };
+    execFileSync("git", ["init", "--quiet", "--template="], options);
+    writeFileSync(join(seedRoot, ".gitignore"), "/run\n");
+    execFileSync("git", ["add", "--", ".gitignore"], options);
+    execFileSync("git", ["-c", "user.name=TermAl fixture", "-c", "user.email=fixture@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture"], options);
+    requestMessageRepoSeed = seedRoot;
+    return seedRoot;
+  } catch (error) {
+    requestMessageRepoSeedError = error;
+    removeFixture(seedRoot);
+    throw error;
+  }
 }
 
+function initializeRepository(root) {
+  const seed = requestMessageRepoSeedRoot();
+  for (const name of [".gitignore", ".git/HEAD", ".git/config", ".git/index", ".git/objects", ".git/refs"]) {
+    cpSync(join(seed, name), join(root, name), {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter(path) {
+        const entry = lstatSync(path);
+        if (!entry.isFile() && !entry.isDirectory()) {
+          throw new Error(`Request-message repository seed contains a non-regular entry: ${path}`);
+        }
+        return true;
+      },
+    });
+  }
+}
+
+describe("request-message-selection", { concurrency: 4 }, () => {
 test("selector grammar is exact and never trims or accepts an explicit empty/null value", () => {
   for (const good of [selector, other, `relay-message-${"a".repeat(1024)}`]) assert.equal(validateRequestMessageId(good), good);
   for (const bad of [undefined, null, "", ` ${selector}`, `${selector}\n`, selector.toUpperCase(),
@@ -279,6 +315,7 @@ test("editing a selected request invalidates its saved ACK instead of acquiring 
     assert.equal(host.queries.length, 1, "a changed request cannot reuse the acknowledged identity");
   }, { autoAcknowledge: true });
 });
+});
 
 // The host's typed refusal while the project's Engram store is in repair.
 const inRepair = { error: "test registration held-claim read: the project's Engram store is in repair (engram_store_transient)",
@@ -312,6 +349,15 @@ test("a store in repair is waited out with printed pauses, then the unchanged re
     acknowledgement: (ack) => service.requests.length <= 2 ? inRepair : ack });
 });
 
+const correction = "register at start with --input commit in the claim's named root";
+
+const hostlessEnv = () => {
+  const hostless = { ...process.env };
+  for (const name of ["TERMAL_BASE_URL", "TERMAL_SESSION_ID", "TERMAL_CLI"]) delete hostless[name];
+  return fixtureSourceEnvironment(hostless);
+};
+
+describe("request-message-summaries", { concurrency: 4 }, () => {
 test("a store still in repair at the wait bound ends with a named refusal and no tests", async (t) => {
   const f = fixture(t);
   initializeRepository(f.root);
@@ -395,13 +441,6 @@ async function creditRun(t, runEnv, input = "commit") {
   assert.equal((await executeRun(runDir, runEnv)).state, "passed");
   return await summarize(runDir);
 }
-const correction = "register at start with --input commit in the claim's named root";
-
-const hostlessEnv = () => {
-  const hostless = { ...process.env };
-  for (const name of ["TERMAL_BASE_URL", "TERMAL_SESSION_ID", "TERMAL_CLI"]) delete hostless[name];
-  return fixtureSourceEnvironment(hostless);
-};
 
 test("a hostless passing run says why it earned no credit and how to get it", async (t) => {
   const summary = await creditRun(t, hostlessEnv());
@@ -468,6 +507,45 @@ test("a registered run the host bound to no claim says so; a bound one, or one t
       assert.equal(summary.includes("verification: none;"), expected, `${label}: ${summary}`);
     }, { autoAcknowledge: true, queryTransform: (run) => run && transform(run) });
   }
+});
+
+// A launch stopped or killed while it registers records no registration
+// outcome: its records are left as they stand when registration begins, or,
+// killed between its two first records, only its request is. Its summary says
+// no tests ran and how to get credit, without claiming the host refused it.
+// A plain request left alone has no summary.
+const stoppedLaunches = [
+  { label: "a committed launch stopped while registering", records: ["request.json", "results.json"] },
+  { label: "a committed launch killed between its first two records", records: ["request.json"] },
+  { label: "a plain launch killed between its first two records", records: ["request.json"], input: "plain" },
+];
+test("a committed launch stopped while registering says no tests ran and how to get credit", async (t) => {
+  for (const row of stoppedLaunches) {
+    const f = fixture(t);
+    initializeRepository(f.root);
+    let stopped;
+    await registrationHost(async (host) => {
+      await createRun({ root: f.root, input: row.input ?? "commit",
+        stages: [{ name: "focused", command: process.execPath, args: ["-e", "process.exit(0)"] }],
+        onRunCreated: (directory) => {
+          // The run id is the directory's name, as the request records it.
+          stopped = join(f.root, ".git", "stopped", basename(directory));
+          mkdirSync(stopped, { recursive: true });
+          for (const name of row.records) copyFileSync(join(directory, name), join(stopped, name));
+        } }, env(host));
+    }, { autoAcknowledge: true });
+    if (row.input === "plain") {
+      await assert.rejects(summarize(stopped), { code: "ENOENT" }, row.label);
+      continue;
+    }
+    const summary = await summarize(stopped);
+    assert.match(summary, /^UNKNOWN /u, `${row.label}: ${summary}`);
+    assert.match(summary, /verification: none; no tests ran: its registration was never recorded as complete/u,
+      `${row.label}: ${summary}`);
+    assert.ok(summary.includes(correction), `${row.label}: ${summary}`);
+    assert.doesNotMatch(summary, /refused/u, `${row.label}: ${summary}`);
+  }
+});
 });
 
 // Every way a committed-input launch stops before its first stage because it
@@ -584,44 +662,6 @@ const launchRefusals = [
     refusal: /source owner metadata unavailable/u, plain: true },
 ];
 const startupCreditLine = `verification: none; no tests ran: the run's worker could not confirm its request or registration before readiness; ${correction}`;
-
-// A launch stopped or killed while it registers records no registration
-// outcome: its records are left as they stand when registration begins, or,
-// killed between its two first records, only its request is. Its summary says
-// no tests ran and how to get credit, without claiming the host refused it.
-// A plain request left alone has no summary.
-const stoppedLaunches = [
-  { label: "a committed launch stopped while registering", records: ["request.json", "results.json"] },
-  { label: "a committed launch killed between its first two records", records: ["request.json"] },
-  { label: "a plain launch killed between its first two records", records: ["request.json"], input: "plain" },
-];
-test("a committed launch stopped while registering says no tests ran and how to get credit", async (t) => {
-  for (const row of stoppedLaunches) {
-    const f = fixture(t);
-    initializeRepository(f.root);
-    let stopped;
-    await registrationHost(async (host) => {
-      await createRun({ root: f.root, input: row.input ?? "commit",
-        stages: [{ name: "focused", command: process.execPath, args: ["-e", "process.exit(0)"] }],
-        onRunCreated: (directory) => {
-          // The run id is the directory's name, as the request records it.
-          stopped = join(f.root, ".git", "stopped", basename(directory));
-          mkdirSync(stopped, { recursive: true });
-          for (const name of row.records) copyFileSync(join(directory, name), join(stopped, name));
-        } }, env(host));
-    }, { autoAcknowledge: true });
-    if (row.input === "plain") {
-      await assert.rejects(summarize(stopped), { code: "ENOENT" }, row.label);
-      continue;
-    }
-    const summary = await summarize(stopped);
-    assert.match(summary, /^UNKNOWN /u, `${row.label}: ${summary}`);
-    assert.match(summary, /verification: none; no tests ran: its registration was never recorded as complete/u,
-      `${row.label}: ${summary}`);
-    assert.ok(summary.includes(correction), `${row.label}: ${summary}`);
-    assert.doesNotMatch(summary, /refused/u, `${row.label}: ${summary}`);
-  }
-});
 
 test("every launch refused before its first stage names its cause and the correction for credit", async (t) => {
   const stages = [{ name: "focused", command: process.execPath, args: ["-e", "process.exit(0)"] }];
