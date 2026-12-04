@@ -39,6 +39,19 @@ this brief means such a file. Sections 2.1 and 3.1 each end with a dated note
 on what the change does and does not alter; section 7.1 and the open risks in
 section 12 carry the same date where they depend on it.
 
+Since 2026-12-04 TermAl no longer feeds workspace watcher notifications into
+Engram source-agreement evaluation or test credit:
+`EngramHost::workspace_files_changed`, `EngramHost::watcher_arrival_now`,
+`src/engram_watcher_order.rs`, and the carried-check and registered
+closing-baseline watcher fences have been removed, and source agreement uses
+only the complete before/after `source_id`. References to the original watcher
+veto, subsequent arrival-order stamping (introduced after `28e9ed5`), and
+proposed batch-drain / checkpoint-seal fencing in sections 2.5, 2.9, 4.4, 4.7,
+4.11, 9.2, 10, and 13 describe historical pre-2026-12-04 behaviour or design
+proposals, not current behaviour; see
+[Engram host adapter](./engram-host-adapter.md#carried-background-gates) and
+[workspace watch](../workspace-watch.md).
+
 **Why now.** New feature work in the Engram host area (the adapter, turn
 checks, carried checks, acceptance evaluation) is frozen until this brief is
 agreed. Bug fixes with regression tests continue. The project's coordinator
@@ -258,7 +271,11 @@ change twelve existing source files: the last two call sites above
   host's watcher order (`EngramHost::watcher_arrival_now`,
   `engram_watcher_order.rs`) before the event waits behind earlier ones, so a
   change notified before a gate's launch is judged by that arrival, not by
-  when it was handled.
+  when it was handled. *(Historical pre-2026-12-04 behaviour — arrival-order
+  stamping in `src/engram_watcher_order.rs` was added after `28e9ed5`, and
+  since 2026-12-04 `EngramHost::workspace_files_changed`,
+  `EngramHost::watcher_arrival_now`, `src/engram_watcher_order.rs`, and
+  watcher fencing on checks are removed; see section 1.)*
 
 ### 2.6 Check facts the design must keep
 
@@ -344,7 +361,7 @@ ownership table.
 | Defect | What happens | What it shows about the structure |
 | --- | --- | --- |
 | A false refusal after a background launch | After `pushd "DIR" && …` launches a gate in the background, the holder's later commands are placed in the gate's worktree and refuse its credit | Where a session's commands run is a side effect of check bookkeeping, not a fact of its own |
-| Scratch writes invalidate a carried gate | The watcher fence counts writes under `.tmp/`, where every agent is told to put scratch files | Each consumer of file changes applies its own idea of what a source change is |
+| Scratch writes invalidate a carried gate *(resolved 2026-12-04 — watcher fence removed; see section 1)* | The watcher fence counts writes under `.tmp/`, where every agent is told to put scratch files | Each consumer of file changes applies its own idea of what a source change is |
 | One session's unplaced command refuses every carried gate on the host | A writable session with a shell or command the host cannot place counts as a possible writer in every worktree, so gates carried by other sessions in other worktrees lose their credit | An unknown place becomes "everywhere", and "may have run there" becomes "wrote there": an observation is treated as a write |
 | A session that holds two claims is measured for only one | The host resolves one bound claim per session (the focused one, else the current, else the newest: `select_engram_held_binding`, `engram_held_claims.rs:167`) and uses it for the turn's measured root, for test credit and for an acceptance request (`acceptance_evaluation_api.rs:763` to `:779`, `engram_evaluation_source_root` at `engram_source_roots.rs:349`). A test run in the other item's root is refused, and an evaluation of the item the session is not bound to takes the session's workdir and the other item's claim | The session's one binding stands in for the work a measurement is about |
 | A refused report loses evidence silently | Section 2.7 | The receipt is not kept, so the host cannot compare what was stored with what it sent |
@@ -837,7 +854,9 @@ receives is outside this brief.
    tracking and the carried fence read the watcher's batches, not each notify
    event under the state lock. This is safe only with the pending-batch
    admission and the maximum batch age of section 4.4; without them a
-   received write could miss a checkpoint's cut.
+   received write could miss a checkpoint's cut. *(Design proposal for the
+   carried watcher fence; since 2026-12-04 the watcher no longer feeds check
+   fencing or credit — see section 1.)*
 
 Point 1 is implemented here. Point 2 remains a separate behaviour change
 with its own tests (section 10), coordinated with the streamed-prefix fix
@@ -1969,7 +1988,8 @@ where they would go stale.
 - One session's unplaced command refuses every carried gate (section 2.9).
 - A session that holds two claims is measured and evaluated for only one
   (section 2.9, two items).
-- The watcher fence counts writes under `.tmp/` (section 2.9).
+- The watcher fence counts writes under `.tmp/` (section 2.9; resolved
+  2026-12-04 — watcher fence removed, see section 1).
 - The launcher's input fingerprint is unstable on CRLF checkouts (section
   2.9).
 - The dormant authority-retirement subsystem is removed (section 2.7).
