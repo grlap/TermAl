@@ -1,0 +1,28 @@
+{
+  "id": "01a23f00-48fd-7113-b659-d2f41d11f160",
+  "external_ref": null,
+  "title": "Settle ambiguous reused-item HostObserved completions without hanging custody",
+  "outcome": "Handle genuine reused-item HostObserved completions lacking strict aggregatedOutput without leaving custody open until teardown, and evaluate positive correlation for additional omitted-command/ambiguous forms while preserving fail-closed ownership.",
+  "acceptance": [
+    "When a reused-item genuine HostObserved completion lacks aggregatedOutput or non-strict RUN output, the run records an explicit Unknown/refusal settlement instead of remaining open until runtime teardown, without granting Pass credit",
+    "Optional positive correlation of command-omitted or ambiguous reused-item completions is evaluated and either explicitly supported with card finalization or explicitly refused with diagnostics, preserving fail-closed ownership"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "follow-up",
+    "host-recording"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

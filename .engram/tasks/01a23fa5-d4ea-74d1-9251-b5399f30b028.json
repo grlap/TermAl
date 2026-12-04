@@ -1,0 +1,27 @@
+{
+  "id": "01a23fa5-d4ea-74d1-9251-b5399f30b028",
+  "external_ref": null,
+  "title": "Add SQLite restart test for unsettled ordinary turn with unchanged delivered role",
+  "outcome": "SQLite restart tests explicitly verify that restarting during an unsettled ordinary turn with an unchanged delivered role does not re-emit a role notice.",
+  "acceptance": [
+    "A deterministic SQLite restart test dispatches an ordinary turn on a session with an already-delivered unchanged role, persists while that turn is still unsettled, reloads from SQLite, and asserts that the resumed prompt contains no re-emitted role line."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "session-metadata",
+    "test-coverage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

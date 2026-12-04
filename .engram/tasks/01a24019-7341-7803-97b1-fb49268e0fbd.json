@@ -1,0 +1,29 @@
+{
+  "id": "01a24019-7341-7803-97b1-fb49268e0fbd",
+  "external_ref": null,
+  "title": "block_file_change_capture uses 10s wall-clock recv_timeout that fails under full-gate SQLite load",
+  "outcome": "Remove the hardcoded 10-second wall-clock recv_timeout deadlines in block_file_change_capture (src/tests/file_changes.rs:88,101) so file_change_capture_tail_trim_preserves_late_summary does not fail spuriously when synchronous SQLite commit exceeds 10s under Windows full-gate load.",
+  "acceptance": [
+    "block_file_change_capture in src/tests/file_changes.rs synchronizes worker entry and release with blocking channel receives (recv()) instead of hardcoded 10-second wall-clock recv_timeout calls, preserving unwind safety via BlockedFileChangeCapture::drop.",
+    "Committed-input cargo test --locked --bin termal tests::file_changes:: passes with 0 failures and no added wall-clock timeouts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "file-changes",
+    "gate-load",
+    "rust-tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

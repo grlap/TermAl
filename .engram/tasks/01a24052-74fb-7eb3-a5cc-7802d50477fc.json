@@ -1,0 +1,29 @@
+{
+  "id": "01a24052-74fb-7eb3-a5cc-7802d50477fc",
+  "external_ref": null,
+  "title": "Extract delegation settled-output selection helpers from src/delegations.rs into a dedicated module",
+  "outcome": "Extract delegation settled-output selection helpers from src/delegations.rs into a dedicated module",
+  "acceptance": [
+    "Delegation settled-output selection helpers (delegation_child_authoritative_output, delegation_child_authoritative_output_for_delegation, delegation_child_current_turn_assistant_message, latest_non_stop_current_turn_assistant_message_id, delegation_child_output_before_prompt, delegation_result_for_record) are extracted from src/delegations.rs into a dedicated module with unchanged behavior.",
+    "Existing delegation tests pass with no behavior change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "delegation-results",
+    "refactor",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

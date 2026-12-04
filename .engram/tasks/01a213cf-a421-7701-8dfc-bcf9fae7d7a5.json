@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed and landed w-bcf9fae7d7a5 on origin/master at 55dcd25b68278832ad5df10ec49700c361d1bdae (tree c58260405964de5d621b440144402f02b0cafff6; Merger landing note 93d4b6375eb647f2a83976cee428e515; FULL gate test-85388551-289a-4711-aae4-7f8e2dd20f8e PASS 6/6 settled; release test-966b23e9-9c9b-4584-9ddb-8dd46440f53b PASS; installed target/release/termal.exe 62,773,760 B, backup termal-pre-bcf9-20261204.exe, no restart; engram-data d4289188107a8f52b99020f2d2a92160fa57bf21). Independent post-landing acceptance evaluation 6f04cda7241743cd82d23c4f951e7a89 passed 1/1 on rev 3.",
+    "completed_at": "2026-12-04T02:27:54.326094100Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,28 @@
+{
+  "id": "01a23fc1-f13d-7941-b189-4d92faf866b6",
+  "external_ref": null,
+  "title": "Update host-architecture.md citations for split launcher registration and lifecycle suites",
+  "outcome": "Update docs/features/host-architecture.md citations at lines ~1566 and ~1720 to reference the split scripts/test-launcher-registration.test.mjs and scripts/test-launcher-lifecycle.test.mjs suites.",
+  "acceptance": [
+    "docs/features/host-architecture.md citations at lines ~1566 and ~1720 name scripts/test-launcher-registration.test.mjs and scripts/test-launcher-lifecycle.test.mjs alongside scripts/test-launcher.test.mjs for the split registration, durability, and lifecycle test suites.",
+    "Committed-input node scripts/check-doc-links.mjs passes with 0 unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

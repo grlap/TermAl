@@ -1,0 +1,28 @@
+{
+  "id": "01a23ff9-b385-7870-b8d7-07930338833c",
+  "external_ref": null,
+  "title": "Cover or qualify bypassed-mutex schedule in coordination_schema_work_concurrent_first_init_compiles_at_most_once",
+  "outcome": "Strengthen or qualify coverage in coordination_schema_work_concurrent_first_init_compiles_at_most_once for the schedule where mutex acquisition is bypassed.",
+  "acceptance": [
+    "coordination_schema_work_concurrent_first_init_compiles_at_most_once either deterministically exercises bypassing mutex acquisition or explicitly qualifies its test comment to distinguish post-lock recheck coverage from mutex-omission coverage.",
+    "Committed-input cargo test --locked --bin termal coordination_schema_work_tests passes with 0 failures."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "rust-tests",
+    "test-infra"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

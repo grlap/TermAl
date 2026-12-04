@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered immutable byte-snapshot seeds for Rust Git/SQLite test fixtures and shared named-root setup across all 17 cases of the_newest_terminal_result_at_the_checked_commit_decides; landed on origin/master as e55cb20984a2e44536b0d4062da8de4b535310f8 (Merger note ce0d22846ed64bfdba282719e93882fa) and verified 3/3 by independent acceptance evaluation 5aede24159ae4382bf8f464415fed217.",
+    "completed_at": "2026-12-04T08:13:35.564394700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

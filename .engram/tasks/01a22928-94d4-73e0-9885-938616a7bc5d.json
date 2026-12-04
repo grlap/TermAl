@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Resolved the seven confirmed Windows carried_checks test failures with original behavioral, shell, exit, artifact-custody assertions and production connection-authority check intact; landed on origin/master as 7de56043e35891e510fa7e27f941bab460788e8f and verified 1/1 by independent acceptance evaluation bd071c66c862482c816a1cea16755de7.",
+    "completed_at": "2026-12-04T08:41:48.051601Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,27 @@
+{
+  "id": "01a23f94-4dd3-7301-93cf-4c0a20ab88e6",
+  "external_ref": null,
+  "title": "Carry session role notice on fresh Codex thread after lost-thread recovery",
+  "outcome": "Codex lost-thread recovery delivers the active session role notice on the fresh thread's first prompt instead of waiting for the next turn.",
+  "acceptance": [
+    "When Codex lost-thread recovery replaces a failed thread/resume with a fresh Codex thread, the retried first prompt carries the session's current role notice (and strips any stale role-clear/update line from the failed resume) so the fresh thread learns its active role on turn 1."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "session-metadata"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

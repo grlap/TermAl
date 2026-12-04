@@ -1,0 +1,30 @@
+{
+  "id": "01a23f72-84f0-7330-836d-aab0edf5f236",
+  "external_ref": null,
+  "title": "Resume acceptance after naming a source root without a manual next prompt",
+  "outcome": "An eligible TermAl root agent can name an Engram source root and continue to acceptance evaluation without asking the operator to type “dalej”. A real opening observation for the exact root and claim remains the basis of evaluation admission.",
+  "acceptance": [
+    "In an eligible root session, exercise the real naming and acceptance path on a clean worktree. If acceptance needs a later turn to sight the named root, TermAl advances the session through its existing host-owned turn mechanism without a human prompt, mailbox relay or sleep. The resulting evaluation uses the observed root and current claim.",
+    "Deterministic regression coverage shows that retries do not create duplicate continuations, a changed or expired claim or superseded root does not authorize the old action, and Stop, paused queues, older pending work and existing acceptance admission checks are respected. No evaluation starts before the required matching sighting."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acceptance",
+    "coordination",
+    "greg-directed",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

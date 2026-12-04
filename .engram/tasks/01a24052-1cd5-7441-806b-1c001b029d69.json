@@ -1,0 +1,28 @@
+{
+  "id": "01a24052-1cd5-7441-806b-1c001b029d69",
+  "external_ref": null,
+  "title": "Markdown findings-table headers/separators and indented continuation lines set conservative findingsIncomplete=true",
+  "outcome": "Markdown findings-table headers/separators and indented continuation lines set conservative findingsIncomplete=true",
+  "acceptance": [
+    "Standard Markdown findings-table header and separator rows and indented continuation sub-bullets under parsed findings do not set findingsIncomplete=true when every finding row is projected cleanly, while malformed or unparsed rows still set findingsIncomplete=true.",
+    "Deterministic tests verify both valid Markdown findings tables / multi-line bullets and malformed rows."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegation-results",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

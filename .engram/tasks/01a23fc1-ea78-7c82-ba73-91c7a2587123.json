@@ -1,0 +1,28 @@
+{
+  "id": "01a23fc1-ea78-7c82-ba73-91c7a2587123",
+  "external_ref": null,
+  "title": "Settle pending async commit-input Git seed initializers before suite teardown removes seed directories",
+  "outcome": "Coordinate suite teardown with pending async Git seed initialization in scripts/test-launcher-commit-input.test.mjs so seed directories are only removed after active Git subprocesses settle.",
+  "acceptance": [
+    "scripts/test-launcher-commit-input.test.mjs cancels or settles in-flight commitInputSeeds Git initializers during suite after() teardown before calling removeFixture on seed directories, preserving clean runner exit if a Git child stalls.",
+    "Committed-input node --test scripts/test-launcher-commit-input.test.mjs passes with 0 failures and no leaked seed directories under .tmp/launcher-commit-input-fixtures."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "launcher",
+    "test-infra"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

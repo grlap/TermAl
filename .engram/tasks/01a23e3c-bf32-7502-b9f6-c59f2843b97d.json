@@ -4,7 +4,7 @@
   "title": "Document the Antigravity ACP review check for TermAl’s Gemini integration",
   "outcome": "Reviewers of changes to Gemini launch, authentication, or multi-user session access have a clear way to verify that TermAl uses Antigravity within the boundaries documented by Google.",
   "acceptance": [
-    "docs/features/gemini-cli-integration.md contains one review checkpoint for changes to Gemini launch, authentication, or multi-user session access, with a direct link to section 6 of the Google Antigravity Additional Terms of Service.",
+    "docs/features/gemini-cli-integration.md contains one review checkpoint for changes to Gemini launch, authentication, or multi-user session access, citing section 6 with a direct link to the Google Antigravity Additional Terms of Service (https://antigravity.google/terms?hl=en).",
     "The checkpoint asks reviewers to verify that TermAl launches the official, unmodified `agy acp` runtime, uses ACP at the agent-session level, and leaves native sign-in and Antigravity OAuth credentials with that runtime. It covers the distinction between an ACP session client and a raw model proxy.",
     "For multi-user access changes, the checkpoint asks reviewers to verify that each user operates under their own entitlements, without sharing or pooling individual subscriptions."
   ],
@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Added the Antigravity ACP review checkpoint to docs/features/gemini-cli-integration.md (commit 75d6f628e303977135af882cc7a97cc035b05bae on origin/master), verified with double-CLEAN Codex+Claude reviews, committed-input check-doc-links.mjs PASS, and 3/3 PASS independent post-landing acceptance evaluation.",
+    "completed_at": "2026-12-04T05:10:59.118606200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

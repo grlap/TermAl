@@ -1,0 +1,29 @@
+{
+  "id": "01a24052-23a2-7643-ac79-d6a2c62ab593",
+  "external_ref": null,
+  "title": "Document findingsIncomplete in agent-delegation-sessions.md and termal_get_session_result MCP tool description",
+  "outcome": "Document findingsIncomplete in agent-delegation-sessions.md and termal_get_session_result MCP tool description",
+  "acceptance": [
+    "Both DelegationResult type blocks in docs/features/agent-delegation-sessions.md document findingsIncomplete?: boolean and its meaning.",
+    "The termal_get_session_result MCP tool description in src/delegation_mcp.rs mentions findingsIncomplete alongside workerOutputUnavailable."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "delegation-results",
+    "docs",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
