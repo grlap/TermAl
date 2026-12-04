@@ -1,6 +1,13 @@
 ---
 name: team-roles
-description: Define engineering team roles and responsibilities separately from live multi-host discovery via TermAl session.role and authority-role provenance in Engram.
+description: Canonical, project-agnostic multi-host engineering team skill defining per-role responsibilities, single-writer per-project team-roster governance, live TermAl discovery, stale-READY pre-checks, and core collaboration rules.
 ---
 
-Read and follow the [canonical team-roles skill](../../../.agents/skills/team-roles/SKILL.md).
+Read and follow the [canonical team-roles skill](../../../.agents/skills/team-roles/SKILL.md) and the per-role reference for your assigned role:
+
+- [Coordinator](../../../.agents/skills/team-roles/references/coordinator.md)
+- [Coder](../../../.agents/skills/team-roles/references/coder.md)
+- [Merger](../../../.agents/skills/team-roles/references/merger.md)
+- [Runner](../../../.agents/skills/team-roles/references/runner.md)
+- [Reviewer / Evaluator](../../../.agents/skills/team-roles/references/reviewer-evaluator.md)
+- [Assistant / Advisor / Consultant](../../../.agents/skills/team-roles/references/assistant-advisor.md)
