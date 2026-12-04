@@ -35,20 +35,29 @@ impl FederationEngramProbeCommand {
 pub(crate) fn run_federation_engram_probe(
     config: &FederationEngramProbeCommand,
 ) -> FederationEngramOnboardingOutcome {
+    run_federation_engram_probe_with(config, |config| {
+        #[cfg(windows)]
+        let mut command = windows_launch::LaunchSpec::new(&config.binary);
+        #[cfg(not(windows))]
+        let mut command = Command::new(&config.binary);
+        command.args(&config.args).current_dir(&config.project_root);
+        run_bounded_read_command(
+            &mut command,
+            std::time::Instant::now() + Duration::from_secs(2),
+            4096,
+            true,
+        )
+    })
+}
+
+pub(crate) fn run_federation_engram_probe_with(
+    config: &FederationEngramProbeCommand,
+    runner: impl FnOnce(&FederationEngramProbeCommand) -> Result<std::process::Output>,
+) -> FederationEngramOnboardingOutcome {
     if config.validate().is_err() {
         return FederationEngramOnboardingOutcome::unavailable();
     }
-    #[cfg(windows)]
-    let mut command = windows_launch::LaunchSpec::new(&config.binary);
-    #[cfg(not(windows))]
-    let mut command = Command::new(&config.binary);
-    command.args(&config.args).current_dir(&config.project_root);
-    let result = run_bounded_read_command(
-        &mut command,
-        std::time::Instant::now() + Duration::from_secs(2),
-        4096,
-        true,
-    );
+    let result = runner(config);
     let output = match result {
         Ok(output) => output,
         Err(error) => {

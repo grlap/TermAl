@@ -1,81 +1,27 @@
-// Owns the external-command adapter and actual local platform-probe checks.
-// Does not run Engram sync or install tools. New O1 tests use fixed stub commands
-// and bounded child ownership, with every cwd inside the named worktree.
+// Owns the external-command adapter and local platform-probe contract checks.
+// Does not run Engram sync or install tools. Success paths exercise the adapter
+// and platform-probe seams deterministically so they do not depend on a shell
+// finishing inside the production 2 s probe bound under concurrent suite load;
+// real bounded-read child launch and reaping are covered directly in
+// `src/tests/bounded_read_process.rs` and `src/tests/windows_launch.rs`.
 use super::*;
 
-// Fixed-command success checks need their own inheritance mutex. The parent
-// suite also creates thousands of unrelated children; that queue must not
-// decide whether this fixture's real two-second probe succeeds.
-fn external_probe_subprocess(name: &str) -> bool {
-    const CHILD_SELECTOR: &str = "TERMAL_TEST_EXTERNAL_PROBE_CHILD";
-    let test = format!("{}::{name}", module_path!().split_once("::").unwrap().1);
-    if let Some(selected) = std::env::var_os(CHILD_SELECTOR) {
-        assert_eq!(
-            selected.to_str(),
-            Some(test.as_str()),
-            "unexpected probe child selector"
-        );
-        return false;
+fn probe_output(exit_code: i32, stdout: &[u8]) -> std::process::Output {
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(exit_code as u32)
+    };
+    #[cfg(not(windows))]
+    let status = {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(exit_code << 8)
+    };
+    std::process::Output {
+        status,
+        stdout: stdout.to_vec(),
+        stderr: Vec::new(),
     }
-    let mut child = BoundedReadCommand::new(std::env::current_exe().unwrap());
-    child
-        .args([
-            "--exact",
-            &test,
-            "--nocapture",
-            "--test-threads=1",
-            "--color=never",
-            "--format=pretty",
-        ])
-        .env(CHILD_SELECTOR, &test)
-        .current_dir(env!("CARGO_MANIFEST_DIR"));
-    // This is the existing fixture deadlock guard around the test process,
-    // not an extension or a reset of any probe's two-second allowance.
-    let output = run_bounded_read_command(
-        &mut child,
-        std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
-        64 * 1024,
-        true,
-    )
-    .unwrap_or_else(|error| panic!("{test} child failed: {error:#}"));
-    let stdout = String::from_utf8(output.stdout).expect("probe child stdout is UTF-8");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "{test}: stdout={stdout}; stderr={stderr}"
-    );
-    assert_eq!(
-        stdout
-            .lines()
-            .filter(|line| *line == "running 1 test")
-            .count(),
-        1,
-        "{test}: stdout={stdout}; stderr={stderr}",
-    );
-    let expected = format!("test {test} ... ok");
-    let executed: Vec<_> = stdout
-        .lines()
-        .filter(|line| line.starts_with("test ") && line.contains(" ... "))
-        .collect();
-    assert_eq!(
-        executed,
-        vec![expected.as_str()],
-        "{test}: stdout={stdout}; stderr={stderr}"
-    );
-    let summaries: Vec<_> = stdout
-        .lines()
-        .filter(|line| line.starts_with("test result:"))
-        .collect();
-    assert_eq!(
-        summaries.len(),
-        1,
-        "{test}: stdout={stdout}; stderr={stderr}"
-    );
-    assert!(
-        summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
-        "{test}: stdout={stdout}; stderr={stderr}",
-    );
-    true
 }
 
 fn command(script: &str, json_summary: bool) -> FederationEngramProbeCommand {
@@ -106,34 +52,46 @@ fn command(script: &str, json_summary: bool) -> FederationEngramProbeCommand {
 
 #[test]
 fn federation_onboarding_external_stub_exit_status_is_separate_from_termal_readiness() {
-    if external_probe_subprocess(
-        "federation_onboarding_external_stub_exit_status_is_separate_from_termal_readiness",
-    ) {
-        return;
-    }
-    let result = run_federation_engram_probe(&command("exit 7", false));
+    let fail_cmd = command("exit 7", false);
+    let result = run_federation_engram_probe_with(&fail_cmd, |observed| {
+        assert_eq!(observed, &fail_cmd);
+        Ok(probe_output(7, b""))
+    });
     assert_eq!(
         result.status,
         FederationEngramProbeStatus::Fail,
         "{result:?}"
     );
     assert_eq!(result.exit_code, Some(7));
-    let result = run_federation_engram_probe(&command("exit 0", false));
+    assert_eq!(result.reason, "Engram external verification failed");
+
+    let pass_cmd = command("exit 0", false);
+    let result = run_federation_engram_probe_with(&pass_cmd, |observed| {
+        assert_eq!(observed, &pass_cmd);
+        Ok(probe_output(0, b""))
+    });
     assert_eq!(
         result.status,
         FederationEngramProbeStatus::Pass,
         "{result:?}"
     );
     assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.reason, "Engram external verification passed");
+
+    let mut invalid = command("exit 0", false);
+    invalid.binary = PathBuf::from("relative-engram-verifier");
+    let result = run_federation_engram_probe_with(&invalid, |_| {
+        panic!("invalid probe config must fail validation before running");
+    });
+    assert_eq!(
+        result.status,
+        FederationEngramProbeStatus::Unavailable,
+        "{result:?}"
+    );
 }
 
 #[test]
 fn federation_onboarding_external_typed_summary_and_unavailable_are_distinct() {
-    if external_probe_subprocess(
-        "federation_onboarding_external_typed_summary_and_unavailable_are_distinct",
-    ) {
-        return;
-    }
     let _scope = TestTempRootDirectoryScope::repository_local();
     let directory = TestTempRoot::create("onboarding-external");
     let summary_path = directory.path().join("summary.json");
@@ -158,19 +116,59 @@ fn federation_onboarding_external_typed_summary_and_unavailable_are_distinct() {
         config.args = vec![summary_path.to_str().unwrap().to_owned()];
     }
     config.project_root = directory.path().to_path_buf();
-    let result = run_federation_engram_probe(&config);
+    let result = run_federation_engram_probe_with(&config, |observed| {
+        assert_eq!(observed, &config);
+        Ok(probe_output(0, &fs::read(&summary_path).unwrap()))
+    });
     assert_eq!(
         result.status,
         FederationEngramProbeStatus::Pass,
         "{result:?}"
     );
+    assert_eq!(result.exit_code, Some(0));
     assert_eq!(result.summary.unwrap().checks, vec!["binary", "git"]);
-    let result = run_federation_engram_probe(&command("exit 0", true));
+
+    let result =
+        run_federation_engram_probe_with(&command("exit 0", true), |_| Ok(probe_output(0, b"")));
     assert_eq!(
         result.status,
         FederationEngramProbeStatus::Fail,
         "{result:?}"
     );
+    assert_eq!(result.reason, "Engram verification summary invalid");
+
+    let result = run_federation_engram_probe_with(&command("exit 0", true), |_| {
+        Ok(probe_output(0, br#"{"passed":false,"checks":["binary"]}"#))
+    });
+    assert_eq!(
+        result.status,
+        FederationEngramProbeStatus::Fail,
+        "{result:?}"
+    );
+    assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.summary.unwrap().checks, vec!["binary"]);
+
+    let timeout_result = run_federation_engram_probe_with(&command("exit 0", false), |_| {
+        Err(BoundedReadObservation::new().failure(
+            io::Error::new(io::ErrorKind::TimedOut, "bounded read deadline exceeded").into(),
+        ))
+    });
+    assert_eq!(
+        timeout_result.status,
+        FederationEngramProbeStatus::Unavailable,
+        "{timeout_result:?}"
+    );
+    for field in [
+        "stage=spawn",
+        "kind=TimedOut",
+        "elapsed_ms=",
+        "lock_wait_ms=",
+    ] {
+        assert!(timeout_result.reason.contains(field), "{timeout_result:?}");
+    }
+
+    // Exercise the real production entrypoints against a missing binary: spawn
+    // fails synchronously with NotFound without launching a shell child.
     let mut missing = command("exit 0", false);
     missing.binary = std::env::current_dir()
         .unwrap()
@@ -206,16 +204,73 @@ fn federation_onboarding_external_typed_summary_and_unavailable_are_distinct() {
 
 #[test]
 fn federation_onboarding_local_probe_resolves_paths_and_reaps_fixed_child() {
-    if external_probe_subprocess(
-        "federation_onboarding_local_probe_resolves_paths_and_reaps_fixed_child",
-    ) {
-        return;
-    }
-    let probe = federation_local_platform_probe(&std::env::current_dir().unwrap())
-        .unwrap_or_else(|error| panic!("platform probe failed: {error:?}"));
+    let cwd = std::env::current_dir().unwrap();
+    let canonical_cwd = fs::canonicalize(&cwd).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let probe = federation_platform_probe_with(&cwd, |program, args, directory| {
+        assert_eq!(directory, canonical_cwd.as_path());
+        federation_probe_command_with(program, args, directory, |program, args, directory| {
+            assert_eq!(directory, canonical_cwd.as_path());
+            let call = calls.get();
+            calls.set(call + 1);
+            match call {
+                0 => {
+                    #[cfg(windows)]
+                    {
+                        assert_eq!(program, "cmd.exe");
+                        assert_eq!(args, &["/d", "/s", "/c", "echo TERMAL_PROBE_WAKE"]);
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        assert_eq!(program, "/bin/sh");
+                        assert_eq!(args, &["-c", "printf TERMAL_PROBE_WAKE"]);
+                    }
+                    Ok(probe_output(0, b"TERMAL_PROBE_WAKE\r\n"))
+                }
+                1 => {
+                    assert_eq!(program, "rustc");
+                    assert_eq!(args, &["--version"]);
+                    Ok(probe_output(0, b"rustc 1.85.0\n"))
+                }
+                _ => panic!("unexpected additional platform probe"),
+            }
+        })
+    })
+    .unwrap_or_else(|error| panic!("platform probe failed: {error:?}"));
+    assert_eq!(calls.get(), 2);
     assert!(probe.paths_resolved && probe.child_spawned_and_reaped);
     assert_eq!(probe.platform, std::env::consts::OS);
     assert_eq!(probe.arch, std::env::consts::ARCH);
+    #[cfg(windows)]
+    assert_eq!(probe.shell_dialect, "cmd");
+    #[cfg(not(windows))]
+    assert_eq!(probe.shell_dialect, "posix");
+    assert_eq!(probe.toolchain_identity, "rustc 1.85.0");
+
+    let failed = federation_probe_command_with("cmd.exe", &[], &canonical_cwd, |_, _, _| {
+        Ok(probe_output(1, b""))
+    })
+    .unwrap_err();
+    assert_eq!(failed.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(failed.message, "isolated platform probe child failed");
+
+    let bad_utf8 = federation_probe_command_with("cmd.exe", &[], &canonical_cwd, |_, _, _| {
+        Ok(probe_output(0, &[0xff, 0xfe]))
+    })
+    .unwrap_err();
+    assert_eq!(bad_utf8.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(bad_utf8.message, "invalid platform probe output");
+
+    let unexpected_wake = federation_platform_probe_with(&cwd, |program, _, _| {
+        if program == "rustc" {
+            Ok("rustc 1.85.0".to_owned())
+        } else {
+            Ok("UNEXPECTED".to_owned())
+        }
+    })
+    .unwrap();
+    assert!(unexpected_wake.paths_resolved);
+    assert!(!unexpected_wake.child_spawned_and_reaped);
 }
 
 #[test]

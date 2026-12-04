@@ -38,18 +38,28 @@ pub(crate) fn federation_probe_command(
     args: &[&str],
     directory: &FsPath,
 ) -> Result<String, ApiError> {
-    #[cfg(windows)]
-    let mut command = windows_launch::LaunchSpec::new(program);
-    #[cfg(not(windows))]
-    let mut command = Command::new(program);
-    command.args(args).current_dir(directory);
-    let output = run_bounded_read_command(
-        &mut command,
-        std::time::Instant::now() + Duration::from_secs(2),
-        4096,
-        true,
-    )
-    .map_err(|error| {
+    federation_probe_command_with(program, args, directory, |program, args, directory| {
+        #[cfg(windows)]
+        let mut command = windows_launch::LaunchSpec::new(program);
+        #[cfg(not(windows))]
+        let mut command = Command::new(program);
+        command.args(args).current_dir(directory);
+        run_bounded_read_command(
+            &mut command,
+            std::time::Instant::now() + Duration::from_secs(2),
+            4096,
+            true,
+        )
+    })
+}
+
+pub(crate) fn federation_probe_command_with(
+    program: &str,
+    args: &[&str],
+    directory: &FsPath,
+    runner: impl FnOnce(&str, &[&str], &FsPath) -> Result<std::process::Output>,
+) -> Result<String, ApiError> {
+    let output = runner(program, args, directory).map_err(|error| {
         let message =
             format!("isolated platform probe could not spawn and reap its child: {error:#}");
         eprintln!("federation onboarding> {message}");
