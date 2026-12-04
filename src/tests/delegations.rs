@@ -1636,9 +1636,7 @@ async fn opencode_delegation_normalizes_a_valid_model_on_the_child_record() {
     fs::create_dir_all(&repo_root).expect("source repo root should be created");
     fs::write(repo_root.join("README.md"), "base\n").expect("base file should write");
     fs::write(repo_root.join(".gitignore"), ".worktrees/\n").expect("ignore file should write");
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md", ".gitignore"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -2224,9 +2222,7 @@ fn isolated_worktree_delegation_materializes_dirty_state_and_uses_workspace_writ
     fs::create_dir_all(&repo_root).expect("source repo root should be created");
     fs::write(repo_root.join("README.md"), "base\n").expect("base file should write");
     fs::write(repo_root.join(".gitignore"), ".worktrees/\n").expect("ignore file should write");
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md", ".gitignore"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
     fs::write(repo_root.join("README.md"), "staged\n").expect("staged content should write");
@@ -2325,9 +2321,7 @@ async fn isolated_worktree_delegation_route_generates_termal_owned_path_when_omi
     fs::create_dir_all(&repo_root).expect("source repo root should be created");
     fs::write(repo_root.join("README.md"), "base\n").expect("base file should write");
     fs::write(repo_root.join(".gitignore"), ".worktrees/\n").expect("ignore file should write");
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md", ".gitignore"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
     fs::write(repo_root.join("README.md"), "changed\n").expect("changed file should write");
@@ -2431,9 +2425,7 @@ fn isolated_worktree_setup_failure_does_not_leave_worktree() {
     let worktree_root = test_temp_dir().join(format!("termal-isolated-setup-child-{unique}"));
     fs::create_dir_all(&repo_root).expect("source repo root should be created");
     fs::write(repo_root.join("README.md"), "base\n").expect("base file should write");
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -2496,9 +2488,7 @@ fn isolated_worktree_max_fanout_rejection_does_not_leave_worktree() {
     let worktree_root = test_temp_dir().join(format!("termal-isolated-fanout-child-{unique}"));
     fs::create_dir_all(&repo_root).expect("source repo root should be created");
     fs::write(repo_root.join("README.md"), "base\n").expect("base file should write");
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -2598,9 +2588,7 @@ fn isolated_worktree_rejects_untracked_files_without_leaving_worktree() {
     fs::create_dir_all(&repo_root).expect("source repo root should be created");
     fs::write(repo_root.join("README.md"), "base\n").expect("base file should write");
     fs::write(repo_root.join(".gitignore"), ".worktrees/\n").expect("ignore file should write");
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md", ".gitignore"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
     fs::write(repo_root.join("new-file.txt"), "untracked\n").expect("untracked file should write");

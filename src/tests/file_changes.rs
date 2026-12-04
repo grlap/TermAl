@@ -446,7 +446,7 @@ fn watcher_ignored_tree_does_not_publish_or_attribute_checkout_contents() {
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     fs::write(root.join(".gitignore"), ".worktrees/\n").unwrap();
     let ignored = root.join(".worktrees/new-checkout");
     fs::create_dir_all(ignored.join("src")).unwrap();
@@ -477,7 +477,7 @@ fn watcher_ignored_tree_filter_keeps_tracked_and_nonignored_untracked_changes() 
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     fs::write(root.join(".gitignore"), "*.generated\n").unwrap();
     let tracked = root.join("tracked.generated");
     let untracked = root.join("new.rs");
@@ -511,7 +511,7 @@ fn watcher_ignored_tree_routes_active_nested_worktree_changes_to_its_own_turn() 
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     fs::write(root.join(".gitignore"), ".worktrees/\n").unwrap();
     let nested = root.join(".worktrees").join("active");
     run_git_test_command_output(&root, &["add", "--", ".gitignore"]);
@@ -591,7 +591,7 @@ fn watcher_ignored_covering_marker_preserves_active_nested_root_refresh() {
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     fs::write(root.join(".gitignore"), ".worktrees/\n").unwrap();
     run_git_test_command_output(&root, &["add", "--", ".gitignore"]);
     run_git_test_command_output(
@@ -686,7 +686,7 @@ fn watcher_ignore_query_preserves_literal_posix_backslashes() {
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     fs::write(root.join(".gitignore"), "cache/\n").unwrap();
     fs::create_dir(root.join("cache")).unwrap();
     let literal = root.join(r"cache\source.rs");
@@ -806,7 +806,7 @@ fn watcher_large_change_publication_is_bounded_before_transport_and_turn_summary
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     let mut receiver = state.file_events.subscribe();
     let paths = (0..200)
         .map(|n| {
@@ -858,7 +858,7 @@ fn watcher_subdirectory_session_uses_its_known_project_ignore_policy() {
     let _scope = TestTempRootDirectoryScope::repository_local();
     let (state, owner, _) = file_change_capture_fixture();
     let root = state.test_temp_root.as_ref().unwrap().path().to_path_buf();
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     fs::write(root.join(".gitignore"), "src/cache/\n").unwrap();
     let workdir = root.join("src");
     fs::create_dir_all(workdir.join("cache")).unwrap();
@@ -2101,7 +2101,7 @@ fn workspace_watcher_observes_repositories_below_ignored_directory_names() {
             .join(ancestor)
             .join("project");
         fs::create_dir_all(root.join("src")).unwrap();
-        run_git_test_command_output(&root, &["init"]);
+        init_git_document_test_repo(&root);
         let root = normalize_user_facing_path(&fs::canonicalize(root).unwrap());
         let session_id = {
             let mut inner = state.inner.lock().unwrap();
@@ -2187,8 +2187,8 @@ fn workspace_watcher_keeps_queued_removal_of_a_selected_nested_root() {
         );
         let nested = outer.join("target").join("project");
         fs::create_dir_all(&nested).unwrap();
-        run_git_test_command_output(&outer, &["init"]);
-        run_git_test_command_output(&nested, &["init"]);
+        init_git_document_test_repo(&outer);
+        init_git_document_test_repo(&nested);
         {
             let mut inner = state.inner.lock().unwrap();
             for root in [&outer, &nested] {
@@ -2259,7 +2259,7 @@ fn workspace_watcher_drain_rechecks_paths_ingested_without_known_roots() {
     let root = normalize_user_facing_path(
         &fs::canonicalize(state.test_temp_root.as_ref().unwrap().path()).unwrap(),
     );
-    run_git_test_command_output(&root, &["init"]);
+    init_git_document_test_repo(&root);
     {
         let mut inner = state.inner.lock().unwrap();
         inner.create_session(

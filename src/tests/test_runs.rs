@@ -38,6 +38,214 @@ mod source_input;
 #[path = "engram_verification_record.rs"]
 mod engram_verification_record;
 
+struct RunGitSeed {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl RunGitSeed {
+    fn assert_ordinary_dir(path: &FsPath) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert!(
+            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_dir(),
+            "expected ordinary directory: {}",
+            path.display()
+        );
+    }
+
+    fn assert_ordinary_file(path: &FsPath) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert!(
+            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_file(),
+            "expected ordinary regular file: {}",
+            path.display()
+        );
+    }
+
+    fn ensure_ordinary_dir_all(root: &FsPath, relative: &FsPath) {
+        let mut current = root.to_path_buf();
+        for component in relative.components() {
+            let std::path::Component::Normal(part) = component else {
+                panic!("seed path must be relative: {}", relative.display());
+            };
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir(&current).unwrap();
+                }
+                Ok(metadata) => {
+                    assert!(
+                        !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                            && metadata.is_dir(),
+                        "destination contains non-directory or link: {}",
+                        current.display()
+                    );
+                }
+                Err(err) => panic!("failed to inspect {}: {err}", current.display()),
+            }
+        }
+    }
+
+    fn write_new_regular_file(path: &FsPath, bytes: &[u8]) {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap_or_else(|err| panic!("failed to create {}: {err}", path.display()));
+        file.write_all(bytes).unwrap();
+    }
+
+    fn capture<T>(label: &str, setup: impl FnOnce(&FsPath) -> T, roots: &[&str]) -> (Self, T) {
+        let seed = TestTempRoot::create(label);
+        let extra = setup(seed.path());
+        Self::assert_ordinary_dir(seed.path());
+        let git_dir = seed.path().join(".git");
+        Self::assert_ordinary_dir(&git_dir);
+        for entry in fs::read_dir(&git_dir).unwrap() {
+            let entry_path = entry.unwrap().path();
+            assert!(
+                !entry_path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lock")),
+                "Git seed contains a top-level lock file: {}",
+                entry_path.display()
+            );
+        }
+        let config_path = git_dir.join("config");
+        Self::assert_ordinary_file(&config_path);
+        let alternates = git_dir.join("objects/info/alternates");
+        assert!(
+            matches!(
+                fs::symlink_metadata(&alternates),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound
+            ),
+            "Git seed must not depend on alternates"
+        );
+        let config = git_command()
+            .args(["config", "--no-includes", "--file"])
+            .arg(&config_path)
+            .args(["--get-regexp", "core[.]worktree|include"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            config.status.code(),
+            Some(1),
+            "Git seed config must have no worktree override or include: {:?}",
+            config
+        );
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        for relative in roots {
+            let relative = FsPath::new(relative);
+            if let Some(parent) = relative.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let mut ancestor = seed.path().to_path_buf();
+                    for component in parent.components() {
+                        let std::path::Component::Normal(part) = component else {
+                            panic!("seed path must be relative: {}", relative.display());
+                        };
+                        ancestor.push(part);
+                        Self::assert_ordinary_dir(&ancestor);
+                    }
+                }
+            }
+            Self::snapshot(seed.path(), relative, &mut dirs, &mut files);
+        }
+        (Self { dirs, files }, extra)
+    }
+
+    fn snapshot(
+        root: &FsPath,
+        relative: &FsPath,
+        dirs: &mut Vec<PathBuf>,
+        files: &mut Vec<(PathBuf, Vec<u8>)>,
+    ) {
+        let path = root.join(relative);
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert!(
+            !crate::bounded_file_read::file_metadata_is_link(&metadata),
+            "Git seed contains a link: {}",
+            path.display()
+        );
+        if metadata.is_dir() {
+            dirs.push(relative.to_owned());
+            for entry in fs::read_dir(&path).unwrap() {
+                Self::snapshot(
+                    root,
+                    &relative.join(entry.unwrap().file_name()),
+                    dirs,
+                    files,
+                );
+            }
+        } else {
+            assert!(
+                metadata.is_file(),
+                "Git seed contains a special file: {}",
+                path.display()
+            );
+            assert!(
+                !path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lock")),
+                "Git seed contains a lock file: {}",
+                path.display()
+            );
+            files.push((relative.to_owned(), fs::read(path).unwrap()));
+        }
+    }
+
+    fn materialize(&self, root: &FsPath) {
+        Self::assert_ordinary_dir(root);
+        let git_entry = root.join(".git");
+        match fs::symlink_metadata(&git_entry) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(metadata) => {
+                assert!(
+                    !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                        && metadata.is_dir(),
+                    "destination .git must be an ordinary empty directory when pre-created: {}",
+                    git_entry.display()
+                );
+                assert!(
+                    fs::read_dir(&git_entry).unwrap().next().is_none(),
+                    "destination already contains Git metadata: {}",
+                    root.display()
+                );
+            }
+            Err(err) => panic!("failed to inspect {}: {err}", git_entry.display()),
+        }
+        for dir in &self.dirs {
+            Self::ensure_ordinary_dir_all(root, dir);
+        }
+        for (relative, bytes) in &self.files {
+            if let Some(parent) = relative.parent() {
+                if !parent.as_os_str().is_empty() {
+                    Self::ensure_ordinary_dir_all(root, parent);
+                }
+            }
+            Self::write_new_regular_file(&root.join(relative), bytes);
+        }
+    }
+}
+
+fn init_run_fixture_git_repo(root: &FsPath) {
+    static SEED: std::sync::OnceLock<RunGitSeed> = std::sync::OnceLock::new();
+    let seed = SEED.get_or_init(|| {
+        RunGitSeed::capture(
+            "run-fixture-git-seed",
+            |seed_root| {
+                run_git_test_command(seed_root, &["init", "--quiet"]);
+            },
+            &[".git/HEAD", ".git/config", ".git/objects", ".git/refs"],
+        )
+        .0
+    });
+    seed.materialize(root);
+}
+
 struct RunFixture {
     state: AppState,
     root: PathBuf,
@@ -46,6 +254,10 @@ struct RunFixture {
 
 impl RunFixture {
     fn new(label: &str) -> Self {
+        Self::new_with_repo(label, init_run_fixture_git_repo)
+    }
+
+    fn new_with_repo(label: &str, init_repo: impl FnOnce(&FsPath)) -> Self {
         let state = test_app_state();
         let root = state
             .test_temp_root
@@ -54,7 +266,7 @@ impl RunFixture {
             .path()
             .join(format!("test-runs-{label}"));
         fs::create_dir_all(&root).expect("project root should exist");
-        run_git_test_command(&root, &["init", "--quiet"]);
+        init_repo(&root);
         let project_id = create_test_project(&state, &root, "Test runs");
         Self {
             state,

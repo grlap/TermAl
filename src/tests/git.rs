@@ -125,9 +125,7 @@ fn git_status_file_actions_support_paths_with_spaces() {
     fs::create_dir_all(&nested_dir).unwrap();
     fs::write(&tracked_file, "# Test\n").unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -327,9 +325,7 @@ fn git_status_file_actions_treat_bracket_pathspecs_as_literals() {
     fs::create_dir_all(&docs_dir).unwrap();
     fs::write(&tracked_match, "base\n").unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "docs/a.txt"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -836,9 +832,7 @@ fn git_diff_document_content_uses_selected_git_side_for_markdown() {
     fs::create_dir_all(&repo_root).unwrap();
     fs::write(&markdown_file, "# Base\n\nInitial text.\n").unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -1100,9 +1094,7 @@ fn git_diff_document_content_uses_current_index_path_for_unstaged_staged_rename(
     fs::create_dir_all(&repo_root).unwrap();
     fs::write(&old_file, "# Old\n\nBase text.\n").unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "old.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -1149,9 +1141,7 @@ fn git_diff_document_content_skips_non_utf8_markdown() {
     fs::create_dir_all(&repo_root).unwrap();
     fs::write(&markdown_file, "# Base\n\nPlain text.\n").unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -1483,7 +1473,7 @@ fn git_diff_document_reader_errors_are_non_empty() {
     let repo_root = test_temp_dir().join(format!("termal-git-diff-doc-errors-{}", Uuid::new_v4()));
 
     fs::create_dir_all(&repo_root).unwrap();
-    run_git_test_command(&repo_root, &["init"]);
+    init_git_document_test_repo(&repo_root);
 
     for error in [
         read_git_object_text(&repo_root, "HEAD", "missing.md").unwrap_err(),
@@ -1515,9 +1505,7 @@ fn git_diff_document_reader_reports_missing_git_objects_as_not_found() {
 
     fs::create_dir_all(&repo_root).unwrap();
     fs::write(&markdown_file, "# Base\n").unwrap();
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -1546,7 +1534,7 @@ fn git_diff_document_reader_reports_unborn_head_objects_as_not_found() {
     ));
 
     fs::create_dir_all(&repo_root).unwrap();
-    run_git_test_command(&repo_root, &["init"]);
+    init_git_document_test_repo(&repo_root);
 
     let error = read_git_object_text(&repo_root, "HEAD", "missing.md")
         .expect_err("unborn HEAD git object should fail");
@@ -1576,9 +1564,7 @@ fn git_diff_document_reader_rejects_oversized_git_objects() {
 
     fs::create_dir_all(&repo_root).unwrap();
     fs::write(&markdown_file, "a".repeat(MAX_FILE_CONTENT_BYTES + 1)).unwrap();
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "README.md"]);
     run_git_test_command(&repo_root, &["commit", "-m", "large"]);
 

@@ -15,6 +15,12 @@ pub(super) struct NativeSourceOwner {
 
 impl NativeSourceOwner {
     pub(super) fn new(root: &FsPath) -> Self {
+        let commit = run_git_test_command_output(root, &["rev-parse", "HEAD"]);
+        let tree = run_git_test_command_output(root, &["show", "-s", "--format=%T", "HEAD"]);
+        Self::with_commit_and_tree(root, commit, tree)
+    }
+
+    pub(super) fn with_commit_and_tree(root: &FsPath, commit: String, tree: String) -> Self {
         let directory = root.join(".tmp/native-source-owner");
         fs::create_dir_all(&directory).unwrap();
         let binary = source_owner_fixture_binary(&directory);
@@ -28,8 +34,8 @@ impl NativeSourceOwner {
         .unwrap();
         let identity = EngramSourceId {
             git_delta: None,
-            commit: run_git_test_command_output(root, &["rev-parse", "HEAD"]),
-            tree: run_git_test_command_output(root, &["show", "-s", "--format=%T", "HEAD"]),
+            commit,
+            tree,
             submodules: Vec::new(),
             changes: Vec::new(),
         };

@@ -182,16 +182,23 @@ fn project_environment_child_receives_selected_value() {
 #[test]
 fn project_environment_missing_overrides_both_artifact_verdict_routes_and_exit() {
     let root = TestTempRoot::create("project-env-verdict");
-    run_git_test_command(root.path(), &["init", "--quiet"]);
-    run_git_test_command(
-        root.path(),
-        &["config", "user.email", "fixture@example.invalid"],
-    );
-    run_git_test_command(root.path(), &["config", "user.name", "Fixture"]);
+    init_git_document_test_repo(root.path());
     fs::write(root.path().join(".gitignore"), ".results/\n").unwrap();
     declaration(root.path(), "env = [\"SUPABASE_TEST_URL\"]");
     run_git_test_command(root.path(), &["add", ".gitignore", ENGRAM_DECLARATION_FILE]);
-    run_git_test_command(root.path(), &["commit", "--quiet", "-m", "fixture"]);
+    run_git_test_command(
+        root.path(),
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    );
     let mut captured = binding(root.path());
     fs::create_dir(root.path().join(".results")).unwrap();
     fs::write(
@@ -498,7 +505,7 @@ fn project_environment_stale_setup_does_not_retire_sibling_runtime_or_apply_valu
 fn project_environment_start_notice_is_names_only_and_absence_does_not_affect_other_entries() {
     let state = test_app_state();
     let root = TestTempRoot::create("project-env-notice");
-    run_git_test_command(root.path(), &["init", "--quiet"]);
+    init_git_document_test_repo(root.path());
     let session = test_session_id(&state, Agent::Codex);
     project(&state, &session, root.path());
     fs::create_dir(root.path().join("nested")).unwrap();
@@ -575,7 +582,7 @@ fn project_environment_notice_reads_the_linked_worktree_instead_of_the_project_c
     let main = root.path().join("main");
     let linked = root.path().join("linked");
     fs::create_dir(&main).unwrap();
-    run_git_test_command(&main, &["init", "--quiet"]);
+    init_git_document_test_repo(&main);
     declaration(&main, "env = [\"MAIN_ONLY\"]");
     run_git_test_command(&main, &["add", ENGRAM_DECLARATION_FILE]);
     run_git_test_command(
@@ -622,7 +629,7 @@ fn project_environment_claude_writer_preserves_native_slash_commands_and_warns_o
 {
     let state = test_app_state();
     let root = TestTempRoot::create("project-env-claude-writer");
-    run_git_test_command(root.path(), &["init", "--quiet"]);
+    init_git_document_test_repo(root.path());
     let session = test_session_id(&state, Agent::Claude);
     project(&state, &session, root.path());
     declaration(root.path(), "env = [\"SUPABASE_TEST_URL\"]");

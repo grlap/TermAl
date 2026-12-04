@@ -1064,33 +1064,75 @@ fn native_opening_owner_authority_is_rechecked_at_final_publication() {
     );
 }
 
-impl NativeFixture {
-    fn new(label: &str, claude: bool) -> Self {
-        let fixture = RunFixture::new(label);
-        fs::write(fixture.root.join(".gitignore"), "/.tmp/\n").unwrap();
-        fs::write(
-            fixture.root.join("termal-tests.toml"),
-            "[[test]]\ncommand = \"dotnet test\"\ncwd = \".\"\nartifact = \".tmp/test.trx\"\n",
-        )
-        .unwrap();
-        run_git_test_command(
-            &fixture.root,
-            &["add", "--", ".gitignore", "termal-tests.toml"],
-        );
-        run_git_test_command(
-            &fixture.root,
+fn native_fixture_git_seed() -> &'static (RunGitSeed, String, String) {
+    static SEED: std::sync::OnceLock<(RunGitSeed, String, String)> = std::sync::OnceLock::new();
+    SEED.get_or_init(|| {
+        let (seed, (commit, tree)) = RunGitSeed::capture(
+            "native-fixture-git-seed",
+            |root| {
+                run_git_test_command(root, &["init", "--quiet"]);
+                fs::write(root.join(".gitignore"), "/.tmp/\n").unwrap();
+                fs::write(
+                    root.join("termal-tests.toml"),
+                    "[[test]]\ncommand = \"dotnet test\"\ncwd = \".\"\nartifact = \".tmp/test.trx\"\n",
+                )
+                .unwrap();
+                run_git_test_command(root, &["add", "--", ".gitignore", "termal-tests.toml"]);
+                run_git_test_command(
+                    root,
+                    &[
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@example.invalid",
+                        "commit",
+                        "--quiet",
+                        "--no-gpg-sign",
+                        "-m",
+                        "native telemetry fixture",
+                    ],
+                );
+                let commit = run_git_test_command_output(root, &["rev-parse", "HEAD"]);
+                let tree =
+                    run_git_test_command_output(root, &["show", "-s", "--format=%T", "HEAD"]);
+                (commit, tree)
+            },
             &[
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "commit",
-                "--quiet",
-                "--no-gpg-sign",
-                "-m",
-                "native telemetry fixture",
+                ".gitignore",
+                "termal-tests.toml",
+                ".git/HEAD",
+                ".git/config",
+                ".git/index",
+                ".git/objects",
+                ".git/refs",
             ],
         );
+        (seed, commit, tree)
+    })
+}
+
+#[test]
+fn native_fixture_seed_matches_live_git_head_and_clean_status() {
+    let native = NativeFixture::new("native-seed-integrity", false);
+    let identity = native.source_owner.identity();
+    assert_eq!(
+        identity.commit,
+        run_git_test_command_output(&native.fixture.root, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        identity.tree,
+        run_git_test_command_output(&native.fixture.root, &["show", "-s", "--format=%T", "HEAD"])
+    );
+    assert!(
+        run_git_test_command_output(&native.fixture.root, &["status", "--porcelain"]).is_empty(),
+        "seeded NativeFixture repository must start clean"
+    );
+}
+
+impl NativeFixture {
+    fn new(label: &str, claude: bool) -> Self {
+        let (seed, commit, tree) = native_fixture_git_seed();
+        let fixture = RunFixture::new_with_repo(label, |root| seed.materialize(root));
         let session = running_owner(&fixture, "native-declared-runtime");
         let token = if claude {
             let (runtime, _commands) = test_claude_runtime_handle("native-declared-runtime");
@@ -1140,7 +1182,8 @@ impl NativeFixture {
                 turn_generation: 1,
             }
         };
-        let source_owner = NativeSourceOwner::new(&fixture.root);
+        let source_owner =
+            NativeSourceOwner::with_commit_and_tree(&fixture.root, commit.clone(), tree.clone());
         source_owner.install(&fixture.state, &fixture.project_id);
         Self {
             fixture,

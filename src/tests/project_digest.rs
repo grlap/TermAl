@@ -451,9 +451,7 @@ fn project_digest_prefers_review_actions_for_dirty_idle_project() {
     )
     .unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "."]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -501,9 +499,7 @@ fn project_digest_routes_dirty_project_prompts_to_non_delegation_session() {
     )
     .unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "."]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
@@ -1006,9 +1002,7 @@ fn project_action_keep_iterating_dispatches_a_follow_up_prompt() {
     )
     .unwrap();
 
-    run_git_test_command(&repo_root, &["init"]);
-    run_git_test_command(&repo_root, &["config", "user.email", "termal@example.com"]);
-    run_git_test_command(&repo_root, &["config", "user.name", "TermAl"]);
+    init_git_document_test_repo(&repo_root);
     run_git_test_command(&repo_root, &["add", "."]);
     run_git_test_command(&repo_root, &["commit", "-m", "init"]);
 
