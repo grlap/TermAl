@@ -648,8 +648,8 @@ impl PersistedState {
             test_run_record_bodies_built: HashSet::new(),
             test_run_record_looks_in_flight: HashMap::new(),
             test_run_record_look_published: HashMap::new(),
-            // Every settled run's state-file copy is checked once, and written
-            // again where a write was lost before the restart.
+            // Check final state-file copies once for a lost write. Runs whose
+            // receipt became final because their directory is gone have no copy.
             test_run_unmirrored_settlements: self
                 .test_run_registrations
                 .values()
@@ -658,14 +658,12 @@ impl PersistedState {
                         .values()
                         .filter_map(|row| row.registration.as_ref()),
                 )
-                .filter(|registration| {
-                    matches!(
-                        registration.verification_record,
-                        Some(
-                            TestRunVerificationAck::Settled { .. }
-                                | TestRunVerificationAck::Unassociated { .. }
-                        )
-                    )
+                .filter(|registration| match &registration.verification_record {
+                    Some(TestRunVerificationAck::Settled { .. }) => true,
+                    Some(TestRunVerificationAck::Unassociated { reason, .. }) => {
+                        reason != ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING
+                    }
+                    _ => false,
                 })
                 .map(|registration| registration.run_id.clone())
                 .collect(),

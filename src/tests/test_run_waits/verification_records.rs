@@ -299,10 +299,16 @@ fn a_marked_run_whose_directory_is_removed_ends_the_wait() {
             );
         }
         fs::remove_dir_all(&directory).unwrap();
-        // The producer's next look, which the wait decides from.
-        fixture
-            .state
-            .prepare_engram_verification_record(&registration(&fixture, RUN));
+        // The producer's next look, which the wait decides from; a held
+        // receipt whose entire run directory disappeared becomes final
+        // `Unassociated` during the producer tick.
+        if held {
+            fixture.state.engram_verification_records_tick();
+        } else {
+            fixture
+                .state
+                .prepare_engram_verification_record(&registration(&fixture, RUN));
+        }
         fixture.state.refresh_test_run_waits();
         let prompts = fixture.queued_prompts();
         assert_eq!(prompts.len(), 2, "held {held}: {prompts:?}");
@@ -311,13 +317,15 @@ fn a_marked_run_whose_directory_is_removed_ends_the_wait() {
             .find(|line| line.starts_with(&format!("- `{RUN}`:")))
             .unwrap();
         if held {
-            // Engram has the record, but its frozen body went with the
-            // directory: its id is named with that reason, never "not sent".
+            // Engram has the record, and the producer finalized it as
+            // unassociated once the whole run directory disappeared: its id is
+            // named with that final reason, never "not sent" or "not yet settled".
             assert!(
                 line.contains(&format!("`{RECORD}`"))
-                    && line.contains("received, not yet settled")
-                    && line.contains("(body_unreadable)")
-                    && !line.contains("not sent"),
+                    && line.contains("unassociated;")
+                    && line.contains(ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING)
+                    && !line.contains("not sent")
+                    && !line.contains("not yet settled"),
                 "{line}"
             );
         } else {

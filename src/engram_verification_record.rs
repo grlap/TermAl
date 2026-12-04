@@ -52,6 +52,10 @@ pub(crate) const ENGRAM_VERIFICATION_RECORD_BODY_FILE: &str = "engram-verificati
 pub(crate) const ENGRAM_VERIFICATION_RECORD_STATE_FILE: &str =
     "engram-verification-record-state.json";
 
+/// Stored as the final receipt reason. This run has no launcher mirror to repair.
+pub(crate) const ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING: &str =
+    "run directory missing before local verification settlement";
+
 /// The most settled runs one producer pass writes the summary's state-file
 /// copy for again (`repair_settled_verification_mirrors`).
 const ENGRAM_VERIFICATION_MIRROR_REPAIRS_PER_TICK: usize = 16;
@@ -481,11 +485,10 @@ pub(crate) enum TestRunVerificationAck {
         #[serde(default)]
         body_digest: String,
     },
-    /// That receipt answered the body, but the run is terminal and no launch
-    /// observation of its initiating session can carry its records any longer
-    /// (`reason`): final. Engram keeps the records it received; the host
-    /// settles nothing from them, grants no host check credit and never looks
-    /// at the run again.
+    /// Engram received the record, but local settlement ended for `reason`.
+    /// Either the run directory is gone or no launch observation of a
+    /// terminal run can carry its records. This outcome grants no host check
+    /// credit and the producer stops looking at the run.
     Unassociated {
         receipt: EngramVerificationRecordReceipt,
         #[serde(default)]
@@ -564,8 +567,7 @@ impl std::fmt::Debug for EngramVerificationRecordFrozen {
     }
 }
 
-/// What one look at a registered run found before any call. The reasons are
-/// read by tests and diagnostics only; the tick acts on `Ready` alone.
+/// What one look at a registered run found before any call to Engram.
 #[derive(Clone, Debug)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum EngramVerificationRecordPrepared {
@@ -584,6 +586,11 @@ pub(crate) enum EngramVerificationRecordPrepared {
     ReceiptHeld {
         frozen: EngramVerificationRecordFrozen,
         receipt: EngramVerificationRecordReceipt,
+    },
+    /// The held receipt is retained locally and the producer stops retrying.
+    MissingRunDirectory {
+        receipt: EngramVerificationRecordReceipt,
+        body_digest: String,
     },
 }
 
@@ -2384,17 +2391,28 @@ fn engram_verification_record_prepare_noting(
     };
     // Answered: settled from the receipt, never built or sent again, once
     // the frozen body is the host's own record and the receipt answers it.
-    // A body that no longer reads back, or is not the host's, keeps the
-    // receipt as it is; a receipt that does not answer it is not settled
-    // from, and the same body goes again under the same key. A body that is
-    // the host's record of rewritten run files, but not the body the receipt
-    // answered, is never settled from that receipt.
+    // When the entire run directory is gone, the held receipt becomes final
+    // `Unassociated` so the host keeps the receipt and stops retrying. A body
+    // that no longer reads back while the directory still exists, or is not
+    // the host's, keeps the receipt as it is; a receipt that does not answer
+    // it is not settled from, and the same body goes again under the same key.
+    // A body that is the host's record of rewritten run files, but not the
+    // body the receipt answered, is never settled from that receipt.
     if let Some((receipt, body_digest)) = held {
         // A body that cannot be read just now is read again later; one that
         // is gone or does not parse is unreadable.
         let Ok(text) = engram_verification_record_body_text(&run_dir) else {
             return Prepared::Waiting;
         };
+        if text.is_none()
+            && fs::symlink_metadata(&run_dir)
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            return Prepared::MissingRunDirectory {
+                receipt,
+                body_digest,
+            };
+        }
         let Some(frozen) = text.flatten().and_then(|text| {
             engram_verification_record_frozen_text(&run_dir, &registration.run_id, &text)
         }) else {
@@ -3164,6 +3182,29 @@ impl AppState {
                             &receipt,
                             deadline,
                         ))
+                    }
+                    EngramVerificationRecordPrepared::MissingRunDirectory {
+                        receipt,
+                        body_digest,
+                    } => {
+                        let mut inner = self.inner.lock().expect("state mutex poisoned");
+                        let same_receipt = inner
+                            .test_run_registrations
+                            .get(&registration.run_id)
+                            .is_some_and(|row| {
+                                row.verification_record == registration.verification_record
+                            });
+                        same_receipt
+                            && self.note_engram_verification_record_ack_locked(
+                                &mut inner,
+                                &registration,
+                                TestRunVerificationAck::Unassociated {
+                                    receipt,
+                                    body_digest,
+                                    reason: ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING.to_owned(),
+                                },
+                                None,
+                            )
                     }
                     EngramVerificationRecordPrepared::Pending(
                         EngramVerificationRecordPending::UnclassifiedStages { stages },

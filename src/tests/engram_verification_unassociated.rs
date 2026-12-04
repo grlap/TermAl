@@ -448,6 +448,59 @@ fn a_stopped_runtime_releases_the_background_receipt_and_repairs_its_failed_summ
 }
 
 #[test]
+fn a_held_receipt_stays_final_after_its_run_directory_disappears() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let fixture = RegisteredLauncherTurn::committed();
+    let (receipt, _) = complete(&fixture);
+    let digest = held_digest(&fixture);
+    let state = &fixture.turn.state;
+    let body = fixture.directory.join(ENGRAM_VERIFICATION_RECORD_BODY_FILE);
+    fs::rename(&body, body.with_extension("archived")).unwrap();
+    assert!(matches!(
+        engram_verification_record_prepare(&registration(&fixture)),
+        EngramVerificationRecordPrepared::Pending(EngramVerificationRecordPending::BodyUnreadable)
+    ));
+
+    let archived = fixture.directory.with_extension("archived");
+    fs::rename(&fixture.directory, &archived).unwrap();
+
+    let mut cursor = EngramVerificationRecordCursor::default();
+    assert_eq!(
+        state.engram_verification_records_tick_from(DEADLOCK_GUARD, &|| false, &mut cursor),
+        1
+    );
+    let ack = registration(&fixture).verification_record.unwrap();
+    assert!(matches!(
+        &ack,
+        TestRunVerificationAck::Unassociated {
+            receipt: kept,
+            body_digest,
+            reason,
+        } if kept == &receipt && body_digest == &digest && reason.contains("run directory")
+    ));
+    assert!(!fixture.directory.exists());
+    // A fresh cursor has no backoff and would look immediately if the run
+    // were still eligible for periodic verification.
+    assert_eq!(
+        state.engram_verification_records_tick_within(DEADLOCK_GUARD, &|| false),
+        0
+    );
+
+    let loaded = load_state(state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        loaded.test_run_registrations[&fixture.run_id].verification_record,
+        Some(ack)
+    );
+    assert!(
+        !loaded
+            .test_run_unmirrored_settlements
+            .contains(&fixture.run_id)
+    );
+}
+
+#[test]
 fn an_unassociated_receipt_stays_final_across_a_restart() {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let mut fixture = RegisteredLauncherTurn::committed();
