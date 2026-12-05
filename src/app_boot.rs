@@ -1145,6 +1145,8 @@ impl AppState {
             test_acp_runtime_overrides: Arc::new(Mutex::new(Vec::new())),
             #[cfg(test)]
             test_agent_setup_failures: Arc::new(Mutex::new(Vec::new())),
+            #[cfg(test)]
+            test_federation_durability_clock: EngramBudgetClock::Real,
             agent_readiness_cache,
             agent_readiness_refresh_lock: Arc::new(Mutex::new(())),
             federation_peer_handles: FederationPeerHandles::default(),

@@ -7,7 +7,6 @@ pub(super) struct WriterControl {
     observed: AtomicBool,
     events: Mutex<mpsc::Receiver<Value>>,
     publish: mpsc::Sender<Value>,
-    retry: mpsc::Sender<PersistRequest>,
     central_store: Mutex<Option<PathBuf>>,
     collection_started: Mutex<Option<mpsc::Sender<()>>>,
 }
@@ -51,7 +50,6 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
         observed: AtomicBool::new(false),
         events: Mutex::new(events),
         publish,
-        retry: app.persist_tx.clone(),
         central_store: Mutex::new(None),
         collection_started: Mutex::new(None),
     });
@@ -59,11 +57,34 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
     let inner = app.inner.clone();
     let path = app.persistence_path.clone();
     let observer = app.persist_observer.clone();
+    // Mirror production AppState::new_before_listen_with_paths: open and
+    // schema-validate SQLite before entering the writer loop so the first
+    // queued durability fence never pays cold-open setup inside its budget.
+    let seeded_connection = {
+        if let Some(parent) = path.parent() {
+            create_local_state_directory(parent)
+                .expect("fixture writer should create local state directory");
+        }
+        let connection = open_sqlite_state_connection_unconfigured(&path)
+            .expect("fixture writer should open SQLite state connection");
+        ensure_sqlite_state_schema_for_path(&connection, &path)
+            .expect("fixture writer should validate SQLite state schema");
+        Some((path.as_ref().clone(), connection))
+    };
     let worker = std::thread::spawn(move || {
-        let mut cache = SqlitePersistConnectionCache::new();
+        let mut cache = SqlitePersistConnectionCache::from_validated_connection(seeded_connection);
         let mut fences = PersistFenceBatch::default();
         let mut watermark = 0;
-        while let Ok(request) = rx.recv() {
+        let mut pending_retry = false;
+        loop {
+            let request = if std::mem::take(&mut pending_retry) {
+                PersistRequest::Delta
+            } else {
+                match rx.recv() {
+                    Ok(request) => request,
+                    Err(_) => break,
+                }
+            };
             let observation = observer.begin_at(std::time::Instant::now());
             let drain_started = std::time::Instant::now();
             let shutdown = matches!(fences.accept(request), PersistWorkerWaitOutcome::Shutdown);
@@ -156,7 +177,7 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
                 // Release from the exact observed writer phase, not after
                 // parent/child IPC and load_state round trips against a deadline.
                 observing.omit_binding.store(false, Ordering::SeqCst);
-                let _ = observing.retry.send(PersistRequest::Delta);
+                pending_retry = true;
             }
             observer.update(|tick| tick.counts.pending_fences_after = fences.pending.len());
             observation.finish(result.is_ok(), &timings);
@@ -165,7 +186,7 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
                 let snapshot = observer.snapshot_at(std::time::Instant::now());
                 let tick = snapshot.recent.last().expect("completed fixture tick");
                 eprintln!(
-                    "FIXTURE_WRITER_TICK pid={} store={} accepted={} max_queue_age_us={} collect_wait_us={} collect_hold_us={} total_us={} phases={} ok={} pending={}",
+                    "FIXTURE_WRITER_TICK pid={} store={} accepted={} max_queue_age_us={} collect_wait_us={} collect_hold_us={} total_us={} phases={} open_reused={:?} open_conn_us={:?} open_checks_us={:?} ok={} pending={}",
                     std::process::id(),
                     path.display(),
                     accepted,
@@ -174,6 +195,9 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
                     tick.phases.collect_hold_us,
                     tick.loop_wall_us,
                     timings.summary(),
+                    tick.phases.test_open_reused_connection,
+                    tick.phases.test_open_connection_us,
+                    tick.phases.test_open_path_checks_us,
                     result.is_ok(),
                     fences.pending.len(),
                 );

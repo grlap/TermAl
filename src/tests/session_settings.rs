@@ -906,6 +906,7 @@ fn persists_app_settings_and_applies_them_to_new_sessions() {
         agent_runtime_spawning_enabled: false,
         test_acp_runtime_overrides: Arc::new(Mutex::new(Vec::new())),
         test_agent_setup_failures: Arc::new(Mutex::new(Vec::new())),
+        test_federation_durability_clock: EngramBudgetClock::Real,
         agent_readiness_cache: Arc::new(RwLock::new(fresh_agent_readiness_cache(
             &state.default_workdir,
         ))),

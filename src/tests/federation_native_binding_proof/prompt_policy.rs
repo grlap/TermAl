@@ -107,6 +107,11 @@ async fn unpersisted_policy_fixture(placed: bool) -> Fixture {
 async fn policy_fixture(placed: bool) -> PolicyFixture {
     let mut fixture = Fixture::new(placed).await;
     let mut writers = WriterOwners(Vec::new());
+    // Real SQLite, writer threads, and five-second content fences remain in
+    // use. Script only logical durability time so host-wide full-suite I/O or
+    // scheduler stalls never expire non-deadline policy tests.
+    fixture.central.test_federation_durability_clock = EngramBudgetClock::scripted();
+    fixture.satellite.test_federation_durability_clock = EngramBudgetClock::scripted();
     for app in [&mut fixture.central, &mut fixture.satellite] {
         super::super::federation_entrypoints_writer::start_writer(app);
         writers.0.push(app.clone());
@@ -610,5 +615,117 @@ async fn federation_prompt_policy_rpc_missing_writer_never_confirms_grant() {
         image["domain"]["promptPermissions"].is_null(),
         "no grant was committed"
     );
+    fixture.server.finish().await;
+}
+
+#[tokio::test]
+async fn federation_prompt_policy_consent_setup_reuses_seeded_writer_and_enforces_five_second_budget()
+ {
+    let mut fixture = policy_fixture(true).await;
+    let scope = scope(&fixture, true);
+    let issued = consent(&fixture, &scope);
+    assert_eq!(
+        issued.kind,
+        FederationPromptPermissionKind::DestinationConsent
+    );
+    assert!(!issued.revoked);
+    // Join the satellite writer before inspecting recent ticks so
+    // observation.finish() cannot race the earlier fence acknowledgement.
+    fixture.satellite.shutdown_persist_blocking();
+    let snapshot = fixture
+        .satellite
+        .persist_observer
+        .snapshot_at(std::time::Instant::now());
+    let first_tick = snapshot
+        .recent
+        .first()
+        .expect("consent setup should record its satellite writer tick");
+    assert_eq!(
+        first_tick.phases.test_open_reused_connection,
+        Some(true),
+        "consent setup writer must reuse its pre-seeded SQLite connection on tick 1"
+    );
+    assert!(first_tick.phases.test_open_connection_us.is_some());
+    assert!(first_tick.phases.test_open_path_checks_us.is_some());
+
+    // Verify the five-second federation durability budget is still enforced on
+    // consent writes when the writer does not acknowledge the content fence.
+    let (persist_tx, persist_rx) = mpsc::channel();
+    let (fence_tx, fence_rx) = mpsc::channel();
+    fixture.satellite.persist_tx = persist_tx;
+    let capture = std::thread::spawn(move || {
+        while let Ok(request) = persist_rx.recv() {
+            if let PersistRequest::Fence(fence) = request {
+                let _ = fence_tx.send(fence);
+                break;
+            }
+        }
+    });
+
+    let satellite = fixture.satellite.clone();
+    let satellite_clock = fixture.satellite.test_federation_durability_clock.clone();
+    let budget_start = satellite_clock.now();
+    let expected_version = version(&fixture.satellite);
+    let timed_out_scope = scope.clone();
+    let (result_tx, result_rx) = mpsc::channel();
+    let caller = std::thread::spawn(move || {
+        let outcome = satellite.issue_federation_prompt_consent(
+            expected_version,
+            "consent-budget-timeout".into(),
+            timed_out_scope,
+        );
+        let _ = result_tx.send(outcome);
+    });
+
+    let held_fence = phase_sync::receive(&fence_rx, "consent durability fence");
+    assert_eq!(
+        held_fence.completion.deadline,
+        budget_start + Duration::from_secs(5),
+        "consent durability fence must use the exact five-second budget"
+    );
+    satellite_clock.wait_for_scripted_waiter();
+    satellite_clock.advance(Duration::from_secs(5) - Duration::from_nanos(1));
+    assert!(
+        held_fence.completion.result.lock().unwrap().is_none(),
+        "held consent fence must stay pending one nanosecond before five seconds"
+    );
+    assert!(
+        result_rx.try_recv().is_err(),
+        "consent caller must stay pending one nanosecond before five seconds"
+    );
+    satellite_clock.advance(Duration::from_nanos(1));
+    let outcome = phase_sync::receive(&result_rx, "consent durability timeout result");
+    let error = outcome.expect_err("held consent fence must expire at the five-second budget");
+    assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        error
+            .message
+            .contains("federation durability failed; admission remains held"),
+        "unexpected timeout error: {}",
+        error.message
+    );
+    assert!(
+        !fixture.satellite.inner.lock().unwrap().federation_durable,
+        "timed-out consent must leave admission held"
+    );
+    let connection =
+        rusqlite::Connection::open(fixture.satellite.persistence_path.as_path()).unwrap();
+    let image = read_federation_persist_image(&connection).unwrap().unwrap();
+    let stored_policy: FederationState = serde_json::from_value(image["domain"].clone()).unwrap();
+    let stored_records = &stored_policy.prompt_permissions.unwrap().records;
+    assert!(
+        stored_records
+            .iter()
+            .any(|record| record.identity == issued.identity)
+    );
+    assert!(
+        stored_records
+            .iter()
+            .all(|record| record.creation_key != "consent-budget-timeout"),
+        "timed-out consent must not be confirmed in SQLite"
+    );
+    drop(held_fence);
+    caller.join().unwrap();
+    capture.join().unwrap();
     fixture.server.finish().await;
 }

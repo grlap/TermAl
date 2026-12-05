@@ -406,6 +406,20 @@ impl AppState {
         )
     }
 
+    fn resolve_federation_durability_clock(&self, clock: EngramBudgetClock) -> EngramBudgetClock {
+        #[cfg(not(test))]
+        {
+            clock
+        }
+        #[cfg(test)]
+        {
+            if matches!(clock, EngramBudgetClock::Scripted(_)) {
+                return clock;
+            }
+            self.test_federation_durability_clock.clone()
+        }
+    }
+
     fn finish_federation_durability_with_budget(
         &self,
         image: &Value,
@@ -413,6 +427,7 @@ impl AppState {
         clock: EngramBudgetClock,
         budget: Duration,
     ) -> Result<(), ApiError> {
+        let clock = self.resolve_federation_durability_clock(clock);
         // Metadata may commit while a hot session is deferred by the bounded
         // collector. Recovery ticks use this same composite target, so they
         // cannot clear an INSTALL hold before the exact native row commits.

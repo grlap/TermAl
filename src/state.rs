@@ -1448,6 +1448,10 @@ pub(crate) struct AppState {
     pub(crate) test_acp_runtime_overrides: Arc<Mutex<Vec<TestAcpRuntimeOverride>>>,
     #[cfg(test)]
     pub(crate) test_agent_setup_failures: Arc<Mutex<Vec<(Agent, String)>>>,
+    // Controlled success fixtures share the fence's existing scripted clock.
+    // Production states always run federation durability fences on real time.
+    #[cfg(test)]
+    pub(crate) test_federation_durability_clock: EngramBudgetClock,
     /// Cached app-level agent readiness lives outside `self.inner` so full
     /// snapshots can clone the latest value without filesystem work under the
     /// main state mutex.

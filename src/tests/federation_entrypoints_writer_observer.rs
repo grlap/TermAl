@@ -135,3 +135,48 @@ fn fixture_writer_observer_distinguishes_fence_in_its_own_collection() {
         assert_eq!(current.sample.counts.pending_fences_before, 1);
     });
 }
+
+#[test]
+fn fixture_writer_seeds_validated_sqlite_connection_before_first_fence_tick() {
+    with_writer(|app, _control| {
+        {
+            let mut inner = app.inner.lock().unwrap();
+            inner.test_run_cards_epoch = Some("seeded-open-control".into());
+        }
+        let clock = EngramBudgetClock::scripted();
+        let deadline = clock.now() + Duration::from_secs(5);
+        let (fence, waiter) = PersistFence::new_with_clock(
+            PersistFenceTarget::TestRunCardsEpoch("seeded-open-control".into()),
+            deadline,
+            clock,
+        );
+        app.persist_tx
+            .send(PersistRequest::Fence(Box::new(fence)))
+            .unwrap();
+        assert_eq!(
+            waiter.wait_until(deadline),
+            Some(Ok(())),
+            "scripted-clock five-second fence must acknowledge on the seeded writer"
+        );
+        let connection = rusqlite::Connection::open(app.persistence_path.as_path()).unwrap();
+        let stored = read_persisted_metadata_field(&connection, "testRunCardsEpoch").unwrap();
+        assert_eq!(stored, Some(json!("seeded-open-control")));
+        assert_ne!(stored, Some(json!("different-content")));
+
+        // Join the writer before reading recent ticks so observation.finish()
+        // cannot race the earlier fence acknowledgement.
+        app.shutdown_persist_blocking();
+        let snapshot = app.persist_observer.snapshot_at(std::time::Instant::now());
+        let first_tick = snapshot
+            .recent
+            .first()
+            .expect("first fixture writer tick should be recorded");
+        assert_eq!(
+            first_tick.phases.test_open_reused_connection,
+            Some(true),
+            "fixture writer must pre-seed its validated SQLite connection before the first fence tick"
+        );
+        assert!(first_tick.phases.test_open_connection_us.is_some());
+        assert!(first_tick.phases.test_open_path_checks_us.is_some());
+    });
+}
