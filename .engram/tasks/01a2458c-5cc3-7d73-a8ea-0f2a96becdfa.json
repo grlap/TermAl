@@ -1,0 +1,31 @@
+{
+  "id": "01a2458c-5cc3-7d73-a8ea-0f2a96becdfa",
+  "external_ref": null,
+  "title": "Launcher can start a doubled-extension .bat for an explicitly named SDK test command without the quoted cmd.exe route",
+  "outcome": "On Windows, when a focused test command names an SDK executable explicitly (`dart.exe`, `dart.bat`, `flutter.bat`), the launcher either resolves exactly that file or fails; it never selects `<name>.bat` (for example `dart.exe.bat`), and any batch file it does start for a focused SDK test goes through the process owner's quoted cmd.exe route with its metacharacter rejection.",
+  "acceptance": [
+    "A focused SDK test command that names its executable with an extension never resolves to a file with a second `.bat` appended",
+    "Every batch file the launcher starts for a focused SDK test is started through the quoted cmd.exe route that rejects shell metacharacters; none is handed to process creation directly",
+    "A helper test at the launcher's executable-resolution level covers the explicit-name case using file-name fixtures only, without launching or emulating an SDK"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "launcher",
+    "review-finding",
+    "security",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
