@@ -1,0 +1,28 @@
+{
+  "id": "01a243f4-a765-7e81-b5dc-e1e7f3b039eb",
+  "external_ref": null,
+  "title": "Tighten remote hydration regression tests: relax exact health-probe count and strengthen or drop explicit-release test",
+  "outcome": "The remote hydration history regression tests neither pin an exact health-probe count nor rely on a non-discriminating explicit-release round-trip.",
+  "acceptance": [
+    "remote_history_fixture_handles_repeated_healthchecks_before_history_page asserts >= 2 GET /api/health probes and that GET /api/sessions/remote-session-1/history?limit=2 follows them, without pinning an exact product probe count.",
+    "remote_history_request_completes_after_explicit_server_release is either dropped as redundant or strengthened with a non-wall-clock hook verifying that visible-session hydration requests carry no per-request timeout in #[cfg(test)]."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "remote-hydration",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

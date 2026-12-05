@@ -1,0 +1,29 @@
+{
+  "id": "01a243ca-b1fd-7dc0-823a-3e57ffd89622",
+  "external_ref": null,
+  "title": "remote_hydration test body_sequence_remote_history_treats_incomplete_pairs_as_legacy fails under FULL load with 502 RemoteConnectionUnavailable on loopback fixture",
+  "outcome": "tests::remote_hydration::body_sequence_remote_history_treats_incomplete_pairs_as_legacy (and sibling finite-count remote test servers in src/tests/remote.rs) no longer fail with spurious 502 RemoteConnectionUnavailable under 24-thread FULL load.",
+  "acceptance": [
+    "Root cause of tests::remote_hydration::body_sequence_remote_history_treats_incomplete_pairs_as_legacy failing with RemoteConnectionUnavailable/502 on http://127.0.0.1:<port>/api/sessions/remote-session-1/history?limit=2 under 24-thread Windows FULL load is confirmed and fixed without inflating production timeouts or adding retries/sleeps/wall-clock timer tests.",
+    "spawn_remote_session_history_response_server (and sibling fixed-count for _ in 0..2 remote test fixtures in src/tests/remote.rs if affected) cannot prematurely close the listener or spuriously fail a remote request when healthcheck/connect scheduling slows under FULL load.",
+    "Focused tests::remote_hydration:: and tests::remote:: pass deterministically, dual review has no unresolved in-scope Medium+ findings, and FULL passes on the exact landed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "remote-hydration",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "cancelled",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": "Duplicate filed concurrently with Coordinator's canonical root bug w-dcadcabd626f for the exact same test-5e131b24 remote_hydration 502 failure.",
+  "completion": null
+}

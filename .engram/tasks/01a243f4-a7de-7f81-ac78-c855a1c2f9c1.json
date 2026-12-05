@@ -1,0 +1,28 @@
+{
+  "id": "01a243f4-a7de-7f81-ac78-c855a1c2f9c1",
+  "external_ref": null,
+  "title": "Prevent unit-test loopback remote fixtures from spawning real ssh and convert remaining fixed-count listeners",
+  "outcome": "Unit tests never spawn real ssh processes on loopback healthcheck stalls and remaining loopback fixtures tolerate repeated health probes.",
+  "acceptance": [
+    "Unit tests exercising RemoteConnection::ensure_available against loopback fixtures cannot spawn a real ssh process to example.com when a loaded healthcheck exceeds REMOTE_HEALTH_TIMEOUT.",
+    "Remaining fixed-count for _ in 0..2 loopback test servers (e.g. src/tests/remote_hydration.rs around line 2269) and exact health/target request-sequence assertions (e.g. src/tests/remote_summary_compatibility.rs around line 427) tolerate repeated health probes deterministically."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "remote-hydration",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

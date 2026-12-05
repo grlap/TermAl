@@ -1,0 +1,30 @@
+{
+  "id": "01a243ce-44d0-7fb1-a18f-85d1ac15c70e",
+  "external_ref": null,
+  "title": "Diagnose and fix loopback history fixture 502 in remote hydration Rust test (test-5e131b24)",
+  "outcome": "The remote hydration history test and loopback fixture reliably return the expected bounded local response under FULL load without relying on fragile wall-clock test timeouts or fixed 2-connection exit counts, while preserving production behavior and all history contract assertions.",
+  "acceptance": [
+    "Establish the exact failure phase from retained run evidence and a targeted controlled case on the exact pre-package base c123f3f50c03917a9252671d524dd5fb918a8fe3, without inferring a production or concurrency cause from the generic 502.",
+    "Address the demonstrated fixture/test-only timeout or transport defect deterministically, preserving both sequence/epoch legacy cases and bounded history assertions, keeping production behavior/timeouts unchanged, and avoiding delay-based synchronization or blind FULL retries.",
+    "Record the successful committed-input targeted result, complete clean dual independent review, and land via ordinary Merger FULL workflow on the exact input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "remote-hydration",
+    "test-reliability",
+    "windows-full"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

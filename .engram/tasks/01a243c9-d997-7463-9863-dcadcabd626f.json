@@ -1,0 +1,30 @@
+{
+  "id": "01a243c9-d997-7463-9863-dcadcabd626f",
+  "external_ref": null,
+  "title": "Diagnose loopback history fixture 502 in the remote hydration Rust test",
+  "outcome": "The remote hydration history fixture returns the expected bounded local response reliably under FULL load and distinguishes fixture transport failures from history contract failures.",
+  "acceptance": [
+    "Establish the failure phase from retained run evidence or a targeted controlled case, including whether it reproduces on the exact pre-package base. Do not infer a production or concurrency cause from the generic 502.",
+    "Address the demonstrated fixture or transport defect with deterministic behavior, preserving both sequence/epoch legacy cases and assertions for the bounded history request. Avoid increasing timeouts, delay-based synchronization, and blind FULL retries.",
+    "Record the successful targeted result and follow the ordinary package review and FULL workflow for the resulting change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "remote-hydration",
+    "test-reliability",
+    "windows-full"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a243ca-b1fd-7dc0-823a-3e57ffd89622",
+  "disposal_reason": "Same exact failed Windows FULL and loopback history fixture. Retain the owner's canonical item, focused result and hypothesis. Original diagnosis evidence retained on both linked records.",
+  "completion": null
+}

@@ -1,0 +1,32 @@
+{
+  "id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
+  "external_ref": null,
+  "title": "Audit the costliest TermAl tests for necessity and intensity, then speed up what stays",
+  "outcome": "Greg, 2026-12-04 (direct prompt to Coder session-22633 on Central): \"chce abys przespieszyl testy Termala - czy wogole potrzebujemy ten test - czy musi byc tak intensywy itp. - pozniej przyspieszania. Termal jest jest zle, 50 min. Engram jest tragiczny 2h ..prawie\". Order of work is his: first ask whether each costly test is needed at all, then whether it must be this intensive, and only then make the remainder faster. Outcome: a measured cost ranking of the TermAl FULL gate (Rust per test, Node helper, Vitest) with a recorded verdict per top cost group (keep / redundant / over-intensive), Greg's decision on proposed removals and reductions, and implementation children for the approved changes. Related program: w-12446b5a89b4 (fixture seeding and loop parallelization; its criteria forbid changing the test population, which this item questions on Greg's word).",
+  "acceptance": [
+    "Per-test Rust durations for the whole suite are recorded from one bounded profiling run on Central with its commit, tree, command, thread count and host, next to the Node helper and Vitest duration artifacts of an identified FULL run; no extra FULL gate is run for inventory",
+    "The measured cost is ranked by module and by test, and each top cost group has a recorded verdict backed by source reading: needed as is, redundant (naming the test that already covers the behaviour), or over-intensive (naming what can shrink without losing the behaviour check)",
+    "Proposed removals and intensity reductions are presented to Greg with their measured saving and what coverage each one gives up, and nothing is deleted or reduced before his recorded decision",
+    "Each approved change is filed as its own implementation item with the measured baseline it must beat"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "performance",
+    "test-durations",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

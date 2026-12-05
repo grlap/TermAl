@@ -23,7 +23,18 @@
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
-  "blockers": [],
+  "blockers": [
+    {
+      "blocker_id": "01a24359-4299-7393-8fc1-a2bc8e6b8ae4",
+      "kind": "manual",
+      "detail": "Criterion 2 passed (evaluation cab56cddc3974fdd86ea3841f8aca07b); Criterion 1 is insufficient_evidence until Greg restarts TermAl onto the already-installed c123f3f50 binary (9204e6990c4345c6919214ba925af0e2) so a live eligible root session can exercise real naming -> host-owned continuation -> opening sighting -> acceptance evaluation on clean wt-aab0-root-22005.",
+      "created_by": {
+        "actor_id": "greg/gemini",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-04T23:17:32.891539900Z"
+    }
+  ],
   "superseded_by": null,
   "disposal_reason": null,
   "completion": null

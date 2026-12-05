@@ -1,0 +1,31 @@
+{
+  "id": "01a24407-c1fb-72e0-b13c-435e04165031",
+  "external_ref": null,
+  "title": "Five Rust tests fail on unmodified master under host load (federation_onboarding_external x3, remote_hydration x2)",
+  "outcome": "Greg, 2026-12-04 evening local, direct prompt to session-22633: \"zapisz P0 do failed testow skoro masz je w pamieci, poprawmy je pozniej / moim zdaniem, testy powinny przechodzic pod przeciazeniem, wiem, ze duzo sie dzieje, ale i tak trzeba je odchudzic i poprawic\". Outcome: the five tests that failed in run test-ba5150e2-b0ba-4026-8169-758a01544374 on unmodified master c123f3f50 pass on a saturated host because they no longer depend on machine speed, with the two fixes already in flight (w-31fee749ec69 for the three onboarding probe tests, w-85d1ac15c70e for the remote hydration loopback fixture) counted where they cover a test and no parallel fix made for those.",
+  "acceptance": [
+    "After w-31fee749ec69 and w-85d1ac15c70e land, each of the five named tests is recorded as covered by a landed fix (naming the commit and why it covers that test) or as still load-dependent, from source reading of the landed tree",
+    "Every test still load-dependent is repaired deterministically: no timeout raised, no retry, no sleep or wall-clock deadline in the test, production deadlines unchanged, and all its behaviour assertions kept",
+    "Any changed candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "gate-failure",
+    "greg-directed",
+    "test-reliability",
+    "windows-full"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
