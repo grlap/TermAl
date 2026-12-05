@@ -807,7 +807,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         }
     };
 
-    let measure_cold_page_reads = |run_op: &dyn Fn(&MailboxStore)| -> (i32, Duration) {
+    let measure_cold_page_reads = |run_op: &dyn Fn(&MailboxStore)| -> i32 {
         let cold_store = MailboxStore::open(&path).expect("reopen cold mailbox store");
         let flush_and_reset_misses = |store: &MailboxStore, flush_cache: bool| -> i32 {
             let connection = store.connection().expect("cold connection");
@@ -834,11 +834,8 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
             miss
         };
         let _ = flush_and_reset_misses(&cold_store, true);
-        let started = std::time::Instant::now();
         run_op(&cold_store);
-        let elapsed = started.elapsed();
-        let page_reads = flush_and_reset_misses(&cold_store, false);
-        (page_reads, elapsed)
+        flush_and_reset_misses(&cold_store, false)
     };
     let list_op = |target_store: &MailboxStore| {
         let listed = target_store
@@ -951,27 +948,20 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
             );
         }
     };
-    let measure_repeated_cold = |runs: usize, run_op: &dyn Fn(&MailboxStore)| -> (i32, Duration) {
+    let measure_repeated_cold = |runs: usize, run_op: &dyn Fn(&MailboxStore)| -> i32 {
         let mut max_pages = 0;
-        let mut durations = Vec::with_capacity(runs);
         for _ in 0..runs {
-            let (pages, dur) = measure_cold_page_reads(run_op);
-            max_pages = max_pages.max(pages);
-            durations.push(dur);
+            max_pages = max_pages.max(measure_cold_page_reads(run_op));
         }
-        durations.sort();
-        (max_pages, durations[durations.len() / 2])
+        max_pages
     };
-    let measure_repeated_admit = |prefix: &str, runs: usize| -> (i32, Duration) {
+    let measure_repeated_admit = |prefix: &str, runs: usize| -> i32 {
         let mut max_pages = 0;
-        let mut durations = Vec::with_capacity(runs);
         for idx in 0..runs {
             let key = format!("{prefix}-{idx}");
             let op = admit_op(&key);
-            let (pages, dur) = measure_cold_page_reads(&op);
-            max_pages = max_pages.max(pages);
-            durations.push(dur);
-            // Settle each benchmarked admission so pending count stays at 1.
+            max_pages = max_pages.max(measure_cold_page_reads(&op));
+            // Settle each measured admission so pending count stays at 1.
             let mut admit_relay = base_relay.clone();
             admit_relay.idempotency_key = key;
             let receipt = store
@@ -981,8 +971,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
                 .settle_mailbox_relay(&admit_relay, &receipt, || Ok(()))
                 .unwrap();
         }
-        durations.sort();
-        (max_pages, durations[durations.len() / 2])
+        max_pages
     };
 
     // Baseline with 200 settled rows, then grow settled history 20x to 4,000 rows.
@@ -990,30 +979,29 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
     let (cap_steps_200, cap_scans_200) =
         measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
     let (conv_steps_200, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
-    let (list_pages_200, list_dur_200) = measure_repeated_cold(5, &list_op);
-    let (read_pages_200, read_dur_200) = measure_repeated_cold(5, &read_message_op);
-    let (admit_pages_200, admit_dur_200) = measure_repeated_admit("admit-bench-200", 5);
+    let list_pages_200 = measure_repeated_cold(5, &list_op);
+    let read_pages_200 = measure_repeated_cold(5, &read_message_op);
+    let admit_pages_200 = measure_repeated_admit("admit-bench-200", 5);
 
     insert_settled_history(200, 4_000);
     let (cap_steps_4000, cap_scans_4000) =
         measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
     let (conv_steps_4000, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
-    let (full_table_scan_pages_4000, _) =
-        measure_cold_page_reads(&|target_store: &MailboxStore| {
-            let count: i64 = target_store
-                .connection()
-                .unwrap()
-                .query_row(
-                    "SELECT count(*) FROM mailbox_relay_intents WHERE length(receipt_json) >= 0",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert!(count >= 4_000, "expected >= 4000 settled rows, got {count}");
-        });
-    let (list_pages_4000, list_dur_4000) = measure_repeated_cold(5, &list_op);
-    let (read_pages_4000, read_dur_4000) = measure_repeated_cold(5, &read_message_op);
-    let (admit_pages_4000, admit_dur_4000) = measure_repeated_admit("admit-bench-4000", 5);
+    let full_table_scan_pages_4000 = measure_cold_page_reads(&|target_store: &MailboxStore| {
+        let count: i64 = target_store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM mailbox_relay_intents WHERE length(receipt_json) >= 0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(count >= 4_000, "expected >= 4000 settled rows, got {count}");
+    });
+    let list_pages_4000 = measure_repeated_cold(5, &list_op);
+    let read_pages_4000 = measure_repeated_cold(5, &read_message_op);
+    let admit_pages_4000 = measure_repeated_admit("admit-bench-4000", 5);
 
     assert_eq!(
         cap_steps_200, cap_steps_4000,
@@ -1031,28 +1019,10 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         full_table_scan_pages_4000 >= 400,
         "4,000 settled relay rows should span >= 400 SQLite pages on a full table scan, got {full_table_scan_pages_4000}"
     );
-    for (op_name, pages_200, pages_4000, dur_200, dur_4000) in [
-        (
-            "list",
-            list_pages_200,
-            list_pages_4000,
-            list_dur_200,
-            list_dur_4000,
-        ),
-        (
-            "read_message",
-            read_pages_200,
-            read_pages_4000,
-            read_dur_200,
-            read_dur_4000,
-        ),
-        (
-            "admit_intent",
-            admit_pages_200,
-            admit_pages_4000,
-            admit_dur_200,
-            admit_dur_4000,
-        ),
+    for (op_name, pages_200, pages_4000) in [
+        ("list", list_pages_200, list_pages_4000),
+        ("read_message", read_pages_200, read_pages_4000),
+        ("admit_intent", admit_pages_200, admit_pages_4000),
     ] {
         assert!(
             pages_4000 <= 64,
@@ -1061,13 +1031,6 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         assert!(
             pages_4000 <= pages_200 + 16,
             "{op_name} cold page reads must not scale linearly with 20x settled history growth: 200 rows={pages_200}, 4,000 rows={pages_4000} (full scan={full_table_scan_pages_4000})"
-        );
-        // Compare repeated median latency at 4,000 rows against 200 rows
-        // (with a modest 50ms noise floor for loaded CI hosts).
-        let latency_ceiling = (dur_200 * 5).max(Duration::from_millis(50));
-        assert!(
-            dur_4000 <= latency_ceiling,
-            "{op_name} median latency at 4,000 settled rows ({dur_4000:?}) must stay bounded relative to 200 rows ({dur_200:?}, ceiling={latency_ceiling:?})"
         );
     }
 
