@@ -105,6 +105,7 @@ mod engram_child_temp;
 pub(crate) use engram_child_temp::link_directory as fixture_link_directory;
 mod engram_claude_resume;
 mod engram_compaction;
+mod engram_gemini_resume;
 mod engram_host_adapter;
 mod engram_import_hold_decision;
 mod engram_import_reconciliation;

@@ -923,6 +923,21 @@ impl AppState {
         if let Some(hook) = TEST_HUMAN_BEFORE_RUNTIME_RESET.with(|slot| slot.borrow_mut().take()) {
             hook();
         }
+        let explicit_claude = explicit_resume && {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            inner
+                .find_visible_session_index(session_id)
+                .is_some_and(|index| is_local_root_claude_locked(&inner, index))
+        };
+        if !explicit_claude {
+            // Explicit local-root Claude launches run their own strict,
+            // session-local declaration check below without mutating the shared
+            // cache. Every other agent and non-explicit drain refreshes the
+            // shared project declaration before runtime reset or launch so a
+            // restarted session gets its Engram MCP config on its first turn.
+            self.refresh_engram_project_declaration_for_session_off_lock(session_id);
+            self.schedule_engram_context_nudge(session_id);
+        }
         let mut rechecked_launch = false;
         let retry_after_deadline = selection
             .as_ref()
