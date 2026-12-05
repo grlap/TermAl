@@ -1,0 +1,32 @@
+{
+  "id": "01a24855-300e-7951-a399-6bc16a22e788",
+  "external_ref": null,
+  "title": "mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_settled_history fails under host load on a wall-clock latency ceiling",
+  "outcome": "Greg's standing directive (2026-12-04, session-22633): failed tests get a P0 and tests must pass under overload. The test src/tests/mailbox_relay_store.rs mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_settled_history (added by 4e5e1db78, on master since 69eb19a87's ancestry) asserts for three operations that the measured median latency at 4,000 settled rows is at most max(5 x the 200-row median, 50 ms) (lines 1063-1069). That is a wall-clock assertion and depends on machine load. It failed in whole-suite run test-75648c7b-e667-4edb-b8e1-a9dd09ec8619 on Central (candidate 7e3e36f78, whose only change is a Cargo.toml profile setting): \"list median latency at 4,000 settled rows (74.7738ms) must stay bounded relative to 200 rows (1.3518ms, ceiling=50ms)\"; 8823 other tests passed. The same test already bounds the behaviour deterministically by cold page reads (pages_4000 <= 64 and pages_4000 <= pages_200 + 16), which is the property the fix was about. Intended outcome: the test no longer depends on elapsed time (the latency assertion is removed or replaced by a count), while every page-count assertion stays.",
+  "acceptance": [
+    "The test asserts no elapsed-time bound: no latency ceiling, no sleep, no retry, no raised limit",
+    "Every page-count assertion in the test is kept unchanged",
+    "No production source file changes",
+    "The changed candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "load-dependent",
+    "testing",
+    "wall-clock"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
