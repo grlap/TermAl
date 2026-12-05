@@ -1398,6 +1398,8 @@ pub(crate) struct AppState {
     /// for SSE streams to drain".
     pub(crate) shutdown_signal_tx: Arc<tokio::sync::watch::Sender<bool>>,
     pub(crate) runtime_observation_lifetime: Arc<EngramRuntimeObservationLifetime>,
+    /// Host-owned persist-fence settlement workers, joined on persist shutdown.
+    pub(crate) persist_settlement_lifetime: Arc<PersistSettlementLifetime>,
     /// Host-owned capture handles and cancellation, outside the state mutex.
     pub(crate) capture_lifetime: Arc<CaptureLifetime>,
     /// Background SSE state/delta broadcast mailbox. `publish_snapshot`

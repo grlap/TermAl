@@ -27,6 +27,15 @@ thread_local! {
     // Observing the content ACK alone does not join its later release attempt.
     pub(crate) static TEST_QUEUED_PROMPT_SETTLEMENT: std::cell::RefCell<Option<Arc<dyn Fn(&str) + Send + Sync>>> =
         const { std::cell::RefCell::new(None) };
+    // Runs on the settlement thread before `settle_queued_prompt_durability`
+    // acquires `StateInner`, so tests can synchronize with an in-flight
+    // settlement without altering the existing acknowledged/released phases.
+    pub(crate) static TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY: std::cell::RefCell<Option<Arc<dyn Fn() + Send + Sync>>> =
+        const { std::cell::RefCell::new(None) };
+    // Optional scripted clock consumed by the next `request_queued_prompt_durability`
+    // on this thread so deterministic tests never race a real 30-second deadline.
+    pub(crate) static TEST_QUEUED_PROMPT_FENCE_CLOCK: std::cell::RefCell<Option<EngramBudgetClock>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -278,6 +287,19 @@ impl AppState {
                 hold.nonce.clone(),
             )
         };
+        #[cfg(test)]
+        let (fence, _unwaited) = if let Some(clock) =
+            TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| slot.borrow_mut().take())
+        {
+            let deadline = clock.now() + QUEUED_PROMPT_DURABILITY_BUDGET;
+            PersistFence::new_with_clock(target, deadline, clock)
+        } else {
+            PersistFence::new(
+                target,
+                std::time::Instant::now() + QUEUED_PROMPT_DURABILITY_BUDGET,
+            )
+        };
+        #[cfg(not(test))]
         let (fence, _unwaited) = PersistFence::new(
             target,
             std::time::Instant::now() + QUEUED_PROMPT_DURABILITY_BUDGET,
@@ -287,22 +309,32 @@ impl AppState {
         let prompt_id = prompt_id.to_owned();
         #[cfg(test)]
         let settlement_hook = TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| slot.borrow_mut().take());
+        #[cfg(test)]
+        let settlement_entry_hook =
+            TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| slot.borrow_mut().take());
         // The writer thread only hands the outcome over: settling takes the
         // state lock and may dispatch, which never happens on the writer.
         // A thread the OS refuses must not unwind the writer: the hold then
         // stays (fail-closed) and the refusal is logged.
         let fence = fence.on_resolved(move |result| {
-            let spawned = std::thread::Builder::new()
-                .name("queued-prompt-durability".to_owned())
-                .spawn(move || {
-                    #[cfg(test)]
-                    TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| *slot.borrow_mut() = settlement_hook);
-                    state.settle_queued_prompt_durability(&session_id, &prompt_id, &nonce, result);
-                });
-            if let Err(error) = spawned {
-                eprintln!(
+            let settlement_lifetime = state.persist_settlement_lifetime.clone();
+            let log_session_id = session_id.clone();
+            let log_prompt_id = prompt_id.clone();
+            match settlement_lifetime.spawn("queued-prompt-durability", move || {
+                #[cfg(test)]
+                TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| *slot.borrow_mut() = settlement_hook);
+                #[cfg(test)]
+                TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY
+                    .with(|slot| *slot.borrow_mut() = settlement_entry_hook);
+                state.settle_queued_prompt_durability(&session_id, &prompt_id, &nonce, result);
+            }) {
+                Ok(true) => {}
+                Ok(false) => eprintln!(
+                    "queued prompt durability> suppressed settlement for `{log_prompt_id}` in session `{log_session_id}` during persist shutdown; the prompt stays held"
+                ),
+                Err(error) => eprintln!(
                     "queued prompt durability> could not start the settlement thread; the prompt stays held: {error}"
-                );
+                ),
             }
         });
         self.persist_tx
@@ -325,6 +357,10 @@ impl AppState {
         nonce: &str,
         result: PersistFenceResult,
     ) {
+        #[cfg(test)]
+        if let Some(hook) = TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| slot.borrow().clone()) {
+            hook();
+        }
         let settlement = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {

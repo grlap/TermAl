@@ -2365,6 +2365,7 @@ fn human_prompt_intake_deadline_parks_until_explicit_resume_delivers_once() {
     turn.state.shutdown_persist_blocking();
     let (persist_tx, persisted) = mpsc::channel();
     turn.state.persist_tx = persist_tx;
+    turn.state.persist_settlement_lifetime.reopen();
 
     let receive_row_fence = |phase| loop {
         if let PersistRequest::Fence(fence) = phase_sync::receive(&persisted, phase) {
@@ -2484,6 +2485,7 @@ fn human_prompt_failed_promotion_ack_cannot_strand_or_replace_a_successor() {
     state.shutdown_persist_blocking();
     let (tx, rx) = mpsc::channel();
     state.persist_tx = tx;
+    state.persist_settlement_lifetime.reopen();
     let worker_state = state.clone();
     let worker_session = session.clone();
     let worker =

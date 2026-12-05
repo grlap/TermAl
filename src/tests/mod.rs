@@ -1059,6 +1059,7 @@ pub(crate) fn test_app_state() -> AppState {
         persist_worker_alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         shutdown_signal_tx: Arc::new(tokio::sync::watch::channel(false).0),
         runtime_observation_lifetime: Arc::new(EngramRuntimeObservationLifetime::default()),
+        persist_settlement_lifetime: Arc::new(PersistSettlementLifetime::default()),
         capture_lifetime: Arc::new(CaptureLifetime::with_test_root(Some(
             test_temp_root.clone(),
         ))),

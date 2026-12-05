@@ -48,6 +48,7 @@ fn cancel_during_real_write_ahead_ack_cannot_send_or_block_the_replacement() {
     turn.state.shutdown_persist_blocking();
     let (tx, rx) = mpsc::channel();
     turn.state.persist_tx = tx;
+    turn.state.persist_settlement_lifetime.reopen();
     let id = turn.enqueue_durable("cancel this exact ordinary content", true);
     assert!(
         turn.state
@@ -136,6 +137,7 @@ fn ordinary_write_ahead_failures_keep_exact_pending_content_without_a_handoff() 
         turn.state.shutdown_persist_blocking();
         let (tx, rx) = mpsc::channel();
         turn.state.persist_tx = tx;
+        turn.state.persist_settlement_lifetime.reopen();
         let id = turn.enqueue_durable("exact ordinary content — źródło 🦀", true);
         assert!(
             turn.state

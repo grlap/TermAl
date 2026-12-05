@@ -39,6 +39,14 @@ use super::*;
 #[cfg_attr(not(test), allow(dead_code))]
 const PROMPT_DELIVERY_WRITE_AHEAD_BUDGET: Duration = Duration::from_secs(30);
 
+#[cfg(test)]
+thread_local! {
+    // Runs once between committing `HandingOff` and sending its write-ahead
+    // fence so tests can exercise a shutdown racing the disconnected send.
+    pub(crate) static TEST_PROMPT_DELIVERY_BEFORE_WRITE_AHEAD_SEND: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Settled receipts a session keeps; the oldest settled ones go first.
 pub(crate) const PROMPT_DELIVERY_SETTLED_LIMIT: usize = 64;
 
@@ -1106,7 +1114,7 @@ impl AppState {
             | PromptDeliveryDisposition::Rejected
             | PromptDeliveryDisposition::Ambiguous => return false,
         }
-        self.begin_prompt_delivery_write_ahead_locked(inner, index, prompt_id, false, None);
+        let _ = self.begin_prompt_delivery_write_ahead_locked(inner, index, prompt_id, false, None);
         false
     }
 
@@ -1114,6 +1122,9 @@ impl AppState {
     /// write-ahead record under a fresh nonce, committed, and the request for
     /// its acknowledgement. With `explicit_resume`, the attempt carries the
     /// continuation of the explicit Resume of the paused queue that began it.
+    /// Returns `false` if persistence shutdown has retired settlement spawning
+    /// (preventing a stranded `HandingOff` receipt that boot would mark
+    /// `Ambiguous` even though nothing reached the runtime).
     pub(crate) fn begin_prompt_delivery_write_ahead_locked(
         &self,
         inner: &mut StateInner,
@@ -1121,7 +1132,10 @@ impl AppState {
         prompt_id: &str,
         explicit_resume: bool,
         capacity_nonce: Option<&str>,
-    ) {
+    ) -> bool {
+        if self.persist_settlement_lifetime.is_stopped() {
+            return false;
+        }
         let session_id = inner.sessions[index].session.id.clone();
         let record = inner
             .session_mut_by_index(index)
@@ -1137,10 +1151,10 @@ impl AppState {
             record.auto_dispatch_pause_epoch,
         );
         let Some(delivery) = record.prompt_deliveries.get_mut(prompt_id) else {
-            return;
+            return false;
         };
         if delivery.remote_prompt.is_some() {
-            return;
+            return false;
         }
         let write_ahead = Uuid::new_v4().to_string();
         delivery.disposition = PromptDeliveryDisposition::HandingOff;
@@ -1169,7 +1183,65 @@ impl AppState {
                 "prompt delivery> failed to persist the hand-off record of `{prompt_id}` in session `{session_id}`: {error:#}"
             );
         }
-        self.request_prompt_delivery_write_ahead(&session_id, prompt_id, &write_ahead);
+        #[cfg(test)]
+        if let Some(hook) =
+            TEST_PROMPT_DELIVERY_BEFORE_WRITE_AHEAD_SEND.with(|slot| slot.borrow_mut().take())
+        {
+            hook();
+        }
+        if !self.request_prompt_delivery_write_ahead(&session_id, prompt_id, &write_ahead) {
+            // The writer channel is already disconnected; `request_prompt_delivery_write_ahead`
+            // skipped settlement spawning on the sender thread. Roll back inline
+            // under the existing state lock so `HandingOff` never lingers or
+            // persists as an unsent `Ambiguous` receipt across restart.
+            self.return_write_ahead_to_pending_locked(
+                inner,
+                index,
+                &session_id,
+                prompt_id,
+                &write_ahead,
+                &PersistFenceError::WorkerStopped,
+            );
+            return false;
+        }
+        true
+    }
+
+    fn return_write_ahead_to_pending_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        session_id: &str,
+        prompt_id: &str,
+        write_ahead: &str,
+        error: &PersistFenceError,
+    ) {
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        let Some(delivery) = record.prompt_deliveries.get_mut(prompt_id) else {
+            return;
+        };
+        if delivery.write_ahead != write_ahead
+            || delivery.disposition != PromptDeliveryDisposition::HandingOff
+            || delivery.write_ahead_acknowledged
+            || delivery.turn_generation.is_some()
+        {
+            return;
+        }
+        delivery.disposition = PromptDeliveryDisposition::Pending;
+        delivery.write_ahead = Uuid::new_v4().to_string();
+        delivery.federation_handoff_started = false;
+        delivery.resume = None;
+        delivery.reason = Some(format!(
+            "the hand-off record was not acknowledged durable ({error:?}); the prompt was not sent"
+        ));
+        sync_prompt_delivery_view(record);
+        if let Err(error) = self.commit_locked(inner) {
+            eprintln!(
+                "prompt delivery> failed to persist the return of `{prompt_id}` in session `{session_id}` to pending: {error:#}"
+            );
+        }
     }
 
     /// An explicit Resume of the paused queue meeting a receipted head that
@@ -1246,25 +1318,31 @@ impl AppState {
             | PromptDeliveryDisposition::Rejected
             | PromptDeliveryDisposition::Ambiguous => return ReceiptedResume::NotReceipted,
         }
-        self.begin_prompt_delivery_write_ahead_locked(
+        if !self.begin_prompt_delivery_write_ahead_locked(
             &mut inner,
             index,
             &prompt_id,
             true,
             owner.and_then(|owner| owner.capacity_nonce.as_deref()),
-        );
+        ) {
+            return ReceiptedResume::Refused(
+                "the persistence writer is unavailable; Resume again after restart".to_owned(),
+            );
+        }
         ReceiptedResume::Preparing
     }
 
     /// Asks the persist writer to prove the write-ahead hand-off record
     /// durable. Never waits; safe with the state lock held, since it only
-    /// sends to the writer and settles on another thread.
+    /// sends to the writer and settles on another thread. Returns `false` if
+    /// the writer channel is disconnected (skipping settlement spawning so the
+    /// caller rolls back inline under the existing state lock).
     fn request_prompt_delivery_write_ahead(
         &self,
         session_id: &str,
         prompt_id: &str,
         write_ahead: &str,
-    ) {
+    ) -> bool {
         let (fence, _unwaited) = PersistFence::new(
             PersistFenceTarget::PromptDeliveryWriteAhead {
                 session_id: session_id.to_owned(),
@@ -1277,30 +1355,64 @@ impl AppState {
         let session_id = session_id.to_owned();
         let prompt_id = prompt_id.to_owned();
         let write_ahead = write_ahead.to_owned();
-        // A fence the writer never receives resolves on drop, and its
-        // settlement returns the prompt to pending. The writer thread only
-        // hands the outcome over: a thread the OS refuses must not unwind the
-        // writer, so the hand-off record then stays unacknowledged
-        // (fail-closed: nothing is promoted from it) and the refusal is
-        // logged, as for a queued prompt's durability hold.
+        let sender_thread = std::thread::current().id();
+        let in_send = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let in_send_for_callback = Arc::clone(&in_send);
+        // A fence the writer accepts settles on another thread so the writer
+        // never takes `StateInner` or unwinds on an OS spawn refusal. A send
+        // rejected synchronously by a disconnected channel drops the fence on
+        // the sender thread while `in_send` is true; skip spawning a thread so
+        // `begin_prompt_delivery_write_ahead_locked` rolls back inline under
+        // the existing state lock regardless of settlement admission or OS
+        // thread-spawn pressure.
         let fence = fence.on_resolved(move |result| {
-            let spawned = std::thread::Builder::new()
-                .name("prompt-delivery-write-ahead".to_owned())
-                .spawn(move || {
-                    state.settle_prompt_delivery_write_ahead(
-                        &session_id,
-                        &prompt_id,
-                        &write_ahead,
-                        result,
-                    );
-                });
-            if let Err(error) = spawned {
-                eprintln!(
-                    "prompt delivery> could not start the write-ahead settlement thread; the hand-off record stays unacknowledged: {error}"
+            if in_send_for_callback.load(std::sync::atomic::Ordering::Acquire)
+                && std::thread::current().id() == sender_thread
+            {
+                return;
+            }
+            let settlement_lifetime = state.persist_settlement_lifetime.clone();
+            let state_for_fallback = state.clone();
+            let session_for_fallback = session_id.clone();
+            let prompt_for_fallback = prompt_id.clone();
+            let write_ahead_for_fallback = write_ahead.clone();
+            let result_for_fallback = result.clone();
+            match settlement_lifetime.spawn("prompt-delivery-write-ahead", move || {
+                state.settle_prompt_delivery_write_ahead(
+                    &session_id,
+                    &prompt_id,
+                    &write_ahead,
+                    result,
                 );
+            }) {
+                Ok(true) => {}
+                Ok(false) => {
+                    // A pre-existing fence resolved after writer retirement:
+                    // settle inline without spawning a detached thread so
+                    // `HandingOff` still returns cleanly to `Pending` when
+                    // unsent. INVARIANT: this fallback acquires `StateInner`
+                    // and must only be reached off the `StateInner` lock
+                    // (the persist worker or a dropped receiver channel).
+                    state_for_fallback.settle_prompt_delivery_write_ahead(
+                        &session_for_fallback,
+                        &prompt_for_fallback,
+                        &write_ahead_for_fallback,
+                        result_for_fallback,
+                    );
+                }
+                Err(error) => {
+                    eprintln!(
+                        "prompt delivery> could not start the write-ahead settlement thread; the hand-off record stays unacknowledged: {error}"
+                    );
+                }
             }
         });
-        let _ = self.persist_tx.send(PersistRequest::Fence(Box::new(fence)));
+        let send_ok = self
+            .persist_tx
+            .send(PersistRequest::Fence(Box::new(fence)))
+            .is_ok();
+        in_send.store(false, std::sync::atomic::Ordering::Release);
+        send_ok
     }
 
     /// Applies a write-ahead fence's outcome. Only the outcome for the
@@ -1354,19 +1466,14 @@ impl AppState {
                     Some(resume_owner)
                 }
                 Err(error) => {
-                    delivery.disposition = PromptDeliveryDisposition::Pending;
-                    delivery.write_ahead = Uuid::new_v4().to_string();
-                    delivery.federation_handoff_started = false;
-                    delivery.resume = None;
-                    delivery.reason = Some(format!(
-                        "the hand-off record was not acknowledged durable ({error:?}); the prompt was not sent"
-                    ));
-                    sync_prompt_delivery_view(record);
-                    if let Err(error) = self.commit_locked(&mut inner) {
-                        eprintln!(
-                            "prompt delivery> failed to persist the return of `{prompt_id}` in session `{session_id}` to pending: {error:#}"
-                        );
-                    }
+                    self.return_write_ahead_to_pending_locked(
+                        &mut inner,
+                        index,
+                        session_id,
+                        prompt_id,
+                        write_ahead,
+                        &error,
+                    );
                     None
                 }
             }

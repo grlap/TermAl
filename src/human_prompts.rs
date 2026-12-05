@@ -822,24 +822,29 @@ impl AppState {
             }
             // Promotion waits for its own durable image. The writer must be
             // free to acknowledge it, and this caller may have no Tokio runtime.
-            let spawned = std::thread::Builder::new()
-                .name("human-prompt-persistence-retry".to_owned())
-                .spawn(move || {
-                    match state.start_human_queued_turn_with_selection(
-                        &session_id, true, Some(&mut owner),
-                    ) {
-                        Ok(HumanPromptDrain::Started(started)) => {
-                            let _ = deliver_turn_dispatch(&state, started.dispatch);
-                        }
-                        Ok(HumanPromptDrain::Absent | HumanPromptDrain::Held) => {}
-                        Err(error) if error.is::<HumanPromptOwnerChanged>() => {}
-                        Err(error) => {
-                            eprintln!("human prompt> session={session_id} persistence recovery failed: {error:#}");
-                        }
+            let settlement_lifetime = state.persist_settlement_lifetime.clone();
+            let log_session_id = session_id.clone();
+            match settlement_lifetime.spawn("human-prompt-persistence-retry", move || {
+                match state.start_human_queued_turn_with_selection(
+                    &session_id, true, Some(&mut owner),
+                ) {
+                    Ok(HumanPromptDrain::Started(started)) => {
+                        let _ = deliver_turn_dispatch(&state, started.dispatch);
                     }
-                });
-            if let Err(error) = spawned {
-                eprintln!("human prompt> could not start persistence recovery; the prompt stays held: {error}");
+                    Ok(HumanPromptDrain::Absent | HumanPromptDrain::Held) => {}
+                    Err(error) if error.is::<HumanPromptOwnerChanged>() => {}
+                    Err(error) => {
+                        eprintln!("human prompt> session={session_id} persistence recovery failed: {error:#}");
+                    }
+                }
+            }) {
+                Ok(true) => {}
+                Ok(false) => eprintln!(
+                    "human prompt> suppressed persistence recovery for session `{log_session_id}` during persist shutdown; the prompt stays held"
+                ),
+                Err(error) => eprintln!(
+                    "human prompt> could not start persistence recovery; the prompt stays held: {error}"
+                ),
             }
         });
         // If the writer stops or refuses this fence, the existing pause and

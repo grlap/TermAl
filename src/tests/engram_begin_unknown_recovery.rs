@@ -75,6 +75,7 @@ fn real_content_and_write_ahead_cuts_precede_handoff_but_are_not_provider_accept
     turn.state.shutdown_persist_blocking();
     let (tx, rx) = mpsc::channel();
     turn.state.persist_tx = tx;
+    turn.state.persist_settlement_lifetime.reopen();
     let id = turn.enqueue_durable("receipted ordinary handoff", true);
     assert!(
         turn.state
@@ -151,6 +152,7 @@ fn unacknowledged_ordinary_write_ahead_withholds_provider_delivery() {
         turn.state.shutdown_persist_blocking();
         let (tx, rx) = mpsc::channel();
         turn.state.persist_tx = tx;
+        turn.state.persist_settlement_lifetime.reopen();
         let id = turn.enqueue_durable("exact unacknowledged ordinary prompt", true);
         assert!(
             turn.state

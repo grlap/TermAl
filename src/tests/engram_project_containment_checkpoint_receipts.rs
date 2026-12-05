@@ -107,6 +107,7 @@ impl ReceiptWriter {
         let (tx, rx) = mpsc::channel();
         let (held_tx, held) = mpsc::channel();
         state.persist_tx = tx.clone();
+        state.persist_settlement_lifetime.reopen();
         let inner = state.inner.clone();
         let path = state.persistence_path.clone();
         let thread = std::thread::spawn(move || {

@@ -16,6 +16,7 @@ fn acknowledge_all_fences(state: &mut AppState) {
     state.shutdown_persist_blocking();
     let (tx, rx) = mpsc::channel::<PersistRequest>();
     state.persist_tx = tx;
+    state.persist_settlement_lifetime.reopen();
     std::thread::spawn(move || {
         while let Ok(request) = rx.recv() {
             if let PersistRequest::Fence(fence) = request { fence.finish(Ok(())); }

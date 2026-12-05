@@ -2053,6 +2053,7 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
         persist_worker_alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         shutdown_signal_tx: Arc::new(tokio::sync::watch::channel(false).0),
         runtime_observation_lifetime: Arc::new(EngramRuntimeObservationLifetime::default()),
+        persist_settlement_lifetime: Arc::new(PersistSettlementLifetime::default()),
         capture_lifetime: Arc::new(CaptureLifetime::with_test_root(Some(
             test_temp_root.clone(),
         ))),
@@ -2133,6 +2134,609 @@ fn persist_worker_shutdown_waits_for_primary_durability_but_can_defer_cleanup() 
         retry_state.should_exit_after_tick(true),
         "shutdown should exit once durability is confirmed"
     );
+}
+
+#[test]
+fn persist_worker_shutdown_intent_survives_failed_write_until_retry_succeeds() {
+    let mut retry_state = PersistWorkerRetryState::default();
+    let mut fences = PersistFenceBatch::default();
+
+    let failure: Result<()> = Err(anyhow!("injected transient shutdown persist failure"));
+    assert!(
+        !retry_state.finish_fenced_tick(&failure, true, &mut fences),
+        "failed write on shutdown tick must keep the worker alive for durability retry"
+    );
+    assert!(
+        !retry_state.finish_fenced_tick(&failure, false, &mut fences),
+        "a second failed retry must still keep the worker alive"
+    );
+    assert!(
+        retry_state.finish_fenced_tick(&Ok(()), false, &mut fences),
+        "once the retry write succeeds, latched shutdown intent must exit without a second Shutdown signal"
+    );
+}
+
+#[test]
+fn graceful_shutdown_retries_failed_primary_write_and_exits_after_retry_succeeds() {
+    let project_root = TestTempRoot::create("termal-shutdown-retry-root");
+    let state_root = TestTempRoot::create("termal-shutdown-retry-state");
+    let persistence_path = state_root.join("termal.sqlite");
+    let orchestrator_templates_path = state_root.join("orchestrators.json");
+    let setup_preview = "setup-committed-before-shutdown";
+    let target_preview = "final-mutation-across-shutdown-retry";
+
+    let fail_once = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (setup_tx, setup_rx) = mpsc::channel();
+    let (failed_tx, failed_rx) = mpsc::channel();
+    let (retried_tx, retried_rx) = mpsc::channel();
+    let fail_once_for_hook = Arc::clone(&fail_once);
+    TEST_BOOT_PERSIST_WRITE_HOOK.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move |delta, shutdown_requested| {
+            if delta
+                .changed_sessions
+                .iter()
+                .any(|record| record.session.preview == setup_preview)
+            {
+                let _ = setup_tx.send(());
+            }
+            let carries_final_mutation = delta
+                .changed_sessions
+                .iter()
+                .any(|record| record.session.preview == target_preview);
+            if carries_final_mutation {
+                assert!(
+                    shutdown_requested,
+                    "first failure and retry must execute only after PersistRequest::Shutdown is observed"
+                );
+                if fail_once_for_hook.swap(false, Ordering::AcqRel) {
+                    let _ = failed_tx.send(());
+                    return Err(anyhow!(
+                        "injected transient primary write failure during shutdown"
+                    ));
+                }
+                let _ = retried_tx.send(());
+            }
+            Ok(())
+        }));
+    });
+
+    let state = AppState::new_with_paths(
+        project_root.to_string_lossy().into_owned(),
+        persistence_path.clone(),
+        orchestrator_templates_path.clone(),
+    )
+    .expect("state should boot");
+    let project_id = create_test_project(&state, &project_root, "Shutdown Retry Durability");
+    let session_id = create_test_project_session(&state, Agent::Claude, &project_id, &project_root);
+
+    // Flush setup writes through the background worker before staging the
+    // shutdown-only mutation, so no pending setup `Delta` can collect
+    // `target_preview` before `PersistRequest::Shutdown` is sent.
+    let setup_stamp = {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("created session should exist");
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        record.session.preview = setup_preview.to_owned();
+        let stamp = PersistSessionWriteStamp::capture(record);
+        state
+            .commit_locked(&mut inner)
+            .expect("setup commit_locked should succeed");
+        stamp
+    };
+    let setup_clock = EngramBudgetClock::scripted();
+    let (setup_fence, setup_waiter) = PersistFence::new_with_clock(
+        PersistFenceTarget::HumanPromptRow {
+            session_id: session_id.clone(),
+            minimum: setup_stamp,
+        },
+        setup_clock.now() + Duration::from_secs(30),
+        setup_clock,
+    );
+    state
+        .persist_tx
+        .send(PersistRequest::Fence(Box::new(setup_fence)))
+        .expect("setup fence should send");
+    setup_waiter
+        .wait()
+        .expect("setup fence must settle cleanly before staging final mutation");
+    phase_sync::receive(&setup_rx, "setup mutation passed through persist worker");
+
+    // Stage the final mutation via `commit_delta_locked` (which sends no
+    // `PersistRequest::Delta`), so the `PersistRequest::Shutdown` tick is the
+    // exact tick that first collects it and encounters the injected failure.
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("created session should exist");
+        inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid")
+            .session
+            .preview = target_preview.to_owned();
+        state
+            .commit_delta_locked(&mut inner)
+            .expect("commit_delta_locked should succeed");
+    }
+
+    let (shutdown_tx, shutdown_rx) = mpsc::channel();
+    let state_for_shutdown = state.clone();
+    let shutdown_thread = std::thread::spawn(move || {
+        let _ = shutdown_tx.send(state_for_shutdown.shutdown_persist_checked());
+    });
+
+    phase_sync::receive(
+        &failed_rx,
+        "shutdown tick failed its primary write and kept worker alive for retry",
+    );
+    // Best-effort immediate retry wake so the test does not wait on backoff;
+    // ignore `Err(Disconnected)` if the worker's own retry already succeeded
+    // and exited before this send ran.
+    let _ = state.persist_tx.send(PersistRequest::Delta);
+    phase_sync::receive(&retried_rx, "retry tick ran with the final mutation");
+    let shutdown_result = phase_sync::receive(
+        &shutdown_rx,
+        "shutdown_persist_checked returns once retry write succeeds",
+    );
+    shutdown_thread
+        .join()
+        .expect("shutdown helper thread should join");
+    shutdown_result.expect("graceful shutdown should succeed after retry write succeeds");
+    drop(state);
+
+    let restarted = AppState::new_with_paths(
+        project_root.to_string_lossy().into_owned(),
+        persistence_path,
+        orchestrator_templates_path,
+    )
+    .expect("restarted state should load");
+    let reloaded_preview = {
+        let inner = restarted.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("session should reload after shutdown retry");
+        inner.sessions[index].session.preview.clone()
+    };
+    restarted
+        .shutdown_persist_checked()
+        .expect("restarted state should shut down cleanly");
+    assert_eq!(reloaded_preview, target_preview);
+}
+
+#[test]
+fn persist_settlement_lifetime_joins_inflight_and_keeps_admission_closed_until_reopened() {
+    let lifetime = Arc::new(PersistSettlementLifetime::default());
+    let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (joining_tx, joining_rx) = mpsc::channel();
+    let release_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    struct ReleaseOnDrop(Arc<(Mutex<bool>, Condvar)>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            phase_sync::set_gate(&self.0, true);
+        }
+    }
+    let _release_guard = ReleaseOnDrop(Arc::clone(&release_gate));
+
+    let events_for_worker = Arc::clone(&events);
+    let gate_for_worker = Arc::clone(&release_gate);
+    let spawned = lifetime
+        .spawn("test-settlement-worker", move || {
+            events_for_worker.lock().unwrap().push("worker_entered");
+            let _ = entered_tx.send(());
+            phase_sync::wait_for_gate(&gate_for_worker, true);
+            events_for_worker.lock().unwrap().push("worker_finished");
+        })
+        .expect("settlement worker should spawn before retirement");
+    assert!(spawned);
+    phase_sync::receive(&entered_rx, "settlement worker is running");
+
+    let events_for_join_hook = Arc::clone(&events);
+    *lifetime.before_join.lock().unwrap() = Some(Arc::new(move || {
+        events_for_join_hook
+            .lock()
+            .unwrap()
+            .push("stop_joining_worker");
+        let _ = joining_tx.send(());
+    }));
+
+    let (stopped_tx, stopped_rx) = mpsc::channel();
+    let lifetime_for_stop = Arc::clone(&lifetime);
+    let events_for_stop = Arc::clone(&events);
+    let stop_thread = std::thread::spawn(move || {
+        lifetime_for_stop.stop_and_join();
+        events_for_stop.lock().unwrap().push("stop_returned");
+        let _ = stopped_tx.send(());
+    });
+
+    phase_sync::receive(
+        &joining_rx,
+        "stop_and_join is waiting on the in-flight settlement worker",
+    );
+    let suppressed_during = lifetime
+        .spawn("test-settlement-suppressed-during", || {
+            panic!("settlement thread must never run during retirement");
+        })
+        .expect("suppressed spawn should not return an OS error");
+    assert!(
+        !suppressed_during,
+        "spawns during active stop_and_join must be suppressed"
+    );
+
+    phase_sync::set_gate(&release_gate, true);
+    phase_sync::receive(&stopped_rx, "stop_and_join returns after worker exits");
+    stop_thread.join().unwrap();
+    *lifetime.before_join.lock().unwrap() = None;
+
+    // Admission must stay closed after `stop_and_join` returns (covering the
+    // final synchronous cut and any post-shutdown fence drops).
+    assert!(lifetime.is_stopped());
+    let suppressed_after = lifetime
+        .spawn("test-settlement-suppressed-after", || {
+            panic!("settlement thread must stay suppressed after retirement");
+        })
+        .expect("post-retirement suppression should not return an OS error");
+    assert!(
+        !suppressed_after,
+        "spawns after stop_and_join must remain suppressed until explicit reopen"
+    );
+
+    // Test writer-swap fixtures explicitly reopen settlement admission when
+    // installing a replacement `persist_tx`.
+    lifetime.reopen();
+    assert!(!lifetime.is_stopped());
+    let (resumed_tx, resumed_rx) = mpsc::channel();
+    let resumed_spawn = lifetime
+        .spawn("test-settlement-after-reopen", move || {
+            let _ = resumed_tx.send(());
+        })
+        .expect("spawn after explicit reopen should succeed");
+    assert!(resumed_spawn);
+    phase_sync::receive(&resumed_rx, "post-reopen settlement runs normally");
+    lifetime.stop_and_join();
+
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![
+            "worker_entered",
+            "stop_joining_worker",
+            "worker_finished",
+            "stop_returned",
+        ]
+    );
+}
+
+#[test]
+fn shutdown_joining_durability_settlement_keeps_idle_receipted_head_pending() {
+    let project_root = TestTempRoot::create("termal-shutdown-receipted-head-root");
+    let state_root = TestTempRoot::create("termal-shutdown-receipted-head-state");
+    let persistence_path = state_root.join("termal.sqlite");
+    let orchestrator_templates_path = state_root.join("orchestrators.json");
+
+    let mut state = AppState::new_with_paths(
+        project_root.to_string_lossy().into_owned(),
+        persistence_path.clone(),
+        orchestrator_templates_path.clone(),
+    )
+    .expect("state should boot");
+    state.agent_runtime_spawning_enabled = false;
+    let project_id = create_test_project(&state, &project_root, "Shutdown Receipted Head");
+    let session_id = create_test_project_session(&state, Agent::Cursor, &project_id, &project_root);
+    let (runtime, prompts) =
+        test_acp_runtime_handle(AcpAgent::Cursor, "shutdown-idle-receipted-head");
+    state.install_test_acp_runtime_override(AcpAgent::Cursor, runtime);
+
+    // Pause the durability settlement thread on entry so we can initiate
+    // writer retirement (`shutdown_persist_checked`) before the settlement
+    // releases an idle, unpaused receipted head.
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (joining_tx, joining_rx) = mpsc::channel();
+    let settlement_phases = Arc::new(Mutex::new(Vec::<String>::new()));
+    let release_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    struct ReleaseOnDrop(Arc<(Mutex<bool>, Condvar)>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            phase_sync::set_gate(&self.0, true);
+            TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| *slot.borrow_mut() = None);
+            TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| *slot.borrow_mut() = None);
+            TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    let _release_guard = ReleaseOnDrop(Arc::clone(&release_gate));
+    let gate_for_entry = Arc::clone(&release_gate);
+    TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| {
+        *slot.borrow_mut() = Some(EngramBudgetClock::scripted());
+    });
+    TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| {
+        *slot.borrow_mut() = Some(Arc::new(move || {
+            let _ = entered_tx.send(());
+            phase_sync::wait_for_gate(&gate_for_entry, true);
+        }));
+    });
+    let phases_for_settlement = Arc::clone(&settlement_phases);
+    TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| {
+        *slot.borrow_mut() = Some(Arc::new(move |phase| {
+            phases_for_settlement
+                .lock()
+                .expect("settlement phases mutex poisoned")
+                .push(phase.to_owned());
+        }));
+    });
+
+    let prompt_id = "receipted-head-during-shutdown".to_owned();
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("created session should exist");
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        record.session.status = SessionStatus::Idle;
+        queue_receipted_orchestrator_prompt_on_record(
+            record,
+            PendingPrompt {
+                id: prompt_id.clone(),
+                timestamp: stamp_now(),
+                text: "Unsent receipted prompt released during writer shutdown".to_owned(),
+                expanded_text: None,
+                source: None,
+                attachments: Vec::new(),
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            Vec::new(),
+        );
+        sync_pending_prompts(record);
+        sync_prompt_delivery_view(record);
+        state
+            .commit_locked(&mut inner)
+            .expect("queued receipted prompt should commit");
+    }
+    assert!(state.request_queued_prompt_durability(&session_id, &prompt_id));
+    phase_sync::receive(
+        &entered_rx,
+        "durability settlement thread is in flight for idle receipted head",
+    );
+
+    *state
+        .persist_settlement_lifetime
+        .before_join
+        .lock()
+        .unwrap() = Some(Arc::new(move || {
+        let _ = joining_tx.send(());
+    }));
+
+    let (shutdown_tx, shutdown_rx) = mpsc::channel();
+    let state_for_shutdown = state.clone();
+    let shutdown_thread = std::thread::spawn(move || {
+        let _ = shutdown_tx.send(state_for_shutdown.shutdown_persist_checked());
+    });
+
+    phase_sync::receive(
+        &joining_rx,
+        "shutdown_persist_checked retired writer and is joining durability settlement",
+    );
+    phase_sync::set_gate(&release_gate, true);
+    let shutdown_result = phase_sync::receive(
+        &shutdown_rx,
+        "shutdown_persist_checked completes after joining settlement",
+    );
+    shutdown_thread.join().expect("shutdown thread should join");
+    shutdown_result.expect("shutdown_persist_checked should succeed");
+    assert_eq!(
+        *settlement_phases
+            .lock()
+            .expect("settlement phases mutex poisoned"),
+        vec!["acknowledged".to_owned(), "released".to_owned()],
+        "durability hold must acknowledge and attempt release before retirement completes"
+    );
+    assert!(
+        prompts.try_recv().is_err(),
+        "no prompt may be sent to runtime once writer retirement has begun"
+    );
+    drop(state);
+
+    // Reloading on the next boot must preserve the unsent prompt as `Pending`
+    // in the queue — never stranded in `HandingOff` and converted to
+    // `Ambiguous` on restart.
+    let restarted = AppState::new_before_listen_with_paths(
+        project_root.to_string_lossy().into_owned(),
+        persistence_path,
+        orchestrator_templates_path,
+    )
+    .expect("restarted state should load");
+    {
+        let inner = restarted.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("session should reload");
+        let record = &inner.sessions[index];
+        assert_eq!(
+            record.queued_prompts.len(),
+            1,
+            "unsent receipted prompt must stay queued across restart"
+        );
+        assert_eq!(record.queued_prompts[0].pending_prompt.id, prompt_id);
+        let hold = record
+            .queued_prompt_durability_holds
+            .get(&prompt_id)
+            .expect("acknowledged durability hold marker must survive restart");
+        assert!(
+            hold.acknowledged && hold.failure.is_none(),
+            "durability hold must persist acknowledged without a failure reason"
+        );
+        let delivery = record
+            .prompt_deliveries
+            .get(&prompt_id)
+            .expect("receipt must survive restart");
+        assert_eq!(
+            delivery.disposition,
+            PromptDeliveryDisposition::Pending,
+            "unsent receipt must remain Pending, never HandingOff or Ambiguous"
+        );
+    }
+    restarted
+        .shutdown_persist_checked()
+        .expect("restarted state should shut down cleanly");
+}
+
+#[test]
+fn write_ahead_rolls_back_inline_when_shutdown_races_disconnected_send() {
+    let project_root = TestTempRoot::create("termal-write-ahead-inline-rollback-root");
+    let state_root = TestTempRoot::create("termal-write-ahead-inline-rollback-state");
+    let persistence_path = state_root.join("termal.sqlite");
+    let orchestrator_templates_path = state_root.join("orchestrators.json");
+
+    let mut state = AppState::new_with_paths(
+        project_root.to_string_lossy().into_owned(),
+        persistence_path.clone(),
+        orchestrator_templates_path.clone(),
+    )
+    .expect("state should boot");
+    let project_id = create_test_project(&state, &project_root, "Write-Ahead Inline Rollback");
+    let session_id = create_test_project_session(&state, Agent::Cursor, &project_id, &project_root);
+    let prompt_id = "receipted-inline-rollback".to_owned();
+
+    // Retire the real persist worker so `persist_tx` is disconnected, then
+    // reopen settlement admission so `begin_prompt_delivery_write_ahead_locked`
+    // passes its initial `is_stopped()` check and enters the race window.
+    state.shutdown_persist_blocking();
+    let (disconnected_tx, disconnected_rx) = mpsc::channel::<PersistRequest>();
+    drop(disconnected_rx);
+    state.persist_tx = disconnected_tx;
+    state.persist_settlement_lifetime.reopen();
+
+    // First verify disconnected send while settlement admission is STILL OPEN:
+    // rollback must happen inline under the existing `StateInner` lock without
+    // spawning any settlement thread.
+    let before_join_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_for_hook = Arc::clone(&before_join_calls);
+    *state
+        .persist_settlement_lifetime
+        .before_join
+        .lock()
+        .unwrap() = Some(Arc::new(move || {
+        calls_for_hook.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("created session should exist");
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        record.session.status = SessionStatus::Idle;
+        queue_receipted_orchestrator_prompt_on_record(
+            record,
+            PendingPrompt {
+                id: prompt_id.clone(),
+                timestamp: stamp_now(),
+                text: "Unsent prompt whose send races writer retirement".to_owned(),
+                expanded_text: None,
+                source: None,
+                attachments: Vec::new(),
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            Vec::new(),
+        );
+        sync_pending_prompts(record);
+        sync_prompt_delivery_view(record);
+
+        assert!(
+            !state.persist_settlement_lifetime.is_stopped(),
+            "settlement admission is still open for the first disconnected-send check"
+        );
+        let started_open = state
+            .begin_prompt_delivery_write_ahead_locked(&mut inner, index, &prompt_id, false, None);
+        assert!(
+            !started_open,
+            "disconnected write-ahead send must roll back inline even before stop_and_join"
+        );
+        let delivery = inner.sessions[index]
+            .prompt_deliveries
+            .get(&prompt_id)
+            .expect("receipt should remain on session");
+        assert_eq!(delivery.disposition, PromptDeliveryDisposition::Pending);
+        assert!(
+            delivery
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("WorkerStopped")),
+            "inline rollback must preserve the WorkerStopped reason when admission is open"
+        );
+
+        // Now also verify the mid-send `stop_and_join` race leaves no spawned
+        // settlement thread (`before_join_calls` stays 0) and persists Pending.
+        let settlement_lifetime = Arc::clone(&state.persist_settlement_lifetime);
+        TEST_PROMPT_DELIVERY_BEFORE_WRITE_AHEAD_SEND.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                settlement_lifetime.stop_and_join();
+            }));
+        });
+        let started = state
+            .begin_prompt_delivery_write_ahead_locked(&mut inner, index, &prompt_id, false, None);
+        assert!(
+            !started,
+            "write-ahead whose disconnected send races stop_and_join must roll back inline"
+        );
+        let delivery = inner.sessions[index]
+            .prompt_deliveries
+            .get(&prompt_id)
+            .expect("receipt should remain on session");
+        assert_eq!(delivery.disposition, PromptDeliveryDisposition::Pending);
+        assert!(
+            delivery
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("WorkerStopped")),
+            "inline rollback must preserve the WorkerStopped reason"
+        );
+    }
+    assert_eq!(
+        before_join_calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "disconnected write-ahead sends must never spawn a settlement thread"
+    );
+    state
+        .shutdown_persist_checked()
+        .expect("final cut should succeed after inline rollback");
+    drop(state);
+
+    let restarted = AppState::new_before_listen_with_paths(
+        project_root.to_string_lossy().into_owned(),
+        persistence_path,
+        orchestrator_templates_path,
+    )
+    .expect("restarted state should load");
+    {
+        let inner = restarted.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&session_id)
+            .expect("session should reload");
+        let record = &inner.sessions[index];
+        assert_eq!(record.queued_prompts.len(), 1);
+        assert_eq!(record.queued_prompts[0].pending_prompt.id, prompt_id);
+        assert_eq!(
+            record
+                .prompt_deliveries
+                .get(&prompt_id)
+                .expect("receipt must survive restart")
+                .disposition,
+            PromptDeliveryDisposition::Pending,
+            "restarted state must keep the prompt Pending, never Ambiguous"
+        );
+    }
+    restarted
+        .shutdown_persist_checked()
+        .expect("restarted state should shut down cleanly");
 }
 
 #[test]

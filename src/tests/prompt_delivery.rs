@@ -35,6 +35,7 @@ impl DeliveryWriter {
         state.shutdown_persist_blocking();
         let (tx, rx) = mpsc::channel::<PersistRequest>();
         state.persist_tx = tx.clone();
+        state.persist_settlement_lifetime.reopen();
         let (held_tx, held) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let writer_stop = stop.clone();

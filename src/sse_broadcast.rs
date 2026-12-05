@@ -495,6 +495,7 @@ impl AppState {
         let handle = guard.take();
         let _shutdown_guard = guard;
         if handle.is_none() && !require_final_cut {
+            self.persist_settlement_lifetime.stop_and_join();
             self.persist_worker_alive
                 .store(false, std::sync::atomic::Ordering::Release);
             return Ok(());
@@ -522,7 +523,13 @@ impl AppState {
             // call may have failed, and handle absence proves no durability.
             Ok(())
         };
-        // Worker has now exited (join returned). Persist one final
+        // Close settlement admission permanently for this retired writer and
+        // join every persist-fence settlement worker spawned before or during
+        // the persist thread's final tick before taking the final synchronous
+        // cut, so no settlement thread can outlive shutdown or spawn after the
+        // cut to write stale state against a restarted instance.
+        self.persist_settlement_lifetime.stop_and_join();
+        // Worker and settlement threads have now exited. Persist one final
         // full-state snapshot while holding `inner`, then publish
         // `alive == false` before releasing that lock. This makes
         // shutdown a durability fence: mutations that landed while the

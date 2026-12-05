@@ -58,6 +58,174 @@ thread_local! {
     pub(crate) static TEST_BOOT_SKIP_CODEX_DISCOVERY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static TEST_BOOT_PERSIST_TICK_SINK: std::cell::RefCell<Option<mpsc::Sender<(std::time::Instant, PersistObservedTick)>>> =
         const { std::cell::RefCell::new(None) };
+    // Optional per-boot write hook moved into the spawned `termal-persist`
+    // thread so tests can inject deterministic primary-write failures and
+    // observe whether shutdown has already been requested for that tick.
+    pub(crate) static TEST_BOOT_PERSIST_WRITE_HOOK: std::cell::RefCell<
+        Option<Box<dyn FnMut(&PersistDelta, bool) -> Result<()> + Send>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Tracks persist-fence settlement threads (`queued-prompt-durability`,
+/// `prompt-delivery-write-ahead`, `human-prompt-persistence-retry`) so
+/// graceful persistence shutdown closes settlement admission and joins every
+/// in-flight settlement before taking the final synchronous cut and returning.
+#[derive(Default)]
+pub(crate) struct PersistSettlementLifetime {
+    state: Mutex<PersistSettlementLifetimeState>,
+    changed: std::sync::Condvar,
+    #[cfg(test)]
+    pub(crate) before_join: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+#[derive(Default)]
+struct PersistSettlementLifetimeState {
+    stopped: bool,
+    joining: usize,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+struct PersistSettlementJoinGuard<'a> {
+    lifetime: &'a PersistSettlementLifetime,
+    count: usize,
+}
+
+impl Drop for PersistSettlementJoinGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .lifetime
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.joining -= self.count;
+        self.lifetime.changed.notify_all();
+    }
+}
+
+fn join_settlement_worker(worker: std::thread::JoinHandle<()>) {
+    let name = worker.thread().name().unwrap_or("unnamed").to_owned();
+    if worker.join().is_err() {
+        eprintln!("persist settlement> worker `{name}` panicked before join");
+    }
+}
+
+impl PersistSettlementLifetime {
+    /// Returns whether persistence shutdown has retired settlement spawning.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stopped
+    }
+
+    /// Re-enables settlement spawning after a test swaps in a replacement
+    /// `persist_tx` following `shutdown_persist_blocking`.
+    #[cfg(test)]
+    pub(crate) fn reopen(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stopped = false;
+    }
+
+    /// Spawns a tracked settlement thread unless persistence shutdown has
+    /// retired settlement spawning. Returns `Ok(true)` if spawned, `Ok(false)`
+    /// if suppressed by shutdown, or `Err(io::Error)` on OS refusal.
+    pub(crate) fn spawn(
+        &self,
+        name: &str,
+        run: impl FnOnce() + Send + 'static,
+    ) -> io::Result<bool> {
+        // Runs inside `PersistFence::on_resolved` (including on `termal-persist`):
+        // recover from mutex poisoning rather than unwinding the persist worker.
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.stopped {
+            return Ok(false);
+        }
+        let mut finished = Vec::new();
+        let mut index = 0;
+        while index < state.workers.len() {
+            if state.workers[index].is_finished() {
+                finished.push(state.workers.swap_remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        let spawned = std::thread::Builder::new().name(name.to_owned()).spawn(run);
+        let result = match spawned {
+            Ok(thread) => {
+                state.workers.push(thread);
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        };
+        let finished_count = finished.len();
+        if finished_count > 0 {
+            state.joining += finished_count;
+        }
+        drop(state);
+        if finished_count > 0 {
+            let _join_guard = PersistSettlementJoinGuard {
+                lifetime: self,
+                count: finished_count,
+            };
+            for thread in finished {
+                join_settlement_worker(thread);
+            }
+        }
+        result
+    }
+
+    /// Permanently closes settlement spawning for this retired writer and joins
+    /// every already-spawned settlement thread before returning, including
+    /// across concurrent callers.
+    pub(crate) fn stop_and_join(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.stopped = true;
+        loop {
+            let workers = std::mem::take(&mut state.workers);
+            if !workers.is_empty() {
+                let count = workers.len();
+                state.joining += count;
+                drop(state);
+                let _join_guard = PersistSettlementJoinGuard {
+                    lifetime: self,
+                    count,
+                };
+                #[cfg(test)]
+                if let Some(hook) = self
+                    .before_join
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+                {
+                    hook();
+                }
+                for worker in workers {
+                    join_settlement_worker(worker);
+                }
+                drop(_join_guard);
+                state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                continue;
+            }
+            if state.joining == 0 {
+                return;
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +233,10 @@ pub(crate) struct PersistWorkerRetryState {
     pub(crate) retry_after_failure: bool,
     pub(crate) retry_delay: Duration,
     pub(crate) fence_retry_delay: Option<Duration>,
+    /// Latched once `PersistRequest::Shutdown` is observed so a failed primary
+    /// write retries for durability and exits immediately once a write succeeds
+    /// without needing a second shutdown signal.
+    pub(crate) shutdown_requested: bool,
     /// When a finished child's file-change grace window ends, so the pass
     /// that rechecks it runs even if nothing else is written by then.
     pub(crate) cold_transcript_recheck_at: Option<std::time::Instant>,
@@ -76,6 +248,7 @@ impl Default for PersistWorkerRetryState {
             retry_after_failure: false,
             retry_delay: PERSIST_RETRY_SEED_DELAY,
             fence_retry_delay: None,
+            shutdown_requested: false,
             cold_transcript_recheck_at: None,
         }
     }
@@ -229,12 +402,16 @@ impl PersistWorkerRetryState {
         }
     }
 
+    pub(crate) fn request_shutdown(&mut self) {
+        self.shutdown_requested = true;
+    }
+
     pub(crate) fn should_exit_after_tick(&self, shutdown_requested: bool) -> bool {
         // A failed primary-state write must keep shutdown blocked so the last
         // mutation is not lost. Coordination cleanup runs on its own worker;
         // its unfinished outbox entries remain durable and never affect this
         // primary-state exit decision.
-        shutdown_requested && !self.retry_after_failure
+        (self.shutdown_requested || shutdown_requested) && !self.retry_after_failure
     }
 
     pub(crate) fn finish_fenced_tick(
@@ -243,8 +420,9 @@ impl PersistWorkerRetryState {
         shutdown_requested: bool,
         fences: &mut PersistFenceBatch,
     ) -> bool {
+        self.shutdown_requested |= shutdown_requested;
         self.record_result(result);
-        if self.should_exit_after_tick(shutdown_requested) {
+        if self.should_exit_after_tick(self.shutdown_requested) {
             // A successful final write need not contain a superseded target.
             // Such a fence gets an explicit shutdown result, not a lost sender.
             fences.fail(PersistFenceError::Shutdown);
@@ -662,6 +840,9 @@ impl AppState {
         // checks.
         let boot_persist_cache_seed =
             boot_persistence_connection.map(|connection| (persistence_path.clone(), connection));
+        #[cfg(test)]
+        let mut test_persist_write_hook =
+            TEST_BOOT_PERSIST_WRITE_HOOK.with(|slot| slot.borrow_mut().take());
         let persist_thread_handle = std::thread::Builder::new()
             .name("termal-persist".to_owned())
             .spawn(move || {
@@ -678,8 +859,9 @@ impl AppState {
                         fences.fail(PersistFenceError::WorkerStopped);
                         break;
                     }
-                    let mut should_exit_after_tick =
-                        matches!(outcome, PersistWorkerWaitOutcome::Shutdown);
+                    if matches!(outcome, PersistWorkerWaitOutcome::Shutdown) {
+                        retry_state.request_shutdown();
+                    }
                     let observation = observer_for_persist.begin_at(std::time::Instant::now());
                     let drain_started = std::time::Instant::now();
                     // Drain any queued signals — the delta collection
@@ -687,13 +869,16 @@ impl AppState {
                     // the last tick regardless of how many Delta
                     // signals queued up, so extra signals are pure
                     // duplicates. A `Shutdown` request mixed in with
-                    // queued deltas still flips the exit-after-tick
-                    // flag so the very last delta reaches SQLite before
-                    // we exit. See bugs.md "Server restart without
-                    // browser refresh can lose the last streamed message".
+                    // queued deltas latches on `retry_state` so the very
+                    // last delta reaches SQLite before we exit, even if
+                    // one or more write attempts fail and retry first.
+                    // See bugs.md "Server restart without browser
+                    // refresh can lose the last streamed message".
                     let (shutdown, drained) =
-                        fences.drain_observed(&persist_rx, should_exit_after_tick);
-                    should_exit_after_tick = shutdown;
+                        fences.drain_observed(&persist_rx, retry_state.shutdown_requested);
+                    if shutdown {
+                        retry_state.request_shutdown();
+                    }
                     let (accepted, age_us) = fences.take_observer_acceptance();
                     observer_for_persist.update(|tick| {
                         tick.phases.drain_us = persist_observed_us(drain_started.elapsed());
@@ -738,6 +923,24 @@ impl AppState {
                         // Persist the exact collected content. Allocation counters,
                         // individual metadata fields and collection entries have
                         // independent rows; this never rewrites app_state.
+                        #[cfg(test)]
+                        let persisted = match test_persist_write_hook
+                            .as_mut()
+                            .and_then(|hook| hook(&delta, retry_state.shutdown_requested).err())
+                        {
+                            Some(err) => {
+                                fences.fail(PersistFenceError::WriteFailed(format!("{err:#}")));
+                                Err(err)
+                            }
+                            None => persist_delta_with_fences_timed(
+                                &mut cache,
+                                &persist_path_for_persist,
+                                &delta,
+                                &mut fences,
+                                &mut timings,
+                            ),
+                        };
+                        #[cfg(not(test))]
                         let persisted = persist_delta_with_fences_timed(
                             &mut cache,
                             &persist_path_for_persist,
@@ -830,7 +1033,7 @@ impl AppState {
                     retry_state.cold_transcript_recheck_at = cold_transcript_recheck_at;
                     let should_exit = retry_state.finish_fenced_tick(
                         &result,
-                        should_exit_after_tick,
+                        retry_state.shutdown_requested,
                         &mut fences,
                     );
                     observer_for_persist.update(|tick| {
@@ -923,6 +1126,7 @@ impl AppState {
             persist_observer,
             persist_thread_handle: Arc::new(Mutex::new(Some(persist_thread_handle))),
             persist_worker_alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            persist_settlement_lifetime: Arc::new(PersistSettlementLifetime::default()),
             shutdown_signal_tx: Arc::new(tokio::sync::watch::channel(false).0),
             runtime_observation_lifetime: Arc::new(EngramRuntimeObservationLifetime::default()),
             capture_lifetime: Arc::new(CaptureLifetime::default()),

@@ -21,6 +21,7 @@ fn acknowledge_fences_failing_write_aheads(state: &mut AppState, failures: usize
     state.shutdown_persist_blocking();
     let (tx, rx) = mpsc::channel::<PersistRequest>();
     state.persist_tx = tx;
+    state.persist_settlement_lifetime.reopen();
     std::thread::spawn(move || {
         let mut failures = failures;
         while let Ok(request) = rx.recv() {
@@ -213,6 +214,7 @@ fn hold_first_write_ahead(state: &mut AppState) -> mpsc::Receiver<Box<PersistFen
     state.shutdown_persist_blocking();
     let (tx, rx) = mpsc::channel::<PersistRequest>();
     state.persist_tx = tx;
+    state.persist_settlement_lifetime.reopen();
     let (held_tx, held) = mpsc::channel();
     std::thread::spawn(move || {
         let mut holding = true;
