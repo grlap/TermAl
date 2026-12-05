@@ -1,8 +1,7 @@
-// Exercises Dart SDK forwarding and repository-local temp isolation for the test launcher.
+// Exercises the Dart SDK credit rules and repository-local temp isolation for the test launcher.
 import assert from "node:assert/strict";
 import childProcess, { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { runOwnedCommand } from "./test-process-owner.mjs";
 import fs, {
@@ -24,7 +23,7 @@ import fs, {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import test, { describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -71,7 +70,6 @@ import {
   fixtureEnv,
   GiB,
   isolatedDetachedRepository,
-  json,
   launcherScript,
   logPath,
   nativeStatfsSync,
@@ -86,71 +84,10 @@ import {
   writeDiskCapacityFixture,
   writeNodeStandIn,
 } from "./test-launcher-test-fixtures.mjs";
+import { focusedDartReportSummary, startDartReport, supportsFocusedDartTest } from "./test-launcher-dart-report.mjs";
 import * as launcherSourceMetadata from "./test-launcher.mjs";
 
 const execFileAsync = promisify(execFile);
-
-function dartSdkFixture(root, env) {
-  const windows = process.platform === "win32";
-  const sdk = join(root, ".git", "SDK tools");
-  mkdirSync(sdk);
-  const source = join(sdk, "report fixture.json");
-  const script = join(sdk, "runner.cjs");
-  const bytes = readFileSync(new URL("../src/tests/fixtures/declared-dart/flutter-pass.jsonl", import.meta.url));
-  writeFileSync(source, bytes);
-  const runnerSource = [
-    "const fs = require('node:fs');",
-    "const path = require('node:path');",
-    "async function run() {",
-    "  const args = process.argv.slice(2);",
-    "  if (path.basename(process.argv[1]) === 'test') args.unshift('test');",
-    "  const reporterIndex = args.indexOf('--file-reporter');",
-    "  const report = reporterIndex === -1 ? undefined : args[reporterIndex + 1];",
-    "  const { DART_FIXTURE_RELEASE, DART_FIXTURE_OWNER, DART_FIXTURE_ARGV, DART_FIXTURE_EXIT } = process.env;",
-    "  fs.writeFileSync(DART_FIXTURE_ARGV, JSON.stringify(args));",
-    "  if (DART_FIXTURE_RELEASE) {",
-    "    const owner = Number(DART_FIXTURE_OWNER);",
-    "    const ownerAlive = () => { if (!Number.isInteger(owner) || owner <= 0) return true; try { process.kill(owner, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };",
-    "    await new Promise((resolve) => {",
-    "      const finish = () => { clearInterval(poll); watcher.close(); resolve(); };",
-    "      const check = () => { if (fs.existsSync(DART_FIXTURE_RELEASE) || !ownerAlive()) finish(); };",
-    "      const watcher = fs.watch(path.dirname(DART_FIXTURE_RELEASE), check);",
-    "      const poll = setInterval(check, 25);",
-    "      check();",
-    "    });",
-    "  } else if (report?.startsWith('json:')) {",
-    "    fs.copyFileSync(process.env.DART_FIXTURE_REPORT, report.slice(5));",
-    "  }",
-    "  process.exitCode = Number(DART_FIXTURE_EXIT ?? 0);",
-    "}",
-    "run().catch(error => { console.error(error); process.exitCode = 1; });",
-  ].join("\n");
-  writeFileSync(script, runnerSource);
-  for (const runner of ["flutter", "dart"]) {
-    const wrapper = join(sdk, windows ? runner + ".bat" : runner);
-    writeFileSync(wrapper, windows
-      ? '@echo off\r\n"%DART_FIXTURE_NODE%" "%DART_FIXTURE_SCRIPT%" %*\r\nexit /b %errorlevel%\r\n'
-      : '#!/bin/sh\nexec "$DART_FIXTURE_NODE" "$DART_FIXTURE_SCRIPT" "$@"\n');
-    if (!windows) chmodSync(wrapper, 0o755);
-  }
-  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
-  const childEnv = {
-    ...env,
-    [pathKey]: sdk + delimiter + (env[pathKey] ?? ""),
-    DART_FIXTURE_NODE: process.execPath,
-    DART_FIXTURE_SCRIPT: script,
-    DART_FIXTURE_REPORT: source,
-  };
-  return { sdk, childEnv, bytes, runnerSource };
-}
-
-async function sdkRun(root, command, env, args) {
-  return createRun({
-    root,
-    input: "commit",
-    stages: [{ name: "focused", command, args: ["test", ...args] }],
-  }, env);
-}
 
 function clearTempOverrides(sourceEnv, sentinelTemp) {
   const env = { ...sourceEnv };
@@ -171,187 +108,37 @@ function clearTempOverrides(sourceEnv, sentinelTemp) {
 }
 
 describe("launcher-dart-and-temp", { concurrency: 4 }, () => {
-test("focused Dart SDK forwards native argv and retains its own reporter", async (t) => {
-  await repository(t, async (root, env) => {
-    const { sdk, childEnv, bytes, runnerSource } = dartSdkFixture(root, env);
-    const argvFile = join(sdk, "native-argv.json");
-    const windows = process.platform === "win32";
-    const options = ["--plain-name", windows ? "sample widget\\" : "sample widget/",
-      "--tags", "integration smoke"];
-    const runners = windows ? ["flutter", "dart", "dart.exe"] : ["flutter", "dart"];
-    for (const runner of runners) {
-      let expected = join(sdk, windows ? runner + ".bat" : runner);
-      if (runner === "dart.exe") {
-        expected = join(sdk, "dart.exe");
-        writeNodeStandIn(expected);
-        mkdirSync(join(root, ".git", "info"), { recursive: true });
-        writeFileSync(join(root, ".git", "info", "exclude"), "/test\n");
-        writeFileSync(join(root, "test"), runnerSource);
-      }
-      const runEnv = { ...childEnv, DART_FIXTURE_ARGV: argvFile };
-      // With both installed, the bare Dart command must choose dart.exe.
-      const command = runner === "flutter" ? relative(root, join(sdk, "flutter"))
-        : runner === "dart" && windows ? join(sdk, "dart") : "dart";
-      const runDir = await sdkRun(root, command, runEnv, options);
-      const result = await executeRun(runDir, runEnv);
-      const [entry] = result.stages;
-      const owned = join(realpathSync.native(runDir), "focused.dart.json");
-      assert.equal(result.state, "passed", entry.error ?? result.error);
-      assert.equal(entry.command[0], expected);
-      assert.deepEqual(json(argvFile), ["test", ...options, "--file-reporter", "json:" + owned]);
-      assert.deepEqual(entry.command.slice(1), json(argvFile));
-      assert.deepEqual(readFileSync(owned), bytes);
-      assert.equal(entry.dartReportDigest, "sha256:" + createHash("sha256").update(bytes).digest("hex"));
-      assert.equal(entry.tests, undefined);
-      assert.ok((await summarize(runDir)).includes(`Dart JSON reporter: ${owned}`));
-      assert.deepEqual(json(join(runDir, "request.json")).stages[0].args, ["test", ...options]);
-    }
-  });
-});
+test("focused Dart SDK credit accepts only the supported direct command form", (t) => {
+  for (const [command, args, supported] of [
+    ["flutter", ["test"], true],
+    ["flutter", ["test", "--no-pub"], true],
+    ["dart", ["test", "--plain-name", "sample widget", "-t", "integration smoke", "--concurrency=4", "--run-skipped"], true],
+    ["dart", ["test", "--no-pub"], false],
+    ["dart", ["test", "--file-reporter", "json:caller.json"], false],
+    ["dart", ["test", "--watch"], false],
+    ["dart", ["test", "test/widgets"], false],
+    ["dart", ["test", "--plain-name", "widget", "test/widget_test.dart"], false],
+    ["dart", ["test", "--tags", "first", "-t", "second"], false],
+    ["dart", ["test", "--concurrency=0"], false],
+    ["dart", ["run"], false],
+    ["node", ["test"], false],
+  ]) {
+    assert.equal(supportsFocusedDartTest(command, args), supported, JSON.stringify([command, args]));
+  }
+  const request = (command, args) => ({ input: "commit", stages: [{ name: "focused", command, args }] });
+  const unavailable = /Dart Test credit unavailable\..*flutter test.*omit --file-reporter/u;
+  assert.match(focusedDartReportSummary(request("dart", ["test", "--watch"]), { stages: [] }, "."), unavailable);
+  assert.match(focusedDartReportSummary(request("sh", ["-c", "echo dart test"]), { stages: [] }, "."), unavailable);
+  assert.equal(focusedDartReportSummary(request("flutter", ["test"]), { stages: [] }, "."), "Dart JSON reporter: unavailable");
+  assert.equal(focusedDartReportSummary(request("node", ["--test"]), { stages: [] }, "."), undefined);
 
-test("focused Dart SDK overlapping runs cannot adopt another run's reporter", async (t) => {
-  await repository(t, async (root, env) => {
-    const { sdk, childEnv, bytes } = dartSdkFixture(root, env);
-    const release = join(sdk, "release-first");
-    const firstEnv = {
-      ...childEnv,
-      DART_FIXTURE_ARGV: join(sdk, "first.json"),
-      DART_FIXTURE_RELEASE: release,
-      DART_FIXTURE_OWNER: String(process.pid),
-    };
-    const nextEnv = { ...childEnv, DART_FIXTURE_ARGV: join(sdk, "next.json") };
-    const firstDir = await sdkRun(root, "flutter", firstEnv, ["--plain-name", "first"]);
-    const nextDir = await sdkRun(root, "flutter", nextEnv, ["--plain-name", "second"]);
-    let markStarted;
-    const started = new Promise((resolve) => { markStarted = resolve; });
-    const firstController = new AbortController();
-    let firstSettled = false;
-    const firstResult = executeRun(firstDir, firstEnv, {
-      signal: firstController.signal,
-      progress: { onWatching: markStarted },
-    }).finally(() => { firstSettled = true; });
-    let releaseAttempted = false;
-    const releaseFirst = () => {
-      if (releaseAttempted) return;
-      releaseAttempted = true;
-      try {
-        writeFileSync(release, "");
-      } catch (error) {
-        firstController.abort("fixture release write failed");
-        throw error;
-      }
-    };
-    t.after(async () => {
-      let releaseError;
-      try {
-        releaseFirst();
-      } catch (error) {
-        releaseError = error;
-      }
-      if (!firstSettled) {
-        if (t.signal.aborted) firstController.abort("test cancelled");
-        await firstResult.catch(() => {});
-      }
-      if (releaseError) throw releaseError;
-    });
-    let threw = true;
-    try {
-      await Promise.race([
-        started,
-        firstResult.then((result) => { throw new Error(result.error ?? "first runner finished before the overlap"); }),
-      ]);
-      const next = await executeRun(nextDir, nextEnv);
-      assert.equal(next.state, "passed", next.stages[0].error ?? next.error);
-      assert.ok(next.stages[0].dartReportDigest);
-      assert.deepEqual(readFileSync(join(nextDir, "focused.dart.json")), bytes);
-      threw = false;
-    } finally {
-      let releaseError;
-      try {
-        releaseFirst();
-      } catch (error) {
-        releaseError = error;
-      }
-      if (threw || releaseError) {
-        if (threw && !releaseError) firstController.abort("fixture overlap failed");
-        await firstResult.catch(() => {});
-      }
-      if (releaseError && !threw) throw releaseError;
-    }
-    const first = await firstResult;
-    assert.equal(first.state, "passed", first.stages[0].error ?? first.error);
-    assert.equal(first.stages[0].dartReportDigest, undefined);
-    assert.equal(existsSync(join(firstDir, "focused.dart.json")), false);
-    assert.match(await summarize(firstDir), /Dart JSON reporter: unavailable/u);
-  });
-});
-
-test("focused Dart SDK keeps the nonzero exit and its own reporter", async (t) => {
-  await repository(t, async (root, env) => {
-    const { sdk, childEnv, bytes } = dartSdkFixture(root, env);
-    const runEnv = { ...childEnv, DART_FIXTURE_ARGV: join(sdk, "native-argv.json"), DART_FIXTURE_EXIT: "7" };
-    const runDir = await sdkRun(root, "dart", runEnv, []);
-    const result = await executeRun(runDir, runEnv);
-    assert.equal(result.state, "failed");
-    assert.equal(result.exitCode, 7);
-    assert.deepEqual(readFileSync(join(runDir, "focused.dart.json")), bytes);
-  });
-});
-
-test("focused Dart SDK names the supported form for uncredited commands", async (t) => {
-  await repository(t, async (root, env) => {
-    const { sdk, childEnv, bytes } = dartSdkFixture(root, env);
-    const runEnv = { ...childEnv, DART_FIXTURE_ARGV: join(sdk, "native-argv.json") };
-    const output = join("ui", "node_modules", "caller report.json");
-    mkdirSync(join(root, dirname(output)), { recursive: true });
-    for (const extra of [["--file-reporter", "json:" + output], ["--watch"], ["--unlisted"],
-      ["test/widgets"], ["--plain-name", "widget", "test/widget_test.dart"]]) {
-      const runDir = await sdkRun(root, "dart", runEnv, extra);
-      const result = await executeRun(runDir, runEnv);
-      assert.equal(result.state, "passed", result.stages[0].error ?? result.error);
-      assert.deepEqual(json(runEnv.DART_FIXTURE_ARGV), ["test", ...extra]);
-      assert.equal(result.stages[0].dartReportDigest, undefined);
-      assert.equal(existsSync(join(runDir, "focused.dart.json")), false);
-      assert.match(await summarize(runDir), /Dart Test credit unavailable\..*flutter test.*omit --file-reporter/u);
-    }
-    assert.deepEqual(readFileSync(join(root, output)), bytes);
-
-    const windows = process.platform === "win32";
-    const wrapper = windows
-      ? join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-      : "sh";
-    const wrapperArgs = windows
-      ? ["-NoProfile", "-NonInteractive", "-Command", "Write-Output 'dart test'"]
-      : ["-c", "echo dart test"];
-    const runDir = await createRun({
-      root,
-      input: "commit",
-      stages: [{ name: "focused", command: wrapper, args: wrapperArgs }],
-    }, runEnv);
-    const result = await executeRun(runDir, runEnv);
-    assert.equal(result.state, "passed", result.stages[0].error ?? result.error);
-    assert.equal(result.stages[0].dartReportDigest, undefined);
-    assert.match(await summarize(runDir), /Dart Test credit unavailable\..*flutter test.*omit --file-reporter/u);
-  });
-});
-
-test("focused Dart SDK refuses renamed Unix executables", {
-  skip: process.platform === "win32",
-}, async (t) => {
-  await repository(t, async (root, env) => {
-    const { sdk, childEnv } = dartSdkFixture(root, env);
-    const runEnv = { ...childEnv, DART_FIXTURE_ARGV: join(sdk, "native-argv.json") };
-    for (const name of ["renamed\\dart", "DART"]) {
-      const runner = join(sdk, name);
-      writeFileSync(runner, readFileSync(join(sdk, "dart")), { mode: 0o755 });
-      const runDir = await sdkRun(root, runner, runEnv, []);
-      const result = await executeRun(runDir, runEnv);
-      assert.equal(result.state, "passed", result.stages[0].error ?? result.error);
-      assert.deepEqual(json(runEnv.DART_FIXTURE_ARGV), ["test"]);
-      assert.equal(result.stages[0].dartReportDigest, undefined);
-      assert.equal(existsSync(join(runDir, "focused.dart.json")), false);
-    }
-  });
+  const runDir = mkdtempSync(join(testTempDirectory(), "launcher-dart-report-"));
+  removeFixtureOnPass(t, runDir);
+  const report = startDartReport(runDir, ["test", "--plain-name", "sample widget"]);
+  assert.equal(report.owned, join(realpathSync.native(runDir), "focused.dart.json"));
+  assert.deepEqual(report.args, ["test", "--plain-name", "sample widget", "--file-reporter", `json:${report.owned}`]);
+  writeFileSync(report.owned, "");
+  assert.throws(() => startDartReport(runDir, ["test"]), /already exists for this run/u);
 });
 
 test("launcher provisions isolated repository-local temp for committed full and focused runs without prior scratch", async (t) => {

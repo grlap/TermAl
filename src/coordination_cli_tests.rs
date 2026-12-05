@@ -1900,6 +1900,25 @@ fn coordination_cli_words_select_the_entry_point_mode() {
 }
 
 #[test]
+fn retired_review_check_word_selects_no_entry_point_mode() {
+    let fingerprint = "a".repeat(64);
+    let err = match Mode::parse(cli_args(&[
+        "review-freeze-check",
+        "root",
+        "manifest.json",
+        &fingerprint,
+    ])) {
+        Ok(_) => panic!("the retired review checker must not select any mode"),
+        Err(err) => err,
+    };
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("unknown argument") && message.contains("review-freeze-check"),
+        "{message}"
+    );
+}
+
+#[test]
 fn coordination_cli_reports_a_state_snapshot_without_sessions_as_unusable() {
     let (base_url, _requests, server) = spawn_test_mcp_http_server(1, |request| {
         assert_eq!(request.path, "/api/state");

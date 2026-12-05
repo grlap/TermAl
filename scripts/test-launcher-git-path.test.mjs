@@ -84,8 +84,8 @@ function pathsBelow(root, ignored) {
 function writeShim(admin, config) {
   const preload = join(admin, "git-path-shim.mjs");
   const trace = join(admin, "git-path-queries.jsonl");
-  // Legacy mode simulates only the unsupported --path-format reply. Other
-  // queries use the installed Git; this is not a complete Git 2.29 emulator.
+  // Only the run-directory query is traced, and replaced when the fixture
+  // supplies a reply; other queries use the installed Git.
   // The fixture intercepts spawnSync rather than installing a .cmd shim in
   // PATH: native .cmd execution differs between Windows and POSIX. Importing
   // this before the launcher and syncing builtins changes its actual binding.
@@ -97,19 +97,9 @@ function writeShim(admin, config) {
     `const trace = ${JSON.stringify(trace)};`,
     "const original = childProcess.spawnSync;",
     "childProcess.spawnSync = (command, args, options) => {",
-    "  const git = command === 'git';",
-    "  if (git && args[0] === '--version' && config.mode === 'legacy') {",
-    "    return { status: 0, signal: null, stdout: 'git version 2.29.2\\n', stderr: '' };",
-    "  }",
-    "  const oldPathQuery = git && args[0] === 'rev-parse' && args.includes('--git-path') && args.includes('review-runs');",
-    "  const absoluteQuery = git && args[0] === 'rev-parse' && args.includes('--absolute-git-dir');",
-    "  if (oldPathQuery || absoluteQuery) {",
+    "  if (command === 'git' && args[0] === 'rev-parse' && args.includes('--absolute-git-dir')) {",
     "    appendFileSync(trace, JSON.stringify(args) + '\\n');",
-    "    if (config.mode === 'malformed') return { status: 0, signal: null, stdout: config.stdout, stderr: '' };",
-    "    if (config.mode === 'legacy' && args.includes('--path-format=absolute')) {",
-    "      const supported = original(command, args.filter(arg => arg !== '--path-format=absolute'), options);",
-    "      return { ...supported, stdout: '--path-format=absolute\\n' + supported.stdout };",
-    "    }",
+    "    if (config.stdout !== undefined) return { status: 0, signal: null, stdout: config.stdout, stderr: '' };",
     "  }",
     "  return original(command, args, options);",
     "};",
@@ -120,7 +110,6 @@ function writeShim(admin, config) {
 
 async function launch(root, admin, env, preload, execute) {
   const source = [
-    "import { spawnSync } from 'node:child_process';",
     "import { existsSync, readFileSync } from 'node:fs';",
     "import { join } from 'node:path';",
     `import { createRun, executeRun } from ${JSON.stringify(launcherUrl)};`,
@@ -135,7 +124,6 @@ async function launch(root, admin, env, preload, execute) {
     "} catch (failure) { error = failure.message; }",
     "console.log('GIT_PATH_FIXTURE_RESULT ' + JSON.stringify({ runDir, error, state: result?.state,",
     "  executed: existsSync(marker) ? readFileSync(marker, 'utf8') : '',",
-    "  gitVersion: spawnSync('git', ['--version'], { encoding: 'utf8', windowsHide: true }).stdout.trim(),",
     "}));",
   ].join("\n");
   const child = spawn(process.execPath, [
@@ -159,56 +147,53 @@ describe("git-path", { concurrency: 4 }, () => {
 const layouts = [{ linked: false, longRun: false }, { linked: true, longRun: false }];
 if (process.platform === "win32") layouts.push({ linked: true, longRun: true });
 for (const { linked, longRun } of layouts) {
-  for (const mode of ["current", "legacy"]) {
-    test(`launcher Git path ${mode}: ${linked ? "linked" : "main"} worktree with spaces${longRun ? " beyond MAX_PATH" : ""}`,
-      { timeout: HELPER_TEST_HANG_GUARD_MS }, async (t) => {
-        const { root, admin, env } = fixture(t, linked, longRun);
-        const { preload, trace } = writeShim(admin, { mode });
-        await registrationHost(async (host) => {
-          const result = await launch(root, admin, { ...env, TERMAL_BASE_URL: host.url }, preload, true);
-          if (mode === "legacy") assert.equal(result.gitVersion, "git version 2.29.2");
-          assert.equal(result.error, undefined, JSON.stringify(result));
-          assert.ok(isAbsolute(result.runDir));
-          assert.match(relative(realpathSync.native(join(admin, "review-runs")), realpathSync.native(result.runDir)), /^test-[^\\/]+$/u);
-          assert.equal(result.state, "passed", JSON.stringify(result));
-          assert.equal(result.executed, "x", "exactly one stage executes after registration");
-          if (process.platform === "win32") {
-            if (longRun) {
-              assert.ok(result.runDir.length > 260, "keep the actual run directory beyond MAX_PATH");
-              assert.ok(join(result.runDir, "focused.log.owner-request.json.bootstrap.jsonl").length > 300,
-                "exercise the old framework bootstrap write well beyond 260 characters");
-            }
-            // Linked Git metadata deliberately makes run-local compiler TEMP
-            // too deep on the failing input. Keep that real run path intact.
-            const phases = readFileSync(join(result.runDir, "focused.log.owner-request.json.bootstrap.jsonl"), "utf8")
-              .trim().split(/\r?\n/u).map((line) => JSON.parse(line));
-            const expectedPhases = ["script-entered", "request-read", "before-add-type", "after-add-type",
-              "native-entered", "ledger-open", "ledger-committed", "native-returned", "powershell-close"];
-            let previousPhase = -1;
-            for (const phase of expectedPhases) {
-              const index = phases.findIndex((entry) => entry.phase === phase);
-              assert.ok(index > previousPhase, `preserve every bootstrap phase in order: ${phase}`);
-              previousPhase = index;
-            }
-            const scratch = phases.find((entry) => entry.phase === "before-add-type").compilerScratch;
-            assert.ok(isAbsolute(scratch));
-            assert.ok(scratch.length <= 200, "leave room for native compiler temporary names");
-            assert.match(relative(join(sourceRoot, ".tmp", "ow"), scratch), /^o-[A-Za-z0-9]{6}$/u);
-            assert.ok(result.runDir.length > scratch.length, "linked/main metadata remains deeper than compiler scratch");
-            const retained = phases.find((entry) => entry.phase === "compiler-scratch-retained");
-            const cleanupDiagnostic = JSON.stringify({ retained,
-              remaining: existsSync(scratch) ? readdirSync(scratch) : [],
-              runPathLength: result.runDir.length, scratchLength: scratch.length });
-            assert.equal(existsSync(scratch), false, `guardian removes compiler scratch after PowerShell exits: ${cleanupDiagnostic}`);
-            assert.ok(phases.some((entry) => entry.phase === "compiler-scratch-removed" && entry.compilerScratch === scratch));
+  test(`launcher Git path: ${linked ? "linked" : "main"} worktree with spaces${longRun ? " beyond MAX_PATH" : ""}`,
+    { timeout: HELPER_TEST_HANG_GUARD_MS }, async (t) => {
+      const { root, admin, env } = fixture(t, linked, longRun);
+      const { preload, trace } = writeShim(admin, {});
+      await registrationHost(async (host) => {
+        const result = await launch(root, admin, { ...env, TERMAL_BASE_URL: host.url }, preload, true);
+        assert.equal(result.error, undefined, JSON.stringify(result));
+        assert.ok(isAbsolute(result.runDir));
+        assert.match(relative(realpathSync.native(join(admin, "review-runs")), realpathSync.native(result.runDir)), /^test-[^\\/]+$/u);
+        assert.equal(result.state, "passed", JSON.stringify(result));
+        assert.equal(result.executed, "x", "exactly one stage executes after registration");
+        if (process.platform === "win32") {
+          if (longRun) {
+            assert.ok(result.runDir.length > 260, "keep the actual run directory beyond MAX_PATH");
+            assert.ok(join(result.runDir, "focused.log.owner-request.json.bootstrap.jsonl").length > 300,
+              "exercise the old framework bootstrap write well beyond 260 characters");
           }
-          assert.equal(host.requests.length, 1);
-          assert.equal(host.queries.length, 2, "parent and executor each confirm the registration");
-          assert.equal(realpathSync.native(host.requests[0].body.runDirectory), realpathSync.native(result.runDir));
-          assert.ok(readFileSync(trace, "utf8").length > 0, "the launcher must really query the fixture Git");
-        }, { autoAcknowledge: true });
-      });
-  }
+          // Linked Git metadata deliberately makes run-local compiler TEMP
+          // too deep on the failing input. Keep that real run path intact.
+          const phases = readFileSync(join(result.runDir, "focused.log.owner-request.json.bootstrap.jsonl"), "utf8")
+            .trim().split(/\r?\n/u).map((line) => JSON.parse(line));
+          const expectedPhases = ["script-entered", "request-read", "before-add-type", "after-add-type",
+            "native-entered", "ledger-open", "ledger-committed", "native-returned", "powershell-close"];
+          let previousPhase = -1;
+          for (const phase of expectedPhases) {
+            const index = phases.findIndex((entry) => entry.phase === phase);
+            assert.ok(index > previousPhase, `preserve every bootstrap phase in order: ${phase}`);
+            previousPhase = index;
+          }
+          const scratch = phases.find((entry) => entry.phase === "before-add-type").compilerScratch;
+          assert.ok(isAbsolute(scratch));
+          assert.ok(scratch.length <= 200, "leave room for native compiler temporary names");
+          assert.match(relative(join(sourceRoot, ".tmp", "ow"), scratch), /^o-[A-Za-z0-9]{6}$/u);
+          assert.ok(result.runDir.length > scratch.length, "linked/main metadata remains deeper than compiler scratch");
+          const retained = phases.find((entry) => entry.phase === "compiler-scratch-retained");
+          const cleanupDiagnostic = JSON.stringify({ retained,
+            remaining: existsSync(scratch) ? readdirSync(scratch) : [],
+            runPathLength: result.runDir.length, scratchLength: scratch.length });
+          assert.equal(existsSync(scratch), false, `guardian removes compiler scratch after PowerShell exits: ${cleanupDiagnostic}`);
+          assert.ok(phases.some((entry) => entry.phase === "compiler-scratch-removed" && entry.compilerScratch === scratch));
+        }
+        assert.equal(host.requests.length, 1);
+        assert.equal(host.queries.length, 2, "parent and executor each confirm the registration");
+        assert.equal(realpathSync.native(host.requests[0].body.runDirectory), realpathSync.native(result.runDir));
+        assert.ok(readFileSync(trace, "utf8").length > 0, "the launcher must really query the fixture Git");
+      }, { autoAcknowledge: true });
+    });
 }
 
 for (const [name, reply] of [
@@ -222,7 +207,7 @@ for (const [name, reply] of [
   test(`launcher Git path refuses ${name} before mkdir or registration`,
     { timeout: HELPER_TEST_HANG_GUARD_MS }, async (t) => {
       const { base, root, admin, env } = fixture(t, false);
-      const { preload, trace } = writeShim(admin, { mode: "malformed", stdout: reply(admin) });
+      const { preload, trace } = writeShim(admin, { stdout: reply(admin) });
       const before = pathsBelow(base, trace);
       await registrationHost(async (host) => {
         const result = await launch(root, admin, { ...env, TERMAL_BASE_URL: host.url }, preload, false);
