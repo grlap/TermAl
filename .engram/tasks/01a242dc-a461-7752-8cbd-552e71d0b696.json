@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed tracked coordination TLA+ specs and TLC configs under docs/coordination-model/ (12 files, subtree 26bcb75c2f8cb34422ab0dd0be8ad415690f4d3f) in origin/master commit ca178e1c1de339527e89cf0963977c4c73cbacfe (no_install, .engram-data/ sync f18627213, FULL test-70098cbc PASS 6/6 settled). Verified bounded TLC exit=0 across all 3 positive configs (DeliverySafety, DeliveryClaimRecovery, DeliveryLostWake) and exact violations across all 6 negative controls, double-CLEAN R4 Codex+Claude reviews, superseded w-f9cb3e2d1c23 and w-639c1f959daa per Coordinator #37, and passed independent acceptance evaluation cb02ef09032d4397a88d1995ca53e2b3 (3/3 pass).",
+    "completed_at": "2026-12-05T05:47:25.787648600Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

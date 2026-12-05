@@ -1,0 +1,32 @@
+{
+  "id": "01a2449a-9bc0-79f2-8016-41ea5afc2f5d",
+  "external_ref": null,
+  "title": "Restore Engram MCP on the first resumed Gemini turn after TermAl restarts",
+  "outcome": "An eligible persisted Gemini ACP session can call Engram MCP on its first resumed turn after a TermAl restart, with its existing session identity and normal tool authority, without manual context compaction.",
+  "acceptance": [
+    "Given an existing eligible Gemini ACP session that could call Engram MCP before restart, its first normally resumed turn after restarting TermAl successfully discovers and invokes a read-only Engram MCP tool without manual compaction or re-creating the session.",
+    "The resumed session keeps its stored identity and existing tool authority, including working TermAl delegation MCP, and retains the normal behavior for sessions that are ineligible for Engram.",
+    "A deterministic regression covers the persisted-session resume path and checks real tool availability through the supported ACP integration boundary."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "acp",
+    "engram-mcp",
+    "gemini",
+    "greg-reported",
+    "restart"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

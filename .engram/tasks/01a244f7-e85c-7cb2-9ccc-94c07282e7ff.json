@@ -1,0 +1,27 @@
+{
+  "id": "01a244f7-e85c-7cb2-9ccc-94c07282e7ff",
+  "external_ref": null,
+  "title": "Preserve receipt-time duration for deferred Codex terminal completions",
+  "outcome": "Deferred explicit-ID Codex turn completions preserve their receipt-time duration so turnDurationMs excludes identity-proof replay delay.",
+  "acceptance": [
+    "When an explicit-ID turn/completed notification is deferred pending turn/start reply identity proof, its observed completion timestamp is preserved with the deferred terminal so turnDurationMs excludes the reconciliation wait."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "telemetry"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

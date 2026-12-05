@@ -1,0 +1,27 @@
+{
+  "id": "01a244f7-e7ea-7ce2-a683-a2fe1322e48a",
+  "external_ref": null,
+  "title": "Unify threadless Codex token-usage turn-id extraction with recording",
+  "outcome": "Threadless Codex thread/tokenUsage/updated routing uses the same validated turn-id extraction as recording, avoiding unmatched drops when a higher-priority turn-id field is blank.",
+  "acceptance": [
+    "Threadless thread/tokenUsage/updated notifications with a blank higher-priority turn-id field and a valid lower-priority turn-id field route to the matching session and record per-turn usage consistently with threadId-bearing notifications."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "telemetry"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a24509-0452-7a30-8d50-f308a082465c",
+  "external_ref": null,
+  "title": "Use fallible stderr write when logging panicked persist settlement workers",
+  "outcome": "Settlement-worker panic logging in PersistSettlementLifetime cannot panic out of stop_and_join or spawn reap loops if stderr fails.",
+  "acceptance": [
+    "join_settlement_worker in src/app_boot.rs uses a fallible stderr write (ignoring I/O errors) so a stderr error during panic logging cannot panic out of stop_and_join or spawn reap loops",
+    "A deterministic regression check or review verifies no remaining JoinHandles are detached when logging a panicked settlement worker"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "persist",
+    "review-followup",
+    "shutdown"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

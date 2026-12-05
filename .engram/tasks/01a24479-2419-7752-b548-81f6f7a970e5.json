@@ -1,0 +1,30 @@
+{
+  "id": "01a24479-2419-7752-b548-81f6f7a970e5",
+  "external_ref": null,
+  "title": "Rust test restarting_during_leading_mail_keeps_the_original_queued_recovery hangs without a verdict in a FULL gate",
+  "outcome": "Observed by session-22633 on 2026-12-05 UTC in the Merger's FULL run test-66f5da99-50fa-4c6f-a9af-e5c1b1a91f48 (worktree w-3735-merge-21431, base ca178e1c1 carrying the w-373513e3d43f candidate, Central). Goal: this test always ends with a verdict. Observed problem: the rust-tests stage started 04:09Z, printed its last line at 04:25Z and then went silent; the launcher sent STALLED at 04:30Z (no output for 300 s, command still running). Of 8924 tests, 8799 passed, 120 were ignored, none failed, and exactly one has no result: tests::session_restart_recovery::ordering::restarting_during_leading_mail_keeps_the_original_queued_recovery (src/tests/session_restart_recovery/ordering.rs:5), which libtest reported as running for over 60 seconds. rust-panics.jsonl has no entry for it. Its three phase_sync::receive calls are bounded by the 60-second TEST_PHASE_DEADLOCK_GUARD and would have panicked, so the block is somewhere unbounded: boot / run_post_listen_boot, drop of the first AppState, finish_current_turn, the state mutex, or temp-root cleanup. The same test took 1.35 s in the earlier profile run test-ba5150e2 on c123f3f50. The gated base differs from the candidate's reviewed base only by docs/coordination-model files, and the candidate touches no production code and nothing under src/tests/session_restart_recovery, so the hang is not introduced by it. Not known: which call blocks (no stack was taken) and whether production code can block the same way outside tests. Proposed behaviour: find the blocking call from a stack of a reproduced hang, then fix the cause — if production code can block there, fix production; if only the fixture can, make the fixture's ordering explicit. Cost of leaving it: a FULL gate can stall forever with no failure to report.",
+  "acceptance": [
+    "The blocking call is identified from evidence (a thread stack of a reproduced hang, or a source proof of the lock or join order) and recorded here with whether production code can block the same way",
+    "The cause is fixed deterministically: no raised timeout, retry, sleep or wall-clock deadline in the test, and the test's behaviour assertions are kept",
+    "Any changed candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "gate-blocker",
+    "hang",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

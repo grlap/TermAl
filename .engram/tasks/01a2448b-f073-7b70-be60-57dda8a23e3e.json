@@ -1,0 +1,29 @@
+{
+  "id": "01a2448b-f073-7b70-be60-57dda8a23e3e",
+  "external_ref": null,
+  "title": "Expose missing Codex prompt-cache telemetry per turn",
+  "outcome": "TermAl exposes provider-reported Codex total and cached input token counts per turn, so cache reuse can be compared between continued coding threads and fresh sessions.",
+  "acceptance": [
+    "A Codex thread/tokenUsage/updated event exposes the provider-reported total input and cached input counts for the matching session and turn through a supported TermAl diagnostics surface, using per-turn values rather than thread totals.",
+    "Repeated usage updates do not double-count input, and missing cached-input telemetry is distinguishable from a provider-reported zero."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "codex",
+    "performance",
+    "telemetry"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

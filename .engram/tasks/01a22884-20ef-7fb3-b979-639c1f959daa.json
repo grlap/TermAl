@@ -13,12 +13,12 @@
   "labels": [],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a242dc-a461-7752-8cbd-552e71d0b696",
+  "disposal_reason": "Superseded by landed w-552e71d0b696 per Coordinator #37 (mailbox-message-d5dd8f5d-cce1-47c7-a2a2-aba133ffceb4). Verified no new active scope or claim since 2026-11-29. Landed commit ca178e1c1de339527e89cf0963977c4c73cbacfe (tree bf916f44838173def78dc772ce9be5a356dee6fe, origin/master:docs/coordination-model subtree 26bcb75c2f8cb34422ab0dd0be8ad415690f4d3f, identical to Coordinator-reviewed C5) published 2026-12-05T03:57:01.3175576Z after FULL PASS test-70098cbc-4007-4333-a242-e11415178817 (30470db0cc584c78affca2fc19d7e676). Reconciles and incorporates all four concrete failure modes traced in prior review 2e4df34607524ec0be1ef78b9639e0c3 plus standardized team semantics, verified by final TLC evidence in C6 manifest f7f48fba608f404180f6c5e721b2617c / freeze note a6377950aabc4d73922eecb9d9b6d35e (3 positive configs: DeliverySafety 1,179,382 gen / 277,357 distinct exit=0, DeliveryClaimRecovery 8,550,881 gen / 1,854,065 distinct, DeliveryLostWake 18,228,779 gen / 3,877,715 distinct; 6 negative controls exiting 12/13 on exact expected violations) and clean R4 Codex+Claude reviews.",
   "completion": null
 }

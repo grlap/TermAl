@@ -1,0 +1,29 @@
+{
+  "id": "01a24509-0554-75e0-bd36-40028a5bc094",
+  "external_ref": null,
+  "title": "Avoid joining settlement workers under StateInner in disconnected-send write-ahead test",
+  "outcome": "The disconnected-send write-ahead regression test fails loudly instead of hanging if a regression spawns a settlement worker before retirement.",
+  "acceptance": [
+    "write_ahead_rolls_back_inline_when_shutdown_races_disconnected_send in src/tests/persist.rs asserts no settlement worker was spawned before closing admission or closes admission without joining under StateInner so a regression fails loudly instead of hanging on StateInner",
+    "The updated test passes deterministically without wall-clock sleeps or deadlines"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "persist",
+    "review-followup",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

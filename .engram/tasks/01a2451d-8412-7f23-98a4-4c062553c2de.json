@@ -1,0 +1,28 @@
+{
+  "id": "01a2451d-8412-7f23-98a4-4c062553c2de",
+  "external_ref": null,
+  "title": "Split engram_source_roots.rs and engram_host_adapter.rs below 3,000 lines",
+  "outcome": "src/engram_source_roots.rs and src/engram_host_adapter.rs are split below the 3,000-line Rust module threshold with zero behavior change.",
+  "acceptance": [
+    "Split unheld-binding reconciliation and related helpers out of src/engram_source_roots.rs and src/engram_host_adapter.rs so both modules are brought below the 3,000-line Rust module threshold without changing observable behavior.",
+    "Existing Rust named-root and host-adapter tests pass after the refactor."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "engram-host-adapter",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
