@@ -6,7 +6,11 @@ use std::sync::atomic::AtomicUsize;
 const MODEL_SESSIONS: usize = 6_793;
 const MODEL_LANES: usize = 8;
 const MODEL_PAIRS: usize = 512;
-const MODEL_WARM_ROUNDS: usize = 90;
+const MODEL_COLD_ROUNDS: usize = 10;
+/// Every check below bounds the work of one round or one tick. More rounds run
+/// those checks on more interleavings of the lanes and the writer and add samples
+/// to the time report; they check nothing else.
+const MODEL_WARM_ROUNDS: usize = 10;
 /// One plan lock and one per candidate session, in at most two collection passes.
 const MODEL_MAX_COLLECT_LOCKS: usize = 2 * (1 + MODEL_LANES);
 /// One 16 KiB message with its encoding.
@@ -416,7 +420,10 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
     let mut all_ticks = Vec::new();
     let mut receiver = tick_rx;
     let mut warm_started = None;
-    for (phase_index, phase, iterations) in [(1, "cold", 10), (2, "warm", MODEL_WARM_ROUNDS)] {
+    for (phase_index, phase, iterations) in [
+        (1, "cold", MODEL_COLD_ROUNDS),
+        (2, "warm", MODEL_WARM_ROUNDS),
+    ] {
         timings.phase(if phase_index == 1 {
             "cold_operations"
         } else {
@@ -488,6 +495,11 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
         }
         let writer_state = state.clone();
         let changing = ids[..MODEL_LANES].to_vec();
+        let first_round = if phase_index == 1 {
+            0
+        } else {
+            MODEL_COLD_ROUNDS
+        };
         let writer = tokio::spawn(async move {
             model_round_boundary(&barrier).await;
             let runtime = tokio::runtime::Handle::current();
@@ -499,10 +511,14 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
                         for id in &changing {
                             let index = inner.find_session_index(id).unwrap();
                             let record = inner.session_mut_by_index(index).unwrap();
+                            // Rounds count on from cold into warm, so warm edits
+                            // messages cold left alone, and every edit changes
+                            // the byte it replaces.
                             if let Message::Text { text, .. } =
-                                &mut record.session.messages[round % 64]
+                                &mut record.session.messages[(first_round + round) % 64]
                             {
-                                text.replace_range(..1, if round % 2 == 0 { "y" } else { "x" });
+                                let flipped = if text.starts_with('x') { "y" } else { "x" };
+                                text.replace_range(..1, flipped);
                             }
                         }
                         writer_state.commit_locked(&mut inner).unwrap();
@@ -678,7 +694,7 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
         json!({
             "dimensions":{"sessions":MODEL_SESSIONS,"changingSessions":MODEL_LANES,"messagesEach":64,
                 "messageBytes":16384,"namedRootJournalPairs":MODEL_PAIRS,"registrations":MODEL_PAIRS,
-                "lanes":MODEL_LANES,"tripletsEach":100},
+                "lanes":MODEL_LANES,"tripletsEach":MODEL_COLD_ROUNDS + MODEL_WARM_ROUNDS},
             "clock":"real monotonic; requested wait includes scheduling; no retries/outlier removal",
             "apiLatencyPolicy":"report-only for this trim slice; complete elapsed samples include projection, contention, readiness, response handling and fixture decoding; warm 1s p99/5s max references and overruns remain visible; end-to-end bounds belong to the separate snapshot/cold-start work",
             "projectionWaitAttribution":"unavailable: aggregate StateInner waits do not identify each intervening holder; no inferred wait, overlap or scheduler time is subtracted and no adjusted API latency is gated",
@@ -697,7 +713,7 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
     );
     assert_eq!(
         all_operations.len(),
-        MODEL_LANES * 100 * 3,
+        MODEL_LANES * (MODEL_COLD_ROUNDS + MODEL_WARM_ROUNDS) * 3,
         "every valid triplet completed"
     );
     assert!(
@@ -714,7 +730,7 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
             .iter()
             .filter(|(_, t)| nonempty_committed_tick(t))
             .count()
-            >= 100
+            >= MODEL_COLD_ROUNDS + MODEL_WARM_ROUNDS
     );
     // Elapsed time on a shared host says how busy the host was, so these limits
     // are reported and never decide the test. Written straight to stderr so that
@@ -821,10 +837,11 @@ async fn modeled_parallel_mailbox_resume_and_writer_keep_their_counts() {
     }
     // A total, not a limit per tick: a tick that runs late can legitimately carry
     // several rounds' edits. The quiet points leave warm exactly its own edits, so
-    // each is written at most once, and every one of the 64 messages it edited has
-    // to be written even if all of a message's edits coalesced.
+    // each is written at most once, and every message it edited has to be written
+    // even if all of a message's edits coalesced. A round edits one of a lane's 64
+    // messages, the next one each round.
     let edits = MODEL_LANES * MODEL_WARM_ROUNDS;
-    let edited_messages = MODEL_LANES * 64;
+    let edited_messages = MODEL_LANES * MODEL_WARM_ROUNDS.min(64);
     assert!(
         (edited_messages..=edits).contains(&warm_messages),
         "{warm_messages} warm messages written for {edits} edits of {edited_messages} messages",

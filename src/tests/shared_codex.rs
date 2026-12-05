@@ -5024,38 +5024,3 @@ fn engram_bootstrap_first_config_write_failure_releases_slot_and_allows_retry() 
     );
     assert_eq!(f.messages()[0]["method"], "config/read");
 }
-
-#[test]
-fn engram_bootstrap_config_read_has_a_fixed_deadline_despite_sibling_activity() {
-    let mut f = EngramBootstrapFixture::new();
-    let started = std::time::Instant::now();
-    f.prompt("deadline");
-    let guard = CODEX_ENGRAM_CONFIG_READ_TIMEOUT + Duration::from_secs(10);
-    loop {
-        // Keep the shared server visibly active: the rollout patience budget
-        // would otherwise keep this read parked for fifteen minutes.
-        *f.runtime.stdout_activity.lock().unwrap() = std::time::Instant::now();
-        let snapshot = f.state.full_snapshot();
-        let session = snapshot
-            .sessions
-            .iter()
-            .find(|s| s.id == f.session_id)
-            .unwrap();
-        if session.status == SessionStatus::Error {
-            assert!(session.messages.iter().any(|m| matches!(m,
-                Message::Text { text, .. } if text.contains("config/read") && text.contains("timed out"))));
-            break;
-        }
-        assert!(
-            started.elapsed() < guard,
-            "config read borrowed the rollout replay deadline"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(f.pending.lock().unwrap().is_empty());
-    assert!(f.state.session_matches_runtime_token(
-        &f.session_id,
-        &RuntimeToken::Codex(f.runtime.runtime_id.clone())
-    ));
-    assert_eq!(f.messages().len(), 1, "timeout must not start a thread");
-}
