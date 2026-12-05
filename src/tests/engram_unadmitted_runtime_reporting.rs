@@ -260,6 +260,10 @@ impl Drop for ReleaseResponse {
 }
 
 struct ReportingTurn {
+    /// Declared first so the reply gate opens before `turn` stops its host:
+    /// a worker still parked on the gate would otherwise hold host shutdown
+    /// for the whole capture backstop.
+    _release: ReleaseResponse,
     turn: EOCheckedTurn,
     reader: ClaudeReaderOn,
     producer: Arc<ObservationProducer>,
@@ -267,7 +271,6 @@ struct ReportingTurn {
     adoption_floor_ms: i64,
     /// The setup turn's own settled reports, present before the adopted turn.
     setup_reports: Vec<EngramRuntimeObservationReport>,
-    _release: ReleaseResponse,
 }
 
 fn install_reporting_source_capture(state: &AppState) {
@@ -485,13 +488,13 @@ impl ReportingTurn {
         }
         assert!(turn.record(|record| record.adopted_claude_turn_generation.is_some()));
         Self {
+            _release: ReleaseResponse(producer.clone()),
             turn,
             reader,
-            producer: producer.clone(),
+            producer,
             sent: received,
             adoption_floor_ms,
             setup_reports,
-            _release: ReleaseResponse(producer),
         }
     }
 
@@ -883,7 +886,13 @@ fn restart_before_reply_replays_the_same_report_from_real_session_storage() {
     );
     close.join().unwrap();
     // Stop the old host's background workers by their supported shutdown
-    // signal. Keep its SQLite file and immutable producer replay map.
+    // signal. Keep its SQLite file and immutable producer replay map. The
+    // report worker is still parked on the withheld reply, so the shutdown
+    // hands it to the drainer at once instead of waiting out the backstop.
+    state
+        .capture_lifetime
+        .expire_shutdown
+        .store(true, std::sync::atomic::Ordering::Release);
     state.trigger_shutdown_signal();
     state.shutdown_persist_blocking();
     assert_eq!(
