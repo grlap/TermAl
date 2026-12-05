@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Decoupled federation_onboarding_external success-path tests from the 2 s cmd.exe/shell probe bound under FULL load via deterministic injection seams while preserving production 2 s deadlines, real NotFound spawn diagnostics, and transport-layer bounded-read launch/reap coverage. Landed on origin/master 91c05c734546e9131d6866ac01370d8c9d9f8c06, verified by FULL test-8ff25133-399d-48d3-b1e1-785bd6879e87 (6/6 PASS), release-installed to target/release/termal.exe (2026-12-05T18:33:19Z), and independently accepted 3/3.",
+    "completed_at": "2026-12-05T18:38:27.107544500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

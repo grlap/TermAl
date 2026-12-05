@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Reconciled post-done and post-handoff named-root release and omit-path clear so both agree on canonical lifecycle, former-holder/adopter ownership, and slot reclamation without contradicting remedies, backed by 184 passing reclamation tests, FULL PASS, exact-tree installation, and passing independent acceptance evaluation.",
+    "completed_at": "2026-12-05T18:33:00.498306200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,30 @@
+{
+  "id": "01a2479c-13a2-72a1-87ed-73dcb74a616f",
+  "external_ref": null,
+  "title": "Restore deterministic coverage that the Engram config/read wait keeps its fixed deadline under sibling stdout activity",
+  "outcome": "Review follow-up (Low) from the round-1 Claude review of w-fdd26989dcd2, result review-result-9ba631ab10e8e7c819d6439d0645b3bb558d41ad666e6b272fec9a10d822a05c, delegation-aa994356-8a42-4323-aa91-e531d2ac079f; the Codex review of the same candidate (review-result-ff03e3a0ad28bcdf74f611ef18dcbe20ff5cbbea0713b6333546ec641cc35d52) notes the same gap. The removed test engram_bootstrap_config_read_has_a_fixed_deadline_despite_sibling_activity (src/tests/shared_codex.rs) waited the real 30 s CODEX_ENGRAM_CONFIG_READ_TIMEOUT, which the hard ban on wall-clock deadline tests forbids. It was the only test that drove the real config/read wait in src/codex_engram_bootstrap.rs (wait_for_codex_json_rpc_response with Some(CODEX_ENGRAM_CONFIG_READ_TIMEOUT)). Defect now uncaught: config/read switched to the stdout-activity patience wait (wait_for_shared_codex_response_while_server_active, src/codex.rs) or to an untimed receive would leave a new-thread request parked for up to about fifteen minutes while a sibling session keeps the shared server's stdout active, and the remaining suite would pass; the real timeout's removal of the pending entry (src/codex_rpc.rs) for config/read is also unproven. The retained engram_bootstrap_config_failure_is_visible_and_allows_retry injects the timeout through the pending request and drains the map itself, so it covers only what happens after a timeout. Needs a production seam (an injectable wait strategy or clock for the config/read wait) so a test can keep stdout active, deliver expiry explicitly, and assert the outcome and the empty pending map with no real waiting.",
+  "acceptance": [
+    "A test delivers the config/read deadline through an injected clock or wait while sibling stdout activity stays fresh and observes the turn fail with the config/read timeout",
+    "That test observes the pending request map empty after the expiry without draining it itself",
+    "No test waits for the real CODEX_ENGRAM_CONFIG_READ_TIMEOUT or bounds real elapsed time"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

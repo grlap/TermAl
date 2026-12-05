@@ -1,0 +1,29 @@
+{
+  "id": "01a24790-b67c-7051-ac58-38013fceb83a",
+  "external_ref": null,
+  "title": "Avoid cmd.exe percent expansion in Windows engram_gemini_resume MCP fixture",
+  "outcome": "Windows engram_gemini_resume MCP probe handles test temp roots containing literal percent-delimited path components without cmd.exe environment expansion.",
+  "acceptance": [
+    "The Windows Engram MCP probe in src/tests/engram_gemini_resume.rs launches the fixture shim without cmd.exe percent-expansion corruption when the configured test temp root contains literal percent-delimited components (such as %TEMP%).",
+    "A deterministic test exercises the Windows fixture under a path containing a literal percent-delimited segment and verifies the MCP handshake completes with the literal path preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "engram-mcp",
+    "testing",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
