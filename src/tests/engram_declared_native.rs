@@ -69,6 +69,20 @@ fn native_opening_keeps_its_local_binding_without_reading_held_claims() {
 
 #[test]
 fn native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection() {
+    // All 28 cases mutate only in-memory AppState/naming history and leave the
+    // checkout untouched; validate one materialized checkout through the real
+    // pinned Git + declaration snapshot path eagerly before the loop while
+    // keeping an independent AppState and SQLite store per case.
+    let (seed, commit, tree) = native_fixture_git_seed();
+    let shared_checkout = TestTempRoot::create("native-local-recovered-binding-checkout");
+    let shared_root = shared_checkout.path().join("repo");
+    fs::create_dir_all(&shared_root).expect("shared checkout root should exist");
+    seed.materialize(&shared_root);
+    let source_owner =
+        NativeSourceOwner::with_commit_and_tree(&shared_root, commit.clone(), tree.clone());
+    let snapshot = source_owner
+        .snapshot(std::time::Instant::now() + SOURCE_READ_TIMEOUT, None)
+        .unwrap();
     for claude in [false, true] {
         for case in [
             "current",
@@ -86,7 +100,8 @@ fn native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection() {
             "unresolved",
             "changed-during-capture",
         ] {
-            let native = NativeFixture::new("native-local-recovered-binding", claude);
+            let native =
+                NativeFixture::for_shared_checkout(&shared_root, source_owner.clone(), claude);
             let mut expected = {
                 let mut inner = native.fixture.state.inner.lock().unwrap();
                 let root = &mut inner.engram_work_source_roots[0];
@@ -138,14 +153,11 @@ fn native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection() {
                     _ => {}
                 }
             }
-            let snapshot = native
-                .source_owner
-                .snapshot(std::time::Instant::now() + SOURCE_READ_TIMEOUT, None)
-                .unwrap();
             let state = Arc::downgrade(&native.fixture.state.inner);
             let move_owner = case == "changed-during-capture";
             let captures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let seen = captures.clone();
+            let snapshot = snapshot.clone();
             native
                 .fixture
                 .state
@@ -1134,6 +1146,28 @@ impl NativeFixture {
     fn new(label: &str, claude: bool) -> Self {
         let (seed, commit, tree) = native_fixture_git_seed();
         let fixture = RunFixture::new_with_repo(label, |root| seed.materialize(root));
+        let source_owner =
+            NativeSourceOwner::with_commit_and_tree(&fixture.root, commit.clone(), tree.clone());
+        Self::from_run_fixture(fixture, source_owner, claude)
+    }
+
+    fn for_shared_checkout(root: &FsPath, source_owner: NativeSourceOwner, claude: bool) -> Self {
+        let state = test_app_state();
+        let root = root.to_path_buf();
+        let project_id = create_test_project(&state, &root, "Test runs");
+        let fixture = RunFixture {
+            state,
+            root,
+            project_id,
+        };
+        Self::from_run_fixture(fixture, source_owner, claude)
+    }
+
+    fn from_run_fixture(
+        fixture: RunFixture,
+        source_owner: NativeSourceOwner,
+        claude: bool,
+    ) -> Self {
         let session = running_owner(&fixture, "native-declared-runtime");
         let token = if claude {
             let (runtime, _commands) = test_claude_runtime_handle("native-declared-runtime");
@@ -1183,8 +1217,6 @@ impl NativeFixture {
                 turn_generation: 1,
             }
         };
-        let source_owner =
-            NativeSourceOwner::with_commit_and_tree(&fixture.root, commit.clone(), tree.clone());
         source_owner.install(&fixture.state, &fixture.project_id);
         Self {
             fixture,
