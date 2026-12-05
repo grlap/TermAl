@@ -1,0 +1,30 @@
+{
+  "id": "01a247d0-7ddf-7933-9322-3b4973144611",
+  "external_ref": null,
+  "title": "Credit registered focused checks from a Gemini Windows session in its named linked worktree",
+  "outcome": "An eligible persisted Gemini ACP session on Windows can run a committed-input focused launcher check in its own named linked worktree through its normal command tool and receive the matching settled host verification. Preserve exact command, cwd, claim, source_id and launch association checks.",
+  "acceptance": [
+    "A deterministic regression covers the Gemini Windows command-tool path with session cwd at the main checkout and a different confirmed named linked worktree. The supported command form runs an ordinary committed-input focused check there and associates it with the actual host execution and current root.",
+    "Existing acceptance and launcher paths retain their fail-closed behavior for commands whose actual cwd, execution, worktree or source_id cannot be established. The user-facing remedy uses a command form the configured Windows shell can run."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "gemini",
+    "verification",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

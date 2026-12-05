@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Restored Engram MCP for an eligible persisted Gemini ACP session on its first resumed turn, preserving session identity, delegation tools, and ineligible-session behavior. Landed and installed 4f2531c57. Fresh focused test on root generation 5252 passed (17 passed, 0 failed, 1 ignored) and settled in record 237b86eda2ca4edd889d8cf5fd5a86db. Independent evaluation c4068f7d464a49af81abe235c93fe5ad passed all three criteria using the deterministic SQLite reload and live ACP subprocess regression. The operating TermAl process on Central has not been restarted for a live canary.",
+    "completed_at": "2026-12-05T20:10:20.539091400Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
