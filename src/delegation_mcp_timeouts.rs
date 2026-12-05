@@ -99,6 +99,7 @@ impl DelegationLongCall {
             Self::SourceRootNaming => ENGRAM_SOURCE_ROOT_NAMING_BUDGET + ENGRAM_MIN_CALL_TIMEOUT,
             Self::NamedRootRelease => {
                 ENGRAM_NAMED_ROOT_RELEASE_FLIGHT_WAIT
+                    + ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET
                     + ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET
                     + ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET * 2
                     + ENGRAM_MIN_CALL_TIMEOUT

@@ -35,6 +35,9 @@ mod capacity;
 #[path = "engram_named_root_completion_clear.rs"]
 mod completion_clear;
 
+#[path = "engram_named_root_handoff_done.rs"]
+mod handoff_done;
+
 // Compose the existing EO state/work-service owner with a real Git worktree.
 pub(super) fn root_fixture(label: &str) -> (EOCheckedTurn, PathBuf) {
     let turn = EOCheckedTurn::idle(label, true);

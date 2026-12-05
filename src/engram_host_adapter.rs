@@ -2328,6 +2328,13 @@ pub(crate) struct EngramSessionState {
     pub(crate) observation_delete_requested: bool,
     /// The ordinary work-session association, refreshed independently of turns.
     pub(crate) work_binding: Option<EngramControlWorkBinding>,
+    /// A cached `work_binding` that Engram's `work core held` (with
+    /// `omitted == 0`) or another session's confirmed live hold has proved
+    /// this session no longer holds. Kept separate from `work_binding` so an
+    /// active turn's closing observation custody is undisturbed, while
+    /// named-root status, reclamation, and release checks stop treating this
+    /// session as holding the live claim. Runtime-only and never persisted.
+    pub(crate) unheld_work_binding: Option<EngramControlWorkBinding>,
     /// An acknowledged explicit name selects only a later opening. Like
     /// work_binding, this selection is runtime-only and is not restored.
     pub(crate) pending_naming_selection: Option<EngramPendingNamingSelection>,
@@ -2538,6 +2545,7 @@ impl Default for EngramSessionState {
             historical_control: BTreeMap::new(),
             observation_delete_requested: false,
             work_binding: None,
+            unheld_work_binding: None,
             pending_naming_selection: None,
             durable_runtime_captures: BTreeSet::new(),
             active_turn_checks: Vec::new(),
@@ -2592,6 +2600,40 @@ impl Default for EngramSessionState {
 }
 
 impl EngramSessionState {
+    /// Returns the cached `work_binding` only while it has not been proved
+    /// unheld by Engram.
+    pub(crate) fn active_cached_work_binding(&self) -> Option<&EngramControlWorkBinding> {
+        self.work_binding
+            .as_ref()
+            .filter(|binding| self.unheld_work_binding.as_ref() != Some(*binding))
+    }
+
+    /// Records that `expected` is no longer held by this session, without
+    /// disturbing an active turn's closing observation binding.
+    pub(crate) fn mark_work_binding_unheld(&mut self, expected: &EngramControlWorkBinding) {
+        if self.work_binding.as_ref() == Some(expected) {
+            self.unheld_work_binding = Some(expected.clone());
+        }
+    }
+
+    /// Clears `unheld_work_binding` only when Engram has positively confirmed
+    /// that this session holds that exact binding again.
+    pub(crate) fn clear_unheld_work_binding_matching(
+        &mut self,
+        confirmed: &EngramControlWorkBinding,
+    ) {
+        if self.unheld_work_binding.as_ref() == Some(confirmed) {
+            self.unheld_work_binding = None;
+        }
+    }
+
+    /// Publishes `binding` from a positive Engram proof and clears any matching
+    /// `unheld_work_binding` marker.
+    pub(crate) fn set_confirmed_work_binding(&mut self, binding: EngramControlWorkBinding) {
+        self.clear_unheld_work_binding_matching(&binding);
+        self.work_binding = Some(binding);
+    }
+
     pub(crate) fn observed_turn_ref(&self) -> Option<&str> {
         self.unadmitted_active_turn
             .as_ref()

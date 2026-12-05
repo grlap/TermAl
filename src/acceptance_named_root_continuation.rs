@@ -534,8 +534,11 @@ pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
     }
     let previous_binding = inner.sessions[index].engram.work_binding.clone();
     let previous_root = inner.sessions[index].engram.named_root.clone();
+    let previous_unheld = inner.sessions[index].engram.unheld_work_binding.clone();
     if inner.sessions[index].engram.work_binding.is_none() {
-        inner.sessions[index].engram.work_binding = Some(validated_binding.clone());
+        inner.sessions[index]
+            .engram
+            .set_confirmed_work_binding(validated_binding.clone());
         inner.sessions[index].engram.named_root = Some(EngramNamedRootState::Bound {
             workspace_id: entry.root,
             generation: entry.generation as i64,
@@ -557,8 +560,12 @@ pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
     if !matches_binding || engram_root_capture_explained_locked(inner, &session_id).is_err() {
         inner.sessions[index].engram.work_binding = previous_binding;
         inner.sessions[index].engram.named_root = previous_root;
+        inner.sessions[index].engram.unheld_work_binding = previous_unheld;
         return false;
     }
+    inner.sessions[index]
+        .engram
+        .clear_unheld_work_binding_matching(validated_binding);
     true
 }
 
@@ -1052,6 +1059,7 @@ impl AppState {
                 {
                     let prev_binding = inner.sessions[index].engram.work_binding.clone();
                     let prev_root = inner.sessions[index].engram.named_root.clone();
+                    let prev_unheld = inner.sessions[index].engram.unheld_work_binding.clone();
                     let explained = ensure_named_root_continuation_opening_binding_locked(
                         &mut inner,
                         index,
@@ -1060,6 +1068,7 @@ impl AppState {
                     );
                     inner.sessions[index].engram.work_binding = prev_binding;
                     inner.sessions[index].engram.named_root = prev_root;
+                    inner.sessions[index].engram.unheld_work_binding = prev_unheld;
                     if !explained {
                         return NamedRootContinuationDispatchCheck::DropUnverified(
                             "named-root opening capture could not be confirmed".to_owned(),

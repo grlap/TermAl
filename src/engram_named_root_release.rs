@@ -80,6 +80,11 @@ pub(crate) struct EngramNamedRootReleaseAudit {
     pub(crate) route: String,
     pub(crate) reason: String,
     pub(crate) requested_by: Option<String>,
+    /// Authenticated session identity when this audit was initiated through
+    /// the own-root release endpoint (`release_own_engram_named_root`).
+    /// Never populated from caller-supplied operator `requestedBy` text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) own_requester_session: Option<String>,
     pub(crate) lifecycle: String,
     pub(crate) released_at: String,
     /// For a canonical release, the authority transition it prepared,
@@ -106,16 +111,100 @@ fn engram_named_root_release_retired_it(
 /// How many operator releases the audit keeps, newest last.
 pub(crate) const ENGRAM_NAMED_ROOT_RELEASE_AUDIT_LIMIT: usize = 256;
 
-/// The session that holds the current binding of `root`'s claim, if any.
+/// Shared wall/budget-clock ceiling for off-lock cached-holder verification
+/// before a canonical release starts its authority phase.
+pub(crate) const ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET: Duration =
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
+
+/// Whether `audit` was created by `session_id` through the authenticated
+/// own-root release route (never matching an operator audit whose untrusted
+/// `requested_by` text happens to name `session_id`).
+pub(crate) fn engram_named_root_audit_owned_by_session(
+    audit: &EngramNamedRootReleaseAudit,
+    session_id: &str,
+) -> bool {
+    if let Some(own_requester) = audit.own_requester_session.as_deref() {
+        return own_requester == session_id;
+    }
+    // Pre-upgrade audits written before `own_requester_session` existed:
+    // allow only the root's original naming session to replay an `own` audit
+    // or a `canonical` audit whose `requested_by` names that same session;
+    // never allow an unrelated session or an `operator`-route audit to match
+    // via caller-supplied `requestedBy`.
+    audit.selection.named_by_session == session_id
+        && (audit.route == ENGRAM_NAMED_ROOT_OWN_ROUTE
+            || (audit.route == EngramNamedRootReleaseRoute::Canonical.label()
+                && audit.requested_by.as_deref() == Some(session_id)))
+}
+
+/// The session that currently holds an unrefuted cached binding of `root`'s
+/// claim, if any. Sessions whose cached `work_binding` was already proved
+/// unheld by Engram are excluded.
 pub(crate) fn engram_named_root_claim_holder<'a>(
     inner: &'a StateInner,
     root: &EngramWorkSourceRoot,
 ) -> Option<&'a SessionRecord> {
     inner.sessions.iter().find(|record| {
-        record.engram.work_binding.as_ref().is_some_and(|binding| {
-            binding.work_id == root.work_id && binding.claim_id == root.claim_id
-        })
+        record
+            .engram
+            .active_cached_work_binding()
+            .is_some_and(|binding| {
+                binding.work_id == root.work_id && binding.claim_id == root.claim_id
+            })
     })
+}
+
+/// Whether `session_id` has persisted adopter provenance or a store-scoped
+/// cached/recently-unheld binding matching `root`'s claim (for example, a
+/// post-handoff holder that adopted `root`'s generation and completed the work
+/// item, including after a TermAl restart).
+pub(crate) fn engram_named_root_session_held_claim(
+    inner: &StateInner,
+    session_id: &str,
+    root: &EngramWorkSourceRoot,
+) -> bool {
+    let persisted_adopter = inner
+        .engram_work_naming_history
+        .iter()
+        .find(|history| history.store == root.store && history.work_id == root.work_id)
+        .and_then(|history| history.acknowledged_root_binding.as_ref())
+        .is_some_and(|acknowledged| {
+            acknowledged.selection == *root
+                && acknowledged.binding.work_id == root.work_id
+                && acknowledged.binding.claim_id == root.claim_id
+                && acknowledged.session_id.as_deref() == Some(session_id)
+        });
+    if persisted_adopter {
+        return true;
+    }
+    if engram_session_reader_view_locked(inner, session_id)
+        .is_some_and(|view| view.store.is_some() && view.store != Some(&root.store))
+    {
+        return false;
+    }
+    inner.find_session_index(session_id).is_some_and(|index| {
+        let engram = &inner.sessions[index].engram;
+        engram
+            .work_binding
+            .as_ref()
+            .into_iter()
+            .chain(engram.unheld_work_binding.as_ref())
+            .any(|binding| binding.work_id == root.work_id && binding.claim_id == root.claim_id)
+    })
+}
+
+/// Whether `session_id` may invoke own-root release or obsolete own-clear for
+/// `root`: always its original naming session, or—for a canonically associated
+/// root only—a session that held `root`'s claim (such as an accepting handoff
+/// holder reusing the same generation).
+pub(crate) fn engram_named_root_own_session_authorized(
+    inner: &StateInner,
+    session_id: &str,
+    root: &EngramWorkSourceRoot,
+) -> bool {
+    root.named_by_session == session_id
+        || (engram_named_root_association(inner, root).is_some()
+            && engram_named_root_session_held_claim(inner, session_id, root))
 }
 
 /// The canonical run association the automatic pass reads `root` by: its
@@ -270,7 +359,18 @@ pub(crate) fn engram_named_root_status_locked(
                     format!("current, idle: {}", record.session.id)
                 }
                 Some(record) => format!("current, active: {}", record.session.id),
-                None => "none".to_owned(),
+                None => match inner.sessions.iter().find(|record| {
+                    record
+                        .engram
+                        .unheld_work_binding
+                        .as_ref()
+                        .is_some_and(|binding| {
+                            binding.work_id == root.work_id && binding.claim_id == root.claim_id
+                        })
+                }) {
+                    Some(record) => format!("superseded (no longer held by {})", record.session.id),
+                    None => "none".to_owned(),
+                },
             };
             EngramNamedRootStatusRow {
                 project_id: root.store.project_id.clone(),
@@ -402,7 +502,7 @@ pub(crate) const ENGRAM_NAMED_ROOT_RELEASE_TEXT_LIMIT: usize = 2048;
 
 /// Refuses a release text over the limit or with a control character: the
 /// audit persists it and the release's stderr line carries it.
-fn engram_named_root_release_text(field: &str, text: &str) -> Result<(), ApiError> {
+pub(crate) fn engram_named_root_release_text(field: &str, text: &str) -> Result<(), ApiError> {
     if text.chars().count() > ENGRAM_NAMED_ROOT_RELEASE_TEXT_LIMIT {
         return Err(ApiError::bad_request(format!(
             "a named-root release's {field} is limited to {ENGRAM_NAMED_ROOT_RELEASE_TEXT_LIMIT} \
@@ -415,6 +515,56 @@ fn engram_named_root_release_text(field: &str, text: &str) -> Result<(), ApiErro
         )));
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EngramLiveClaimRefusalKind {
+    /// Engram affirmatively reported a live held claim with a usable control binding.
+    ConfirmedUsable,
+    /// Engram affirmatively reported a live held claim without a control binding
+    /// (for example, while a handoff offer is pending).
+    MissingControlBinding,
+    /// Local state still caches a current binding whose live status could not be
+    /// conclusively verified (for example, legacy unassociated root or incomplete/timed-out read).
+    UnverifiedCached,
+}
+
+fn engram_named_root_live_claim_refusal(
+    holder_session_id: &str,
+    root: &EngramWorkSourceRoot,
+    own_session: Option<&str>,
+    kind: EngramLiveClaimRefusalKind,
+) -> ApiError {
+    if kind == EngramLiveClaimRefusalKind::MissingControlBinding {
+        return ApiError::conflict(format!(
+            "session {holder_session_id} holds live claim {} without an active control binding \
+             (for example, while a handoff offer is pending); a live claim's root is never \
+             released. Nothing was released. Cancel any pending handoff offer before clearing the \
+             name, or wait for the handoff to complete",
+            root.claim_id
+        ));
+    }
+    let mut message = format!(
+        "session {holder_session_id} holds a current binding for claim {}; a live claim's root is \
+         never released. Nothing was released",
+        root.claim_id
+    );
+    if kind == EngramLiveClaimRefusalKind::ConfirmedUsable && own_session == Some(holder_session_id)
+    {
+        message.push_str(&format!(
+            ". To clear your own name, call termal_name_source_root with work set to {} \
+             and omit path",
+            root.short_ref
+        ));
+    } else if kind == EngramLiveClaimRefusalKind::UnverifiedCached
+        && own_session == Some(holder_session_id)
+    {
+        message.push_str(
+            ". Its cached claim hold could not be confirmed absent from Engram; end or refresh \
+             the claim before retrying",
+        );
+    }
+    ApiError::conflict(message)
 }
 
 /// Which release `root` may take now, or why it must stay: never one whose
@@ -431,19 +581,12 @@ fn engram_named_root_release_route_for(
     own_session: Option<&str>,
 ) -> Result<EngramNamedRootReleaseRoute, ApiError> {
     if let Some(holder) = engram_named_root_claim_holder(inner, root) {
-        let mut message = format!(
-            "session {} holds a current binding for claim {}; a live claim's root is never \
-             released. Nothing was released",
-            holder.session.id, root.claim_id
-        );
-        if own_session == Some(holder.session.id.as_str()) {
-            message.push_str(&format!(
-                ". To clear your own name, call termal_name_source_root with work set to {} \
-                 and omit path",
-                root.short_ref
-            ));
-        }
-        return Err(ApiError::conflict(message));
+        return Err(engram_named_root_live_claim_refusal(
+            &holder.session.id,
+            root,
+            own_session,
+            EngramLiveClaimRefusalKind::UnverifiedCached,
+        ));
     }
     if engram_root_journal(
         &inner.engram_named_root_journal,
@@ -530,6 +673,7 @@ pub(crate) fn engram_named_root_release_record(
         route: route.label().to_owned(),
         reason: reason.to_owned(),
         requested_by: requested_by.map(str::to_owned),
+        own_requester_session: None,
         lifecycle: lifecycle.to_owned(),
         released_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         authority_owner: None,
@@ -979,6 +1123,97 @@ impl AppState {
         self.release_engram_named_root_as(requested_by, None, request)
     }
 
+    /// Verifies off-lock against Engram whether any session with a locally
+    /// cached `work_binding` for a canonically associated `root` still holds
+    /// `root.claim_id`. Legacy unassociated roots are skipped so a single
+    /// session's empty held list never sends a handed-off legacy root to the
+    /// `Operator` route without closure proof. All reads share one bounded
+    /// deadline covered by `DelegationLongCall::NamedRootRelease`; unresolved
+    /// or timed-out holders stay marked current so release fails closed.
+    fn verify_cached_claim_holders_for_release(
+        &self,
+        root: &EngramWorkSourceRoot,
+        own_session: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let clock = self.engram_budget_clock();
+        let deadline = clock.now() + ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET;
+        let mut checked_sessions = BTreeSet::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(clock.now());
+            if remaining.is_zero() {
+                return Ok(());
+            }
+            let next_check = {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                if !inner.engram_work_source_roots.contains(root)
+                    || engram_named_root_association(&inner, root).is_none()
+                {
+                    return Ok(());
+                }
+                engram_named_root_claim_holder(&inner, root)
+                    .filter(|holder| checked_sessions.insert(holder.session.id.clone()))
+                    .and_then(|holder| {
+                        let holder_id = holder.session.id.clone();
+                        let cached_binding = holder.engram.active_cached_work_binding().cloned()?;
+                        let target = Self::engram_source_root_target_locked(&inner, &holder_id)
+                            .ok()
+                            .flatten()
+                            .filter(|target| {
+                                target.settings.authority_store_key.as_ref() == Some(&root.store)
+                            });
+                        Some((holder_id, cached_binding, target))
+                    })
+            };
+            let Some((holder_id, cached_binding, target)) = next_check else {
+                return Ok(());
+            };
+            let Some(target) = target else {
+                return Ok(());
+            };
+            let timeout = remaining.min(target.settings.call_timeout());
+            match target.adapter.read_held_claims(&target.connection, timeout) {
+                Ok(held) => {
+                    if let Some(live) = held.items.iter().find(|claim| {
+                        claim.work_id == root.work_id && claim.claim_id == root.claim_id
+                    }) {
+                        let kind = if live.control_binding.is_some() {
+                            EngramLiveClaimRefusalKind::ConfirmedUsable
+                        } else {
+                            EngramLiveClaimRefusalKind::MissingControlBinding
+                        };
+                        return Err(engram_named_root_live_claim_refusal(
+                            &holder_id,
+                            root,
+                            own_session,
+                            kind,
+                        ));
+                    }
+                    // A legacy held row with an empty claim_id naming this work
+                    // cannot prove the claim is absent.
+                    if held.items.iter().any(|claim| {
+                        claim.claim_id.is_empty()
+                            && (claim.work_id == root.work_id
+                                || (!root.short_ref.is_empty()
+                                    && claim.short_ref == root.short_ref))
+                    }) {
+                        return Ok(());
+                    }
+                    if held.omitted == 0 {
+                        let mut inner = self.inner.lock().expect("state mutex poisoned");
+                        if let Some(index) = inner.find_session_index(&holder_id) {
+                            inner.sessions[index]
+                                .engram
+                                .mark_work_binding_unheld(&cached_binding);
+                        }
+                        continue;
+                    }
+                    return Ok(());
+                }
+                Err(_) => return Ok(()),
+            }
+        }
+    }
+
     /// `release_engram_named_root`, where `own_session` is set when the
     /// caller is the root's naming session releasing its own root
     /// (engram_named_root_capacity.rs): its own turn does not hold the
@@ -1007,7 +1242,7 @@ impl AppState {
         // Serialize the audit lookup as well as the removal: two callers
         // cannot both observe no pending audit and allocate distinct intents.
         let _flight = self.acquire_engram_named_root_release_flight()?;
-        let (root, route) = {
+        let initial_selection = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             if let Some(previous) = inner
                 .engram_named_root_release_audit
@@ -1018,8 +1253,9 @@ impl AppState {
             {
                 if previous.reason != reason
                     || previous.requested_by.as_deref() != requested_by
-                    || own_session
-                        .is_some_and(|session| previous.selection.named_by_session != session)
+                    || own_session.is_some_and(|session| {
+                        !engram_named_root_audit_owned_by_session(&previous, session)
+                    })
                 {
                     return Err(engram_named_root_release_conflict(
                         &previous,
@@ -1039,13 +1275,25 @@ impl AppState {
                         notice: "This exact named-root release is already acknowledged; no new release was applied.".to_owned(),
                     });
                 }
-                if inner.engram_work_source_roots.contains(&previous.selection) {
-                    engram_named_root_release_route_for(&inner, &previous.selection, own_session)
-                        .map_err(|error| {
-                        engram_named_root_release_conflict(&previous, &error.message)
-                    })?;
-                }
+                let retained = inner.engram_work_source_roots.contains(&previous.selection);
                 drop(inner);
+                if retained {
+                    self.verify_cached_claim_holders_for_release(&previous.selection, own_session)
+                        .map_err(|error| {
+                            engram_named_root_release_conflict(&previous, &error.message)
+                        })?;
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    if inner.engram_work_source_roots.contains(&previous.selection) {
+                        engram_named_root_release_route_for(
+                            &inner,
+                            &previous.selection,
+                            own_session,
+                        )
+                        .map_err(|error| {
+                            engram_named_root_release_conflict(&previous, &error.message)
+                        })?;
+                    }
+                }
                 return self.resume_engram_named_root_release(previous);
             }
             let Some(root) = engram_named_root_release_selection(&inner, &request) else {
@@ -1074,7 +1322,27 @@ impl AppState {
                     )),
                 };
             };
+            root
+        };
+        self.verify_cached_claim_holders_for_release(&initial_selection, own_session)?;
+        let (root, route) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(root) = engram_named_root_release_selection(&inner, &request) else {
+                return Err(ApiError::conflict(
+                    "the named selection is no longer retained exactly (store, work, \
+                     claim, generation and root must all match). Nothing was released",
+                ));
+            };
             let route = engram_named_root_release_route_for(&inner, &root, own_session)?;
+            if own_session.is_some_and(|session| root.named_by_session != session)
+                && route != EngramNamedRootReleaseRoute::Canonical
+            {
+                return Err(ApiError::conflict(format!(
+                    "only its naming session may release a root as its own; this root's naming \
+                     session is {}. Nothing was released",
+                    root.named_by_session
+                )));
+            }
             (root, route)
         };
         let lifecycle;
@@ -1135,6 +1403,7 @@ impl AppState {
                         requested_by,
                         &lifecycle,
                     );
+                    audit.own_requester_session = own_session.map(str::to_owned);
                     engram_named_root_record_release_locked(&mut inner, audit.clone());
                     self.commit_engram_root_locked(&mut inner)
                         .map_err(|error| ApiError::internal(error.to_string()))?;
@@ -1270,6 +1539,7 @@ impl AppState {
                 );
                 if own_session.is_some() {
                     record.route = ENGRAM_NAMED_ROOT_OWN_ROUTE.to_owned();
+                    record.own_requester_session = own_session.map(str::to_owned);
                 }
                 audit = record;
                 engram_named_root_record_release_locked(&mut inner, audit.clone());

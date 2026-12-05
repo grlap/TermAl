@@ -416,6 +416,7 @@ fn omitted_root_selection_cannot_prove_a_release_by_absence() {
         route: "operator".into(),
         reason: "test".into(),
         requested_by: None,
+        own_requester_session: None,
         lifecycle: "open".into(),
         released_at: stamp_now(),
         authority_owner: None,

@@ -81,7 +81,7 @@ impl EngramRootReaderSnapshot {
                             SessionStatus::Idle | SessionStatus::Error
                         )
                         && record.unmediated_claude_turn.is_none(),
-                    binding: record.engram.work_binding.clone(),
+                    binding: record.engram.active_cached_work_binding().cloned(),
                 })
                 .collect(),
             projects: inner

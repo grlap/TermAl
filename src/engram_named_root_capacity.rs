@@ -423,27 +423,46 @@ impl AppState {
         request: EngramNamedRootOwnReleaseRequest,
     ) -> Result<EngramNamedRootReleaseResponse, ApiError> {
         let work = request.work.trim();
-        let full =
-            {
-                let inner = self.inner.lock().expect("state mutex poisoned");
-                if inner.find_session_index(session_id).is_none() {
-                    return Err(ApiError::not_found("session not found"));
-                }
-                let names = |root: &EngramWorkSourceRoot| {
-                    (root.work_id == work || root.short_ref == work)
-                        && root.generation == request.generation
-                };
-                // The caller's own retained root first (the same work or short
-                // reference may be retained in another store, or by another
-                // session); then any match, so a wrong caller learns whose it is;
-                // then an earlier release requested by this session. The common
-                // release path decides pending replay versus durable current state
-                // and still checks the exact selection, reason and naming owner.
-                let selection = inner
+        let full = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            if inner.find_session_index(session_id).is_none() {
+                return Err(ApiError::not_found("session not found"));
+            }
+            let caller_store = engram_session_reader_view_locked(&inner, session_id)
+                .and_then(|view| view.store)
+                .cloned();
+            let names = |root: &EngramWorkSourceRoot| {
+                (root.work_id == work || root.short_ref == work)
+                    && root.generation == request.generation
+            };
+            let matches_caller_store = |root: &EngramWorkSourceRoot| {
+                caller_store
+                    .as_ref()
+                    .is_none_or(|store| *store == root.store)
+            };
+            // The caller's own retained root first (its naming session, or
+            // for a canonically associated root a post-handoff holder that
+            // adopted this claim's generation); then any match, so a wrong
+            // caller learns whose it is; then an earlier own-release audit
+            // authenticated for this session; then an already-published
+            // canonical retirement for this caller when no unacknowledged
+            // release audit exists.
+            let selection = inner
                 .engram_work_source_roots
                 .iter()
                 .find(|root| names(root) && root.named_by_session == session_id)
-                .or_else(|| inner.engram_work_source_roots.iter().find(|root| names(root)))
+                .or_else(|| {
+                    inner.engram_work_source_roots.iter().find(|root| {
+                        names(root)
+                            && engram_named_root_own_session_authorized(&inner, session_id, root)
+                    })
+                })
+                .or_else(|| {
+                    inner
+                        .engram_work_source_roots
+                        .iter()
+                        .find(|root| names(root))
+                })
                 .cloned()
                 .or_else(|| {
                     inner
@@ -452,34 +471,85 @@ impl AppState {
                         .rev()
                         .find(|record| {
                             names(&record.selection)
-                                && record.requested_by.as_deref() == Some(session_id)
+                                && matches_caller_store(&record.selection)
+                                && engram_named_root_audit_owned_by_session(record, session_id)
                         })
                         .map(|record| record.selection.clone())
-                })
-                .ok_or_else(|| {
-                    ApiError::conflict(format!(
+                });
+            let selection = match selection {
+                Some(selection) => selection,
+                None => {
+                    if !inner.engram_named_root_release_audit.iter().any(|record| {
+                        names(&record.selection)
+                            && matches_caller_store(&record.selection)
+                            && !record.acknowledged
+                    }) && let Some(notice) = inner
+                        .engram_work_naming_history
+                        .iter()
+                        .flat_map(|history| &history.retirements)
+                        .rev()
+                        .find(|notice| {
+                            notice.published
+                                && names(&notice.selection)
+                                && matches_caller_store(&notice.selection)
+                                && (notice.selection.named_by_session == session_id
+                                    || engram_named_root_session_held_claim(
+                                        &inner,
+                                        session_id,
+                                        &notice.selection,
+                                    ))
+                        })
+                    {
+                        let trimmed_reason = request.reason.trim();
+                        if trimmed_reason.is_empty() {
+                            return Err(ApiError::bad_request(
+                                "a named-root release needs a reason, which its audit records",
+                            ));
+                        }
+                        engram_named_root_release_text("reason", trimmed_reason)?;
+                        return Ok(EngramNamedRootReleaseResponse {
+                            released: true,
+                            route: EngramNamedRootReleaseRoute::Canonical.label().to_owned(),
+                            resolution: "current_state",
+                            notice: format!(
+                                "Named source root {} ({}) generation {} was already retired \
+                                 (run {}); its slot is free.",
+                                notice.selection.short_ref,
+                                notice.selection.work_id,
+                                notice.selection.generation,
+                                notice.read.run.state
+                            ),
+                        });
+                    }
+                    return Err(ApiError::conflict(format!(
                         "no retained named root of {work} at generation {}. Nothing was released",
                         request.generation
-                    ))
-                })?;
-                if selection.named_by_session != session_id {
-                    return Err(ApiError::conflict(format!(
-                        "only its naming session may release a root as its own; this root's naming \
-                     session is {}. Nothing was released",
-                        selection.named_by_session
                     )));
                 }
-                EngramNamedRootReleaseRequest {
-                    project_id: selection.store.project_id.clone(),
-                    database_path: selection.store.database_path.to_string_lossy().into_owned(),
-                    work_id: selection.work_id.clone(),
-                    claim_id: selection.claim_id.clone(),
-                    generation: selection.generation,
-                    root: selection.root.clone(),
-                    reason: request.reason.clone(),
-                    requested_by: Some(session_id.to_owned()),
-                }
             };
+            if !engram_named_root_own_session_authorized(&inner, session_id, &selection)
+                && !inner.engram_named_root_release_audit.iter().any(|record| {
+                    record.selection == selection
+                        && engram_named_root_audit_owned_by_session(record, session_id)
+                })
+            {
+                return Err(ApiError::conflict(format!(
+                    "only its naming session may release a root as its own; this root's naming \
+                     session is {}. Nothing was released",
+                    selection.named_by_session
+                )));
+            }
+            EngramNamedRootReleaseRequest {
+                project_id: selection.store.project_id.clone(),
+                database_path: selection.store.database_path.to_string_lossy().into_owned(),
+                work_id: selection.work_id.clone(),
+                claim_id: selection.claim_id.clone(),
+                generation: selection.generation,
+                root: selection.root.clone(),
+                reason: request.reason.clone(),
+                requested_by: Some(session_id.to_owned()),
+            }
+        };
         self.release_engram_named_root_as(Some(session_id), Some(session_id), full)
     }
 

@@ -255,8 +255,7 @@ pub(crate) fn engram_named_root_current_owner(
         .find(|record| {
             record
                 .engram
-                .work_binding
-                .as_ref()
+                .active_cached_work_binding()
                 .is_some_and(|current| engram_same_recovery_run(current, binding))
                 && engram_root_reclamation_session_is_reader(inner, &record.session.id, &root.store)
         })
@@ -297,7 +296,7 @@ pub(crate) fn engram_root_reclamation_route_current(
                 && engram_root_reclamation_idle_owner(inner, session_id)
         }
         EngramRootReclamationRoute::OwnClear(session_id) => {
-            &root.named_by_session == session_id
+            engram_named_root_own_session_authorized(inner, session_id, root)
                 && engram_session_reader_view_locked(inner, session_id)
                     .is_some_and(|view| view.store == Some(&root.store))
         }
@@ -527,16 +526,20 @@ pub(crate) fn engram_completed_own_root_clear_locked(
         notice.published
             && notice.selection.store == *store
             && notice.selection.work_id == history.work_id
-            && notice.selection.named_by_session == session_id
+            && (notice.selection.named_by_session == session_id
+                || engram_named_root_session_held_claim(inner, session_id, &notice.selection))
             && notice.read.run.state == "completed"
             && notice.owner.as_deref() == Some(owner.id.as_str())
             && engram_same_recovery_run(&notice.binding, &owner.binding)
     })?;
     // A newer locally held claim cannot inherit the old completion result.
     if inner.sessions.iter().any(|record| {
-        record.engram.work_binding.as_ref().is_some_and(|binding| {
-            binding.work_id == history.work_id && binding.claim_id != notice.selection.claim_id
-        })
+        record
+            .engram
+            .active_cached_work_binding()
+            .is_some_and(|binding| {
+                binding.work_id == history.work_id && binding.claim_id != notice.selection.claim_id
+            })
     }) {
         return None;
     }
@@ -1047,7 +1050,7 @@ impl AppState {
                     ));
                 }
                 EngramRootReclamationRoute::OwnClear(session_id)
-                    if &root.named_by_session != session_id =>
+                    if !engram_named_root_own_session_authorized(&inner, session_id, root) =>
                 {
                     return Err(ApiError::conflict("not the naming session; entry retained"));
                 }

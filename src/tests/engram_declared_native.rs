@@ -108,6 +108,7 @@ fn native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection() {
                 history.acknowledged_root_binding = Some(EngramAcknowledgedRootBinding {
                     selection,
                     binding: binding.clone(),
+                    session_id: None,
                 });
                 binding
             };

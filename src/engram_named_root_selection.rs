@@ -406,7 +406,7 @@ pub(crate) fn apply_engram_named_root_selection_locked(
     let record = inner
         .session_mut_by_index(index)
         .expect("opening session exists");
-    record.engram.work_binding = Some(selection.binding);
+    record.engram.set_confirmed_work_binding(selection.binding);
     record.engram.named_root = Some(selection.root);
     record
         .engram

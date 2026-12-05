@@ -508,6 +508,11 @@ pub(crate) fn engram_named_root_journal_limit(_inner: &StateInner) -> usize {
 pub(crate) struct EngramAcknowledgedRootBinding {
     pub(crate) selection: EngramWorkSourceRoot,
     pub(crate) binding: EngramControlWorkBinding,
+    /// The root session that established or refreshed this exact selection and
+    /// binding (such as an accepting handoff holder reusing an existing
+    /// generation). Persisted so adopter cleanup eligibility survives restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session_id: Option<String>,
 }
 
 /// History belongs to a work, rather than the disposable receipts of its

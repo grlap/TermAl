@@ -1,0 +1,1143 @@
+// Post-completion and post-handoff named-root release/clear consistency:
+// once Engram ends a session's hold (completion or accepted handoff),
+// status, clear, and own-release agree without contradicting refusals,
+// while live claims (including pending handoff offers and successor holds)
+// stay protected.
+use super::*;
+
+struct SessionAwareHeldClaimsTransport {
+    inner: Arc<ScriptedEngramControlTransport>,
+    held_by_session: Mutex<BTreeMap<String, EngramHeldClaims>>,
+    project_id: String,
+}
+
+impl SessionAwareHeldClaimsTransport {
+    fn install(turn: &EOCheckedTurn, project_id: &str) -> Arc<Self> {
+        let transport = Arc::new(Self {
+            inner: turn.transport.clone(),
+            held_by_session: Mutex::new(BTreeMap::new()),
+            project_id: project_id.to_owned(),
+        });
+        turn.state.install_control_test_transport(transport.clone());
+        transport
+    }
+
+    fn set_held(&self, session_id: &str, items: Vec<EngramHeldClaim>) {
+        self.held_by_session.lock().unwrap().insert(
+            session_id.to_owned(),
+            EngramHeldClaims { items, omitted: 0 },
+        );
+    }
+}
+
+impl EngramControlTransport for SessionAwareHeldClaimsTransport {
+    fn request(
+        &self,
+        connection: &EngramConnectionConfig,
+        request: &EngramControlRequest,
+        timeout: Duration,
+    ) -> std::result::Result<Value, EngramTransportError> {
+        if request.operation() == "work_session_read" {
+            return Ok(json!({
+                "project_id": self.project_id,
+                "session_id": connection.session_id,
+                "work_session": true,
+                "capabilities": ["host_work_v1"],
+            }));
+        }
+        self.inner.request(connection, request, timeout)
+    }
+
+    fn read_work_binding(
+        &self,
+        connection: &EngramConnectionConfig,
+        preference: EngramBindingPreference<'_>,
+        timeout: Duration,
+    ) -> std::result::Result<Option<EngramControlWorkBinding>, EngramTransportError> {
+        let held = self.read_held_claims(connection, timeout)?;
+        Ok(select_engram_held_binding(
+            held.items,
+            held.omitted,
+            preference,
+        ))
+    }
+
+    fn read_held_claims(
+        &self,
+        connection: &EngramConnectionConfig,
+        timeout: Duration,
+    ) -> std::result::Result<EngramHeldClaims, EngramTransportError> {
+        if let Some(claims) = self
+            .held_by_session
+            .lock()
+            .unwrap()
+            .get(&connection.session_id)
+            .cloned()
+        {
+            return Ok(claims);
+        }
+        self.inner.read_held_claims(connection, timeout)
+    }
+
+    fn shutdown_session(&self, session_id: &str) {
+        self.inner.shutdown_session(session_id);
+    }
+}
+
+fn held_claim_for(
+    entry: &EngramWorkSourceRoot,
+    binding: Option<EngramControlWorkBinding>,
+    claim_fence: i64,
+) -> EngramHeldClaim {
+    EngramHeldClaim {
+        work_id: entry.work_id.clone(),
+        short_ref: entry.short_ref.clone(),
+        claim_id: entry.claim_id.clone(),
+        claim_fence,
+        focused: true,
+        control_binding: binding,
+    }
+}
+
+fn install_proof(turn: &EOCheckedTurn, entry: &EngramWorkSourceRoot, proof_kind: &str) {
+    let journal = {
+        let inner = turn.state.inner.lock().unwrap();
+        engram_root_journal(
+            &inner.engram_named_root_journal,
+            &entry.store,
+            &entry.claim_id,
+        )
+        .expect("named root journal")
+        .clone()
+    };
+    let mut proof = retained_root_proof(&journal, proof_kind == "released");
+    if proof_kind == "live" {
+        proof["run"]["state"] = json!("active");
+        proof["named_root"] = json!({
+            "state": "bound",
+            "workspace_id": entry.root,
+            "generation": entry.generation,
+            "named_at": entry.named_at,
+        });
+    }
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_reads
+        .insert(entry.claim_id.clone(), proof);
+}
+
+fn own_release(
+    state: &AppState,
+    session_id: &str,
+    entry: &EngramWorkSourceRoot,
+    reason: &str,
+) -> Result<EngramNamedRootReleaseResponse, ApiError> {
+    state.release_own_engram_named_root(
+        session_id,
+        EngramNamedRootOwnReleaseRequest {
+            work: entry.short_ref.clone(),
+            generation: entry.generation,
+            reason: reason.to_owned(),
+        },
+    )
+}
+
+fn clear_name(
+    state: &AppState,
+    session_id: &str,
+    entry: &EngramWorkSourceRoot,
+) -> Result<EngramSourceRootResponse, ApiError> {
+    state.name_engram_source_root(
+        session_id,
+        EngramSourceRootRequest {
+            work: entry.short_ref.clone(),
+            path: None,
+        },
+    )
+}
+
+fn handoff_fixture(
+    label: &str,
+    refresh_successor: bool,
+) -> (
+    EOCheckedTurn,
+    PathBuf,
+    Arc<SessionAwareHeldClaimsTransport>,
+    EngramWorkSourceRoot,
+    EngramControlWorkBinding,
+    String,
+) {
+    let (turn, tree) = root_fixture(label);
+    let named = request_fixture_name(&turn, Some(&tree)).expect("initial naming");
+    let (entry, initial_binding, project) = {
+        let inner = turn.state.inner.lock().unwrap();
+        let entry = inner.engram_work_source_roots[0].clone();
+        let binding = engram_named_root_association(&inner, &entry)
+            .cloned()
+            .expect("canonical run association");
+        let project = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == turn.session_id)
+            .and_then(|record| record.session.project_id.clone())
+            .expect("project id");
+        (entry, binding, project)
+    };
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+    let successor = create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+    let mut successor_binding = initial_binding;
+    successor_binding.claim_fence += 1;
+    successor_binding.work_revision += 1;
+    let successor_held = held_claim_for(
+        &entry,
+        Some(successor_binding.clone()),
+        successor_binding.claim_fence,
+    );
+    // Handoff accepted in Engram: predecessor no longer holds the claim;
+    // successor now holds it at the advanced fence while canonical run is open.
+    transport.set_held(&turn.session_id, Vec::new());
+    transport.set_held(&successor, vec![successor_held]);
+    install_proof(&turn, &entry, "live");
+
+    if refresh_successor {
+        let refreshed = turn
+            .state
+            .name_engram_source_root(
+                &successor,
+                EngramSourceRootRequest {
+                    work: entry.short_ref.clone(),
+                    path: Some(Some(tree.to_string_lossy().into_owned())),
+                },
+            )
+            .expect("successor adopts the existing generation after handoff");
+        assert_eq!(refreshed.generation, named.generation);
+        let retained = turn.state.inner.lock().unwrap().engram_work_source_roots[0].clone();
+        assert_eq!(retained.named_by_session, turn.session_id);
+        assert_eq!(retained.claim_fence, successor_binding.claim_fence);
+        return (
+            turn,
+            tree,
+            transport,
+            retained,
+            successor_binding,
+            successor,
+        );
+    }
+
+    (turn, tree, transport, entry, successor_binding, successor)
+}
+
+#[test]
+fn post_done_own_release_succeeds_before_next_turn_and_agrees_with_clear() {
+    for order in ["release_then_clear", "clear_then_release"] {
+        let (turn, tree) = root_fixture(&format!("post-done-{order}"));
+        request_fixture_name(&turn, Some(&tree)).unwrap();
+        let entry = turn.state.inner.lock().unwrap().engram_work_source_roots[0].clone();
+        let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+
+        // Stay inside the active turn with the cached work_binding still set,
+        // modeling the exact window between `done` and the next turn opening.
+        turn.begin("Active turn completes the item and immediately tidies its named root.");
+        transport.set_held(&turn.session_id, Vec::new());
+        install_proof(&turn, &entry, "completed");
+
+        if order == "release_then_clear" {
+            let released = own_release(&turn.state, &turn.session_id, &entry, "completed item")
+                .expect("own release succeeds right after done even mid-turn");
+            assert!(released.released);
+            assert_eq!(
+                engram_named_root_capacity(&turn.state.inner.lock().unwrap()),
+                0,
+                "slot is freed immediately without waiting for the next turn"
+            );
+            assert!(
+                turn.record(|record| record.engram.work_binding.is_some()),
+                "active turn's closing-observation work_binding stays intact"
+            );
+            let cleared = clear_name(&turn.state, &turn.session_id, &entry)
+                .expect("follow-up clear agrees with the completed retirement");
+            assert!(
+                cleared.notice.contains("already ended by completion"),
+                "{}",
+                cleared.notice
+            );
+        } else {
+            let cleared = clear_name(&turn.state, &turn.session_id, &entry)
+                .expect("own clear succeeds right after done even mid-turn");
+            assert!(cleared.notice.contains("completion"), "{}", cleared.notice);
+            assert_eq!(
+                engram_named_root_capacity(&turn.state.inner.lock().unwrap()),
+                0,
+                "slot is freed immediately without waiting for the next turn"
+            );
+            let blank_reason = own_release(&turn.state, &turn.session_id, &entry, "   ")
+                .expect_err("blank reason is still rejected on already-retired root");
+            assert_eq!(blank_reason.status, StatusCode::BAD_REQUEST);
+            let released = own_release(&turn.state, &turn.session_id, &entry, "completed item")
+                .expect("follow-up own release agrees with already-retired root");
+            assert!(released.released);
+            assert_eq!(released.resolution, "current_state");
+            assert!(
+                released.notice.contains("was already retired"),
+                "{}",
+                released.notice
+            );
+        }
+    }
+}
+
+#[test]
+fn post_handoff_and_done_allows_accepting_holder_or_original_namer_to_release_without_deadlock() {
+    for variant in ["successor_releases", "namer_releases", "successor_clears"] {
+        let (turn, _tree, transport, entry, _binding, successor) =
+            handoff_fixture(&format!("post-handoff-done-{variant}"), true);
+        let project = turn.record(|record| record.session.project_id.clone().unwrap());
+        let bystander =
+            create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+
+        // Successor completes the item while still inside an active turn (stale
+        // cached work_binding on successor; original named_by_session is turn.session_id).
+        {
+            let mut inner = turn.state.inner.lock().unwrap();
+            let index = inner.find_session_index(&successor).unwrap();
+            inner.sessions[index].session.status = SessionStatus::Active;
+        }
+        transport.set_held(&turn.session_id, Vec::new());
+        transport.set_held(&successor, Vec::new());
+        transport.set_held(&bystander, Vec::new());
+        install_proof(&turn, &entry, "completed");
+
+        // An unrelated session can neither release nor clear this root.
+        let bystander_release = own_release(&turn.state, &bystander, &entry, "not mine")
+            .expect_err("unrelated session cannot release a handoff root");
+        assert_eq!(bystander_release.status, StatusCode::CONFLICT);
+        assert!(
+            bystander_release.message.contains("naming session"),
+            "{}",
+            bystander_release.message
+        );
+        let bystander_clear = clear_name(&turn.state, &bystander, &entry)
+            .expect_err("unrelated session cannot clear a handoff root");
+        assert_eq!(bystander_clear.status, StatusCode::CONFLICT);
+        assert!(
+            bystander_clear.message.contains("not the naming session"),
+            "{}",
+            bystander_clear.message
+        );
+
+        match variant {
+            "successor_releases" => {
+                let response = own_release(&turn.state, &successor, &entry, "completed handoff")
+                    .expect("accepting holder may release its adopted generation after done");
+                assert!(response.released);
+                assert_eq!(
+                    engram_named_root_capacity(&turn.state.inner.lock().unwrap()),
+                    0
+                );
+                let records = engram_named_root_release_audit(&turn.state.inner.lock().unwrap());
+                assert_eq!(records.len(), 1);
+                assert_eq!(records[0].requested_by.as_deref(), Some(successor.as_str()));
+                // Original namer and successor clear both agree the root is already retired.
+                let namer_followup = own_release(&turn.state, &turn.session_id, &entry, "cleanup")
+                    .expect("original namer sees the already-retired state");
+                assert!(namer_followup.released);
+                assert_eq!(namer_followup.resolution, "current_state");
+                let successor_clear = clear_name(&turn.state, &successor, &entry)
+                    .expect("successor clear agrees the root ended by completion");
+                assert!(
+                    successor_clear
+                        .notice
+                        .contains("already ended by completion"),
+                    "{}",
+                    successor_clear.notice
+                );
+            }
+            "namer_releases" => {
+                let response =
+                    own_release(&turn.state, &turn.session_id, &entry, "completed handoff").expect(
+                        "original namer may release after done despite successor's stale cache",
+                    );
+                assert!(response.released);
+                assert_eq!(
+                    engram_named_root_capacity(&turn.state.inner.lock().unwrap()),
+                    0
+                );
+                let successor_followup = own_release(&turn.state, &successor, &entry, "cleanup")
+                    .expect("successor sees the already-retired state");
+                assert!(successor_followup.released);
+                assert_eq!(successor_followup.resolution, "current_state");
+            }
+            "successor_clears" => {
+                let cleared = clear_name(&turn.state, &successor, &entry)
+                    .expect("accepting holder may clear its adopted generation after done");
+                assert!(cleared.notice.contains("completion"), "{}", cleared.notice);
+                assert_eq!(
+                    engram_named_root_capacity(&turn.state.inner.lock().unwrap()),
+                    0
+                );
+                for caller in [&successor, &turn.session_id] {
+                    let followup = own_release(&turn.state, caller, &entry, "cleanup")
+                        .expect("follow-up release agrees after successor clear");
+                    assert!(followup.released);
+                    assert_eq!(followup.resolution, "current_state");
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn accepted_handoff_before_done_clears_former_holder_status_and_gives_consistent_refusals() {
+    let (turn, tree, _transport, entry, _binding, successor) =
+        handoff_fixture("accepted-handoff-pre-done", false);
+    turn.begin("Former holder is still in its turn after the recipient accepted handoff.");
+
+    // Before successor refreshes its own name, former holder tries release and clear.
+    let release_err = own_release(&turn.state, &turn.session_id, &entry, "handed off")
+        .expect_err("open canonical run after handoff keeps the root for the successor");
+    assert_eq!(release_err.status, StatusCode::CONFLICT);
+    assert!(
+        !release_err.message.contains("termal_name_source_root"),
+        "must not point former holder to clear when clear also refuses: {}",
+        release_err.message
+    );
+
+    // Status immediately stops falsely reporting the former holder as current active.
+    let rows = turn.state.engram_named_root_status();
+    let row = rows
+        .iter()
+        .find(|row| row.work_id == entry.work_id && row.claim_id == entry.claim_id)
+        .expect("retained status row");
+    assert_eq!(
+        row.claim_binding,
+        format!("superseded (no longer held by {})", turn.session_id),
+        "{row:#?}"
+    );
+
+    let clear_err = clear_name(&turn.state, &turn.session_id, &entry)
+        .expect_err("former holder cannot clear a root still active under the successor");
+    assert_eq!(clear_err.status, StatusCode::CONFLICT);
+    assert!(
+        !clear_err.message.contains("termal_release_named_root"),
+        "clear refusal must not point back to release: {}",
+        clear_err.message
+    );
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry),
+        "root stays retained so successor handoff continuity is preserved"
+    );
+
+    // Successor adopts the existing generation and becomes the sole current holder.
+    let refreshed = turn
+        .state
+        .name_engram_source_root(
+            &successor,
+            EngramSourceRootRequest {
+                work: entry.short_ref.clone(),
+                path: Some(Some(tree.to_string_lossy().into_owned())),
+            },
+        )
+        .expect("successor adopts the retained root");
+    assert_eq!(refreshed.generation, entry.generation);
+    let rows = turn.state.engram_named_root_status();
+    let row = rows
+        .iter()
+        .find(|row| row.work_id == entry.work_id && row.claim_id == entry.claim_id)
+        .expect("retained status row after successor refresh");
+    assert!(
+        row.claim_binding.starts_with("current, ") && row.claim_binding.ends_with(&successor),
+        "status reports successor as the sole current holder: {row:#?}"
+    );
+}
+
+#[test]
+fn live_claim_held_by_successor_is_never_released_by_former_holder_or_operator() {
+    let (turn, _tree, _transport, entry, _binding, successor) =
+        handoff_fixture("successor-live-claim-protected", true);
+
+    let namer_err = own_release(
+        &turn.state,
+        &turn.session_id,
+        &entry,
+        "former holder attempt",
+    )
+    .expect_err("former holder cannot release a root whose claim successor still holds");
+    assert_eq!(namer_err.status, StatusCode::CONFLICT);
+    assert!(
+        namer_err.message.contains(&successor) && namer_err.message.contains("current binding"),
+        "{}",
+        namer_err.message
+    );
+    assert!(
+        !namer_err.message.contains("termal_name_source_root"),
+        "former holder is not told to clear another holder's live root: {}",
+        namer_err.message
+    );
+
+    let operator_err = turn
+        .state
+        .release_engram_named_root(
+            Some("session-operator"),
+            EngramNamedRootReleaseRequest {
+                project_id: entry.store.project_id.clone(),
+                database_path: entry.store.database_path.to_string_lossy().into_owned(),
+                work_id: entry.work_id.clone(),
+                claim_id: entry.claim_id.clone(),
+                generation: entry.generation,
+                root: entry.root.clone(),
+                reason: "operator attempt".to_owned(),
+                requested_by: Some("session-operator".to_owned()),
+            },
+        )
+        .expect_err("operator cannot release a live successor claim's root");
+    assert_eq!(operator_err.status, StatusCode::CONFLICT);
+    assert!(
+        operator_err.message.contains(&successor),
+        "{}",
+        operator_err.message
+    );
+
+    // Successor itself IS still pointed to termal_name_source_root omit-path because
+    // it actually holds the live claim.
+    let successor_err = own_release(&turn.state, &successor, &entry, "still holding")
+        .expect_err("live successor holder clears via name_source_root, not release");
+    assert_eq!(successor_err.status, StatusCode::CONFLICT);
+    assert!(
+        successor_err.message.contains("termal_name_source_root"),
+        "{}",
+        successor_err.message
+    );
+
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry)
+    );
+    assert!(engram_named_root_release_audit(&turn.state.inner.lock().unwrap()).is_empty());
+}
+
+#[test]
+fn pending_handoff_offer_refuses_release_without_pointing_to_clear() {
+    let (turn, tree) = root_fixture("pending-handoff-offer");
+    request_fixture_name(&turn, Some(&tree)).unwrap();
+    let entry = turn.state.inner.lock().unwrap().engram_work_source_roots[0].clone();
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+
+    // While a handoff offer is pending (unaccepted), Engram still lists the claim
+    // under the offering session with `control_binding: None`.
+    transport.set_held(
+        &turn.session_id,
+        vec![held_claim_for(&entry, None, entry.claim_fence)],
+    );
+
+    let release_err = own_release(&turn.state, &turn.session_id, &entry, "offered handoff")
+        .expect_err("pending handoff offer keeps the claim live");
+    assert_eq!(release_err.status, StatusCode::CONFLICT);
+    assert!(
+        release_err
+            .message
+            .contains("without an active control binding")
+            && release_err.message.contains("handoff offer"),
+        "{}",
+        release_err.message
+    );
+    assert!(
+        !release_err.message.contains("termal_name_source_root"),
+        "must not point to termal_name_source_root while control_binding is null: {}",
+        release_err.message
+    );
+
+    let clear_err = clear_name(&turn.state, &turn.session_id, &entry)
+        .expect_err("clear also refuses while control_binding is null");
+    assert_eq!(clear_err.status, StatusCode::CONFLICT);
+    assert!(
+        !clear_err.message.contains("termal_release_named_root"),
+        "{}",
+        clear_err.message
+    );
+
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry)
+    );
+    assert!(engram_named_root_release_audit(&turn.state.inner.lock().unwrap()).is_empty());
+}
+
+#[test]
+fn legacy_unassociated_root_and_empty_claim_id_rows_preserve_release_guard() {
+    // Part A: legacy root without canonical run association must never lose
+    // its live-claim guard based on a single session's empty held list.
+    let (turn, tree) = root_fixture("legacy-guard-preserved");
+    request_fixture_name(&turn, Some(&tree)).unwrap();
+    let entry = turn.state.inner.lock().unwrap().engram_work_source_roots[0].clone();
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.engram_named_root_journal.clear();
+    }
+    transport.set_held(&turn.session_id, Vec::new());
+
+    let err = own_release(&turn.state, &turn.session_id, &entry, "legacy attempt")
+        .expect_err("legacy unassociated root keeps live-claim refusal");
+    assert_eq!(err.status, StatusCode::CONFLICT);
+    assert!(err.message.contains("current binding"), "{}", err.message);
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry)
+    );
+    assert!(
+        turn.record(|record| record.engram.unheld_work_binding.is_none()),
+        "legacy root must not mark holder unheld"
+    );
+
+    // Part B: canonical root with a legacy held row lacking claim_id is
+    // treated as inconclusive and keeps the live-claim refusal.
+    let (turn2, tree2) = root_fixture("empty-claim-id-inconclusive");
+    request_fixture_name(&turn2, Some(&tree2)).unwrap();
+    let entry2 = turn2.state.inner.lock().unwrap().engram_work_source_roots[0].clone();
+    let transport2 = SessionAwareHeldClaimsTransport::install(&turn2, &entry2.store.project_id);
+    install_proof(&turn2, &entry2, "completed");
+    transport2.set_held(
+        &turn2.session_id,
+        vec![EngramHeldClaim {
+            work_id: entry2.work_id.clone(),
+            short_ref: entry2.short_ref.clone(),
+            claim_id: String::new(),
+            claim_fence: entry2.claim_fence,
+            focused: true,
+            control_binding: None,
+        }],
+    );
+
+    let err2 = own_release(&turn2.state, &turn2.session_id, &entry2, "inconclusive row")
+        .expect_err("empty claim_id row must not prove absence");
+    assert_eq!(err2.status, StatusCode::CONFLICT);
+    assert!(err2.message.contains("current binding"), "{}", err2.message);
+    assert!(
+        turn2.record(|record| record.engram.unheld_work_binding.is_none()),
+        "inconclusive row must not mark holder unheld"
+    );
+}
+
+#[test]
+fn omit_clear_and_naming_sweep_do_not_mark_newer_concurrent_binding_unheld() {
+    // Part A: concurrent higher-fence binding installed during omit-path clear's
+    // off-lock held read must not be marked unheld by the stale empty read.
+    let (turn, tree) = root_fixture("clear-toctou-fence");
+    request_fixture_name(&turn, Some(&tree)).unwrap();
+    let (entry, initial_binding) = {
+        let inner = turn.state.inner.lock().unwrap();
+        let entry = inner.engram_work_source_roots[0].clone();
+        let binding = inner
+            .sessions
+            .iter()
+            .find(|r| r.session.id == turn.session_id)
+            .unwrap()
+            .engram
+            .work_binding
+            .clone()
+            .unwrap();
+        (entry, binding)
+    };
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+    transport.set_held(&turn.session_id, Vec::new());
+    install_proof(&turn, &entry, "live");
+
+    let mut newer_binding = initial_binding.clone();
+    newer_binding.claim_fence += 2;
+    newer_binding.work_revision += 2;
+    let hook_state = turn.state.clone();
+    let hook_session = turn.session_id.clone();
+    let hook_newer = newer_binding.clone();
+    TEST_ENGRAM_AFTER_SOURCE_ROOT_HELD_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let mut inner = hook_state.inner.lock().unwrap();
+            let index = inner.find_session_index(&hook_session).unwrap();
+            inner.sessions[index]
+                .engram
+                .set_confirmed_work_binding(hook_newer.clone());
+        }));
+    });
+
+    let err = clear_name(&turn.state, &turn.session_id, &entry)
+        .expect_err("live canonical run keeps the root");
+    assert_eq!(err.status, StatusCode::CONFLICT);
+    assert_eq!(
+        turn.record(|record| record.engram.active_cached_work_binding().cloned()),
+        Some(newer_binding),
+        "newer binding installed after held read must stay active"
+    );
+
+    // Part B: naming sweep must not mark a higher-fence successor in another
+    // session unheld when an older-fence naming finishes.
+    let (turn2, tree2, _transport2, entry2, successor_binding, successor) =
+        handoff_fixture("sweep-higher-fence-safe", false);
+    let mut higher_fence_binding = successor_binding.clone();
+    higher_fence_binding.claim_fence += 5;
+    higher_fence_binding.work_revision += 5;
+    {
+        let mut inner = turn2.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&successor).unwrap();
+        inner.sessions[idx]
+            .engram
+            .set_confirmed_work_binding(higher_fence_binding.clone());
+    }
+    // Predecessor's older-fence refresh succeeds while successor already holds
+    // a strictly higher fence cached in TermAl.
+    let older_held = held_claim_for(
+        &entry2,
+        Some(EngramControlWorkBinding {
+            claim_fence: entry2.claim_fence,
+            work_revision: successor_binding.work_revision - 1,
+            ..successor_binding.clone()
+        }),
+        entry2.claim_fence,
+    );
+    _transport2.set_held(&turn2.session_id, vec![older_held]);
+    let _ = turn2
+        .state
+        .name_engram_source_root(
+            &turn2.session_id,
+            EngramSourceRootRequest {
+                work: entry2.short_ref.clone(),
+                path: Some(Some(tree2.to_string_lossy().into_owned())),
+            },
+        )
+        .expect("older fence refresh completes");
+    let successor_active = {
+        let inner = turn2.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&successor).unwrap();
+        inner.sessions[idx]
+            .engram
+            .active_cached_work_binding()
+            .cloned()
+    };
+    assert_eq!(
+        successor_active,
+        Some(higher_fence_binding),
+        "older-fence naming sweep must never mark a higher-fence holder unheld"
+    );
+}
+
+#[test]
+fn selective_unheld_clearing_preserves_other_unheld_claim_and_clears_reconfirmed_claim() {
+    let (turn, tree) = root_fixture("selective-unheld-clearing");
+    request_fixture_name(&turn, Some(&tree)).unwrap();
+    let (entry_a, binding_a) = {
+        let inner = turn.state.inner.lock().unwrap();
+        let entry = inner.engram_work_source_roots[0].clone();
+        let binding = inner
+            .sessions
+            .iter()
+            .find(|r| r.session.id == turn.session_id)
+            .unwrap()
+            .engram
+            .work_binding
+            .clone()
+            .unwrap();
+        (entry, binding)
+    };
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry_a.store.project_id);
+
+    // Part A: re-confirming the exact same binding clears a prior unheld mark
+    // so live-claim protection is restored.
+    turn.record_mut(|record| record.engram.mark_work_binding_unheld(&binding_a));
+    assert!(turn.record(|record| record.engram.active_cached_work_binding().is_none()));
+    turn.record_mut(|record| record.engram.set_confirmed_work_binding(binding_a.clone()));
+    assert_eq!(
+        turn.record(|record| record.engram.active_cached_work_binding().cloned()),
+        Some(binding_a.clone())
+    );
+    transport.set_held(
+        &turn.session_id,
+        vec![held_claim_for(
+            &entry_a,
+            Some(binding_a.clone()),
+            binding_a.claim_fence,
+        )],
+    );
+    let err = own_release(&turn.state, &turn.session_id, &entry_a, "reconfirmed live")
+        .expect_err("reconfirmed live claim must be protected again");
+    assert_eq!(err.status, StatusCode::CONFLICT);
+    assert!(err.message.contains("current binding"), "{}", err.message);
+
+    // Part B: naming a second claim B mid-turn while active-turn work_binding
+    // stays on unheld claim A must keep A's unheld marker intact.
+    turn.begin("Active turn keeps claim A binding while naming claim B.");
+    turn.record_mut(|record| record.engram.mark_work_binding_unheld(&binding_a));
+    let mut binding_b = binding_a.clone();
+    binding_b.work_id = format!("{}-second", binding_a.work_id);
+    binding_b.claim_id = format!("{}-second", binding_a.claim_id);
+    binding_b.run_id = format!("{}-second", binding_a.run_id);
+    binding_b.root_execution_id = format!("{}-second", binding_a.root_execution_id);
+    let short_ref_b = format!("{}-b", entry_a.short_ref);
+    let tree_b = turn.root.join(".worktrees").join("retained-root-b");
+    run_git_test_command(
+        &turn.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "retained-root-b",
+            tree_b.to_str().unwrap(),
+        ],
+    );
+    turn.transport
+        .enable_named_roots(&turn.session_id, &binding_b);
+    transport.set_held(
+        &turn.session_id,
+        vec![EngramHeldClaim {
+            work_id: binding_b.work_id.clone(),
+            short_ref: short_ref_b.clone(),
+            claim_id: binding_b.claim_id.clone(),
+            claim_fence: binding_b.claim_fence,
+            focused: true,
+            control_binding: Some(binding_b.clone()),
+        }],
+    );
+    turn.state
+        .name_engram_source_root(
+            &turn.session_id,
+            EngramSourceRootRequest {
+                work: short_ref_b,
+                path: Some(Some(tree_b.to_string_lossy().into_owned())),
+            },
+        )
+        .expect("mid-turn naming of claim B succeeds");
+    assert_eq!(
+        turn.record(|record| record.engram.unheld_work_binding.clone()),
+        Some(binding_a),
+        "naming claim B must not clear claim A's unheld marker"
+    );
+    assert!(
+        turn.record(|record| record.engram.active_cached_work_binding().is_none()),
+        "claim A remains marked unheld after naming claim B"
+    );
+}
+
+#[test]
+fn operator_pending_audit_with_bystander_requested_by_cannot_be_replayed_as_own_release() {
+    let (turn, entry) = settled_root("operator-audit-spoof-guard", "completed");
+    let project = turn.record(|record| record.session.project_id.clone().unwrap());
+    let bystander = create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+    let mut orphan = entry.clone();
+    orphan.work_id = "orphan-work-spoof".to_owned();
+    orphan.claim_id = "orphan-claim-spoof".to_owned();
+    orphan.short_ref = "w-orphan-spoof".to_owned();
+    orphan.named_by_session = "session-gone".to_owned();
+    orphan.generation = entry.generation + 100;
+    turn.state
+        .inner
+        .lock()
+        .unwrap()
+        .engram_work_source_roots
+        .push(orphan.clone());
+
+    // An operator release records caller-supplied requestedBy matching bystander's
+    // session ID, and stalls before writer confirmation.
+    TEST_ENGRAM_NAMED_ROOT_RELEASE_UNCONFIRMED.with(|flag| flag.set(true));
+    let op_err = turn
+        .state
+        .release_engram_named_root(
+            Some(&bystander),
+            EngramNamedRootReleaseRequest {
+                project_id: orphan.store.project_id.clone(),
+                database_path: orphan.store.database_path.to_string_lossy().into_owned(),
+                work_id: orphan.work_id.clone(),
+                claim_id: orphan.claim_id.clone(),
+                generation: orphan.generation,
+                root: orphan.root.clone(),
+                reason: "operator cleanup".to_owned(),
+                requested_by: Some(bystander.clone()),
+            },
+        )
+        .expect_err("unconfirmed operator release leaves pending audit");
+    TEST_ENGRAM_NAMED_ROOT_RELEASE_UNCONFIRMED.with(|flag| flag.set(false));
+    assert_eq!(op_err.status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let bystander_err = own_release(&turn.state, &bystander, &orphan, "operator cleanup")
+        .expect_err("bystander must not replay an operator audit via own-release");
+    assert_eq!(bystander_err.status, StatusCode::CONFLICT);
+    let records = engram_named_root_release_audit(&turn.state.inner.lock().unwrap());
+    assert_eq!(records.len(), 1);
+    assert!(!records[0].acknowledged);
+    assert!(records[0].own_requester_session.is_none());
+}
+
+#[test]
+fn post_handoff_adopter_keeps_cleanup_eligibility_after_restart() {
+    let (turn, _tree, transport, entry, _binding, successor) =
+        handoff_fixture("post-handoff-restart-adopter", true);
+    let project = turn.record(|record| record.session.project_id.clone().unwrap());
+    let bystander = create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+
+    // Verify the adopter session identity was persisted on disk inside
+    // `acknowledged_root_binding`.
+    let saved = load_state(turn.state.persistence_path.as_path())
+        .expect("load persisted state")
+        .expect("state persisted");
+    let persisted_ack = saved
+        .engram_work_naming_history
+        .iter()
+        .find(|history| history.store == entry.store && history.work_id == entry.work_id)
+        .and_then(|history| history.acknowledged_root_binding.as_ref())
+        .expect("persisted acknowledged root binding");
+    assert_eq!(
+        persisted_ack.session_id.as_deref(),
+        Some(successor.as_str()),
+        "persisted acknowledged_root_binding must carry adopter session id"
+    );
+
+    // Simulate TermAl restart after successor called `done`: all runtime-only
+    // bindings are wiped, and Engram reports empty held claims + completed run.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        for session in &mut inner.sessions {
+            session.engram.work_binding = None;
+            session.engram.unheld_work_binding = None;
+            session.engram.named_root = None;
+        }
+    }
+    transport.set_held(&turn.session_id, Vec::new());
+    transport.set_held(&successor, Vec::new());
+    transport.set_held(&bystander, Vec::new());
+    install_proof(&turn, &entry, "completed");
+
+    // Unrelated bystander is still refused.
+    let bystander_err = own_release(&turn.state, &bystander, &entry, "not mine")
+        .expect_err("unrelated session remains refused after restart");
+    assert_eq!(bystander_err.status, StatusCode::CONFLICT);
+
+    // Adopting successor keeps full own-release and follow-up clear eligibility
+    // after restart even with runtime bindings cleared.
+    let released = own_release(&turn.state, &successor, &entry, "post-restart cleanup")
+        .expect("adopting successor may release after restart");
+    assert!(released.released);
+    assert_eq!(
+        engram_named_root_capacity(&turn.state.inner.lock().unwrap()),
+        0
+    );
+    let cleared = clear_name(&turn.state, &successor, &entry)
+        .expect("adopting successor clear agrees with published completion after restart");
+    assert!(
+        cleared.notice.contains("already ended by completion"),
+        "{}",
+        cleared.notice
+    );
+}
+
+struct ClockAdvancingHeldTransport {
+    inner: Arc<SessionAwareHeldClaimsTransport>,
+    clock: EngramBudgetClock,
+    advance_by: Duration,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl EngramControlTransport for ClockAdvancingHeldTransport {
+    fn request(
+        &self,
+        connection: &EngramConnectionConfig,
+        request: &EngramControlRequest,
+        timeout: Duration,
+    ) -> std::result::Result<Value, EngramTransportError> {
+        self.inner.request(connection, request, timeout)
+    }
+
+    fn read_work_binding(
+        &self,
+        connection: &EngramConnectionConfig,
+        preference: EngramBindingPreference<'_>,
+        timeout: Duration,
+    ) -> std::result::Result<Option<EngramControlWorkBinding>, EngramTransportError> {
+        self.inner
+            .read_work_binding(connection, preference, timeout)
+    }
+
+    fn read_held_claims(
+        &self,
+        connection: &EngramConnectionConfig,
+        timeout: Duration,
+    ) -> std::result::Result<EngramHeldClaims, EngramTransportError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let result = self.inner.read_held_claims(connection, timeout);
+        self.clock.advance(self.advance_by);
+        result
+    }
+
+    fn shutdown_session(&self, session_id: &str) {
+        self.inner.shutdown_session(session_id);
+    }
+}
+
+#[test]
+fn holder_verification_respects_shared_budget_and_fails_closed_when_exhausted() {
+    // Bridge timeout must cover the shared holder-verification budget.
+    assert!(
+        DelegationLongCall::NamedRootRelease.budget(Duration::ZERO)
+            >= ENGRAM_NAMED_ROOT_RELEASE_FLIGHT_WAIT
+                + ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET
+                + ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET
+                + ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET * 2
+                + ENGRAM_MIN_CALL_TIMEOUT
+    );
+
+    let (turn, _tree, base_transport, entry, successor_binding, successor) =
+        handoff_fixture("holder-verify-shared-budget", false);
+    // Give both predecessor and successor stale cached work_bindings so two
+    // holders would need verification.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&successor).unwrap();
+        inner.sessions[idx]
+            .engram
+            .set_confirmed_work_binding(successor_binding);
+    }
+    base_transport.set_held(&turn.session_id, Vec::new());
+    base_transport.set_held(&successor, Vec::new());
+    install_proof(&turn, &entry, "completed");
+
+    let clock = turn.state.engram_budget_clock();
+    let metered = Arc::new(ClockAdvancingHeldTransport {
+        inner: base_transport,
+        clock,
+        advance_by: ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET + Duration::from_secs(1),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    turn.state.install_control_test_transport(metered.clone());
+
+    let err = own_release(&turn.state, &turn.session_id, &entry, "slow holder scan")
+        .expect_err("exhausted holder-verify budget must fail closed");
+    assert_eq!(err.status, StatusCode::CONFLICT);
+    assert!(err.message.contains("current binding"), "{}", err.message);
+    assert_eq!(
+        metered.reads.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "loop must stop once the shared holder-verification budget expires"
+    );
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry),
+        "root stays retained when a cached holder remained unverified"
+    );
+}
+
+#[test]
+fn legacy_clear_followed_by_release_keeps_guard_and_never_points_to_clear() {
+    let (turn, tree) = root_fixture("legacy-clear-then-release");
+    request_fixture_name(&turn, Some(&tree)).unwrap();
+    let entry = turn.state.inner.lock().unwrap().engram_work_source_roots[0].clone();
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+    // Remove canonical journal to model a legacy unassociated root after handoff.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.engram_named_root_journal.clear();
+    }
+    transport.set_held(&turn.session_id, Vec::new());
+
+    let clear_err = clear_name(&turn.state, &turn.session_id, &entry)
+        .expect_err("legacy unassociated root cannot be cleared without canonical journal");
+    assert_eq!(clear_err.status, StatusCode::CONFLICT);
+    assert!(
+        turn.record(|record| record.engram.unheld_work_binding.is_none()),
+        "failed clear on a legacy root must not mark the cached holder unheld"
+    );
+
+    let release_err = own_release(&turn.state, &turn.session_id, &entry, "after failed clear")
+        .expect_err("release after failed legacy clear must keep the live-claim guard");
+    assert_eq!(release_err.status, StatusCode::CONFLICT);
+    assert!(
+        release_err.message.contains("current binding"),
+        "{}",
+        release_err.message
+    );
+    assert!(
+        !release_err.message.contains("termal_name_source_root"),
+        "unverified legacy fallback must not point to termal_name_source_root: {}",
+        release_err.message
+    );
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry)
+    );
+}
+
+#[test]
+fn pre_upgrade_canonical_own_audit_replays_and_preserves_reason_conflict_contract() {
+    // Part A: pre-upgrade pending canonical audit written without
+    // `own_requester_session` can still be resumed by the original naming session.
+    let (turn, entry) = settled_root("pre-upgrade-canonical-audit", "completed");
+    let project = turn.record(|record| record.session.project_id.clone().unwrap());
+    let bystander = create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+
+    TEST_ENGRAM_NAMED_ROOT_RELEASE_UNCONFIRMED.with(|flag| flag.set(true));
+    let pending_err = own_release(&turn.state, &turn.session_id, &entry, "pre-upgrade reason")
+        .expect_err("unconfirmed own canonical release leaves pending audit");
+    TEST_ENGRAM_NAMED_ROOT_RELEASE_UNCONFIRMED.with(|flag| flag.set(false));
+    assert_eq!(pending_err.status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    // Strip `own_requester_session` to model an audit persisted before the upgrade.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        assert_eq!(inner.engram_named_root_release_audit.len(), 1);
+        assert_eq!(
+            inner.engram_named_root_release_audit[0].route,
+            EngramNamedRootReleaseRoute::Canonical.label()
+        );
+        inner.engram_named_root_release_audit[0].own_requester_session = None;
+    }
+
+    // Bystander still cannot replay it, even if requested_by matched bystander.
+    let bystander_err = own_release(&turn.state, &bystander, &entry, "pre-upgrade reason")
+        .expect_err("bystander cannot replay pre-upgrade canonical audit");
+    assert_eq!(bystander_err.status, StatusCode::CONFLICT);
+
+    // Original naming session replays and acknowledges its pre-upgrade canonical audit.
+    let resumed = own_release(&turn.state, &turn.session_id, &entry, "pre-upgrade reason")
+        .expect("original namer replays pre-upgrade canonical own-release audit");
+    assert!(resumed.released);
+    assert!(engram_named_root_release_audit(&turn.state.inner.lock().unwrap())[0].acknowledged);
+
+    // Part B: replaying the exact same own audit with the unchanged reason
+    // returns current_state, while changing the reason preserves the audit
+    // conflict contract without mutating the recorded audit.
+    let replay = own_release(&turn.state, &turn.session_id, &entry, "pre-upgrade reason")
+        .expect("unchanged own canonical audit replay returns current_state");
+    assert!(replay.released);
+    assert_eq!(replay.resolution, "current_state");
+    let changed = own_release(&turn.state, &turn.session_id, &entry, "different reason")
+        .expect_err("changed reason on the requester's own audit keeps the conflict contract");
+    assert_eq!(changed.status, StatusCode::CONFLICT);
+    let audits = engram_named_root_release_audit(&turn.state.inner.lock().unwrap());
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0].reason, "pre-upgrade reason");
+}

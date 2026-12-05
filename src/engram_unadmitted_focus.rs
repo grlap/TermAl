@@ -413,6 +413,9 @@ impl AppState {
                 "saving prospective focus: {error}"
             )));
         }
+        inner.sessions[index]
+            .engram
+            .clear_unheld_work_binding_matching(&binding);
         Ok(())
     }
 

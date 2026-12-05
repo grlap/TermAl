@@ -1813,6 +1813,7 @@ fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections()
         route: "operator".into(),
         reason: "cleanup".into(),
         requested_by: None,
+        own_requester_session: None,
         lifecycle: "open".into(),
         released_at: stamp_now(),
         authority_owner: None,

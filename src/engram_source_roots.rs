@@ -2126,6 +2126,9 @@ impl AppState {
                     "persisting naming binding: {error:#}"
                 )));
             }
+            inner.sessions[index]
+                .engram
+                .clear_unheld_work_binding_matching(&association.binding);
             Self::engram_source_root_target_locked(&inner, session_id)
                 .map_err(ApiError::conflict)?
                 .ok_or_else(|| ApiError::conflict("ordinary naming connection disappeared"))
@@ -2216,8 +2219,7 @@ impl AppState {
                     inner.find_session_index(session_id).is_some_and(|index| {
                         inner.sessions[index]
                             .engram
-                            .work_binding
-                            .as_ref()
+                            .active_cached_work_binding()
                             .is_none_or(|binding| {
                                 binding.work_id != root.work_id || binding.claim_id != root.claim_id
                             })
@@ -2337,10 +2339,13 @@ impl AppState {
                 .iter()
                 .any(|claim| claim.work_id == work || claim.short_ref == work)
         {
-            // Completion has ended the claim. Only its exact acknowledged
-            // retirement can answer without entering a new authority transition.
-            {
-                let inner = self.inner.lock().expect("state mutex poisoned");
+            // Completion or an accepted handoff has ended this session's hold.
+            // When the held list is complete (`omitted == 0`), mark any stale
+            // cached work_binding for this item unheld so status and release
+            // views stop reporting it as current. Only an exact acknowledged
+            // completion retirement answers without a new authority transition.
+            let own_authorized = {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let current = Self::engram_source_root_target_locked(&inner, session_id)
                     .ok()
                     .flatten();
@@ -2354,14 +2359,44 @@ impl AppState {
                         "Engram project or store changed while the retained root was being cleared",
                     ));
                 }
+                let legacy_unassociated = clear_selection
+                    .as_ref()
+                    .filter(|root| root.store == store)
+                    .is_some_and(|root| engram_named_root_association(&inner, root).is_none());
+                if held.omitted == 0
+                    && !legacy_unassociated
+                    && !held.items.iter().any(|claim| {
+                        claim.claim_id.is_empty()
+                            && (claim.work_id == work || claim.short_ref == work)
+                    })
+                    && let Some(index) = inner.find_session_index(session_id)
+                    && let Some(binding) = target.work_binding.as_ref().filter(|binding| {
+                        binding.work_id == work
+                            || clear_selection.as_ref().is_some_and(|root| {
+                                root.store == store
+                                    && binding.work_id == root.work_id
+                                    && binding.claim_id == root.claim_id
+                            })
+                    })
+                {
+                    inner.sessions[index]
+                        .engram
+                        .mark_work_binding_unheld(binding);
+                }
                 if let Some(completed) =
                     engram_completed_own_root_clear_locked(&inner, &store, session_id, &work)
                 {
                     return Ok(completed);
                 }
-            }
+                clear_selection
+                    .as_ref()
+                    .filter(|root| root.store == store)
+                    .is_some_and(|root| {
+                        engram_named_root_own_session_authorized(&inner, session_id, root)
+                    })
+            };
             if let Some(root) = clear_selection.as_ref().filter(|root| root.store == store) {
-                if root.named_by_session != session_id {
+                if !own_authorized {
                     return Err(ApiError::conflict(
                         "not the naming session; another reader cannot confer ownership of this retained name",
                     ));
@@ -3063,6 +3098,7 @@ impl AppState {
         .map(|selection| EngramAcknowledgedRootBinding {
             selection: selection.clone(),
             binding: association.binding.clone(),
+            session_id: Some(session_id.to_owned()),
         });
         let previous_acknowledged = inner
             .engram_work_naming_history
@@ -3134,6 +3170,41 @@ impl AppState {
         let index = inner.find_session_index(session_id).ok_or_else(|| {
             ApiError::conflict("naming session disappeared after persistence acknowledgement")
         })?;
+        // Engram just proved `session_id` holds `association.binding`: clear
+        // any matching unheld marker on `session_id` (without clearing an
+        // unrelated unheld binding kept on an active turn), and mark any other
+        // same-store session's older-or-equal cached `work_binding` for the
+        // same claim unheld so status and release checks never report two
+        // holders for one claim or overwrite a newer higher-fence successor.
+        inner.sessions[index]
+            .engram
+            .clear_unheld_work_binding_matching(&association.binding);
+        let stale_other_holders = inner
+            .sessions
+            .iter()
+            .enumerate()
+            .filter_map(|(other_index, other)| {
+                if other.session.id == session_id {
+                    return None;
+                }
+                if engram_session_reader_view_locked(&inner, &other.session.id)
+                    .is_none_or(|view| view.store != Some(&store))
+                {
+                    return None;
+                }
+                let binding = other.engram.work_binding.as_ref().filter(|binding| {
+                    binding.work_id == claim.work_id
+                        && binding.claim_id == claim.claim_id
+                        && binding.claim_fence <= claim.claim_fence
+                })?;
+                Some((other_index, binding.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (other_index, binding) in stale_other_holders {
+            inner.sessions[other_index]
+                .engram
+                .mark_work_binding_unheld(&binding);
+        }
         // An acknowledged explicit clear supersedes only instructions that
         // existed when this request began. Absence or an Ended read alone
         // never means the holder deliberately cleared a name. This changes
