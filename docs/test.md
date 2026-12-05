@@ -462,10 +462,15 @@ creating an untracked report makes committed input ineligible.
 
 **Flutter and Dart.** A focused `flutter test` or `dart test` runs as an
 ordinary command: the launcher adds no reporter argument and the run earns
-no Test credit. The one SDK-specific behavior is on Windows, where the
-launcher starts the SDK batch shims (`flutter.bat`, `dart.bat`) for these
-two commands and rejects shell metacharacters in their arguments and in the
-SDK path. To register a Dart or Flutter test run, declare the command and its
+no Test credit. The one SDK-specific behavior is how the launcher finds the
+executable on Windows. `flutter` resolves to the SDK batch shim
+`flutter.bat`. `dart` resolves, in each `PATH` directory in turn, to the
+native `dart.exe`, and to the batch shim `dart.bat` when that directory has
+no `dart.exe`; a command that names `dart.exe` directly also starts it
+natively. When the executable it selects is a batch shim, the launcher starts
+it through `cmd.exe` and rejects shell metacharacters in the arguments and in
+the shim's path. A native `dart.exe` receives its arguments like any other
+command. To register a Dart or Flutter test run, declare the command and its
 JSON artifact as described in
 [declared test commands](features/declared-test-commands.md).
 
