@@ -24,12 +24,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The launcher's Dart SDK route is removed on Greg's decision: no reporter argument, no Dart report parsing or report hashing, no Test credit for focused flutter/dart runs; the Dart report module and its Rust verification path are deleted. The Windows batch-shim launch (flutter.bat / dart.bat through the quoted cmd.exe route) stays on Greg's word. Hashing inventory recorded in note 46ec6e62506943609f21b27e73c6e0fb. Landed and installed as 661d7d68091d46c1e8281ab00bf77266053bb0eb (FULL test-b8caa309-e562-4c5c-910b-a99b8f7c5d4c PASS, release test-1b0aa2c9-7394-4aab-86f3-1d0e9d1d6980 PASS, installed 2026-12-05T09:21:34Z; the running host keeps the previous build until Greg restarts it). The first post-landing evaluation failed the documentation criterion on one Windows sentence; that sentence was corrected by follow-up w-26f82879a986, landed as d5b7bc0125492c5642f51b8028cdd07edbdcbac6. Re-evaluation a0c42b5d809e48b3b0a284eb9a14f786 on the root aligned to d5b7bc01, with launcher check test-ccdadb92-666f-477d-9013-fc3661611dfc PASS there: 7 of 7 pass. Open follow-ups filed separately: w-0f2a96becdfa (doubled-extension .bat bypass of the quoted route, pre-existing).",
+    "completed_at": "2026-12-05T10:17:50.698794600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

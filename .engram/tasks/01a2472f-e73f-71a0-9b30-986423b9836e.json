@@ -1,0 +1,32 @@
+{
+  "id": "01a2472f-e73f-71a0-9b30-986423b9836e",
+  "external_ref": null,
+  "title": "Keep the Merger FULL queue moving when its slot becomes free",
+  "outcome": "A free TermAl FULL integration slot with pending READY entries leads to the first eligible gate starting or to a concrete recovery action without a prompt from Greg. Fix the transition from prior gate and post-push completion to the next candidate. Align the canonical team-role guidance, TermAl integration and wait procedures, and the tracked coordination model. Reuse existing event-driven notification and recovery mechanisms wherever they provide the required behavior. Preserve autonomous focused checks, priority then arrival order among eligible packages, one FULL slot, and the standing exact-input and review rules.",
+  "acceptance": [
+    "When the FULL slot becomes free with work queued, the Merger examines the queue in that continuation and starts the first eligible candidate in priority and arrival order. If an earlier entry cannot start, the Merger records the specific blocker and sends one actionable escalation to its recovery owner while proceeding to the next eligible entry.",
+    "If all queued entries are blocked, an explicit next event and independently owned recovery route get the queue checked again without operator prompts. A settled prior package and ACK of its notice cannot silently terminate unhandled queued work. The workflow adds no gate, approval, or queue dependency to focused checks.",
+    "The tracked coordination model and bounded TLC controls exercise release of the slot with two queued entries, the first eligible and first blocked cases, and a missed recovery wake. Positive controls make progress and the negative control that stops after pre-check or ACK fails the expected temporal property. Retain the original outcome evidence on this work item.",
+    "The revised procedures and implementation, if needed, go through the normal review pair and applicable exact-input landing gate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "full-gate",
+    "team-roles",
+    "tla-plus"
+  ],
+  "assigned_to": "session-21463",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

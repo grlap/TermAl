@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "docs/test.md's Flutter and Dart paragraph now states Windows resolution as the launcher performs it: flutter starts flutter.bat; dart starts dart.exe when one precedes dart.bat in a PATH directory or is named explicitly, and dart.bat otherwise; the cmd.exe route and shell-metacharacter rejection apply only to a batch shim. One path, Markdown-only route, review pair clean on the byte-identical contribution, re-verified on the moved base. Landed as d5b7bc0125492c5642f51b8028cdd07edbdcbac6; doc-link checks test-272422bf-b88a-430c-9e0f-e11fb52fb212 and test-e450cb21-5e0b-424a-a090-bb30365b5393 PASS on that commit; independent evaluation 31157ec891f6494b8a456c74bb3069b1, 2 of 2 pass (an earlier attempt's identical verdicts were refused only because the first check predated the root's re-naming after the handback).",
+    "completed_at": "2026-12-05T10:14:17.628867900Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

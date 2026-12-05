@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Six reporting-fixture tests no longer wait out the 40 s capture shutdown backstop: the fixture opens the fake producer's reply gate before the host stops, and the restart test expires the shutdown wait through the existing test hook. One test file changed (src/tests/engram_unadmitted_runtime_reporting.rs), no production change, every assertion kept. Six tests 40.2-40.6 s each before, 0.5-1.5 s after (sum 242.0 s to about 6 s). Landed as e1d8a266ae6a682c3b67040b592776184541de6a; FULL test-611fd400-c35c-4db5-9d30-33028b650bfb PASS; landed-commit check test-f36e523d-b565-499c-b462-b34aa922349b PASS; independent evaluation 35aeb71640bc4e4ab74d5398209f52e0, 4 of 4 pass.",
+    "completed_at": "2026-12-05T10:11:06.246412500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
