@@ -1131,6 +1131,7 @@ fn start_codex_runtime_process(
                 session_state.turn_id = None;
                 session_state.completed_turn_id = None;
                 session_state.turn_started = false;
+                session_state.turn_started_at = None;
             }
         });
     }
@@ -2073,6 +2074,36 @@ pub(crate) fn finish_shared_codex_thread_setup(
     Ok(())
 }
 
+#[cfg(test)]
+static TEST_CODEX_TURN_START_WAITER_DONE: LazyLock<Mutex<HashMap<String, mpsc::Sender<()>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+struct TestCodexTurnStartWaiterDone(String);
+
+#[cfg(test)]
+impl Drop for TestCodexTurnStartWaiterDone {
+    fn drop(&mut self) {
+        if let Some(tx) = TEST_CODEX_TURN_START_WAITER_DONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0)
+        {
+            let _ = tx.send(());
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn register_codex_turn_start_waiter_done(request_id: &str) -> mpsc::Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    TEST_CODEX_TURN_START_WAITER_DONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(request_id.to_owned(), tx);
+    rx
+}
+
 /// Sends `turn/start` as a fire-and-forget request and spawns a waiter thread
 /// for the response. Called directly when the thread id is already known, or
 /// via the `StartTurnAfterSetup` command after thread setup completes.
@@ -2516,6 +2547,8 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
     let wait_session_id = session_id.to_owned();
     let launch_thread = thread_id.to_owned();
     std::thread::spawn(move || {
+        #[cfg(test)]
+        let _waiter_done = TestCodexTurnStartWaiterDone(request_id.clone());
         // Same liveness-scaled wait as thread setup: a busy server can ack
         // `turn/start` late without being dead, and the ack mattering less
         // than the events does not make a spurious runtime-wide failure okay.
@@ -2575,6 +2608,20 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                             && wait_state.session_matches_runtime_token(&wait_session_id, &token)
                         {
                             let native = turn_result.pointer("/turn/id").and_then(Value::as_str);
+                            let closed_duration_ms = launcher_queue
+                                .lock()
+                                .expect("Codex launch queue poisoned")
+                                .closed_turn_duration_ms
+                                .take();
+                            if let (Some(native_turn_id), Some(duration_ms)) =
+                                (native, closed_duration_ms)
+                            {
+                                wait_state.codex_token_usage.record_turn_duration(
+                                    &wait_session_id,
+                                    native_turn_id,
+                                    duration_ms,
+                                );
+                            }
                             session_state.turn_state.confirm_launcher_turn(
                                 Some(&launch_thread),
                                 Some(active_turn_generation),

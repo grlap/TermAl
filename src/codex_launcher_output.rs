@@ -26,6 +26,7 @@ pub(crate) struct CodexLaunchQueue {
     // Preserve proof only for the original request after its ID-less close.
     pub(crate) closed_request: Option<String>,
     pub(crate) closed_at: Option<std::time::Instant>,
+    pub(crate) closed_turn_duration_ms: Option<u64>,
 }
 
 #[derive(Default)]

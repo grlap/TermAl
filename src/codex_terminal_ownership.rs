@@ -201,6 +201,9 @@ pub(crate) fn apply_owned_shared_codex_notification(
         && shared_codex_event_turn_id(message).is_none())
     .then(|| shared.pending_turn_start_request_id.clone())
     .flatten();
+    let early_close_started_at = early_close_request
+        .as_ref()
+        .and_then(|_| shared.turn_started_at);
     let identity = terminal
         .then(|| SharedCodexTerminalIdentity::capture(state, session_id, runtime, shared))
         .flatten();
@@ -230,6 +233,7 @@ pub(crate) fn apply_owned_shared_codex_notification(
         turn_id,
         completed_turn_id,
         turn_started,
+        turn_started_at,
         turn_state,
         ..
     } = shared;
@@ -247,6 +251,7 @@ pub(crate) fn apply_owned_shared_codex_notification(
         turn_id,
         completed_turn_id,
         turn_started,
+        turn_started_at,
         pending_turn_start_request_id,
         turn_started_watchdog_cancel_tx,
         turn_started_before_response,
@@ -283,6 +288,8 @@ pub(crate) fn apply_owned_shared_codex_notification(
             .expect("Codex launch queue poisoned");
         queue.closed_request = Some(request);
         queue.closed_at = Some(std::time::Instant::now());
+        queue.closed_turn_duration_ms = early_close_started_at
+            .map(|started| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
     }
     match (identity, effect) {
         (Some(owner), Some(outcome)) => Ok(Some(SharedCodexTerminalEffect { owner, outcome })),

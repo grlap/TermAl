@@ -1138,6 +1138,7 @@ impl AppState {
             shared_codex_workspace_write_runtime: Arc::new(Mutex::new(None)),
             owned_codex_servers: OwnedCodexServerRegistry::default(),
             codex_account: Arc::default(),
+            codex_token_usage: Arc::default(),
             shared_codex_exit_claims: Arc::new(Mutex::new(HashSet::new())),
             agent_runtime_spawning_enabled: true,
             #[cfg(test)]

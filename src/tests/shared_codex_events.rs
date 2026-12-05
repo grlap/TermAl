@@ -4585,6 +4585,7 @@ fn shared_codex_turn_completed_error_clears_recorder_state() {
                 turn_id: Some("turn-1".to_owned()),
                 completed_turn_id: None,
                 turn_started: true,
+                turn_started_at: None,
                 turn_state: CodexTurnState {
                     current_agent_message_id: Some("stream-message".to_owned()),
                     assistant_output_started: true,
@@ -4911,6 +4912,7 @@ fn shared_codex_error_notification_clears_recorder_state() {
                 turn_id: Some("turn-1".to_owned()),
                 completed_turn_id: None,
                 turn_started: true,
+                turn_started_at: None,
                 turn_state: CodexTurnState {
                     current_agent_message_id: Some("stream-message".to_owned()),
                     assistant_output_started: true,

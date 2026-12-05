@@ -394,6 +394,10 @@ fn app_router_with_acceptance_policy_limiter(
             get(get_mailbox_relay_wake_diagnostics),
         )
         .route(
+            "/api/diagnostics/codex-token-usage",
+            get(get_codex_token_usage_diagnostics),
+        )
+        .route(
             "/api/federation/peers/{id}/enroll",
             post(enroll_federation_satellite),
         )
@@ -1839,6 +1843,8 @@ mod claude_read_only_refusal;
 use claude_read_only_refusal::*;
 mod repl_codex;
 use repl_codex::*;
+mod codex_token_usage;
+use codex_token_usage::*;
 mod api;
 use api::*;
 mod http_write_chunks;

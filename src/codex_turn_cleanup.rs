@@ -331,6 +331,7 @@ pub(crate) fn clear_shared_codex_turn_session_state(session_state: &mut SharedCo
     session_state.active_turn_generation = None;
     session_state.turn_id = None;
     session_state.turn_started = false;
+    session_state.turn_started_at = None;
     clear_shared_codex_completed_turn_state_fields(
         &mut session_state.completed_turn_id,
         &mut session_state.turn_state,

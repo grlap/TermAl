@@ -61,6 +61,7 @@ mod capture_shutdown_regressions;
 mod codex_terminal_reset;
 mod codex_thread_recovery;
 mod codex_threads;
+mod codex_token_usage;
 mod conversation_markers;
 mod coordination_board_routes;
 mod coordination_instructions;
@@ -792,6 +793,7 @@ fn clear_shared_codex_turn_session_state_resets_turn_local_fields_and_preserves_
         turn_id: Some("turn-1".to_owned()),
         completed_turn_id: Some("turn-0".to_owned()),
         turn_started: true,
+        turn_started_at: Some(std::time::Instant::now()),
         turn_state: CodexTurnState {
             launcher_output: HashMap::new(),
             current_agent_message_id: Some("assistant-1".to_owned()),
@@ -828,6 +830,7 @@ fn clear_shared_codex_turn_session_state_resets_turn_local_fields_and_preserves_
     ));
     assert_eq!(session_state.thread_id.as_deref(), Some("thread-1"));
     assert_eq!(session_state.turn_id, None);
+    assert!(session_state.turn_started_at.is_none());
     assert_eq!(session_state.completed_turn_id, None);
     assert!(!session_state.turn_started);
     assert_eq!(session_state.turn_state.current_agent_message_id, None);
@@ -1072,6 +1075,7 @@ pub(crate) fn test_app_state() -> AppState {
         shared_codex_workspace_write_runtime: Arc::new(Mutex::new(None)),
         owned_codex_servers: OwnedCodexServerRegistry::default(),
         codex_account: Arc::default(),
+        codex_token_usage: Arc::default(),
         shared_codex_exit_claims: Arc::new(Mutex::new(HashSet::new())),
         agent_runtime_spawning_enabled: false,
         test_acp_runtime_overrides: Arc::new(Mutex::new(Vec::new())),

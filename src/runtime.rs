@@ -1005,6 +1005,7 @@ pub(crate) struct SharedCodexSessionState {
     pub(crate) turn_id: Option<String>,
     pub(crate) completed_turn_id: Option<String>,
     pub(crate) turn_started: bool,
+    pub(crate) turn_started_at: Option<std::time::Instant>,
     pub(crate) turn_state: CodexTurnState,
 }
 

@@ -367,6 +367,9 @@ pub(crate) fn handle_shared_codex_app_server_message(
 
     let Some(session_id) = session_id_from_thread.or_else(session_id_from_turn) else {
         if message_thread_id.is_some() {
+            if method == "thread/tokenUsage/updated" {
+                state.codex_token_usage.note_unmatched_event();
+            }
             trace_shared_codex_event(
                 "drop",
                 method,
@@ -418,8 +421,11 @@ pub(crate) fn handle_shared_codex_app_server_message(
             | "thread/realtime/itemAdded"
             | "thread/realtime/outputAudio/delta"
             | "thread/realtime/started"
-            | "thread/status/changed"
-            | "thread/tokenUsage/updated" => return Ok(()),
+            | "thread/status/changed" => return Ok(()),
+            "thread/tokenUsage/updated" => {
+                state.codex_token_usage.note_unmatched_event();
+                return Ok(());
+            }
             _ => {
                 if let Some(notice) = build_shared_codex_runtime_notice(method, message) {
                     state.note_codex_notice(notice)?;
@@ -483,6 +489,9 @@ pub(crate) fn handle_shared_codex_app_server_message(
         }
     }
     if !state.session_matches_runtime_token(&session_id, &runtime_token) {
+        if method == "thread/tokenUsage/updated" {
+            state.codex_token_usage.note_unmatched_event();
+        }
         trace_shared_codex_event(
             "drop",
             method,
@@ -637,6 +646,7 @@ pub(crate) fn handle_shared_codex_app_server_message(
         return Ok(());
     }
     if method != "turn/started"
+        && method != "thread/tokenUsage/updated"
         && *turn_started_before_response
         && turn_id.is_none()
         && event_turn_id.is_some()
@@ -787,11 +797,11 @@ pub(crate) fn handle_shared_codex_app_server_message(
 /// the appropriate per-event handler. Owns the session-scoped mutable
 /// state: thread-id registration on `thread/started`, turn-id tracking
 /// and recorder finalize on `turn/started`/`turn/completed`, error
-/// handling (retryable vs fatal), and subagent-result flushing. Quietly
-/// ignores events whose turn id does not match the active turn via the
+/// handling (retryable vs fatal), subagent-result flushing, and per-turn
+/// token-usage telemetry recording. Quietly ignores events whose turn id does
+/// not match the active turn via the
 /// `shared_codex_app_server_event_matches_active_turn` guard, and drops
-/// uninteresting realtime/token-usage notifications that TermAl does
-/// not surface.
+/// uninteresting realtime notifications that TermAl does not surface.
 pub(crate) fn handle_shared_codex_app_server_notification(
     method: &str,
     message: &Value,
@@ -804,6 +814,7 @@ pub(crate) fn handle_shared_codex_app_server_notification(
     turn_id: &mut Option<String>,
     completed_turn_id: &mut Option<String>,
     turn_started: &mut bool,
+    turn_started_at: &mut Option<std::time::Instant>,
     pending_turn_start_request_id: &mut Option<String>,
     turn_started_watchdog_cancel_tx: &mut Option<mpsc::Sender<()>>,
     turn_started_before_response: &mut bool,
@@ -964,6 +975,7 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                     *turn_id = None;
                     *completed_turn_id = None;
                     *turn_started = false;
+                    *turn_started_at = None;
                     *turn_started_before_response = false;
                 }
                 let mut thread_sessions = thread_sessions
@@ -1007,6 +1019,9 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                 // reconcile without losing the sole request identity.
                 *completed_turn_id = None;
                 *turn_started = true;
+                if turn_started_at.is_none() {
+                    *turn_started_at = Some(std::time::Instant::now());
+                }
                 // The sole armed turn started: Codex took up the prompt, so a
                 // receipted delivery is accepted even before the `turn/start`
                 // response, which a notification can overtake
@@ -1080,6 +1095,9 @@ pub(crate) fn handle_shared_codex_app_server_notification(
             *turn_id = next_turn_id;
             *completed_turn_id = None;
             *turn_started = true;
+            if (turn_changed && !*turn_started_before_response) || turn_started_at.is_none() {
+                *turn_started_at = Some(std::time::Instant::now());
+            }
             *turn_started_before_response = false;
             // Codex took up the prompt: a receipted delivery is accepted,
             // whether or not the `turn/start` response came first.
@@ -1154,6 +1172,23 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                         Some("error"),
                     );
                     let compacted = turn_state.remote_compaction_progressed;
+                    let proven_duration_turn_id = match (
+                        turn_id.as_deref().filter(|_| !turn_id_provisional),
+                        event_turn_id,
+                    ) {
+                        (Some(active), Some(event)) if active != event => None,
+                        (Some(active), _) => Some(active),
+                        (None, Some(event)) => Some(event),
+                        (None, None) => None,
+                    };
+                    let duration_ms = turn_started_at.take().map(|started| {
+                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                    });
+                    if let (Some(tid), Some(ms)) = (proven_duration_turn_id, duration_ms) {
+                        state
+                            .codex_token_usage
+                            .record_turn_duration(session_id, tid, ms);
+                    }
                     *turn_id = None;
                     *completed_turn_id = None;
                     *turn_started = false;
@@ -1193,6 +1228,23 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                 pending_turn_start_request_id.as_deref(),
                 Some("success"),
             );
+            let proven_duration_turn_id = match (
+                turn_id.as_deref().filter(|_| !turn_id_provisional),
+                event_turn_id,
+            ) {
+                (Some(active), Some(event)) if active != event => None,
+                (Some(active), _) => Some(active),
+                (None, Some(event)) => Some(event),
+                (None, None) => None,
+            };
+            let duration_ms = turn_started_at
+                .take()
+                .map(|started| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+            if let (Some(tid), Some(ms)) = (proven_duration_turn_id, duration_ms) {
+                state
+                    .codex_token_usage
+                    .record_turn_duration(session_id, tid, ms);
+            }
             *completed_turn_id = terminal_turn_id;
             *turn_id = None;
             *turn_started = false;
@@ -1536,6 +1588,15 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                 recorder,
             )?;
         }
+        "thread/tokenUsage/updated" => {
+            record_shared_codex_token_usage(
+                state,
+                session_id,
+                session_thread_id.as_deref(),
+                event_thread,
+                message,
+            );
+        }
         "thread/status/changed"
         | "turn/diff/updated"
         | "turn/plan/updated"
@@ -1546,7 +1607,6 @@ pub(crate) fn handle_shared_codex_app_server_notification(
         | "item/reasoning/summaryPartAdded"
         | "item/reasoning/textDelta"
         | "serverRequest/resolved"
-        | "thread/tokenUsage/updated"
         | "thread/name/updated"
         | "thread/closed"
         | "thread/realtime/started"
@@ -1579,6 +1639,23 @@ pub(crate) fn handle_shared_codex_app_server_notification(
             } else {
                 let confirmed_terminal = *turn_started && event_turn_id.is_some();
                 let compacted = turn_state.remote_compaction_progressed;
+                let duration_turn_id = match (
+                    turn_id.as_deref().filter(|_| !turn_id_provisional),
+                    event_turn_id,
+                ) {
+                    (Some(active), Some(event)) if active != event => None,
+                    (Some(active), _) => Some(active),
+                    (None, Some(event)) => Some(event),
+                    (None, None) => None,
+                };
+                let duration_ms = turn_started_at.take().map(|started| {
+                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                });
+                if let (Some(tid), Some(ms)) = (duration_turn_id, duration_ms) {
+                    state
+                        .codex_token_usage
+                        .record_turn_duration(session_id, tid, ms);
+                }
                 *turn_id = None;
                 *completed_turn_id = None;
                 *turn_started = false;
