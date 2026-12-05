@@ -909,14 +909,15 @@ impl AppState {
         message_limit: usize,
         min_remote_revision: Option<u64>,
         delta_expectation: Option<RemoteDeltaHydrationExpectation>,
-        request_timeout: Duration,
+        request_timeout: impl Into<Option<Duration>>,
         expected_remote: Option<&RemoteConfig>,
         expected_connection: Option<&RemoteConnection>,
         expected_state_continuity_generation: Option<u64>,
     ) -> Result<SessionResponse, ApiError> {
         let query = vec![("tail".to_owned(), message_limit.to_string())];
-        let (remote_response, response_lease): (SessionResponse, RemoteRequestLease) =
-            self.remote_registry.request_json_with_timeout_and_lease(
+        let (remote_response, response_lease): (SessionResponse, RemoteRequestLease) = self
+            .remote_registry
+            .request_json_with_optional_timeout_and_lease(
                 &target.remote,
                 Method::GET,
                 &format!(
@@ -925,7 +926,7 @@ impl AppState {
                 ),
                 &query,
                 None,
-                request_timeout,
+                request_timeout.into(),
             )?;
 
         let response_validation = (|| -> Result<(), ApiError> {
@@ -1126,7 +1127,7 @@ impl AppState {
         start: Option<usize>,
         from_start: bool,
         message_limit: usize,
-        request_timeout: Duration,
+        request_timeout: impl Into<Option<Duration>>,
     ) -> Result<SessionHistoryResponse, ApiError> {
         let mut query = vec![("limit".to_owned(), message_limit.to_string())];
         if let Some(before) = before {
@@ -1144,8 +1145,9 @@ impl AppState {
         if from_start {
             query.push(("from".to_owned(), "start".to_owned()));
         }
-        let (mut remote_page, response_lease): (SessionHistoryResponse, RemoteRequestLease) =
-            self.remote_registry.request_json_with_timeout_and_lease(
+        let (mut remote_page, response_lease): (SessionHistoryResponse, RemoteRequestLease) = self
+            .remote_registry
+            .request_json_with_optional_timeout_and_lease(
                 &target.remote,
                 Method::GET,
                 &format!(
@@ -1154,7 +1156,7 @@ impl AppState {
                 ),
                 &query,
                 None,
-                request_timeout,
+                request_timeout.into(),
             )?;
         normalize_body_sequence_pair(&mut remote_page.body_seq, &mut remote_page.body_seq_epoch);
         let response_validation = (|| -> Result<(), ApiError> {

@@ -34,9 +34,9 @@
 use super::*;
 
 #[cfg(test)]
-const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Duration = Duration::from_millis(100);
+const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Option<Duration> = None;
 #[cfg(not(test))]
-const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Duration = Duration::from_secs(5);
+const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Option<Duration> = Some(Duration::from_secs(5));
 pub(crate) const SESSION_TAIL_DEFAULT_MESSAGES: usize = 20;
 pub(crate) const SESSION_TAIL_HYDRATION_MAX_MESSAGES: usize = 64;
 

@@ -2483,7 +2483,7 @@ pub(super) fn spawn_remote_session_response_server(
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("test listener should bind");
     let port = listener.local_addr().expect("listener addr").port();
     let server = std::thread::spawn(move || {
-        for _ in 0..2 {
+        loop {
             let mut stream = accept_test_connection(&listener, "remote session test listener");
             let request = read_test_http_request(&mut stream);
             requests_for_server
@@ -2492,7 +2492,7 @@ pub(super) fn spawn_remote_session_response_server(
                 .push(request.request_line.clone());
 
             if request.request_line.starts_with("GET /api/health ") {
-                write_test_http_response(
+                write_test_http_response_peer_may_abandon(
                     &mut stream,
                     StatusCode::OK,
                     "application/json",
@@ -2511,7 +2511,7 @@ pub(super) fn spawn_remote_session_response_server(
                     "application/json",
                     &response_body,
                 );
-                continue;
+                break;
             }
 
             panic!("unexpected request: {}", request.request_line);
@@ -2531,7 +2531,7 @@ pub(super) fn spawn_remote_session_history_response_server(
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("test listener should bind");
     let port = listener.local_addr().expect("listener addr").port();
     let server = std::thread::spawn(move || {
-        for _ in 0..2 {
+        loop {
             let mut stream =
                 accept_test_connection(&listener, "remote session history test listener");
             let request = read_test_http_request(&mut stream);
@@ -2541,7 +2541,7 @@ pub(super) fn spawn_remote_session_history_response_server(
                 .push(request.request_line.clone());
 
             if request.request_line.starts_with("GET /api/health ") {
-                write_test_http_response(
+                write_test_http_response_peer_may_abandon(
                     &mut stream,
                     StatusCode::OK,
                     "application/json",
@@ -2560,7 +2560,7 @@ pub(super) fn spawn_remote_session_history_response_server(
                     "application/json",
                     &response_body,
                 );
-                continue;
+                break;
             }
 
             panic!("unexpected request: {}", request.request_line);
@@ -2586,7 +2586,7 @@ pub(super) fn spawn_remote_state_json_response_server(
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("test listener should bind");
     let port = listener.local_addr().expect("listener addr").port();
     let server = std::thread::spawn(move || {
-        for _ in 0..2 {
+        loop {
             let mut stream = accept_test_connection(&listener, "remote state test listener");
             let request = read_test_http_request(&mut stream);
             requests_for_server
@@ -2595,7 +2595,7 @@ pub(super) fn spawn_remote_state_json_response_server(
                 .push(request.request_line.clone());
 
             if request.request_line.starts_with("GET /api/health ") {
-                write_test_http_response(
+                write_test_http_response_peer_may_abandon(
                     &mut stream,
                     StatusCode::OK,
                     "application/json",
@@ -2611,7 +2611,7 @@ pub(super) fn spawn_remote_state_json_response_server(
                     "application/json",
                     &response_body,
                 );
-                continue;
+                break;
             }
 
             panic!("unexpected request: {}", request.request_line);

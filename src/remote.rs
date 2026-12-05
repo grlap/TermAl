@@ -764,8 +764,27 @@ impl RemoteRegistry {
         body: Option<Value>,
         timeout: Duration,
     ) -> Result<(T, RemoteRequestLease), ApiError> {
+        self.request_json_with_optional_timeout_and_lease(
+            remote,
+            method,
+            path,
+            query,
+            body,
+            Some(timeout),
+        )
+    }
+
+    pub(crate) fn request_json_with_optional_timeout_and_lease<T: DeserializeOwned>(
+        &self,
+        remote: &RemoteConfig,
+        method: Method,
+        path: &str,
+        query: &[(String, String)],
+        body: Option<Value>,
+        timeout: Option<Duration>,
+    ) -> Result<(T, RemoteRequestLease), ApiError> {
         let (response, lease) =
-            self.request_with_timeout(remote, method, path, query, body, timeout)?;
+            self.request_with_optional_timeout(remote, method, path, query, body, timeout)?;
         let response = self.prefer_current_lease(&lease, decode_remote_json(response))?;
         #[cfg(test)]
         self.run_test_after_json_decode();
@@ -790,18 +809,6 @@ impl RemoteRegistry {
                 self.config_generation.clone(),
             ),
         })
-    }
-
-    fn request_with_timeout(
-        &self,
-        remote: &RemoteConfig,
-        method: Method,
-        path: &str,
-        query: &[(String, String)],
-        body: Option<Value>,
-        timeout: Duration,
-    ) -> Result<(BlockingHttpResponse, RemoteRequestLease), ApiError> {
-        self.request_with_optional_timeout(remote, method, path, query, body, Some(timeout))
     }
 
     fn request_with_optional_timeout(

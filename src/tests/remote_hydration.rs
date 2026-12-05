@@ -1158,9 +1158,23 @@ fn assert_bounded_history_proxy_sequence(body_seq: Option<u64>, epoch: Option<&s
         TestRemoteBridgeOwnership::RequestOnly,
     );
 
-    let history = state
-        .get_session_history(&local_session_id, None, None, None, None, false, 2)
-        .expect("remote proxy history should page directly from its owner");
+    let history = match state.get_session_history(
+        &local_session_id,
+        None,
+        None,
+        None,
+        None,
+        false,
+        2,
+    ) {
+        Ok(history) => history,
+        Err(error) => {
+            let observed_requests = requests.lock().expect("requests mutex poisoned").clone();
+            panic!(
+                "remote proxy history should page directly from its owner: {error:?} (observed loopback requests: {observed_requests:?})"
+            );
+        }
+    };
     assert_eq!(history.body_seq, certified_sequence);
     assert_eq!(
         history.body_seq_epoch.as_deref(),
@@ -1197,6 +1211,300 @@ fn assert_bounded_history_proxy_sequence(body_seq: Option<u64>, epoch: Option<&s
             .any(|line| line.starts_with("GET /api/sessions/remote-session-1/history?limit=2 ")),
         "expected bounded remote history request, saw {request_lines:?}"
     );
+    join_test_server(server);
+
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
+
+#[test]
+fn remote_history_fixture_handles_repeated_healthchecks_before_history_page() {
+    let state = test_app_state();
+    let remote = RemoteConfig {
+        id: "ssh-lab".to_owned(),
+        name: "SSH Lab".to_owned(),
+        transport: RemoteTransport::Ssh,
+        enabled: true,
+        host: Some("example.com".to_owned()),
+        port: Some(22),
+        user: Some("alice".to_owned()),
+    };
+    let _local_project_id = create_test_remote_project(
+        &state,
+        &remote,
+        "/remote/repo",
+        "Remote Project",
+        "remote-project-1",
+    );
+
+    let mut full_remote_session = sample_remote_orchestrator_state(
+        "remote-project-1",
+        "/remote/repo",
+        1,
+        OrchestratorInstanceStatus::Running,
+    )
+    .sessions
+    .into_iter()
+    .find(|session| session.id == "remote-session-1")
+    .expect("sample remote session should exist");
+    full_remote_session.messages = (vec![
+        remote_text_message("remote-message-1", "Remote line 1."),
+        remote_text_message("remote-message-2", "Remote line 2."),
+        remote_text_message("remote-message-3", "Remote line 3."),
+    ])
+    .into();
+    full_remote_session.messages_loaded = true;
+    full_remote_session.message_count = 3;
+    let mut summary_session = full_remote_session.clone();
+    make_remote_session_summary_only(&mut summary_session, 3);
+    state
+        .apply_remote_delta_event(
+            &remote.id,
+            DeltaEvent::SessionCreated {
+                revision: 2,
+                session_id: summary_session.id.clone(),
+                session: test_state_session_summary_from_session(&summary_session),
+            },
+        )
+        .expect("remote summary session create delta should apply");
+
+    let local_session_id = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_remote_session_index(&remote.id, "remote-session-1")
+            .expect("remote proxy session should exist");
+        inner.sessions[index].session.id.clone()
+    };
+
+    let (port, requests, server) =
+        spawn_remote_session_history_response_server(SessionHistoryResponse {
+            body_seq: None,
+            body_seq_epoch: Some("unpaired".to_owned()),
+            messages: full_remote_session
+                .messages
+                .iter()
+                .skip(1)
+                .cloned()
+                .collect(),
+            next_before: Some("remote-message-2".to_owned()),
+            has_more: true,
+            next_after: None,
+            has_newer: false,
+            message_start_index: 1,
+            message_count: 3,
+            revision: 3,
+            session_mutation_stamp: 7,
+            server_instance_id: "remote-instance".to_owned(),
+        });
+    insert_test_remote_connection(
+        &state,
+        &remote,
+        port,
+        TestRemoteBridgeOwnership::RequestOnly,
+    );
+
+    // Issue a prior health check so the loopback fixture must serve repeated
+    // `/api/health` probes without closing the listener before `/history?`.
+    let health = reqwest::blocking::Client::new()
+        .get(format!("http://127.0.0.1:{port}/api/health"))
+        .send()
+        .expect("prior healthcheck should succeed");
+    assert_eq!(health.status(), StatusCode::OK);
+
+    let history = match state.get_session_history(
+        &local_session_id,
+        None,
+        None,
+        None,
+        None,
+        false,
+        2,
+    ) {
+        Ok(history) => history,
+        Err(error) => {
+            let observed_requests = requests.lock().expect("requests mutex poisoned").clone();
+            panic!(
+                "remote proxy history should succeed after repeated healthchecks: {error:?} (observed loopback requests: {observed_requests:?})"
+            );
+        }
+    };
+    assert_eq!(history.body_seq, None);
+    assert_eq!(history.body_seq_epoch, None);
+    assert_eq!(history.messages.len(), 2);
+
+    let request_lines = requests.lock().expect("requests mutex poisoned").clone();
+    assert_eq!(
+        request_lines
+            .iter()
+            .filter(|line| line.starts_with("GET /api/health "))
+            .count(),
+        2,
+        "expected both healthchecks to be observed, saw {request_lines:?}"
+    );
+    assert!(
+        request_lines
+            .iter()
+            .any(|line| line.starts_with("GET /api/sessions/remote-session-1/history?limit=2 ")),
+        "expected bounded remote history request after healthchecks, saw {request_lines:?}"
+    );
+    join_test_server(server);
+
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
+
+#[test]
+fn remote_history_request_completes_after_explicit_server_release() {
+    let state = test_app_state();
+    let remote = RemoteConfig {
+        id: "ssh-lab".to_owned(),
+        name: "SSH Lab".to_owned(),
+        transport: RemoteTransport::Ssh,
+        enabled: true,
+        host: Some("example.com".to_owned()),
+        port: Some(22),
+        user: Some("alice".to_owned()),
+    };
+    let _local_project_id = create_test_remote_project(
+        &state,
+        &remote,
+        "/remote/repo",
+        "Remote Project",
+        "remote-project-1",
+    );
+
+    let mut full_remote_session = sample_remote_orchestrator_state(
+        "remote-project-1",
+        "/remote/repo",
+        1,
+        OrchestratorInstanceStatus::Running,
+    )
+    .sessions
+    .into_iter()
+    .find(|session| session.id == "remote-session-1")
+    .expect("sample remote session should exist");
+    full_remote_session.messages = (vec![
+        remote_text_message("remote-message-1", "Remote line 1."),
+        remote_text_message("remote-message-2", "Remote line 2."),
+        remote_text_message("remote-message-3", "Remote line 3."),
+    ])
+    .into();
+    full_remote_session.messages_loaded = true;
+    full_remote_session.message_count = 3;
+    let mut summary_session = full_remote_session.clone();
+    make_remote_session_summary_only(&mut summary_session, 3);
+    state
+        .apply_remote_delta_event(
+            &remote.id,
+            DeltaEvent::SessionCreated {
+                revision: 2,
+                session_id: summary_session.id.clone(),
+                session: test_state_session_summary_from_session(&summary_session),
+            },
+        )
+        .expect("remote summary session create delta should apply");
+
+    let local_session_id = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_remote_session_index(&remote.id, "remote-session-1")
+            .expect("remote proxy session should exist");
+        inner.sessions[index].session.id.clone()
+    };
+
+    let response_body = serde_json::to_string(&SessionHistoryResponse {
+        body_seq: Some(88),
+        body_seq_epoch: None,
+        messages: full_remote_session
+            .messages
+            .iter()
+            .skip(1)
+            .cloned()
+            .collect(),
+        next_before: Some("remote-message-2".to_owned()),
+        has_more: true,
+        next_after: None,
+        has_newer: false,
+        message_start_index: 1,
+        message_count: 3,
+        revision: 3,
+        session_mutation_stamp: 7,
+        server_instance_id: "remote-instance".to_owned(),
+    })
+    .expect("session history response should encode");
+
+    let (history_seen_tx, history_seen_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("test listener should bind");
+    let port = listener.local_addr().expect("listener addr").port();
+    let server = std::thread::spawn(move || {
+        loop {
+            let mut stream =
+                accept_test_connection(&listener, "synchronized remote history test listener");
+            let request = read_test_http_request(&mut stream);
+            if request.request_line.starts_with("GET /api/health ") {
+                write_test_http_response_peer_may_abandon(
+                    &mut stream,
+                    StatusCode::OK,
+                    "application/json",
+                    r#"{"ok":true,"serverInstanceId":"remote-test-instance"}"#,
+                );
+                continue;
+            }
+            if request
+                .request_line
+                .starts_with("GET /api/sessions/remote-session-1/history?")
+            {
+                history_seen_tx
+                    .send(())
+                    .expect("test thread should receive history arrival signal");
+                release_rx
+                    .recv()
+                    .expect("test thread should release history response");
+                write_test_http_response(
+                    &mut stream,
+                    StatusCode::OK,
+                    "application/json",
+                    &response_body,
+                );
+                break;
+            }
+            panic!("unexpected request: {}", request.request_line);
+        }
+    });
+    insert_test_remote_connection(
+        &state,
+        &remote,
+        port,
+        TestRemoteBridgeOwnership::RequestOnly,
+    );
+
+    let state_for_client = state.clone();
+    let session_id_for_client = local_session_id.clone();
+    let client = std::thread::spawn(move || {
+        state_for_client.get_session_history(
+            &session_id_for_client,
+            None,
+            None,
+            None,
+            None,
+            false,
+            2,
+        )
+    });
+
+    history_seen_rx
+        .recv()
+        .expect("server should observe the bounded remote history request");
+    release_tx
+        .send(())
+        .expect("server should accept the explicit release signal");
+
+    let history = client
+        .join()
+        .expect("client thread should not panic")
+        .expect("synchronized remote history request should succeed after explicit release");
+    assert_eq!(history.body_seq, None);
+    assert_eq!(history.body_seq_epoch, None);
+    assert_eq!(history.messages.len(), 2);
     join_test_server(server);
 
     let _ = fs::remove_file(state.persistence_path.as_path());
