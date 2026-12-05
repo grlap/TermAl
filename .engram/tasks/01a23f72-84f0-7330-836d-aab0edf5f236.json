@@ -19,23 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
-  "blockers": [
-    {
-      "blocker_id": "01a24359-4299-7393-8fc1-a2bc8e6b8ae4",
-      "kind": "manual",
-      "detail": "Criterion 2 passed (evaluation cab56cddc3974fdd86ea3841f8aca07b); Criterion 1 is insufficient_evidence until Greg restarts TermAl onto the already-installed c123f3f50 binary (9204e6990c4345c6919214ba925af0e2) so a live eligible root session can exercise real naming -> host-owned continuation -> opening sighting -> acceptance evaluation on clean wt-aab0-root-22005.",
-      "created_by": {
-        "actor_id": "greg/gemini",
-        "actor_kind": "agent"
-      },
-      "created_at": "2026-12-04T23:17:32.891539900Z"
-    }
-  ],
+  "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed host-owned named-root acceptance continuation on origin/master as c123f3f50c03917a9252671d524dd5fb918a8fe3 (FULL test-658d4ac2 PASS 6/6, rust-tests f458f12e9a194187bf4783ad56cafcdb, synced engram-data 4ccfa017c, installed to target/release/termal.exe and restarted into TermAl instance cc996aee-9ca0-44f7-927e-7ed81c8d1197 running f5dd695239cc9d88e475d223b2f036f6c85b7275). Verified Criterion 1 live end-to-end on clean named root wt-aab0-canary-22005 (gen 5203): automatic OpenNamedRoot (Turn T -> T+1) and SettleSighting (Turn T+1 -> T+2) continuations with zero human prompt, mailbox wake, sleep, or timer, settling sighting 53a66ab17d6e47bf99a4e7024bd22846; focused committed-input test-76dee8ad (15/15 PASS, c7cda5fe55e2490a901f147fc27c0140) passed on f5dd69523. Independent acceptance evaluation c5aac2ef688d46a5b078ea03779f7012 (delegation-6ca3ba60, session-22656, Codex gpt-6.2-sol) passed 2/2 criteria.",
+    "completed_at": "2026-12-05T03:55:04.955102500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

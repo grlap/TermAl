@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosed and fixed the test-5e131b24 remote hydration loopback 502 failure on origin/master f5dd695239cc9d88e475d223b2f036f6c85b7275: removed the artificial 100 ms #[cfg(test)] wall-clock timeout override in src/state_accessors.rs (preserving 5 s in production), routed optional timeouts through existing request_with_optional_timeout in src/remote.rs and src/remote_routes.rs, replaced fixed 2-connection loops in the three shared spawn_remote_*_response_server fixtures in src/tests/remote.rs with repeated-healthcheck-tolerant loops, added failure diagnostics and zero-sleep regression tests in src/tests/remote_hydration.rs, passed focused (154/154), R1 dual review (0 Medium+; deferred P3s w-e1e7f3b039eb and w-c855a1c2f9c1), Merger FULL (test-dbb9d470 6/6 PASS), release build (test-22432330 PASS), data sync (8df20b069), release install (92e62215a2714d7db94a73fcb4cb1bcd), and 3/3 PASS independent acceptance evaluation (delegation-3447faaa-119c-44fb-883f-7b4191c23053 attempt 2).",
+    "completed_at": "2026-12-05T03:34:51.175047400Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

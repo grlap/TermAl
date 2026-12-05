@@ -1,0 +1,33 @@
+{
+  "id": "01a2443f-6c9e-7e21-9669-373513e3d43f",
+  "external_ref": null,
+  "title": "Remove redundant tests from the FULL gate: retired review CLI integration test, Git-path legacy mode, Dart SDK emulation",
+  "outcome": "Step 1 of the plan Greg approved on w-1f34dec6dc2a (note 1f9180f7d16d4619ba7936b47b2a3b17 carries his words; 'ruszaj' after the restart, 2026-12-05 UTC). Tests that protect nothing the gate still needs are removed, with no change to product or launcher behaviour: (a) tests/retired_review_cli.rs, one 0.04 s test of a removed command whose presence makes every cargo test build the whole non-test binary a second time; (b) the 'legacy' mode of scripts/test-launcher-git-path.test.mjs, three tests (313 summed s in FULL test-658d4ac2) that are identical to 'current' because the launcher never sends the arguments the legacy shim reacts to; (c) the Dart SDK emulation tests in scripts/test-launcher-dart-and-temp.test.mjs (561 summed s), on Greg's word 'mamy testy dart SDK ? ? WTF / owszem, inne projekty uzywaja darta, ale po prostu do rejestracji testu / ale nie widze sensu dodawania darta w tym projekcie'; the registration feature other projects use stays.",
+  "acceptance": [
+    "cargo test no longer compiles the non-test termal binary: tests/ holds no integration test that needs CARGO_BIN_EXE_termal, and the retired command's rejection is either covered by an existing in-process test or recorded as intentionally uncovered",
+    "The Git-path helper tests run one mode per layout and still assert the run directory, bootstrap phases and registration for every layout",
+    "The Node helper stage runs no test that emulates a Dart or Flutter SDK; launcher and host code for Dart report registration is unchanged, and pure Dart argument/summary rules keep an in-process check where one already exists or costs no process spawn",
+    "The Node helper stage and the Rust suite pass on the exact candidate, the helper plan, CI list and docs name the files that exist, and the before/after test population is recorded by name",
+    "The candidate has a clean independent review pair and passes the FULL gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "performance",
+    "test-durations",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

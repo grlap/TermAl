@@ -1,0 +1,35 @@
+{
+  "id": "01a2444e-3d26-74b1-b143-6c898cae4b69",
+  "external_ref": null,
+  "title": "Remove the launcher's Dart SDK route and its report hashing (Greg's decision)",
+  "outcome": "Greg decided the question this item was filed for, in acting session session-22633 on 2026-12-05 UTC, verbatim (line breaks as ' / '): 'przemyslalem sprawe i nie, usun to. / dart moze wrocic jako osobny request, moze bedziemy musieli cos poprawic / ALE nie powinnismy uruchamiac darta podczas unit testow / mysle, ze to co jest wystarczy... launcher powien byc dosyc uniwersalny a i tak sa z nim problemy, ktorych nie wylapujemy w ciezkich testach / usun, upewnij sie, ze hashowanie tez jest usuniete (to jest plaga)'. Context: he was answering my offer of a trivial real Dart project and the three options recorded here (keep the route untested, test it elsewhere, or remove it).\nGoal: the test launcher treats `flutter test` / `dart test` like any other focused command. Observed problem: the launcher carries a Dart-only route (appended --file-reporter, Windows cmd.exe batch quoting in the process owner, SHA-256 of the report file, summary lines) whose only tests emulated an SDK and were removed from the gate; nothing executes it, and it hashes a file on disk, which Greg bans. Proposed behaviour: remove that route end to end — launcher (scripts/test-launcher-dart-report.mjs, its call sites in scripts/test-launcher.mjs, dartBatch in scripts/test-process-owner.mjs / -windows.cs / -windows.ps1), the host code that turns a launcher run's dartReportDigest + focused.dart.json into Test verification (focused-Dart functions in src/engram_dart_artifact.rs and their callers in engram_check_recognition, engram_focused_node_checks, engram_verification_record, test_run_artifacts), their tests, and the docs/test.md section. Cost: a focused `flutter test` / `dart test` through the launcher no longer earns Test credit; Greg accepts that ('dart moze wrocic jako osobny request').\nScope boundary taken as the narrow reading and reported to Greg: registration of a project's own declared command from its Dart/Flutter JSON artifact (termal-tests.toml, the route other projects use 'po prostu do rejestracji testu') is NOT removed here. Hashing found outside the Dart launcher route (declared artifact sha256 in src/engram_trx_artifact.rs, results.json digest checks in src/engram_verification_record.rs and src/test_run_artifacts.rs) is inventoried for Greg rather than removed in this package, because it is the evidence-integrity mechanism of other routes. Depends on w-373513e3d43f landing first (same test file).",
+  "acceptance": [
+    "The launcher has no Dart-specific behaviour: scripts/test-launcher-dart-report.mjs is gone, a focused flutter/dart test command gets no appended reporter argument, no Dart summary line and no dartReportDigest, and the process owner has no Dart batch route",
+    "The host no longer derives Test verification from a launcher focused Dart run: no code reads dartReportDigest or focused.dart.json, and the file hash of that report is gone",
+    "Registration of a declared command from a Dart/Flutter JSON artifact still behaves as before, shown by its existing tests passing unchanged",
+    "No test in the gate launches or emulates a Dart or Flutter SDK",
+    "docs/test.md and the feature docs describe the resulting behaviour and name no removed file or option",
+    "An inventory of the file hashing that remains in test-evidence code, with file and purpose, is recorded on this item and reported to Greg",
+    "The candidate has a clean independent review pair and passes the FULL gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "launcher",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
