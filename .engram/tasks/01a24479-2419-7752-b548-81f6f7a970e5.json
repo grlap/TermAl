@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed both interlocking persistence-shutdown hang defects (PersistSettlementLifetime::stop_and_join retiring/joining all tracked settlement workers before the final synchronous cut with inline rollback on disconnected write-ahead sends, plus sticky PersistWorkerRetryState::shutdown_requested latch across transient write retries) with deterministic regression tests while keeping all existing ordering.rs tests and assertions intact. Landed on origin/master as 5ace9ec524bb3e7cb1c5d22b1c8606590000f291 (tree 2b01c3c35135b8e5d29776bdee844e5d37c82651) with clean independent R6 dual reviews, FULL gate test-dd1b69f5 PASS (6/6 stages), release build test-358184d8 PASS, binary installed to C:/github/Personal/TermAl/target/release/termal.exe (62924800 bytes at 2026-12-05T07:51:27.4728685Z, backup target/release/termal-pre-81f6-5ace-20261205.exe), and independent acceptance evaluation 24169bf440734e438bdb5ebb912bc1fb (3/3 pass).",
+    "completed_at": "2026-12-05T07:58:19.663092800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
