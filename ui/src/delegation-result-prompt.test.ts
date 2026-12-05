@@ -13,11 +13,12 @@ function formatPrompt(
     Partial<
       Pick<
         DelegationPromptResult,
-        "findings" | "changedFiles" | "observedWorkspaceChanges" | "observedWorkspaceChangesOmitted" | "filesInspected" | "commandsRun" | "notes"
+        "findings" | "findingsIncomplete" | "workerOutputUnavailable" | "changedFiles" | "observedWorkspaceChanges" | "observedWorkspaceChangesOmitted" | "filesInspected" | "commandsRun" | "notes"
       >
     >,
 ) {
   return formatDelegationResultPrompt({
+    delegationId: "delegation-1",
     findings: [],
     changedFiles: [],
     filesInspected: [],
@@ -45,6 +46,33 @@ function expectedPrompt(
 }
 
 describe("formatDelegationResultPrompt", () => {
+  it("points to full output when the compact findings are incomplete", () => {
+    const prompt = formatPrompt({
+      childSessionId: "child-1",
+      status: "completed",
+      summary: "Design issues remain.",
+      findingsIncomplete: true,
+    });
+    expect(prompt).toContain("Findings incomplete.");
+    expect(prompt).toContain(
+      '{"delegationId":"delegation-1","outputOffset":0,"outputLimit":4096}',
+    );
+  });
+
+  it("explains summary fallback when incomplete findings belong to an unavailable worker transcript", () => {
+    const prompt = formatPrompt({
+      childSessionId: "child-worker-1",
+      status: "completed",
+      summary: "Worker summary only.",
+      findingsIncomplete: true,
+      workerOutputUnavailable: true,
+    });
+    expect(prompt).toContain("Findings incomplete.");
+    expect(prompt).toContain("summary fallback");
+    expect(prompt).toContain("child-worker-1");
+    expect(prompt).not.toContain('"outputOffset":0');
+  });
+
   it("reports omitted observations even when no path fits the result budget", () => {
     const prompt = formatPrompt({
       childSessionId: "child-1", status: "completed", summary: "Reviewed.",

@@ -12,6 +12,7 @@ import type { DelegationResultPacket } from "./delegation-result-types";
 
 export type DelegationPromptResult = Pick<
   DelegationResultPacket,
+  | "delegationId"
   | "childSessionId"
   | "baseRevision"
   | "worktreePath"
@@ -19,6 +20,7 @@ export type DelegationPromptResult = Pick<
   | "status"
   | "summary"
   | "findings"
+  | "findingsIncomplete"
   | "changedFiles"
   | "observedWorkspaceChanges"
   | "observedWorkspaceChangesOmitted"
@@ -106,6 +108,13 @@ export function formatDelegationResultPrompt(result: DelegationPromptResult) {
   }
   if (findings.length > 0) {
     bodySections.push("", "Findings:", ...findings.map(formatFinding));
+  }
+  if (result.findingsIncomplete === true) {
+    const guidance =
+      result.workerOutputUnavailable === true
+        ? `Findings incomplete. The current-attempt worker transcript is unavailable on the host, so termal_get_session_result can only return the summary fallback; inspect child session ${result.childSessionId} separately if its transcript is available.`
+        : `Findings incomplete. Read the original with termal_get_session_result using ${JSON.stringify({ delegationId: result.delegationId, outputOffset: 0, outputLimit: 4096 })}, then page until complete.`;
+    bodySections.push("", guidance);
   }
   const changedFiles = result.changedFiles ?? [];
   if (changedFiles.length > 0) {

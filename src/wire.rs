@@ -1630,6 +1630,13 @@ pub(crate) struct DelegationAttemptState {
     /// hold of this delegation never reuses a generation.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub(crate) hold_generation: u64,
+    /// Exact current-turn assistant message id selected at Failed settlement
+    /// (either an explicit `Status: failed` result packet before trailing
+    /// status text, or partial non-stop output before a user-stop marker), so
+    /// output paging recovers that message without relaxing Canceled or
+    /// runtime-error boundaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) failed_output_message_id: Option<String>,
 }
 
 fn is_zero_u64(value: &u64) -> bool {
@@ -1763,6 +1770,9 @@ pub(crate) struct DelegationResult {
     pub(crate) summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) findings: Vec<DelegationFinding>,
+    /// The compact findings do not account for all of the original output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) findings_incomplete: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) changed_files: Vec<String>,
     /// Watcher observations during the run, never attribution to the child.
@@ -2908,28 +2918,27 @@ where
     if public_status != record.status {
         client_record.get_or_insert_with(|| record.clone()).status = public_status;
     }
-    // Clients get the hold; the pending-start flag and the hold-generation
-    // counter are bookkeeping behind the status and `hold.generation`.
-    if record.attempt.pending_start || record.attempt.hold_generation != 0 {
+    // Clients get the hold; the pending-start flag, hold-generation counter,
+    // and failed-output message id are host-private bookkeeping.
+    if record.attempt.pending_start
+        || record.attempt.hold_generation != 0
+        || record.attempt.failed_output_message_id.is_some()
+    {
         let client = client_record.get_or_insert_with(|| record.clone());
         client.attempt.pending_start = false;
         client.attempt.hold_generation = 0;
+        client.attempt.failed_output_message_id = None;
     }
-    if record.write_policy == DelegationWritePolicy::ReadOnly
-        && [&record.result, &record.submitted_review_result]
-            .into_iter()
-            .flatten()
-            .any(|result| {
-                !result.changed_files.is_empty() || !result.observed_workspace_changes.is_empty()
-            })
+    if let Some(std::borrow::Cow::Owned(result)) = delegation_result_for_record(record) {
+        client_record.get_or_insert_with(|| record.clone()).result = Some(result);
+    }
+    if let Some(submitted) = &record.submitted_review_result
+        && let std::borrow::Cow::Owned(result) =
+            delegation_result_for_policy(submitted, &record.write_policy)
     {
-        let client = client_record.get_or_insert_with(|| record.clone());
-        for result in [&mut client.result, &mut client.submitted_review_result]
-            .into_iter()
-            .flatten()
-        {
-            *result = delegation_result_for_policy(result, &record.write_policy).into_owned();
-        }
+        client_record
+            .get_or_insert_with(|| record.clone())
+            .submitted_review_result = Some(result);
     }
     ApiDelegationRecord {
         record: client_record.as_ref().unwrap_or(record),

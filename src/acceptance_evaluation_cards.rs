@@ -137,7 +137,7 @@ pub(crate) fn acceptance_evaluator_terminal_outcome(
             commands_run,
             ..
         } => (changed_files, files_inspected, commands_run),
-        DelegationChildOutcome::IdleWithoutResult => (Vec::new(), Vec::new(), Vec::new()),
+        DelegationChildOutcome::IdleWithoutResult { .. } => (Vec::new(), Vec::new(), Vec::new()),
         DelegationChildOutcome::Failed { .. }
             if inner
                 .find_session_index(&delegation.child_session_id)
@@ -156,6 +156,7 @@ pub(crate) fn acceptance_evaluator_terminal_outcome(
             .map(acceptance_evaluation_outcome_line)
             .unwrap_or_else(|| "Evaluator finished without an acceptance target.".to_owned()),
         findings: Vec::new(),
+        findings_incomplete: false,
         changed_files,
         files_inspected,
         commands_run,

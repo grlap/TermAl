@@ -18,17 +18,698 @@ fn test_app_state() -> AppState {
 
 #[test]
 fn explorer_numbered_findings_reach_result_endpoint_and_resume_wake() {
-    for (output, expected_severities) in [
-        (
-            include_str!("fixtures/explorer-numbered-bold-findings.txt"),
-            vec![
-                "Medium", "Medium", "Medium", "Medium", "Medium", "Low", "Note", "Note", "Note",
-            ],
-        ),
-        (
-            "## Result\nStatus: completed\nSummary: Clean exploration.\nFindings:\n- None\nFiles Inspected:\n- None\nVerdict: **proceed.**",
-            vec![],
-        ),
+    // Conservative contract: indented sub-bullets and continuation prose under
+    // finding #7 are not projected into compact findings, so findingsIncomplete
+    // stays true alongside the recovered findings.
+    assert_explorer_result_delivery(
+        include_str!("fixtures/explorer-numbered-bold-findings.txt"),
+        &[
+            "Medium", "Medium", "Medium", "Medium", "Medium", "Low", "Note", "Note", "Note",
+        ],
+        true,
+    );
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Clean exploration.\nFindings:\n- None\nFiles Inspected:\n- None\nVerdict: **proceed.**",
+        &[],
+        false,
+    );
+}
+
+#[test]
+fn explorer_middle_dot_findings_reach_result_endpoint_and_resume_wake() {
+    // Conservative contract: the provenance fixture includes a trailing
+    // `**Details reviewed**` sub-note inside Findings that is not projected
+    // into structured findings, so findingsIncomplete stays true alongside all
+    // three recovered findings.
+    assert_explorer_result_delivery(
+        include_str!("fixtures/explorer-middle-dot-findings.txt"),
+        &["High", "Medium", "High"],
+        true,
+    );
+    // When every non-blank line inside Findings maps to a structured finding
+    // (including exact duplicates collapsed without truncation), the compact
+    // result is complete (findingsIncomplete == false).
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Two findings.\n### Findings:\n- **High · Reject an invalid device field.**\n- **High · Reject an invalid device field.**\n- **Medium · Record the exact final spelling.**\n### Files Inspected:\n- None",
+        &["High", "Medium"],
+        false,
+    );
+}
+
+#[test]
+fn explorer_preamble_subsection_findings_cannot_yield_clean_empty_packet() {
+    for output in [
+        "## Findings\n\n### Input validation\n- **High · Reject missing headers.**\n\n## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None",
+        "Findings:\n\n### Input validation\n- **High · Reject missing headers.**\n\n## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None",
+    ] {
+        let (response, wake) = explorer_result_and_resume_wake(output);
+        let compact = serde_json::to_value(&response.result).unwrap();
+        assert_eq!(
+            (
+                compact["findingsIncomplete"].as_bool(),
+                wake.contains("Findings:\n- None")
+            ),
+            (Some(true), false),
+            "preamble subsection findings must never produce a clean empty packet: {wake}"
+        );
+        assert!(wake.contains("Findings incomplete"));
+        assert!(wake.contains(&response.result.delegation_id));
+        assert!(wake.contains("termal_get_session_result"));
+    }
+
+    // Plain output with nested findings subsections retains the finding directly.
+    assert_explorer_result_delivery(
+        "## Findings\n\n### Input validation\n- **High · Reject missing headers.**",
+        &["High"],
+        false,
+    );
+}
+
+#[test]
+fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
+    // Actionable finding placed after `Commands Run:` (Ignored section) or in
+    // compact/indented syntax under `Notes:` must still mark the compact packet
+    // incomplete rather than reporting no findings.
+    for misplaced in [
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nCommands Run:\n- None\n## Actionable\n- **High · Reject missing headers.**",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High src/wire.rs:42 - Preserve the original finding.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n  - High src/wire.rs:42 - Preserve the original finding.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n  - High `src/Integration Tests.rs` - Reject invalid headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nCommands Run:\n- High `Cargo.toml` - Remove the unsupported patch override.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High Cargo.toml - Remove the unsupported patch override.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High `Makefile` - Missing release build target.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High `.gitignore` - Ignoring tracked build configuration.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High `.git-blame-ignore-revs` - Preserve blame for this change.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n  - **High · Reject missing headers.**",
+    ] {
+        let (response, wake) = explorer_result_and_resume_wake(misplaced);
+        assert_eq!(response.result.findings_incomplete, Some(true));
+        assert!(wake.contains("Findings incomplete"));
+        assert!(!wake.contains("Findings:\n- None"));
+    }
+
+    // Informational section after `Commands Run:` does not trigger a false positive,
+    // including indented/compact-format lines inside Informational, and clean prose
+    // in Notes (severity-prefixed phrases, slash-separated prose, bare Note bullets)
+    // stays complete.
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- Low risk - narrow change.\n- Low compatibility risk on Windows/macOS for this change - rollout is unchanged.\n- Low v1.2 - release note.\n- Low `not a file` - ordinary prose.\n- Note - only the parser changed.\nCommands Run:\n- None\n## Informational\n- **Low · Style nit.**\n  - High src/wire.rs:42 - Informational example.",
+        &[],
+        false,
+    );
+
+    // Same-level sibling `### Resolved issues` under `### Findings` must exit
+    // capture instead of promoting resolved items into actionable findings.
+    let same_level_sibling = "## Result\nStatus: completed\nSummary: Review finished.\n### Findings\n- None\n\n### Resolved issues\n- **High · Reject invalid IDs.** Fixed in this revision.";
+    let (response, wake) = explorer_result_and_resume_wake(same_level_sibling);
+    assert!(
+        response.result.findings.is_empty(),
+        "same-level sibling under ### Findings must not promote resolved items into findings: {:?}",
+        response.result.findings
+    );
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    assert!(wake.contains("Findings incomplete"));
+    assert!(!wake.contains("Findings:\n- None"));
+
+    // Deeper subsection `#### Input validation` and pure severity grouping
+    // headings like `#### High Severity` or `#### **High** Severity` under
+    // `### Findings` stay clean.
+    for grouping_heading in [
+        "#### Input validation",
+        "#### High Severity",
+        "#### **High** Severity",
+        "#### **High Severity**:",
+    ] {
+        assert_explorer_result_delivery(
+            &format!(
+                "## Result\nStatus: completed\nSummary: One finding.\n### Findings\n{grouping_heading}\n- **High · Reject missing headers.**"
+            ),
+            &["High"],
+            false,
+        );
+    }
+
+    // A nested heading inside `### Findings` that carries a severity token
+    // (for example `#### High · ...`) must never be silently discarded; it
+    // marks the compact packet incomplete while keeping parsed findings.
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Two findings.\n### Findings\n- Medium - Clarify the error message.\n#### High · Saving an invalid header loses the draft",
+        &["Medium"],
+        true,
+    );
+
+    // Severity-bearing headings outside `### Findings` (outside `Informational`)
+    // mark the packet incomplete (including bracket-plus-colon and bold-colon
+    // forms), while ordinary hyphenated headings such as
+    // `### High-level overview` do not trigger false incompleteness.
+    for heading in [
+        "#### High · Saving an invalid header loses the draft",
+        "#### [High]: Saving an invalid header loses the draft",
+        "#### **[High]:** Saving an invalid header loses the draft",
+        "#### **High:** Saving an invalid header loses the draft",
+    ] {
+        assert_explorer_result_delivery(
+            &format!(
+                "## Result\nStatus: completed\nSummary: Review finished.\n### Findings\n- None\n### Notes\n{heading}"
+            ),
+            &[],
+            true,
+        );
+    }
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings\n- None\n### Notes\n#### High-level overview\n- No issues found.",
+        &[],
+        false,
+    );
+
+    // Standard structured review nested under packet `Findings:` cleanly
+    // transitions across known non-finding sections without false incompleteness.
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: One actionable finding.\nFindings:\n# Code Review — 2026-08-02\n## Changes Reviewed\n- src/main.rs\n## Actionable\n- **High · Reject missing headers.**\n## Informational\n- None\n## Reviewer Summaries\n- Clean outside the finding above.",
+        &["High"],
+        false,
+    );
+}
+
+#[test]
+fn explorer_stopped_after_partial_findings_marks_incomplete() {
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer stopped-partial".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Explorer stopped-partial wake".to_owned()),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let partial_id = inner.next_message_id();
+        let stop_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: partial_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "## Findings\n- **High · Validate the header.**".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: stop_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: SESSION_STOPPED_BY_USER_MESSAGE.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Idle;
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .unwrap();
+    assert_eq!(raw.output, "## Findings\n- **High · Validate the header.**");
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+    let inner = state.inner.lock().unwrap();
+    let parent = inner
+        .sessions
+        .iter()
+        .find(|record| record.session.id == parent_id)
+        .unwrap();
+    let wake = parent
+        .session
+        .messages
+        .iter()
+        .find_map(|message| match message {
+            Message::Text {
+                author: Author::You,
+                text,
+                ..
+            } if text.contains("Explorer stopped-partial wake") => Some(text),
+            _ => None,
+        })
+        .expect("stopped explorer should wake its waiting parent");
+    assert!(wake.contains("Findings incomplete"));
+    assert!(!wake.contains("Findings:\n- None"));
+
+    // Contrast: stopped with only the stop marker and no prior assistant output stays complete.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer stopped-empty".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let stop_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: stop_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: SESSION_STOPPED_BY_USER_MESSAGE.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Idle;
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(false));
+}
+
+#[test]
+fn explorer_idle_failed_packet_with_trailing_chunk_pages_selected_packet_while_error_stays_latest()
+{
+    let failed_packet = "## Result\nStatus: failed\nSummary: Checks failed.\n### Findings:\n- **High · Preserve failed packet finding.**";
+    let trailing_chunk = "Wrapped up failure handoff.";
+
+    // Case 1: Idle child emits an explicit `Status: failed` packet followed by
+    // a separate trailing assistant status chunk. Settlement selects the failed
+    // packet, marks findingsIncomplete=true, and output paging must recover that
+    // selected failed packet rather than returning only the trailing chunk.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer idle-failed-trailing".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Explorer idle-failed-trailing wake".to_owned()),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let packet_id = inner.next_message_id();
+        let trailing_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: failed_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: trailing_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: trailing_chunk.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Idle;
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .unwrap();
+    assert_eq!(raw.output, failed_packet);
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+
+    // Case 2: Error-state child must preserve the latest-only fence and must not
+    // fall back past newer error text to an older packet.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer error-latest-only".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let error_text = "Runtime crashed before emitting a final packet.";
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let packet_id = inner.next_message_id();
+        let error_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: failed_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: error_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: error_text.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "simulated runtime error".to_owned();
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .unwrap();
+    assert_eq!(raw.output, error_text);
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+
+    // Case 3: Explicit cancellation after a running child already streamed a
+    // `Status: completed` packet must keep the stop-marker boundary and must
+    // not return the earlier completed packet as authoritative output.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer canceled-after-streamed-packet".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let streamed_completed =
+        "## Result\nStatus: completed\nSummary: Streamed before cancel.\nFindings:\n- None";
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let streamed_id = inner.next_message_id();
+        let stop_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: streamed_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: streamed_completed.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: stop_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: SESSION_STOPPED_BY_USER_MESSAGE.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let delegation_index = inner
+            .delegations
+            .iter()
+            .position(|record| record.id == created.delegation.id)
+            .unwrap();
+        mark_delegation_canceled_locked(&mut inner, delegation_index, None);
+    }
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Canceled);
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .unwrap();
+    assert_eq!(raw.output, SESSION_STOPPED_BY_USER_MESSAGE);
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+
+    // Case 4: Lost-runtime (`Active` with `SessionRuntime::None`) child with an
+    // earlier `Status: failed` packet followed by a trailing assistant
+    // diagnostic selects that failed packet for settlement and must pin its
+    // message ID so full-output paging returns the exact original packet whose
+    // findings were dropped.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer lost-runtime-failed-packet".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let newer_diagnostic = "Process exited unexpectedly after writing partial diagnostics.";
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let packet_id = inner.next_message_id();
+        let diag_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: failed_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: diag_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: newer_diagnostic.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Active;
+        child.runtime = SessionRuntime::None;
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .unwrap();
+    assert_eq!(raw.output, failed_packet);
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+
+    // Case 5: Lost-runtime (`Active` with `SessionRuntime::None`) child with
+    // plain findings prose followed by a user-stop marker pins the non-stop
+    // prose so full-output paging does not return only the bare stop marker.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer lost-runtime-stop-marker".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let partial_prose = "## Findings\n- **High · Validate the header before persisting.**";
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let prose_id = inner.next_message_id();
+        let stop_id = inner.next_message_id();
+        let child = inner.session_mut_by_index(child_index).unwrap();
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: prose_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: partial_prose.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: stop_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: SESSION_STOPPED_BY_USER_MESSAGE.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Active;
+        child.runtime = SessionRuntime::None;
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .unwrap();
+    assert_eq!(raw.output, partial_prose);
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+}
+
+#[test]
+fn explorer_runtime_error_and_missing_runtime_after_plain_findings_mark_incomplete() {
+    for (label, session_status, clear_runtime) in [
+        ("runtime-error", SessionStatus::Error, false),
+        ("missing-runtime", SessionStatus::Active, true),
     ] {
         let state = test_app_state();
         let parent_id = test_session_id(&state, Agent::Codex);
@@ -36,8 +717,8 @@ fn explorer_numbered_findings_reach_result_endpoint_and_resume_wake() {
             .create_read_only_delegation(
                 &parent_id,
                 CreateDelegationRequest {
-                    prompt: "Explore the implementation and report findings.".to_owned(),
-                    title: Some("Explorer result delivery".to_owned()),
+                    prompt: "Explore and report findings.".to_owned(),
+                    title: Some(format!("Explorer {label}")),
                     cwd: None,
                     agent: Some(Agent::Codex),
                     model: None,
@@ -52,31 +733,53 @@ fn explorer_numbered_findings_reach_result_endpoint_and_resume_wake() {
                 CreateDelegationWaitRequest {
                     delegation_ids: vec![created.delegation.id.clone()],
                     mode: DelegationWaitMode::All,
-                    title: Some("Explorer result wake".to_owned()),
+                    title: Some(format!("Explorer {label} wake")),
                 },
             )
             .unwrap();
-        finish_delegation_child_with_assistant_text(
-            &state,
-            &created.delegation.child_session_id,
-            output,
-        );
+        let output = "## Findings\n- **High · Validate the header.**";
+        {
+            let mut inner = state.inner.lock().unwrap();
+            let child_index = inner
+                .find_session_index(&created.delegation.child_session_id)
+                .unwrap();
+            let message_id = inner.next_message_id();
+            let child = inner.session_mut_by_index(child_index).unwrap();
+            push_message_on_record(
+                child,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: message_id,
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    text: output.to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            );
+            child.session.status = session_status;
+            child.session.preview = format!("simulated {label}");
+            if clear_runtime {
+                child.runtime = SessionRuntime::None;
+            }
+        }
         state
             .refresh_delegation_for_child_session(&created.delegation.child_session_id)
             .unwrap();
         let response = state
             .get_delegation_result(&parent_id, &created.delegation.id)
             .unwrap();
+        assert_eq!(response.result.status, DelegationStatus::Failed);
         assert_eq!(
-            response
-                .result
-                .findings
-                .iter()
-                .map(|finding| finding.severity.as_str())
-                .collect::<Vec<_>>(),
-            expected_severities
+            response.result.findings_incomplete,
+            Some(true),
+            "{label} with unaccounted assistant findings must be marked incomplete"
         );
-        assert!(response.result.files_inspected.is_empty());
+        let raw = state
+            .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 8192)
+            .unwrap();
+        assert_eq!(raw.output, output);
+        assert!(!raw.summary_fallback);
         let inner = state.inner.lock().unwrap();
         let parent = inner
             .sessions
@@ -92,24 +795,225 @@ fn explorer_numbered_findings_reach_result_endpoint_and_resume_wake() {
                     author: Author::You,
                     text,
                     ..
-                } if text.contains("Explorer result wake") => Some(text),
+                } if text.contains(&format!("Explorer {label} wake")) => Some(text),
                 _ => None,
             })
-            .expect("the terminal explorer should wake its waiting parent");
-        if expected_severities.is_empty() {
-            assert!(wake.contains("Findings:\n- None"));
-        } else {
-            assert!(!wake.contains("Findings:\n- None"));
-            for finding in &response.result.findings {
-                assert!(
-                    wake.contains(&format_delegation_finding(finding)),
-                    "wake must retain {}",
-                    finding.message
-                );
-            }
-        }
-        assert!(wake.contains("inspected files: 0"));
+            .expect("the failed explorer should wake its waiting parent");
+        assert!(wake.contains("Findings incomplete"));
+        assert!(!wake.contains("Findings:\n- None"));
     }
+
+    // Contrast: a runtime error before any current-turn assistant output stays complete.
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer empty-error".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .unwrap();
+        let child = &mut inner.sessions[child_index];
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "failed before output".to_owned();
+    }
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(false));
+}
+
+#[test]
+fn delegation_wait_fan_in_incomplete_worker_with_unavailable_transcript_explains_summary_fallback()
+{
+    let record: DelegationRecord = serde_json::from_value(json!({
+        "id": "delegation-worker-legacy", "parentSessionId": "parent", "childSessionId": "child-worker",
+        "mode": "worker", "status": "completed", "title": "Worker", "prompt": "Implement",
+        "cwd": "/repo", "agent": "Codex", "writePolicy": {"kind": "isolatedWorktree", "ownedPaths": ["src/worker.rs"]}, "createdAt": "now",
+        "result": {
+            "delegationId": "delegation-worker-legacy",
+            "childSessionId": "child-worker",
+            "status": "completed",
+            "summary": "Worker summary only.",
+            "workerOutputUnavailable": true
+        }
+    }))
+    .unwrap();
+    let normalized = delegation_result_for_record(&record).unwrap();
+    assert_eq!(normalized.findings_incomplete, Some(true));
+    let prompt = delegation_wait_result_section(&record);
+    assert!(prompt.contains("Findings incomplete."));
+    assert!(prompt.contains("summary fallback"));
+    assert!(prompt.contains("`child-worker`"));
+    assert!(!prompt.contains("Findings:\n- None"));
+    assert!(prompt.contains("Retrieve lists with `termal_get_session_result`"));
+    assert!(
+        !prompt.contains("For full output"),
+        "unavailable worker transcripts must not promise full output in the fan-in header: {prompt}"
+    );
+    assert!(
+        !prompt.contains("Read the original with `termal_get_session_result`"),
+        "unavailable worker transcripts must not promise full original output via paging: {prompt}"
+    );
+}
+
+#[test]
+fn explorer_unparsed_findings_are_explicitly_incomplete() {
+    let output = "## Result\nStatus: completed\nSummary: Design issues remain.\n### Findings:\n- *Priority medium* | Missing validation of the file header.";
+    let (response, wake) = explorer_result_and_resume_wake(output);
+    let compact = serde_json::to_value(&response.result).unwrap();
+    assert_eq!(
+        (
+            compact["findingsIncomplete"].as_bool(),
+            wake.contains("Findings:\n- None")
+        ),
+        (Some(true), false),
+        "unparsed findings must be explicit in the compact packet and fan-in: {wake}"
+    );
+    assert!(wake.contains("Findings incomplete"));
+    assert!(wake.contains(&response.result.delegation_id));
+    assert!(wake.contains("termal_get_session_result"));
+    assert!(wake.contains("\"outputOffset\":0"));
+
+    let mixed = format!("{output}\n- **High · Preserve the finding that was parsed.**");
+    let (response, wake) = explorer_result_and_resume_wake(&mixed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    let [finding] = response.result.findings.as_slice() else {
+        panic!("expected one parsed finding alongside the incomplete marker");
+    };
+    assert_eq!(finding.severity, "High");
+    assert!(wake.contains("Findings incomplete"));
+    assert!(wake.contains(&format_delegation_finding(finding)));
+
+    let failed = mixed.replace("Status: completed", "Status: failed");
+    let (response, wake) = explorer_result_and_resume_wake(&failed);
+    assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.findings_incomplete, Some(true));
+    assert!(wake.contains("Findings incomplete"));
+}
+
+fn assert_explorer_result_delivery(
+    output: &str,
+    expected_severities: &[&str],
+    expected_findings_incomplete: bool,
+) {
+    let (response, wake) = explorer_result_and_resume_wake(output);
+    assert_eq!(
+        response
+            .result
+            .findings
+            .iter()
+            .map(|finding| finding.severity.as_str())
+            .collect::<Vec<_>>(),
+        expected_severities,
+        "the compact result must preserve all severities; fan-in wake: {wake}"
+    );
+    assert_eq!(
+        response.result.findings_incomplete,
+        Some(expected_findings_incomplete),
+        "unexpected findingsIncomplete for compact result; fan-in wake: {wake}"
+    );
+    assert!(response.result.files_inspected.is_empty());
+    if expected_severities.is_empty() && !expected_findings_incomplete {
+        assert!(wake.contains("Findings:\n- None"));
+    } else {
+        assert!(!wake.contains("Findings:\n- None"));
+        if expected_findings_incomplete {
+            assert!(wake.contains("Findings incomplete"));
+        } else {
+            assert!(!wake.contains("Findings incomplete"));
+        }
+        for finding in &response.result.findings {
+            assert!(
+                wake.contains(&format_delegation_finding(finding)),
+                "wake must retain {}",
+                finding.message
+            );
+        }
+    }
+    assert!(wake.contains("inspected files: 0"));
+}
+
+fn explorer_result_and_resume_wake(output: &str) -> (DelegationResultResponse, String) {
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore the implementation and report findings.".to_owned(),
+                title: Some("Explorer result delivery".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Explorer result wake".to_owned()),
+            },
+        )
+        .unwrap();
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &created.delegation.child_session_id,
+        output,
+    );
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 8192)
+        .unwrap();
+    assert_eq!(raw.output, output);
+    assert!(raw.complete);
+    assert!(!raw.summary_fallback);
+    let inner = state.inner.lock().unwrap();
+    let parent = inner
+        .sessions
+        .iter()
+        .find(|record| record.session.id == parent_id)
+        .unwrap();
+    let wake = parent
+        .session
+        .messages
+        .iter()
+        .find_map(|message| match message {
+            Message::Text {
+                author: Author::You,
+                text,
+                ..
+            } if text.contains("Explorer result wake") => Some(text),
+            _ => None,
+        })
+        .expect("the terminal explorer should wake its waiting parent");
+    (response, wake.clone())
 }
 
 #[test]
@@ -197,6 +1101,15 @@ fn delegation_wait_fan_in_reports_unfinished_and_unknown_command_statuses() {
     assert!(prompt.contains("termal_get_session_result"));
     assert!(!prompt.contains("successful command"));
     assert!(!prompt.contains("failed command"));
+    assert!(prompt.contains("Findings incomplete"));
+    assert!(
+        record
+            .result
+            .as_ref()
+            .unwrap()
+            .findings_incomplete
+            .is_none()
+    );
     assert!(!prompt.contains("unfinished command"));
     assert!(!prompt.contains("unclassified command"));
 }
@@ -688,6 +1601,7 @@ fn removing_delegation_parent_consumes_already_satisfied_wait_with_parent_remove
             status: DelegationStatus::Completed,
             summary: "Completed before parent removal.".to_owned(),
             findings: Vec::new(),
+            findings_incomplete: None,
             changed_files: Vec::new(),
             observed_workspace_changes: Vec::new(),
             observed_workspace_changes_omitted: 0,

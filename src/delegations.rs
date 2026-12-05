@@ -1129,9 +1129,7 @@ impl AppState {
                 inner.revision
             };
             let record = &inner.delegations[index];
-            let result = record.result.as_ref().map(|result| {
-                delegation_result_for_policy(result, &record.write_policy).into_owned()
-            });
+            let result = delegation_result_for_record(record).map(std::borrow::Cow::into_owned);
             let acceptance_evaluation = inner.delegations[index]
                 .acceptance_evaluation
                 .as_ref()
@@ -1320,7 +1318,7 @@ impl AppState {
                     .as_ref()
                     .or(child.map(|child| &child.session))
                     .and_then(|session| {
-                        delegation_child_authoritative_output(session, delegation.status)
+                        delegation_child_authoritative_output_for_delegation(session, delegation)
                     })
             };
             let (output, summary_fallback) = match transcript_output {
@@ -3519,10 +3517,7 @@ pub(crate) fn limit_delegation_wait_resume_prompt(prompt: String) -> String {
 }
 
 pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> String {
-    let normalized = delegation
-        .result
-        .as_ref()
-        .map(|result| delegation_result_for_policy(result, &delegation.write_policy));
+    let normalized = delegation_result_for_record(delegation);
     let result = normalized.as_deref();
     let summary = result
         .map(|result| result.summary.trim())
@@ -3555,7 +3550,7 @@ pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> S
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let findings = result
+    let mut findings = result
         .map(|result| {
             result
                 .findings
@@ -3574,6 +3569,22 @@ pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> S
         })
         .unwrap_or_default();
 
+    let worker_output_unavailable =
+        result.is_some_and(|result| result.worker_output_unavailable == Some(true));
+    if result.is_some_and(|result| result.findings_incomplete == Some(true)) {
+        let incomplete_line = if worker_output_unavailable {
+            format!(
+                "- Findings incomplete. The current-attempt worker transcript is unavailable on the host, so `termal_get_session_result` can only return the summary fallback; inspect child session `{}` separately if its transcript is available.",
+                delegation.child_session_id
+            )
+        } else {
+            format!(
+                "- Findings incomplete. Read the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}`, then page until `complete`.",
+                delegation.id
+            )
+        };
+        findings.insert(0, incomplete_line);
+    }
     let findings = if findings.is_empty() {
         "- None".to_owned()
     } else {
@@ -3590,8 +3601,13 @@ pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> S
         notes.join("\n")
     };
 
+    let full_output_guidance = if worker_output_unavailable {
+        ""
+    } else {
+        " For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`."
+    };
     let mut section = format!(
-        "### {} (`{}`)\n\nStatus: {}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`. For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`.\n\nSummary:\n{}\n\nFindings:\n{}\n\nChanged files:\n{}\n\nNotes:\n{}",
+        "### {} (`{}`)\n\nStatus: {}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`.{full_output_guidance}\n\nSummary:\n{}\n\nFindings:\n{}\n\nChanged files:\n{}\n\nNotes:\n{}",
         delegation.title,
         delegation.id,
         delegation_status_label(delegation.status),
@@ -3929,6 +3945,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
         DelegationChildOutcome::Completed {
             summary,
             findings,
+            findings_incomplete,
             changed_files,
             files_inspected,
             commands_run,
@@ -3968,6 +3985,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                         line: None,
                         message: unavailable_finding.to_owned(),
                     }],
+                    findings_incomplete: None,
                     changed_files: Vec::new(),
                     observed_workspace_changes: Vec::new(),
                     observed_workspace_changes_omitted: 0,
@@ -4017,6 +4035,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 status: DelegationStatus::Completed,
                 summary,
                 findings,
+                findings_incomplete: Some(findings_incomplete),
                 changed_files,
                 observed_workspace_changes: Vec::new(),
                 observed_workspace_changes_omitted: 0,
@@ -4033,6 +4052,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 record.queued_followup_prompt_id = None;
                 record.completed_at = Some(completed_at.clone());
                 clear_delegation_attempt_presentation(record);
+                record.attempt.failed_output_message_id = None;
                 record.result = Some(result.clone());
                 record.submitted_review_result = None;
                 record.post_submission_transport_error = None;
@@ -4061,18 +4081,29 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 parent_card_delta,
             })
         }
-        DelegationChildOutcome::Failed { summary, notes } => {
-            mark_delegation_failed_with_worker_notes_locked(
-                inner,
-                delegation_index,
-                &summary,
-                notes,
-            )
-        }
-        DelegationChildOutcome::IdleWithoutResult => mark_delegation_failed_locked(
+        DelegationChildOutcome::Failed {
+            summary,
+            notes,
+            findings_incomplete,
+            source_message_id,
+        } => mark_delegation_failed_with_details_locked(
+            inner,
+            delegation_index,
+            &summary,
+            notes,
+            findings_incomplete,
+            source_message_id,
+        ),
+        DelegationChildOutcome::IdleWithoutResult {
+            findings_incomplete,
+            source_message_id,
+        } => mark_delegation_failed_with_details_locked(
             inner,
             delegation_index,
             "child finished without a result packet",
+            Vec::new(),
+            findings_incomplete,
+            source_message_id,
         ),
         DelegationChildOutcome::Missing => mark_delegation_failed_locked(
             inner,
@@ -4106,6 +4137,7 @@ pub(crate) fn rearm_terminal_delegation_for_followup_locked(
         record.review_result_recovery_probe_attempt = None;
         record.review_result_recovery_error = None;
         record.review_result_schema_version = None;
+        record.attempt.failed_output_message_id = None;
         record.attempt.reviewer_mcp_observations.clear();
         if record.mode == DelegationMode::Reviewer {
             record.review_result_submission_attempt = record
@@ -4362,14 +4394,23 @@ pub(crate) fn mark_delegation_failed_locked(
     delegation_index: usize,
     detail: &str,
 ) -> Option<DelegationLifecycleDelta> {
-    mark_delegation_failed_with_worker_notes_locked(inner, delegation_index, detail, Vec::new())
+    mark_delegation_failed_with_details_locked(
+        inner,
+        delegation_index,
+        detail,
+        Vec::new(),
+        false,
+        None,
+    )
 }
 
-fn mark_delegation_failed_with_worker_notes_locked(
+fn mark_delegation_failed_with_details_locked(
     inner: &mut StateInner,
     delegation_index: usize,
     detail: &str,
     worker_notes: Vec<String>,
+    findings_incomplete: bool,
+    failed_output_message_id: Option<String>,
 ) -> Option<DelegationLifecycleDelta> {
     let delegation = inner.delegations.get(delegation_index)?.clone();
     if delegation_is_terminal(delegation.status) {
@@ -4430,6 +4471,7 @@ fn mark_delegation_failed_with_worker_notes_locked(
         status: DelegationStatus::Failed,
         summary: summary.to_owned(),
         findings: Vec::new(),
+        findings_incomplete: Some(findings_incomplete),
         changed_files: Vec::new(),
         observed_workspace_changes: Vec::new(),
         observed_workspace_changes_omitted: 0,
@@ -4443,6 +4485,11 @@ fn mark_delegation_failed_with_worker_notes_locked(
     record.queued_followup_prompt_id = None;
     record.completed_at = Some(completed_at.clone());
     clear_delegation_attempt_presentation(record);
+    record.attempt.failed_output_message_id = if record.mode == DelegationMode::Reviewer {
+        None
+    } else {
+        failed_output_message_id
+    };
     record.result = Some(result.clone());
     record.submitted_review_result = None;
     record.post_submission_transport_error = None;
@@ -4491,6 +4538,7 @@ pub(crate) fn mark_delegation_canceled_locked(
         status: DelegationStatus::Canceled,
         summary: raw_summary.to_owned(),
         findings: Vec::new(),
+        findings_incomplete: None,
         changed_files: Vec::new(),
         observed_workspace_changes: Vec::new(),
         observed_workspace_changes_omitted: 0,
@@ -4504,6 +4552,7 @@ pub(crate) fn mark_delegation_canceled_locked(
     record.queued_followup_prompt_id = None;
     record.completed_at = Some(canceled_at.clone());
     clear_delegation_attempt_presentation(record);
+    record.attempt.failed_output_message_id = None;
     record.result = Some(result);
     // Explicit user cancellation wins the lifecycle status, but an accepted
     // structured submission remains persisted for diagnostics and future
@@ -5144,6 +5193,7 @@ pub(crate) enum DelegationChildOutcome {
     Completed {
         summary: String,
         findings: Vec<DelegationFinding>,
+        findings_incomplete: bool,
         changed_files: Vec<String>,
         files_inspected: Vec<String>,
         commands_run: Vec<DelegationCommandResult>,
@@ -5152,8 +5202,13 @@ pub(crate) enum DelegationChildOutcome {
     Failed {
         summary: String,
         notes: Vec<String>,
+        findings_incomplete: bool,
+        source_message_id: Option<String>,
     },
-    IdleWithoutResult,
+    IdleWithoutResult {
+        findings_incomplete: bool,
+        source_message_id: Option<String>,
+    },
     Missing,
 }
 
@@ -5161,6 +5216,7 @@ pub(crate) struct ParsedDelegationResult {
     pub(crate) status: DelegationStatus,
     pub(crate) summary: String,
     pub(crate) findings: Vec<DelegationFinding>,
+    pub(crate) findings_incomplete: bool,
     pub(crate) files_inspected: Vec<String>,
     pub(crate) notes: Vec<String>,
 }
@@ -5189,9 +5245,13 @@ pub(crate) fn delegation_child_outcome(
                 return DelegationChildOutcome::Running;
             }
             delegation_child_result_for_status(child).unwrap_or_else(|| {
+                let source_message_id =
+                    latest_non_stop_current_turn_assistant_message_id(&child.session);
                 DelegationChildOutcome::Failed {
                     summary: delegation_child_missing_runtime_summary(child),
                     notes: Vec::new(),
+                    findings_incomplete: source_message_id.is_some(),
+                    source_message_id,
                 }
             })
         }
@@ -5204,17 +5264,30 @@ pub(crate) fn delegation_child_outcome(
                 DelegationChildOutcome::Failed {
                     summary: child.session.preview.clone(),
                     notes: Vec::new(),
+                    findings_incomplete: latest_non_stop_current_turn_assistant_message_id(
+                        &child.session,
+                    )
+                    .is_some(),
+                    source_message_id: None,
                 }
             })
         }
-        SessionStatus::Idle => delegation_child_result_for_status(child)
-            .unwrap_or(DelegationChildOutcome::IdleWithoutResult),
+        SessionStatus::Idle => delegation_child_result_for_status(child).unwrap_or_else(|| {
+            let source_message_id =
+                latest_non_stop_current_turn_assistant_message_id(&child.session);
+            DelegationChildOutcome::IdleWithoutResult {
+                findings_incomplete: source_message_id.is_some(),
+                source_message_id,
+            }
+        }),
     }
 }
 
 // Keep result provenance consistent for lifecycle settlement and evaluator
-// presentation. Error trusts only the latest candidate; normal completion can
-// find a packet before trailing runtime text, within the current turn.
+// presentation. Error trusts only the latest candidate; Idle and lost-runtime
+// settlement can find an explicit packet before trailing runtime text within
+// the current turn and pin that selected message so full-output paging returns
+// the exact packet whose findings were dropped.
 pub(crate) fn delegation_child_result_for_status(
     child: &SessionRecord,
 ) -> Option<DelegationChildOutcome> {
@@ -5231,29 +5304,40 @@ fn delegation_child_result_outcome(
     child: &SessionRecord,
     synthesize_plain_output: bool,
 ) -> Option<DelegationChildOutcome> {
-    let result = latest_assistant_delegation_result(&child.session, synthesize_plain_output)?;
-    Some(delegation_child_outcome_from_result(child, result))
+    let (result, source_message_id) = latest_assistant_delegation_result_with_message_id(
+        &child.session,
+        synthesize_plain_output,
+    )?;
+    Some(delegation_child_outcome_from_result(
+        child,
+        result,
+        source_message_id,
+    ))
 }
 
 fn delegation_child_latest_result_outcome(child: &SessionRecord) -> Option<DelegationChildOutcome> {
-    let result = latest_assistant_message_delegation_result(&child.session)?;
-    Some(delegation_child_outcome_from_result(child, result))
+    let (result, _) = latest_assistant_message_delegation_result_with_message_id(&child.session)?;
+    Some(delegation_child_outcome_from_result(child, result, None))
 }
 
 fn delegation_child_outcome_from_result(
     child: &SessionRecord,
     result: ParsedDelegationResult,
+    source_message_id: Option<String>,
 ) -> DelegationChildOutcome {
     if result.status == DelegationStatus::Failed {
         return DelegationChildOutcome::Failed {
             summary: result.summary,
             notes: result.notes,
+            findings_incomplete: result.findings_incomplete || !result.findings.is_empty(),
+            source_message_id,
         };
     }
 
     DelegationChildOutcome::Completed {
         summary: result.summary,
         findings: result.findings,
+        findings_incomplete: result.findings_incomplete,
         changed_files: child_workspace_observed_changes(&child.session),
         files_inspected: result.files_inspected,
         commands_run: child_commands_run(&child.session),
@@ -5497,6 +5581,14 @@ pub(crate) fn latest_assistant_delegation_result(
     session: &Session,
     synthesize_plain_output: bool,
 ) -> Option<ParsedDelegationResult> {
+    latest_assistant_delegation_result_with_message_id(session, synthesize_plain_output)
+        .map(|(result, _)| result)
+}
+
+fn latest_assistant_delegation_result_with_message_id(
+    session: &Session,
+    synthesize_plain_output: bool,
+) -> Option<(ParsedDelegationResult, Option<String>)> {
     // Walk back through assistant messages and parse each candidate. The agent
     // is asked to put `## Result` last, but realistic runtimes can append a
     // trailing chunk after the result packet (status text, diff summary, etc.).
@@ -5516,7 +5608,7 @@ pub(crate) fn latest_assistant_delegation_result(
             continue;
         };
         if let Some(result) = parse_delegation_result_packet(&text) {
-            return Some(result);
+            return Some((result, Some(message.id().to_owned())));
         }
         latest_assistant_output.get_or_insert(text);
     }
@@ -5529,11 +5621,26 @@ pub(crate) fn latest_assistant_delegation_result(
     latest_assistant_output
         .as_deref()
         .and_then(synthesize_delegation_result_from_assistant_output)
+        .map(|result| (result, None))
 }
 
-pub(crate) fn latest_assistant_message_delegation_result(
+fn latest_non_stop_current_turn_assistant_message_id(session: &Session) -> Option<String> {
+    for message in session.messages.iter().rev() {
+        if message.user_prompt_text().is_some() {
+            break;
+        }
+        if let Some(text) = assistant_delegation_result_candidate_text(message)
+            && !is_delegation_stop_marker(&text)
+        {
+            return Some(message.id().to_owned());
+        }
+    }
+    None
+}
+
+fn latest_assistant_message_delegation_result_with_message_id(
     session: &Session,
-) -> Option<ParsedDelegationResult> {
+) -> Option<(ParsedDelegationResult, Option<String>)> {
     // Unlike the idle/completed path, errored children must not scan past the
     // latest assistant candidate: if that latest candidate is non-result text,
     // any earlier result packet is stale relative to the terminal error.
@@ -5544,7 +5651,8 @@ pub(crate) fn latest_assistant_message_delegation_result(
         let Some(text) = assistant_delegation_result_candidate_text(message) else {
             continue;
         };
-        return parse_delegation_result_packet(&text);
+        return parse_delegation_result_packet(&text)
+            .map(|result| (result, Some(message.id().to_owned())));
     }
     None
 }
@@ -5584,6 +5692,46 @@ fn assistant_delegation_result_candidate_raw_text(message: &Message) -> Option<&
         _ => None,
     }
     .filter(|value| !value.trim().is_empty())
+}
+
+/// Returns the authoritative current-turn output for a settled delegation.
+/// For `Failed` records whose settlement pinned an exact current-turn message
+/// (an explicit `Status: failed` packet followed by trailing text, or partial
+/// non-stop prose before a user-stop marker on a stopped-Idle or lost-runtime
+/// child), returns that exact message within the current prompt boundary; all
+/// other cases delegate to `delegation_child_authoritative_output`'s
+/// latest-only fence.
+fn delegation_child_authoritative_output_for_delegation<'a>(
+    session: &'a Session,
+    delegation: &DelegationRecord,
+) -> Option<&'a str> {
+    if delegation.status == DelegationStatus::Failed
+        && let Some(message_id) = delegation.attempt.failed_output_message_id.as_deref()
+        && let Some(selected) = delegation_child_current_turn_assistant_message(session, message_id)
+    {
+        return Some(selected);
+    }
+    delegation_child_authoritative_output(session, delegation.status)
+}
+
+fn delegation_child_current_turn_assistant_message<'a>(
+    session: &'a Session,
+    message_id: &str,
+) -> Option<&'a str> {
+    for message in session.messages.iter().rev() {
+        if message.user_prompt_text().is_some() {
+            break;
+        }
+        if message.id() != message_id {
+            continue;
+        }
+        let raw_text = assistant_delegation_result_candidate_raw_text(message)?;
+        if !raw_text.trim().is_empty() && !is_delegation_stop_marker(raw_text) {
+            return Some(raw_text);
+        }
+        return None;
+    }
+    None
 }
 
 /// Returns the same current-turn assistant candidate that owns the compact
@@ -5748,6 +5896,26 @@ pub(crate) fn child_workspace_observed_changes(session: &Session) -> Vec<String>
         }
     }
     files.into_iter().collect()
+}
+
+pub(crate) fn delegation_result_for_record(
+    record: &DelegationRecord,
+) -> Option<std::borrow::Cow<'_, DelegationResult>> {
+    let result = record.result.as_ref()?;
+    let mut result = delegation_result_for_policy(result, &record.write_policy);
+    if matches!(
+        record.mode,
+        DelegationMode::Explorer | DelegationMode::Worker
+    ) && matches!(
+        result.status,
+        DelegationStatus::Completed | DelegationStatus::Failed
+    ) && result.findings_incomplete.is_none()
+    {
+        // Older prose results cannot establish that their compact parser
+        // accounted for every finding. Keep the original record intact.
+        result.to_mut().findings_incomplete = Some(true);
+    }
+    Some(result)
 }
 
 /// Older read-only packets persisted watcher paths as changedFiles. Reclassify

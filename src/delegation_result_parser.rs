@@ -31,6 +31,8 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
     let mut status = None;
     let mut summary_lines = Vec::new();
     let mut finding_lines = Vec::new();
+    let mut finding_review_lines = Vec::new();
+    let mut other_packet_lines = Vec::new();
     let mut note_lines: Vec<String> = Vec::new();
     let mut files_inspected = Vec::new();
     let mut section: Option<DelegationResultSection> = None;
@@ -51,8 +53,10 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
                     "summary" => {
                         saw_summary_section = true;
                         section = Some(DelegationResultSection::Summary);
+                        other_packet_lines.push("## Summary");
                         if !value.trim().is_empty() {
                             summary_lines.push(value.trim());
+                            other_packet_lines.push(value.trim());
                         }
                         continue;
                     }
@@ -72,6 +76,7 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
                 // inside the captured payload so a later `## Actionable`
                 // heading can reopen actionable finding capture.
                 finding_lines.push(line);
+                finding_review_lines.push(line);
                 continue;
             }
             if next_section == DelegationResultSection::Summary {
@@ -81,35 +86,67 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
                     // reopening capture there concatenates unrelated text into
                     // the compact parent-card result.
                     section = Some(DelegationResultSection::Ignored);
+                    other_packet_lines.push(line);
                     continue;
                 }
                 saw_summary_section = true;
+            }
+            if next_section == DelegationResultSection::Findings {
+                // Preserve the exact Findings heading line (including `#` depth)
+                // so same-level siblings do not look nested under `Findings`.
+                finding_review_lines.push(line);
+                other_packet_lines.push("## Summary");
+            } else {
+                other_packet_lines.push(line);
             }
             section = Some(next_section);
             continue;
         }
         if cleaned.starts_with('#') {
             match section {
-                Some(DelegationResultSection::Summary) => summary_lines.push(line),
-                Some(DelegationResultSection::Findings) => finding_lines.push(line),
-                Some(DelegationResultSection::Notes) => note_lines.push(line.to_owned()),
+                Some(DelegationResultSection::Summary) => {
+                    summary_lines.push(line);
+                    other_packet_lines.push(line);
+                }
+                Some(DelegationResultSection::Findings) => {
+                    finding_lines.push(line);
+                    finding_review_lines.push(line);
+                }
+                Some(DelegationResultSection::Notes) => {
+                    note_lines.push(line.to_owned());
+                    other_packet_lines.push(line);
+                }
                 Some(DelegationResultSection::FilesInspected)
                 | Some(DelegationResultSection::Ignored)
-                | None => {}
+                | None => {
+                    other_packet_lines.push(line);
+                }
             }
             continue;
         }
 
         match section {
-            Some(DelegationResultSection::Summary) => summary_lines.push(line),
-            Some(DelegationResultSection::Findings) => finding_lines.push(line),
-            Some(DelegationResultSection::Notes) => note_lines.push(line.to_owned()),
+            Some(DelegationResultSection::Summary) => {
+                summary_lines.push(line);
+                other_packet_lines.push(line);
+            }
+            Some(DelegationResultSection::Findings) => {
+                finding_lines.push(line);
+                finding_review_lines.push(line);
+            }
+            Some(DelegationResultSection::Notes) => {
+                note_lines.push(line.to_owned());
+                other_packet_lines.push(line);
+            }
             Some(DelegationResultSection::FilesInspected) => {
                 if let Some(path) = parse_delegation_inspected_path(line) {
                     files_inspected.push(path);
                 }
+                other_packet_lines.push(line);
             }
-            Some(DelegationResultSection::Ignored) | None => {}
+            Some(DelegationResultSection::Ignored) | None => {
+                other_packet_lines.push(line);
+            }
         }
     }
 
@@ -129,8 +166,9 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
     // packet's Findings section (Actionable/Informational subsections, tables,
     // bold severities, and so on). Prefer that structured review parser before
     // falling back to the compact one-line packet format.
-    let findings_review = format!("## Findings\n{}", finding_lines.join("\n"));
-    let mut findings = parse_delegation_review_findings_impl(&findings_review, true);
+    let findings_review = finding_review_lines.join("\n");
+    let (mut findings, mut findings_incomplete) =
+        parse_delegation_review_findings_impl(&findings_review, true);
     let findings_explicitly_empty = delegation_result_findings_explicitly_empty(&finding_lines);
     let findings_refer_to_prior_sections = findings
         .iter()
@@ -149,18 +187,34 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
         && delegation_result_summary_reports_findings(&summary, DelegationSummaryReading::AsBefore);
     let contradiction_note = findings_explicitly_empty
         && delegation_result_summary_reports_findings(&summary, DelegationSummaryReading::ForNote);
+    let (mut preamble_findings, preamble_incomplete) =
+        parse_delegation_review_findings_impl(preamble, false);
+    findings_incomplete |= preamble_incomplete;
     if (!findings_explicitly_empty || contradictory_empty_findings)
         && (findings.is_empty() || findings_refer_to_prior_sections)
     {
-        let preamble_findings = parse_delegation_review_findings(preamble);
         if !preamble_findings.is_empty() {
-            let mut merged_findings = preamble_findings;
-            merged_findings.extend(findings);
-            findings = dedupe_delegation_findings(merged_findings);
+            preamble_findings.extend(findings);
+            findings = preamble_findings;
+            findings_incomplete |= dedupe_and_bound_delegation_findings(&mut findings);
         } else if findings_refer_to_prior_sections && findings.is_empty() {
             return None;
         }
+    } else {
+        findings_incomplete |= preamble_findings
+            .iter()
+            .any(|finding| !findings.contains(finding));
     }
+    let other_packet_text = other_packet_lines.join("\n");
+    let (other_packet_findings, other_packet_incomplete) =
+        parse_delegation_review_findings_impl(&other_packet_text, false);
+    findings_incomplete |= other_packet_incomplete
+        || other_packet_findings
+            .iter()
+            .any(|finding| !findings.contains(finding));
+    findings_incomplete |= search_window.len() != text.len()
+        || findings_refer_to_prior_sections
+        || (findings.is_empty() && (!findings_explicitly_empty || contradiction_note));
 
     let mut notes = note_lines
         .iter()
@@ -173,7 +227,8 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
     Some(ParsedDelegationResult {
         status,
         summary: compact_delegation_result_summary(&summary),
-        findings: dedupe_delegation_findings(findings),
+        findings,
+        findings_incomplete,
         files_inspected,
         notes,
     })
@@ -1060,16 +1115,18 @@ pub(crate) fn synthesize_delegation_result_from_assistant_output(
     // In the plain-output fallback, an idle child that produced any non-stop
     // assistant text completed its turn. Preserve that output as a completed
     // degraded result even when the text describes a soft failure.
+    let (findings, incomplete) = parse_delegation_review_findings_impl(&summary, false);
     Some(ParsedDelegationResult {
         status: DelegationStatus::Completed,
-        findings: parse_delegation_review_findings(&summary),
+        findings_incomplete: incomplete || findings.is_empty(),
+        findings,
         files_inspected: Vec::new(),
         summary: compact_delegation_result_summary(&summary),
         notes: Vec::new(),
     })
 }
 
-fn is_delegation_stop_marker(text: &str) -> bool {
+pub(crate) fn is_delegation_stop_marker(text: &str) -> bool {
     text.trim() == SESSION_STOPPED_BY_USER_MESSAGE
 }
 
@@ -1210,23 +1267,168 @@ fn delegation_message_is_prior_section_reference(message: &str) -> bool {
     .any(|prefix| message.starts_with(prefix))
 }
 
+#[cfg(test)]
 pub(crate) fn parse_delegation_review_findings(text: &str) -> Vec<DelegationFinding> {
-    parse_delegation_review_findings_impl(text, false)
+    parse_delegation_review_findings_impl(text, false).0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FindingsSectionTransition {
+    Enter,
+    SeveritySubheading,
+    ExitKnownSection { informational: bool },
+    ExitOtherHeading,
+}
+
+fn markdown_heading_level(cleaned: &str) -> Option<usize> {
+    let level = cleaned.bytes().take_while(|&byte| byte == b'#').count();
+    (level > 0).then_some(level)
+}
+
+fn heading_mentions_delegation_review_severity(heading_body: &str) -> bool {
+    heading_body
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(is_delegation_review_severity)
+}
+
+fn strip_paired_bold(token: &str) -> &str {
+    token
+        .strip_prefix("**")
+        .and_then(|inner| inner.strip_suffix("**"))
+        .unwrap_or(token)
+}
+
+fn is_delegation_review_severity_grouping_heading(heading_body: &str) -> bool {
+    let cleaned = strip_paired_bold(heading_body.trim().trim_end_matches(':').trim())
+        .trim_end_matches(':')
+        .trim();
+    let mut parts = cleaned.split_whitespace();
+    let (Some(first), Some(second), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let first = strip_paired_bold(first);
+    let second = strip_paired_bold(second);
+    is_delegation_review_severity(first)
+        && matches!(
+            second.to_ascii_lowercase().as_str(),
+            "severity" | "priority" | "findings" | "issues"
+        )
+}
+
+fn is_unambiguous_severity_heading(heading_body: &str) -> bool {
+    if parse_delegation_review_actionable_finding_line(heading_body).is_some()
+        || is_unambiguous_compact_finding_line(heading_body)
+    {
+        return true;
+    }
+    let trimmed = heading_body.trim().trim_start_matches("**");
+    let bracketed = trimmed.starts_with('[');
+    let stripped = trimmed.trim_start_matches('[').trim_start();
+    let Some(sev_end) = stripped.find(|ch: char| !ch.is_ascii_alphabetic()) else {
+        return false;
+    };
+    let severity = &stripped[..sev_end];
+    if !is_delegation_review_severity(severity) || severity.eq_ignore_ascii_case("note") {
+        return false;
+    }
+    let after_severity = &stripped[sev_end..];
+    let rest = if bracketed {
+        let after_bracket = after_severity
+            .strip_prefix(']')
+            .unwrap_or(after_severity)
+            .trim_start_matches("**");
+        if after_severity.starts_with(']')
+            && after_bracket.starts_with(char::is_whitespace)
+            && !after_bracket.trim().is_empty()
+        {
+            return true;
+        }
+        after_bracket
+    } else {
+        after_severity.trim_start_matches("**")
+    };
+    [" · ", " — ", " – ", " - ", ": ", ":** "]
+        .iter()
+        .any(|separator| rest.starts_with(separator) && !rest[separator.len()..].trim().is_empty())
 }
 
 fn parse_delegation_review_findings_impl(
     text: &str,
     allow_compact_packet_lines: bool,
-) -> Vec<DelegationFinding> {
+) -> (Vec<DelegationFinding>, bool) {
     let mut findings = Vec::new();
+    let mut incomplete = false;
     let mut in_findings = false;
+    let mut in_informational = false;
+    let mut findings_heading_level: Option<usize> = None;
     for line in text.lines() {
         let cleaned = line.trim();
-        if let Some(is_findings_section) = delegation_review_findings_section_heading(cleaned) {
-            in_findings = is_findings_section;
+        if let Some(transition) = delegation_review_findings_section_heading(cleaned) {
+            match transition {
+                FindingsSectionTransition::Enter => {
+                    in_findings = true;
+                    in_informational = false;
+                    findings_heading_level = markdown_heading_level(cleaned);
+                }
+                FindingsSectionTransition::SeveritySubheading => {}
+                FindingsSectionTransition::ExitKnownSection { informational } => {
+                    in_findings = false;
+                    in_informational = informational;
+                    findings_heading_level = None;
+                }
+                FindingsSectionTransition::ExitOtherHeading => {
+                    let heading_body = cleaned.trim_start_matches('#').trim();
+                    let is_nested_findings_subsection = in_findings
+                        && findings_heading_level.is_some_and(|parent_level| {
+                            markdown_heading_level(cleaned)
+                                .is_some_and(|level| level > parent_level)
+                        });
+                    if is_nested_findings_subsection {
+                        // A nested heading inside `Findings` may carry a finding
+                        // headline (e.g. `#### High · ...` or `#### [High]: ...`)
+                        // rather than a pure grouping subheading like
+                        // `#### Input validation` or `#### High Severity`. Mark
+                        // the packet incomplete whenever a non-grouping nested
+                        // heading mentions a severity token so it is never
+                        // silently discarded.
+                        if heading_mentions_delegation_review_severity(heading_body)
+                            && !is_delegation_review_severity_grouping_heading(heading_body)
+                        {
+                            incomplete = true;
+                        }
+                    } else {
+                        if in_findings {
+                            incomplete |= allow_compact_packet_lines
+                                || heading_mentions_delegation_review_severity(heading_body);
+                        } else if !in_informational && is_unambiguous_severity_heading(heading_body)
+                        {
+                            incomplete = true;
+                        }
+                        in_findings = false;
+                        in_informational = false;
+                        findings_heading_level = None;
+                    }
+                }
+            }
             continue;
         }
-        if !in_findings || line.chars().next().is_some_and(char::is_whitespace) {
+        if cleaned.is_empty()
+            || is_delegation_no_findings_marker(normalize_delegation_result_list_item(line))
+        {
+            continue;
+        }
+        if !in_findings {
+            if !in_informational
+                && (parse_delegation_review_actionable_finding_line(cleaned).is_some()
+                    || parse_delegation_review_actionable_table_row(cleaned).is_some()
+                    || is_unambiguous_compact_finding_line(cleaned))
+            {
+                incomplete = true;
+            }
+            continue;
+        }
+        if line.chars().next().is_some_and(char::is_whitespace) {
+            incomplete = true;
             continue;
         }
         let finding = parse_delegation_review_actionable_finding_line(line)
@@ -1238,9 +1440,12 @@ fn parse_delegation_review_findings_impl(
             });
         if let Some(finding) = finding {
             findings.push(finding);
+        } else {
+            incomplete = true;
         }
     }
-    dedupe_delegation_findings(findings)
+    incomplete |= dedupe_and_bound_delegation_findings(&mut findings);
+    (findings, incomplete)
 }
 
 fn parse_delegation_review_compact_finding_line(line: &str) -> Option<DelegationFinding> {
@@ -1251,38 +1456,105 @@ fn parse_delegation_review_compact_finding_line(line: &str) -> Option<Delegation
     parse_delegation_finding_line(line)
 }
 
-fn dedupe_delegation_findings(findings: Vec<DelegationFinding>) -> Vec<DelegationFinding> {
-    let mut seen = std::collections::HashSet::new();
-    findings
-        .into_iter()
-        .filter(|finding| {
-            seen.insert((
-                finding.severity.clone(),
-                finding.file.clone(),
-                finding.line,
-                finding.message.clone(),
-            ))
+fn is_unambiguous_compact_finding_line(line: &str) -> bool {
+    let text = normalize_delegation_result_list_item(line);
+    if text.is_empty()
+        || text.starts_with('#')
+        || text.starts_with('|')
+        || is_delegation_no_findings_marker(text)
+    {
+        return false;
+    }
+    let Some((head, message)) = text.split_once(" - ") else {
+        return false;
+    };
+    let head = head.trim();
+    let message = message.trim();
+    if head.is_empty() || message.is_empty() {
+        return false;
+    }
+    let (severity, location) = if let Some((sev, loc)) = head.split_once(char::is_whitespace)
+        && is_delegation_review_severity(sev.trim())
+        && loc
+            .trim()
+            .strip_prefix('`')
+            .and_then(|s| s.strip_suffix('`'))
+            .is_some_and(|inner| !inner.is_empty() && !inner.contains('`'))
+    {
+        (sev.trim(), loc.trim())
+    } else {
+        parse_delegation_finding_head(head)
+    };
+    if !is_delegation_review_severity(severity) {
+        return false;
+    }
+    let backticked_inner = location
+        .strip_prefix('`')
+        .and_then(|s| s.strip_suffix('`'))
+        .filter(|inner| !inner.is_empty() && !inner.contains('`'));
+    // Outside `Findings:`, require either a non-Note bare severity head
+    // (`High - ...`), a file/line or filename location (`High src/wire.rs:42 - ...`,
+    // `High `src/Integration Tests.rs` - ...`, `High `Cargo.toml` - ...`),
+    // or `line N` so ordinary prose like `Low risk - narrow change.`,
+    // `Low compatibility risk on Windows/macOS for this change - ...`, or
+    // `- Note - only the parser changed.` is not misclassified.
+    (location.is_empty() && !severity.eq_ignore_ascii_case("note"))
+        || backticked_inner.is_some_and(|inner| {
+            looks_like_delegation_finding_location(location)
+                || looks_like_filename_location(inner, true)
         })
-        .take(MAX_DELEGATION_RESULT_FINDINGS)
-        .collect()
+        || (!location.chars().any(char::is_whitespace)
+            && (looks_like_delegation_finding_location(location)
+                || looks_like_filename_location(location, false)))
+        || location
+            .strip_prefix("line ")
+            .is_some_and(|n| looks_like_delegation_line_spec(n.trim()))
 }
 
-fn delegation_review_findings_section_heading(cleaned: &str) -> Option<bool> {
+fn dedupe_and_bound_delegation_findings(findings: &mut Vec<DelegationFinding>) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    findings.retain(|finding| {
+        seen.insert((
+            finding.severity.clone(),
+            finding.file.clone(),
+            finding.line,
+            finding.message.clone(),
+        ))
+    });
+    let deduped_count = findings.len();
+    findings.truncate(MAX_DELEGATION_RESULT_FINDINGS);
+    findings.len() != deduped_count
+}
+
+fn delegation_review_findings_section_heading(cleaned: &str) -> Option<FindingsSectionTransition> {
     // Reviewer prose has several section styles. Only Actionable/Findings
-    // sections should emit structured findings; known non-finding labels and
-    // any new markdown heading reset capture so summaries/notes do not leak in.
+    // sections (and nested subsections under a Markdown Findings heading)
+    // emit structured findings; known non-finding labels and sibling/outer
+    // markdown headings reset capture so summaries/notes do not leak in.
     let label = delegation_review_section_label(cleaned)?;
     match label.as_str() {
-        "actionable" | "findings" => Some(true),
-        "changed files" | "changes reviewed" | "commands run" | "files inspected"
-        | "informational" | "notes" | "reviewer summaries" | "summary" | "verification" => {
-            Some(false)
+        "actionable" | "findings" => Some(FindingsSectionTransition::Enter),
+        "informational" => Some(FindingsSectionTransition::ExitKnownSection {
+            informational: true,
+        }),
+        "changed files" | "changes reviewed" | "commands run" | "files inspected" | "notes"
+        | "reviewer summaries" | "summary" | "verification" => {
+            Some(FindingsSectionTransition::ExitKnownSection {
+                informational: false,
+            })
         }
-        _ if label.starts_with("findings:") => Some(true),
+        _ if label.starts_with("findings:") => Some(FindingsSectionTransition::Enter),
+        _ if is_decorated_code_review_heading(&label) => {
+            Some(FindingsSectionTransition::ExitKnownSection {
+                informational: false,
+            })
+        }
         // Severity headings refine the current Actionable/Informational
         // section; they must not independently switch capture on or off.
-        _ if is_delegation_review_severity(&label) => None,
-        _ if cleaned.starts_with('#') => Some(false),
+        _ if is_delegation_review_severity(&label) => {
+            Some(FindingsSectionTransition::SeveritySubheading)
+        }
+        _ if cleaned.starts_with('#') => Some(FindingsSectionTransition::ExitOtherHeading),
         _ => None,
     }
 }
@@ -1313,19 +1585,24 @@ fn parse_delegation_review_actionable_finding_line(line: &str) -> Option<Delegat
     // Ordinary explorers also put severity and title inside one bold span,
     // without a source location: `1. **Medium — Title.** Details.`
     if let Some((headline, details)) = text.strip_prefix("**").and_then(|s| s.split_once("**"))
-        && let Some((severity, title)) = split_delegation_review_location_and_message(headline)
+        && let Some((severity, title)) = headline
+            .split_once(" · ")
+            .filter(|(severity, title)| {
+                is_delegation_review_severity(severity) && !title.trim().is_empty()
+            })
+            .or_else(|| split_delegation_review_location_and_message(headline))
         && is_delegation_review_severity(severity)
     {
         let details = details.trim();
         let (file, line) = leading_delegation_review_location(details).unwrap_or((None, None));
         return Some(DelegationFinding {
-            severity: severity.to_owned(),
+            severity: severity.trim().to_owned(),
             file,
             line,
             message: if details.is_empty() {
-                title.to_owned()
+                title.trim().to_owned()
             } else {
-                format!("{title} {details}")
+                format!("{} {details}", title.trim())
             },
         });
     }
@@ -1485,9 +1762,65 @@ fn looks_like_delegation_finding_location(location: &str) -> bool {
     if location.contains('/') || location.contains('\\') {
         return true;
     }
-    location
-        .rsplit_once(':')
-        .is_some_and(|(file, line)| !file.trim().is_empty() && line.parse::<u32>().is_ok())
+    location.rsplit_once(':').is_some_and(|(file, line)| {
+        !file.trim().is_empty() && looks_like_delegation_line_spec(line.trim())
+    })
+}
+
+fn looks_like_delegation_line_spec(spec: &str) -> bool {
+    if spec.parse::<u32>().is_ok() {
+        return true;
+    }
+    spec.split_once('-')
+        .is_some_and(|(start, end)| start.parse::<u32>().is_ok() && end.parse::<u32>().is_ok())
+}
+
+fn looks_like_filename_location(inner: &str, quoted: bool) -> bool {
+    let inner = inner.trim();
+    if inner.is_empty() || inner.chars().any(char::is_control) {
+        return false;
+    }
+    if quoted
+        && !inner.chars().any(char::is_whitespace)
+        && !inner.ends_with('.')
+        && inner
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '.')
+        && inner.chars().any(|c| c.is_ascii_alphabetic())
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return true;
+    }
+    let Some((stem, ext)) = inner.rsplit_once('.') else {
+        return false;
+    };
+    if stem.contains(':') || stem.ends_with(char::is_whitespace) || ext.is_empty() {
+        return false;
+    }
+    if stem.is_empty() {
+        // Dotfiles like `.gitignore` or `.git-blame-ignore-revs` have no extension length cap.
+        return !ext.chars().any(char::is_whitespace)
+            && ext
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric())
+            && ext.chars().any(|c| c.is_ascii_alphabetic())
+            && ext
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    }
+    ext.len() <= 16
+        && ext
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && ext.chars().any(|c| c.is_ascii_alphabetic())
+        && ext
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 fn parse_delegation_finding_location(location: &str) -> (Option<String>, Option<u32>) {

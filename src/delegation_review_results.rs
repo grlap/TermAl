@@ -624,6 +624,7 @@ pub(crate) fn delegation_result_from_review_envelope(
         status: envelope.status,
         summary: envelope.summary.clone(),
         findings: envelope.findings.clone(),
+        findings_incomplete: None,
         changed_files: Vec::new(),
         observed_workspace_changes: Vec::new(),
         observed_workspace_changes_omitted: 0,
@@ -739,7 +740,7 @@ pub(crate) fn post_submission_transport_error(outcome: &DelegationChildOutcome) 
                 format!("Child runtime failed after structured result submission: {detail}")
             })
         }
-        DelegationChildOutcome::IdleWithoutResult => Some(
+        DelegationChildOutcome::IdleWithoutResult { .. } => Some(
             "Child became idle without a final assistant packet after structured result submission."
                 .to_owned(),
         ),
