@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed as 549ebc7c6184ba3268f948f8ea2f3a3ecc1147d8 on origin/master. The shared test repository seed now commits .gitignore with the .worktrees/ line and turns off git auto-maintenance (maintenance.auto false, gc.auto 0), so naming tests no longer run their own git add and commit; only src/tests/eo_repository_seed.rs changed, no production source and no assertion change. Naming test group (541 tests), same host and command, quiet: 27.16 s to 22.50 s wall, 305.8 s to 250.9 s summed. Two clean review rounds (Codex + Claude), Merger FULL test-1dfc409e PASS, post-landing check test-b0965ed8 PASS (541 passed), independent acceptance evaluation d10809ca passed all 4 criteria (attempt 1 asked for the criterion 3 evidence to be stated; note 4f710b8e records it, including that no paired git process count exists).",
+    "completed_at": "2026-12-05T21:45:46.184809100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
