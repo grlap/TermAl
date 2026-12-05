@@ -4,7 +4,6 @@ use super::*;
 
 const COMMAND: &str =
     "node scripts/test-launcher.mjs focused -- node --test scripts/test-launcher.test.mjs";
-const DART_COMMAND: &str = "node scripts/test-launcher.mjs focused --input commit -- dart test";
 const DETACHED_COMMAND: &str = "node scripts/test-launcher.mjs focused --detach --notify coordinator -- node --test scripts/test-launcher.test.mjs";
 const KEY: &str = "live-launcher";
 const COMMITTED_COMMAND: &str = "node scripts/test-launcher.mjs focused --input commit -- node --test scripts/test-launcher.test.mjs";
@@ -504,7 +503,7 @@ impl RegisteredLauncherTurn {
         argv: &[&str],
         command: &str,
     ) -> Self {
-        let launch_only = matches!(command, DETACHED_COMMAND | DART_COMMAND);
+        let launch_only = command == DETACHED_COMMAND;
         turn.wait_for_snapshots();
         let open = turn.record(|record| {
             record
@@ -926,7 +925,6 @@ detached_focused_codex_delta_cases! {
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_route_conflict => ("detached-idless-response-route-conflict", false),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_response_route_unconfirmed => ("detached-idless-response-route-unconfirmed", false),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_idless_delta => ("detached-idless-delta", true),
-    detached_focused_codex_delta_is_bound_to_the_original_command_foreground_dart_idless => ("foreground-dart-idless", true),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_partial_final => ("detached-partial-final", true),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_complete_conflict => ("detached-complete-conflict", false),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_reused => ("detached-late-reused", true),
@@ -946,7 +944,6 @@ detached_focused_codex_delta_cases! {
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_successor => ("detached-late-successor", true),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_late_expired => ("detached-late-expired", false),
     detached_focused_codex_delta_is_bound_to_the_original_command_detached_capacity => ("detached-capacity", true),
-    detached_focused_codex_delta_is_bound_to_the_original_command_foreground_dart => ("foreground-dart", true),
 }
 
 #[test]
@@ -970,18 +967,15 @@ fn same_tag_loss_across_start_finishes_unconfirmed_terminal() {
 fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bool, String) {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let detached = case.starts_with("detached-");
-    let dart = case.starts_with("foreground-dart");
     let idless = case.contains("idless");
-    let launch_only = detached || dart;
+    let launch_only = detached;
     let committed = launch_only || case == "received-delta";
     let turn = if committed {
         RegisteredLauncherTurn::committed_turn("received-launcher-output-delta")
     } else {
         EOCheckedTurn::start("registered-launcher-output-delta", true)
     };
-    let command = if dart {
-        DART_COMMAND
-    } else if detached {
+    let command = if detached {
         DETACHED_COMMAND
     } else if committed {
         COMMITTED_COMMAND
@@ -1259,11 +1253,7 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
             turn,
             recorder,
             true,
-            if detached {
-                &["node", "--test", "scripts/test-launcher.test.mjs"]
-            } else {
-                &["dart", "test"]
-            },
+            &["node", "--test", "scripts/test-launcher.test.mjs"],
             command,
         )
     } else {
@@ -1435,14 +1425,12 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
         | "detached-full-turnless"
         | "detached-full-legacy"
         | "detached-idless-aggregate"
-        | "foreground-dart-idless"
         | "detached-monitor-refresh"
         | "detached-other-turn" => delta["params"]["delta"] = json!(""),
         "matching"
         | "conflicting"
         | "running"
         | "received-delta"
-        | "foreground-dart"
         | "detached-idless-delta"
         | "detached-untagged-delta"
         | "detached-idless-response-late"
@@ -1533,7 +1521,6 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
             | "detached-idless-response-reused-cut-mirror"
             | "detached-idless-response-reused-loss"
             | "detached-idless-response-route-conflict"
-            | "foreground-dart-idless"
             | "detached-other-turn" => locator.clone(),
             _ => String::new(),
         };

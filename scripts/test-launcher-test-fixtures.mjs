@@ -35,7 +35,7 @@ export const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 // Private launcher copies must include its complete runtime dependency
 // closure, including the native helpers selected only when a stage executes.
 export const copiedLauncherFiles = Object.freeze([
-  "test-launcher.mjs", "test-launcher-source.mjs", "test-launcher-input.mjs", "test-launcher-dart-report.mjs",
+  "test-launcher.mjs", "test-launcher-source.mjs", "test-launcher-input.mjs",
   "test-launcher-helper-plan.json",
   "test-run-registration.mjs", "test-ui-bootstrap.mjs",
   "source-id-budget.mjs", "source-id-budget-ms.json", "engram-call-budget-ms.json",

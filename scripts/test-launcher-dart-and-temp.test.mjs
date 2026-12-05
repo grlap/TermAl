@@ -1,4 +1,4 @@
-// Exercises the Dart SDK credit rules and repository-local temp isolation for the test launcher.
+// Exercises repository-local temp isolation for the test launcher.
 import assert from "node:assert/strict";
 import childProcess, { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -84,7 +84,6 @@ import {
   writeDiskCapacityFixture,
   writeNodeStandIn,
 } from "./test-launcher-test-fixtures.mjs";
-import { focusedDartReportSummary, startDartReport, supportsFocusedDartTest } from "./test-launcher-dart-report.mjs";
 import * as launcherSourceMetadata from "./test-launcher.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -108,39 +107,6 @@ function clearTempOverrides(sourceEnv, sentinelTemp) {
 }
 
 describe("launcher-dart-and-temp", { concurrency: 4 }, () => {
-test("focused Dart SDK credit accepts only the supported direct command form", (t) => {
-  for (const [command, args, supported] of [
-    ["flutter", ["test"], true],
-    ["flutter", ["test", "--no-pub"], true],
-    ["dart", ["test", "--plain-name", "sample widget", "-t", "integration smoke", "--concurrency=4", "--run-skipped"], true],
-    ["dart", ["test", "--no-pub"], false],
-    ["dart", ["test", "--file-reporter", "json:caller.json"], false],
-    ["dart", ["test", "--watch"], false],
-    ["dart", ["test", "test/widgets"], false],
-    ["dart", ["test", "--plain-name", "widget", "test/widget_test.dart"], false],
-    ["dart", ["test", "--tags", "first", "-t", "second"], false],
-    ["dart", ["test", "--concurrency=0"], false],
-    ["dart", ["run"], false],
-    ["node", ["test"], false],
-  ]) {
-    assert.equal(supportsFocusedDartTest(command, args), supported, JSON.stringify([command, args]));
-  }
-  const request = (command, args) => ({ input: "commit", stages: [{ name: "focused", command, args }] });
-  const unavailable = /Dart Test credit unavailable\..*flutter test.*omit --file-reporter/u;
-  assert.match(focusedDartReportSummary(request("dart", ["test", "--watch"]), { stages: [] }, "."), unavailable);
-  assert.match(focusedDartReportSummary(request("sh", ["-c", "echo dart test"]), { stages: [] }, "."), unavailable);
-  assert.equal(focusedDartReportSummary(request("flutter", ["test"]), { stages: [] }, "."), "Dart JSON reporter: unavailable");
-  assert.equal(focusedDartReportSummary(request("node", ["--test"]), { stages: [] }, "."), undefined);
-
-  const runDir = mkdtempSync(join(testTempDirectory(), "launcher-dart-report-"));
-  removeFixtureOnPass(t, runDir);
-  const report = startDartReport(runDir, ["test", "--plain-name", "sample widget"]);
-  assert.equal(report.owned, join(realpathSync.native(runDir), "focused.dart.json"));
-  assert.deepEqual(report.args, ["test", "--plain-name", "sample widget", "--file-reporter", `json:${report.owned}`]);
-  writeFileSync(report.owned, "");
-  assert.throws(() => startDartReport(runDir, ["test"]), /already exists for this run/u);
-});
-
 test("launcher provisions isolated repository-local temp for committed full and focused runs without prior scratch", async (t) => {
   await repository(t, async (root, registrationFixtureEnv) => {
     const gitEnv = isolatedGitEnvironment(registrationFixtureEnv);

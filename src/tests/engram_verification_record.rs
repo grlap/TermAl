@@ -40,9 +40,6 @@ mod doc_links;
 #[path = "engram_verification_vitest.rs"]
 mod vitest;
 
-#[path = "engram_verification_dart.rs"]
-mod dart;
-
 #[path = "engram_verification_detached_focused.rs"]
 mod detached_focused;
 

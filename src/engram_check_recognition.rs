@@ -661,11 +661,7 @@ pub(crate) struct FocusedLauncher<'a> {
 
 impl FocusedLauncher<'_> {
     fn observes_launch_only(&self) -> bool {
-        if self.detached {
-            self.input != Some("plain")
-        } else {
-            self.input == Some("commit") && engram_supports_focused_dart_test(self.inner)
-        }
+        self.detached && self.input != Some("plain")
     }
 }
 

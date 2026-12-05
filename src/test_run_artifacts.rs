@@ -397,7 +397,7 @@ impl AppState {
         };
         let launch = engram_focused_launcher(&command.program, &command.argv[1..])
             .and_then(Result::ok)
-            .filter(|launch| launch.detached || engram_supports_focused_dart_test(launch.inner));
+            .filter(|launch| launch.detached);
         let worktree_matches = if launch.is_some() {
             engram_dart_worktree_matches(
                 FsPath::new(&row.summary.worktree),

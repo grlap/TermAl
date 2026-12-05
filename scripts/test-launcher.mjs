@@ -23,8 +23,6 @@ import nodePath, { basename, delimiter, dirname, isAbsolute, join, relative, res
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
-import { captureDartReportDigest, focusedDartReportSummary, isDartSdkTest,
-  startDartReport, supportsFocusedDartTest } from "./test-launcher-dart-report.mjs";
 import { captureCommitInputStatus, compareSourceIds, sourceBinaryPath, sourceIdsEqual, sourceIdDifference,
   sourceOwnerPinValid, sourceIdLimitations, encodeRunRecord, encodeTerminalRunResult,
   refuseRunSource } from "./test-launcher-input.mjs";
@@ -115,7 +113,6 @@ export const helperSupportFiles = Object.freeze([
   "scripts/test-launcher-helper-plan.json",
   "scripts/test-launcher-source.mjs",
   "scripts/test-launcher-input.mjs",
-  "scripts/test-launcher-dart-report.mjs",
   "scripts/test-launcher-registration-fixtures.mjs",
   "scripts/test-launcher-source-owner-fixture.mjs",
   "scripts/test-launcher-lifecycle-tests.mjs",
@@ -566,12 +563,21 @@ export function missingLiveTests(names, log) {
   return counts && counts.passed + counts.failed === names.length ? [] : [...names];
 }
 
+// The Flutter and Dart SDKs ship their Windows entry points as batch shims.
+// A focused `flutter test` or `dart test` is the one command the launcher
+// starts through such a shim; it gets no other special handling.
+function isSdkBatchTest(command, args) {
+  const name = process.platform === "win32" ? basename(command).toLowerCase() : basename(command);
+  const shim = process.platform === "win32" && ["flutter.bat", "dart.bat", "dart.exe"].includes(name);
+  return args[0] === "test" && (name === "flutter" || name === "dart" || shim);
+}
+
 function executable(command, cwd, env, batch = false) {
   const path = Object.entries(env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
   const bases = /[\\/]/u.test(command) || isAbsolute(command)
     ? [resolve(cwd, command)]
     : path.split(delimiter).filter(Boolean).map((part) => join(part, command));
-  // Only the focused Dart SDK route can resolve its native batch shims.
+  // Only a focused SDK test command can resolve its native batch shims.
   for (const base of bases) {
     const candidates = process.platform === "win32"
       ? batch && basename(command).toLowerCase() === "flutter"
@@ -1832,10 +1838,10 @@ export async function executeRun(runDir, env = process.env, {
         throw new Error("stage must contain a command and string arguments");
       }
       stage.cwd = stageDirectory(request.root, stage.cwd);
-      const dartSdk = stage.name === "focused" && !request.full && isDartSdkTest(stage.command, stage.args);
       stage.command = request.needsCargo && ["fmt", "cargo-check"].includes(stage.name)
         ? cargo
-        : executable(stage.command, stage.cwd, childEnv, dartSdk);
+        : executable(stage.command, stage.cwd, childEnv,
+          stage.name === "focused" && !request.full && isSdkBatchTest(stage.command, stage.args));
       executables[stage.name] = stage.command;
     }
     const hostBindings = { executables, durationReporterUrl: nodeDurationReporterUrl };
@@ -1918,12 +1924,9 @@ export async function executeRun(runDir, env = process.env, {
       // The duration report only adds a machine-readable artifact beside the
       // stage's own output; it never decides the stage's state.
       const report = durationReportPlan(stage, runDir);
-      const dartStage = stage.name === "focused" && !request.full && isDartSdkTest(stage.command, stage.args);
-      const dartReport = dartStage && request.input === "commit" &&
-        supportsFocusedDartTest(stage.command, stage.args) ? startDartReport(runDir, stage.args) : undefined;
       const args = report
         ? [...report.prefix, ...stage.args, ...report.suffix]
-        : dartReport?.args ?? stage.args;
+        : stage.args;
       const running = { ...entry,
         state: "running",
         started: new Date().toISOString(),
@@ -1931,45 +1934,38 @@ export async function executeRun(runDir, env = process.env, {
         cwd: stage.cwd,
         log: join(runDir, `${stage.name}.log`),
       };
-      const reserved = dartReport ? {
-        ...running, dartReportDigest: `sha256:${"0".repeat(64)}`,
-      } : running;
       // The CLI supplies cancellation for every stage. Existing in-process
       // callers still own focused commands, without changing their other
       // subprocess or artifact contracts.
       const owned = Boolean(cancellation) || stage.name === "focused" && !request.full;
-      reserveCommandResult(result, reserved, "stages", index, runDir, request.sourceId,
+      reserveCommandResult(result, running, "stages", index, runDir, request.sourceId,
         { owned, report });
       const proposed = { ...result, stages: result.stages.map((value, position) => position === index ? running : value) };
       save(resultPath, proposed);
       // Only adopt running after the durable proposed record fits. Refusal
       // before this point leaves this unspawned stage unrun.
       Object.assign(entry, running);
-      let dartReportDigest;
       const stageEnv = tempStorage.windowsInteropPaths && /\.exe$/iu.test(stage.command)
         ? applyTestTempEnvironment({ ...childEnv }, tempStorage, process.platform, { wslWindowsInterop: true })
         : childEnv;
       const settings = {
         cwd: stage.cwd, env: stageEnv, log: entry.log,
-        dartBatch: dartStage && /\.bat$/iu.test(stage.command),
+        dartBatch: stage.name === "focused" && !request.full && /\.bat$/iu.test(stage.command) &&
+          isSdkBatchTest(stage.command, stage.args),
       };
       const outcome = owned
         ? await runStageCommand(entry, stage.command, args, settings,
           { required: true, lastStage: index === request.stages.length - 1 })
         : await runCommand(stage.command, args, settings);
-      if (dartReport && !outcome.error && !outcome.interrupted && !outcome.signal) {
-        dartReportDigest = captureDartReportDigest(dartReport.owned);
-      }
       Object.assign(entry, outcome, {
         ended: new Date().toISOString(),
         state: outcome.code === 0 && !outcome.error ? "passed" : "failed",
       });
-      if (dartReportDigest) entry.dartReportDigest = dartReportDigest;
       if (entry.error) entry.error = boundedRunError(entry.error, runDir);
       if (report) entry.durations = readDurationReport(report, stage.cwd);
       // A focused run's exit says nothing about how many tests ran; its
       // wrapped runner's own result lines do (scripts/test-counts.mjs).
-      if (stage.name === "focused" && !request.full && !dartReport && existsSync(entry.log)) {
+      if (stage.name === "focused" && !request.full && existsSync(entry.log)) {
         const log = readFileSync(entry.log, "utf8");
         const counts = focusedTestCounts(log);
         if (counts) entry.tests = counts;
@@ -2252,8 +2248,6 @@ export async function summarize(runDir) {
     lines.push(investigation.retryPolicy);
   }
   if (result.error) lines.push(`runner: ${result.error.slice(0, diagnosticLimit)}`);
-  const dartReport = terminal && focusedDartReportSummary(creditRequest, result, runDir);
-  if (dartReport) lines.push(dartReport);
   lines.push(...(result.diskSpace?.warnings ?? []));
   let remaining = 6000;
   // Failure excerpts get first use of the shared budget; earlier successful
