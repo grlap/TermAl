@@ -21,12 +21,19 @@
   ],
   "assigned_to": "session-21463",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed Merger FULL-slot continuation, blocked-entry escalation/advance, all-blocked Coordinator recovery without operator prompts, and added tracked TLA+ CoordQueue model with 8 bounded TLC controls (6 positive pass, 2 negative controls fail expected temporal properties); landed on origin/master as 605e9c9e21ba924673cc18cffb70dd8e0310e20e and passed independent acceptance evaluation 4/4.",
+    "completed_at": "2026-12-05T19:27:14.564799600Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
