@@ -1,0 +1,33 @@
+{
+  "id": "01a24773-36db-78d0-a6c6-fdd26989dcd2",
+  "external_ref": null,
+  "title": "Cut the modeled parallel state test to ten warm rounds and remove the 30 s wall-clock config-read deadline test",
+  "outcome": "Step 2 of the plan Greg approved on w-1f34dec6dc2a, second package (over-intensive tests); Greg, 2026-12-05 in session-22633: 'glupie pytanie, czy na pewno potrzebujesz mojej decyzji ?' — the sizing of the four longest tests is mine to decide. Decisions after reading each test and measuring (run test-4b041630 on 7beacc4f8, two tests alone): (1) src/tests/state_lock_parallel.rs modeled_parallel_mailbox_resume_and_writer_keep_their_counts took 55.4 s alone (85.5 s inside the suite), of which the warm_operations phase is 46.6 s for 90 warm rounds, the cold phase 4.7 s, seeding 6793 sessions 0.9 s and boot 2.0 s. Its assertions bound work per round by operation counts, not by time; latency distributions are report-only. Intended: keep the production-scale store (6793 sessions, 512 pairs, 8 lanes) and reduce the warm rounds from 90 to 10, adjusting the dependent counts; every count bound stays and still holds per round. (2) src/tests/shared_codex.rs engram_bootstrap_config_read_has_a_fixed_deadline_despite_sibling_activity waits the real 30 s CODEX_ENGRAM_CONFIG_READ_TIMEOUT and asserts real elapsed time below timeout plus 10 s; that is a wall-clock deadline test, banned by the project's hard engineering bans, and the production timeout is a constant passed to wait_for_codex_json_rpc_response with no injected clock, so it cannot be made deterministic without a production change. Intended: remove it; the loss (no end-to-end proof that sibling stdout activity does not stretch the config/read deadline) is stated here and in the commit. (3) settled_history_beyond_the_old_cache_does_not_repeat_confirmed_ready_hints (51 s) stays unchanged: it runs 65 originals, one more than the old 64-entry limit, already the smallest size crossing its boundary. (4) large_multi_target_settlement_reopens_and_retries_every_original_operation (114.8 s alone, 169 s in the suite) uses the maximum target count with near-maximum frames and retries each target; it is changed only if profiling shows time spent outside what the boundary needs, otherwise it stays and the reason is recorded. No production source change.",
+  "acceptance": [
+    "modeled_parallel_mailbox_resume_and_writer_keep_their_counts runs ten warm rounds at the unchanged store scale and keeps every operation-count assertion",
+    "engram_bootstrap_config_read_has_a_fixed_deadline_despite_sibling_activity is removed and the item records what protection is lost",
+    "The disposition of large_multi_target_settlement_reopens_and_retries_every_original_operation is recorded with measured evidence, and no production source file changes",
+    "Before/after durations of the changed tests are recorded on this item from runs on the same host",
+    "The candidate has a clean independent review pair and passes the FULL gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "performance",
+    "test-durations",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

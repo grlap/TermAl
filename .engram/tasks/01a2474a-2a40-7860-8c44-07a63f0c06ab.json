@@ -1,0 +1,32 @@
+{
+  "id": "01a2474a-2a40-7860-8c44-07a63f0c06ab",
+  "external_ref": null,
+  "title": "Commit the naming .gitignore into the shared test repository seed and turn off git auto-maintenance there",
+  "outcome": "Step 3 of the plan Greg approved on w-1f34dec6dc2a (test-data preparation), first package; Greg, 2026-12-05 in session-22633, on whether his decision is needed to start: 'glupie pytanie, czy na pewno potrzebujesz mojej decyzji ?' — taken as: proceed on the recommendation. Observed (GIT_TRACE2 measurement on 55e3f451b, notes 49c02ac305af4fa985b53df9680bc53e and 0377e371452d49f9ad819079ded81be8): every source-root naming test starts from the shared seed repository (src/tests/eo_repository_seed.rs) and then runs `git add .gitignore` and `git commit -m \"ignore naming worktrees\"` (prepare_naming_worktree_container in src/tests/engram_source_root_naming.rs) before `git worktree add`; each commit also starts a `git maintenance run --auto --detach` child. Suite totals: commit 782 processes / 130 s summed, add 751 / 57 s, maintenance 788 / 41 s. Intended behaviour: the seed repository already contains a committed `.gitignore` with the `.worktrees/` line and has git auto-maintenance disabled in its local config, so the per-test add and commit and the maintenance children disappear; no test asserts anything different. Test-fixture change only; no production source change. Cost: none in coverage. `git worktree add` per test stays (a prebuilt worktree cannot be copied; its admin files hold absolute paths).",
+  "acceptance": [
+    "The shared seed repository is created with a committed .gitignore containing the .worktrees/ line and with git auto-maintenance disabled in its local config, and naming tests no longer run their own add and commit for it",
+    "No production source file changes; no test assertion is removed or weakened, and no test gains a sleep, retry, raised timeout or wall-clock deadline",
+    "Before/after git process counts or durations for the naming test group are recorded on this item from runs on the same host",
+    "The candidate has a clean independent review pair and passes the FULL gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "performance",
+    "test-durations",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
