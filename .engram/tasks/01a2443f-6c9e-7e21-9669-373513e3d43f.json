@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Step 1 of the test-speedup plan landed as 55e3f451b810410e6a38be7cd3398ead0ebb37fe on origin/master (clean section 6a carry of reviewed candidate d32ac0949): tests/retired_review_cli.rs removed with an in-process replacement in src/coordination_cli_tests.rs, the Git-path helper tests reduced to one mode per layout, and the Dart SDK emulation tests removed from the Node helper stage. FULL test-cf1f8399-0ced-4a8e-8c0c-0f68cbf47676 PASS on the landed commit; release build test-9171a9e9 PASS and installed (running host changes at Greg's next restart); landed-commit check test-ee781a97-4e34-4556-94cd-277195d903a0 PASS eligible in the named root; independent acceptance evaluation 3da202aadd4946fdbed6dd5ad33b227b passed all five criteria.",
+    "completed_at": "2026-12-05T08:37:37.737067500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,29 @@
+{
+  "id": "01a24568-5de8-7633-b59e-26f82879a986",
+  "external_ref": null,
+  "title": "Make the Windows Flutter and Dart paragraph in docs/test.md say which executable the launcher actually starts",
+  "outcome": "The \"Flutter and Dart\" paragraph in docs/test.md describes Windows resolution of a focused `flutter test` / `dart test` as the launcher performs it: `flutter` resolves to `flutter.bat`; `dart` resolves, per PATH entry, to `dart.exe` first and `dart.bat` second, and an explicit `dart.exe` path is spawned natively; the shell-metacharacter rejection applies only when a batch shim is the selected executable. Documentation only; launcher behaviour is unchanged.",
+  "acceptance": [
+    "docs/test.md states that on Windows a focused `flutter test` starts `flutter.bat`, that a focused `dart test` starts `dart.exe` when one is found before `dart.bat` on PATH (or is named explicitly) and `dart.bat` otherwise, and that the shell-metacharacter rejection applies only when a batch shim is started",
+    "The change touches docs/test.md only and lands through the Markdown-only route with a clean review pair"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "launcher",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
