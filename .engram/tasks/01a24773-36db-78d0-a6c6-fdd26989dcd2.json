@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed as eda9d81632573419619ed434db2fbf51a665c122 on origin/master. modeled_parallel_mailbox_resume_and_writer_keep_their_counts now runs ten warm rounds at the unchanged store scale (55.4 s alone before, 13-18 s after; the whole ten-test filtered post-landing run took 20.3 s); the 30 s wall-clock test engram_bootstrap_config_read_has_a_fixed_deadline_despite_sibling_activity is removed, with the lost end-to-end protection recorded and deterministic replacement tracked as w-73dcb74a616f; large_multi_target_settlement_reopens_and_retries_every_original_operation left unchanged with its measured disposition recorded; no production source change. Two review rounds (Codex + Claude), Merger FULL test-e4090773 PASS, post-landing check test-eedbe6d4 PASS, independent acceptance evaluation 31478aa1 passed all 5 criteria.",
+    "completed_at": "2026-12-05T21:10:10.838500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
