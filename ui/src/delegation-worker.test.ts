@@ -92,7 +92,8 @@ describe("worker delegation browser contract", () => {
               baseRevision: BASE_REVISION,
               worktreePath: "C:/workspace/worker",
               workerOutputUnavailable: true,
-            } : {}),
+              originalOutputUnavailable: true,
+            } : { originalOutputUnavailable: false }),
             notes: ["Git handoff: unavailable.", note],
           },
         }),
@@ -109,6 +110,7 @@ describe("worker delegation browser contract", () => {
         expect(result.baseRevision).toBe(BASE_REVISION);
         expect(result.worktreePath).toBe("C:/workspace/worker");
         expect(result.workerOutputUnavailable).toBe(true);
+        expect(result.originalOutputUnavailable).toBe(true);
         expect(text).toContain("Host-recorded worker output: current-attempt transcript unavailable");
         expect(text).toContain(BASE_REVISION);
         expect(text).toContain("workspace locator, not a snapshot");
@@ -116,6 +118,7 @@ describe("worker delegation browser contract", () => {
         expect(result).not.toHaveProperty("baseRevision");
         expect(result).not.toHaveProperty("worktreePath");
         expect(result).not.toHaveProperty("workerOutputUnavailable");
+        expect(result).not.toHaveProperty("originalOutputUnavailable");
         expect(text).not.toContain("Host-recorded worker source");
       }
     },

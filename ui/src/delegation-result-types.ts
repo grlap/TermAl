@@ -16,6 +16,7 @@ export type DelegationResultPacket = {
   baseRevision?: string;
   worktreePath?: string;
   workerOutputUnavailable?: boolean;
+  originalOutputUnavailable?: boolean;
   status: DelegationStatus;
   summary: string;
   findings: DelegationFinding[];

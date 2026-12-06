@@ -1073,6 +1073,9 @@ function delegationResultPacket(
   if (result.workerOutputUnavailable !== undefined) {
     packet.workerOutputUnavailable = result.workerOutputUnavailable;
   }
+  if (result.originalOutputUnavailable === true) {
+    packet.originalOutputUnavailable = true;
+  }
   if (result.findingsIncomplete === true) {
     packet.findingsIncomplete = true;
   }

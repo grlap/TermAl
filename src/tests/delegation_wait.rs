@@ -1733,6 +1733,12 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
         .unwrap();
     assert_eq!(first_before_kill.result.status, DelegationStatus::Completed);
     assert_eq!(first_before_kill.result.findings_incomplete, Some(true));
+    assert_eq!(first_before_kill.result.original_output_unavailable, None);
+    assert!(
+        serde_json::to_value(&first_before_kill).unwrap()["result"]["originalOutputUnavailable"]
+            .is_null(),
+        "live available explorer must omit originalOutputUnavailable"
+    );
     assert!(!first_before_kill.result.summary.contains(hidden_high_tail));
 
     // Capture persistence watermark before removing the completed child so we
@@ -1767,6 +1773,21 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
         "output endpoint falls back to clipped summary after child removal"
     );
     assert!(!first_page.output.contains(hidden_high_tail));
+    let first_after_kill = serde_json::to_value(
+        state
+            .get_delegation_result(&parent_id, &first.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        first_after_kill["result"]["findingsIncomplete"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        first_after_kill["result"]["originalOutputUnavailable"].as_bool(),
+        Some(true),
+        "compact result JSON must explicitly report originalOutputUnavailable: true after child deletion"
+    );
     let first_wire = serde_json::to_value(
         state
             .get_delegation(&parent_id, &first.delegation.id)
@@ -1776,6 +1797,11 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     assert!(
         first_wire["delegation"]["attempt"]["originalOutputUnavailable"].is_null(),
         "host-private availability flag must remain stripped from public wire JSON"
+    );
+    assert_eq!(
+        first_wire["delegation"]["result"]["originalOutputUnavailable"].as_bool(),
+        Some(true),
+        "compact delegation record JSON must also expose originalOutputUnavailable: true after child deletion"
     );
 
     // Finish the second child (available-original control) to fire the all-mode fan-in.
@@ -1792,6 +1818,27 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
         .unwrap();
     assert!(!second_page.summary_fallback);
     assert_eq!(second_page.output, second_output);
+    let second_compact = serde_json::to_value(
+        state
+            .get_delegation_result(&parent_id, &second.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        second_compact["result"]["findingsIncomplete"].as_bool(),
+        Some(true)
+    );
+    assert!(
+        second_compact["result"]["originalOutputUnavailable"].is_null(),
+        "available sibling control must omit originalOutputUnavailable"
+    );
+    let second_wire = serde_json::to_value(
+        state
+            .get_delegation(&parent_id, &second.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(second_wire["delegation"]["result"]["originalOutputUnavailable"].is_null());
 
     let wake = {
         let inner = state.inner.lock().unwrap();
@@ -1933,6 +1980,45 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
         .get_delegation_result_output(&legacy_parent, "delegation-explorer-legacy-absent", 0, 4096)
         .unwrap();
     assert!(legacy_page.summary_fallback);
+    let legacy_compact = serde_json::to_value(
+        legacy_state
+            .get_delegation_result(&legacy_parent, "delegation-explorer-legacy-absent")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        legacy_compact["result"]["findingsIncomplete"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        legacy_compact["result"]["originalOutputUnavailable"].as_bool(),
+        Some(true),
+        "legacy absent-child compact result JSON must report originalOutputUnavailable: true"
+    );
+    let legacy_wire = serde_json::to_value(
+        legacy_state
+            .get_delegation(&legacy_parent, "delegation-explorer-legacy-absent")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        legacy_wire["delegation"]["result"]["originalOutputUnavailable"].as_bool(),
+        Some(true),
+        "legacy absent-child delegation record JSON must report originalOutputUnavailable: true"
+    );
+    {
+        let inner = legacy_state.inner.lock().unwrap();
+        let stored = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == "delegation-explorer-legacy-absent")
+            .unwrap();
+        assert_eq!(
+            stored.result.as_ref().unwrap().original_output_unavailable,
+            None,
+            "state-aware read projection must not mutate stored DelegationResult"
+        );
+    }
     finish_delegation_child_with_assistant_text(
         &legacy_state,
         &legacy_sibling.delegation.child_session_id,
@@ -2071,6 +2157,23 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     assert!(review_section.contains("Findings:\n- None"));
     assert!(!review_section.contains("Findings incomplete"));
     assert!(!review_section.contains("summary fallback"));
+    let review_compact = serde_json::to_value(
+        review_state
+            .get_delegation_result(&review_parent, &review_id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        review_compact["result"]["originalOutputUnavailable"].is_null(),
+        "Reviewer compact result must always omit originalOutputUnavailable"
+    );
+    let review_wire = serde_json::to_value(
+        review_state
+            .get_delegation(&review_parent, &review_id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(review_wire["delegation"]["result"]["originalOutputUnavailable"].is_null());
 
     // Cold completed explorer whose retained 64-message SQLite tail contains only
     // non-result command records: fan-in must not perform transcript I/O or promise
@@ -2215,6 +2318,39 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
             })
             .expect("sibling completion should fire the cold-child fan-in")
     };
+    let cold_compact = serde_json::to_value(
+        cold_state
+            .get_delegation_result(&cold_parent, &cold_first.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        cold_compact["result"]["findingsIncomplete"].as_bool(),
+        Some(true)
+    );
+    assert!(
+        cold_compact["result"]["originalOutputUnavailable"].is_null(),
+        "ColdUnchecked compact result must omit originalOutputUnavailable without transcript I/O"
+    );
+    let cold_wire = serde_json::to_value(
+        cold_state
+            .get_delegation(&cold_parent, &cold_first.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(cold_wire["delegation"]["result"]["originalOutputUnavailable"].is_null());
+    {
+        let inner = cold_state.inner.lock().unwrap();
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_first.delegation.child_session_id)
+            .unwrap();
+        assert!(
+            cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT,
+            "compact result reads must not hydrate cold child transcript"
+        );
+    }
     let cold_page = cold_state
         .get_delegation_result_output(&cold_parent, &cold_first.delegation.id, 0, 4096)
         .unwrap();
@@ -2246,6 +2382,19 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     );
     assert!(!cold_body.contains("Read the original with `termal_get_session_result`"));
     let _ = fs::remove_file(cold_state.persistence_path.as_path());
+
+    // Untrusted/stale originalOutputUnavailable values in persisted JSON must be
+    // ignored on deserialization (`skip_deserializing`) so outbound projection
+    // always reflects host state.
+    let deserialized_stale: DelegationResult = serde_json::from_value(serde_json::json!({
+        "delegationId": "delegation-stale",
+        "childSessionId": "child-stale",
+        "status": "completed",
+        "summary": "Clean.",
+        "originalOutputUnavailable": true
+    }))
+    .unwrap();
+    assert_eq!(deserialized_stale.original_output_unavailable, None);
 }
 
 fn assert_explorer_result_delivery(
@@ -2935,6 +3084,7 @@ fn removing_delegation_parent_consumes_already_satisfied_wait_with_parent_remove
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
+            original_output_unavailable: None,
             reviewer_mcp_observations: Vec::new(),
             delegation_id: created.delegation.id.clone(),
             child_session_id: created.delegation.child_session_id.clone(),

@@ -13,7 +13,7 @@ function formatPrompt(
     Partial<
       Pick<
         DelegationPromptResult,
-        "findings" | "findingsIncomplete" | "workerOutputUnavailable" | "changedFiles" | "observedWorkspaceChanges" | "observedWorkspaceChangesOmitted" | "filesInspected" | "commandsRun" | "notes"
+        "findings" | "findingsIncomplete" | "workerOutputUnavailable" | "originalOutputUnavailable" | "changedFiles" | "observedWorkspaceChanges" | "observedWorkspaceChangesOmitted" | "filesInspected" | "commandsRun" | "notes"
       >
     >,
 ) {
@@ -66,11 +66,46 @@ describe("formatDelegationResultPrompt", () => {
       summary: "Worker summary only.",
       findingsIncomplete: true,
       workerOutputUnavailable: true,
+      originalOutputUnavailable: true,
     });
+    expect(prompt).toContain("Host-recorded worker output: current-attempt transcript unavailable.");
+    expect(prompt).not.toContain("Host-recorded child output:");
     expect(prompt).toContain("Findings incomplete.");
     expect(prompt).toContain("summary fallback");
     expect(prompt).toContain("child-worker-1");
     expect(prompt).not.toContain('"outputOffset":0');
+  });
+
+  it("explains unavailable original output without a dead paging locator after child deletion", () => {
+    const prompt = formatPrompt({
+      childSessionId: "deleted-explorer-1",
+      status: "completed",
+      summary: "Clipped explorer summary.",
+      findings: [{ severity: "Low", message: "Visible low finding." }],
+      findingsIncomplete: true,
+      originalOutputUnavailable: true,
+    });
+    expect(prompt).toContain(
+      "Host-recorded child output: original transcript unavailable (summary fallback only).",
+    );
+    expect(prompt).toContain("Findings incomplete.");
+    expect(prompt).toContain("summary fallback");
+    expect(prompt).toContain("deleted-explorer-1");
+    expect(prompt).toContain("Visible low finding.");
+    expect(prompt).not.toContain('"outputOffset":0');
+    expect(prompt).not.toContain("Read the original with termal_get_session_result");
+
+    const withoutIncomplete = formatPrompt({
+      childSessionId: "deleted-explorer-2",
+      status: "failed",
+      summary: "Child stopped without output.",
+      originalOutputUnavailable: true,
+    });
+    expect(withoutIncomplete).toContain(
+      "Host-recorded child output: original transcript unavailable (summary fallback only).",
+    );
+    expect(withoutIncomplete).not.toContain("Findings incomplete.");
+    expect(withoutIncomplete).not.toContain('"outputOffset":0');
   });
 
   it("reports omitted observations even when no path fits the result budget", () => {

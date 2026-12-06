@@ -362,7 +362,7 @@ impl AppState {
         self.sync_delegation_attempt_for_child_session(&child_session_id);
         let inner = self.inner.lock().expect("state mutex poisoned");
         let index = find_parent_delegation_index_locked(&inner, parent_session_id, delegation_id)?;
-        let delegation = inner.delegations[index].clone();
+        let delegation = delegation_record_for_client_in_state(&inner, &inner.delegations[index]);
         let hold = delegation_current_hold(&delegation).cloned();
         let turn = delegation_turn_delivery(delivery, hold)?;
         Ok(DelegationStatusResponse {
@@ -430,7 +430,7 @@ impl AppState {
         self.sync_delegation_attempt_for_child_session(&child_session_id);
         let inner = self.inner.lock().expect("state mutex poisoned");
         let index = find_parent_delegation_index_locked(&inner, parent_session_id, delegation_id)?;
-        let delegation = inner.delegations[index].clone();
+        let delegation = delegation_record_for_client_in_state(&inner, &inner.delegations[index]);
         let hold = delegation_current_hold(&delegation).cloned();
         let delivery = match resumed {
             Ok(Some(delivery)) => delivery,

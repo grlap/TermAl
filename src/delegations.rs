@@ -955,7 +955,7 @@ impl AppState {
         let delegation = inner
             .find_delegation_index(delegation_id)
             .and_then(|index| inner.delegations.get(index))
-            .cloned()
+            .map(|record| delegation_record_for_client_in_state(&inner, record))
             .ok_or_else(|| ApiError::not_found("delegation not found"))?;
         let child_session = inner
             .find_session_index(&delegation.child_session_id)
@@ -1007,7 +1007,8 @@ impl AppState {
             } else {
                 inner.revision
             };
-            let delegation = inner.delegations[index].clone();
+            let delegation =
+                delegation_record_for_client_in_state(&inner, &inner.delegations[index]);
             self.enqueue_delegation_refresh_locked(
                 &inner,
                 revision,
@@ -1129,7 +1130,8 @@ impl AppState {
                 inner.revision
             };
             let record = &inner.delegations[index];
-            let result = delegation_result_for_record(record).map(std::borrow::Cow::into_owned);
+            let result = delegation_result_for_record_in_state(&inner, record)
+                .map(std::borrow::Cow::into_owned);
             let acceptance_evaluation = inner.delegations[index]
                 .acceptance_evaluation
                 .as_ref()
@@ -1488,7 +1490,7 @@ impl AppState {
             if delegation_is_terminal(delegation.status) {
                 let response = DelegationStatusResponse {
                     revision,
-                    delegation: delegation.clone(),
+                    delegation: delegation_record_for_client_in_state(&inner, delegation),
                     turn: None,
                     server_instance_id: self.server_instance_id.clone(),
                 };
@@ -1575,7 +1577,7 @@ impl AppState {
         } else {
             inner.revision
         };
-        let delegation = inner.delegations[index].clone();
+        let delegation = delegation_record_for_client_in_state(&inner, &inner.delegations[index]);
         self.enqueue_delegation_refresh_locked(
             &inner,
             revision,
@@ -4096,6 +4098,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                     base_revision: None,
                     worktree_path: None,
                     worker_output_unavailable: None,
+                    original_output_unavailable: None,
                     reviewer_mcp_observations: Vec::new(),
                     delegation_id: delegation.id.clone(),
                     child_session_id: delegation.child_session_id.clone(),
@@ -4154,6 +4157,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 base_revision: None,
                 worktree_path: None,
                 worker_output_unavailable: None,
+                original_output_unavailable: None,
                 reviewer_mcp_observations: Vec::new(),
                 delegation_id: delegation.id.clone(),
                 child_session_id: delegation.child_session_id.clone(),
@@ -4666,6 +4670,7 @@ fn mark_delegation_failed_with_details_locked(
         base_revision: None,
         worktree_path: None,
         worker_output_unavailable: None,
+        original_output_unavailable: None,
         reviewer_mcp_observations: Vec::new(),
         delegation_id: delegation.id.clone(),
         child_session_id: delegation.child_session_id.clone(),
@@ -4749,6 +4754,7 @@ pub(crate) fn mark_delegation_canceled_locked(
         base_revision: None,
         worktree_path: None,
         worker_output_unavailable: None,
+        original_output_unavailable: None,
         reviewer_mcp_observations: Vec::new(),
         delegation_id: delegation.id.clone(),
         child_session_id: delegation.child_session_id.clone(),
@@ -6143,18 +6149,56 @@ pub(crate) fn delegation_result_for_record(
         // not expose unattributed findings at compact delivery.
         result.to_mut().findings.clear();
     }
-    let prose_incomplete = matches!(
+    let prose_mode = matches!(
         record.mode,
         DelegationMode::Explorer | DelegationMode::Worker
-    ) && (result.status == DelegationStatus::Completed
-        || (result.status == DelegationStatus::Failed && !record.attempt.failed_without_output));
+    );
+    let prose_incomplete = prose_mode
+        && (result.status == DelegationStatus::Completed
+            || (result.status == DelegationStatus::Failed
+                && !record.attempt.failed_without_output));
     if prose_incomplete && result.findings_incomplete != Some(true) {
         // Ordinary prose-derived Explorer/Worker results (and legacy failures
         // without recorded no-output provenance) cannot certify finding
         // exhaustiveness at compact delivery. Keep the stored record intact.
         result.to_mut().findings_incomplete = Some(true);
     }
+    let desired_original_unavailable = (prose_mode
+        && (record.attempt.original_output_unavailable
+            || (record.mode == DelegationMode::Worker
+                && result.worker_output_unavailable == Some(true))
+            || result.original_output_unavailable == Some(true)))
+    .then_some(true);
+    if result.original_output_unavailable != desired_original_unavailable {
+        result.to_mut().original_output_unavailable = desired_original_unavailable;
+    }
     Some(result)
+}
+
+pub(crate) fn delegation_result_for_record_in_state<'a>(
+    inner: &StateInner,
+    record: &'a DelegationRecord,
+) -> Option<std::borrow::Cow<'a, DelegationResult>> {
+    let mut result = delegation_result_for_record(record)?;
+    let desired_original_unavailable =
+        (delegation_original_output_availability_in_state(inner, record)
+            == OriginalOutputAvailability::Unavailable)
+            .then_some(true);
+    if result.original_output_unavailable != desired_original_unavailable {
+        result.to_mut().original_output_unavailable = desired_original_unavailable;
+    }
+    Some(result)
+}
+
+pub(crate) fn delegation_record_for_client_in_state(
+    inner: &StateInner,
+    record: &DelegationRecord,
+) -> DelegationRecord {
+    let mut client = record.clone();
+    if let Some(result) = delegation_result_for_record_in_state(inner, record) {
+        client.result = Some(result.into_owned());
+    }
+    client
 }
 
 fn quote_markdown_block(text: &str) -> String {

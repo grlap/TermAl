@@ -17,6 +17,7 @@ export type DelegationPromptResult = Pick<
   | "baseRevision"
   | "worktreePath"
   | "workerOutputUnavailable"
+  | "originalOutputUnavailable"
   | "status"
   | "summary"
   | "findings"
@@ -97,6 +98,11 @@ export function formatDelegationResultPrompt(result: DelegationPromptResult) {
       "",
       "Host-recorded worker output: current-attempt transcript unavailable.",
     );
+  } else if (result.originalOutputUnavailable === true) {
+    bodySections.push(
+      "",
+      "Host-recorded child output: original transcript unavailable (summary fallback only).",
+    );
   }
   if (result.baseRevision !== undefined || result.worktreePath !== undefined) {
     bodySections.push(
@@ -113,7 +119,9 @@ export function formatDelegationResultPrompt(result: DelegationPromptResult) {
     const guidance =
       result.workerOutputUnavailable === true
         ? `Findings incomplete. The current-attempt worker transcript is unavailable on the host, so termal_get_session_result can only return the summary fallback; inspect child session ${result.childSessionId} separately if its transcript is available.`
-        : `Findings incomplete. Read the original with termal_get_session_result using ${JSON.stringify({ delegationId: result.delegationId, outputOffset: 0, outputLimit: 4096 })}, then page until complete.`;
+        : result.originalOutputUnavailable === true
+          ? `Findings incomplete. The original child transcript is unavailable on the host (child session ${result.childSessionId} is no longer present or no longer retains the original output), so termal_get_session_result can only return the summary fallback.`
+          : `Findings incomplete. Read the original with termal_get_session_result using ${JSON.stringify({ delegationId: result.delegationId, outputOffset: 0, outputLimit: 4096 })}, then page until complete (if the transcript is cold and no longer retains the original, summaryFallback: true returns only the summary fallback).`;
     bodySections.push("", guidance);
   }
   const changedFiles = result.changedFiles ?? [];

@@ -1822,6 +1822,14 @@ pub(crate) struct DelegationResult {
     /// attributable current-attempt transcript; absent on legacy results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) worker_output_unavailable: Option<bool>,
+    /// Host-projected original-output unavailability for current Explorer/Worker
+    /// results. Emitted only as `Some(true)` when the exact original transcript
+    /// is unavailable on the host (deleted/absent child, unattributed worker
+    /// transcript, or missing resident authoritative output); omitted for
+    /// available originals, cold unchecked transcripts, and Reviewer/Evaluator
+    /// results.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) original_output_unavailable: Option<bool>,
     // Same historical field name as DelegationAttemptState, for both modes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) reviewer_mcp_observations: Vec<CodexReviewerMcpObservation>,

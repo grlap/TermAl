@@ -646,6 +646,8 @@ export type DelegationResult = {
   worktreePath?: string;
   /** Host-owned attribution; true means no current-attempt transcript is available. */
   workerOutputUnavailable?: boolean;
+  /** Host-projected availability; true means the original child transcript is unavailable (summary fallback only). */
+  originalOutputUnavailable?: boolean;
   status: DelegationStatus;
   summary: string;
   findings?: DelegationFinding[];
