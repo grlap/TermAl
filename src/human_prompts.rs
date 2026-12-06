@@ -117,7 +117,7 @@ const HUMAN_PROMPT_RECOVERY_BUDGET: std::time::Duration = std::time::Duration::f
 
 // The original dispatch remains on this stack until its row is acknowledged.
 // Only this exact promotion can be undone without risking a provider replay.
-struct UnsentHumanPromotion {
+pub(crate) struct UnsentHumanPromotion {
     snapshot: QueuePromotionSnapshot,
     owner: QueuedTurnOwner,
     row: PersistSessionWriteStamp,
@@ -130,7 +130,7 @@ struct UnsentHumanPromotion {
 }
 
 impl UnsentHumanPromotion {
-    fn capture(
+    pub(crate) fn capture(
         record: &SessionRecord,
         snapshot: QueuePromotionSnapshot,
         queued: &QueuedPromptRecord,
@@ -1212,7 +1212,7 @@ impl AppState {
         Ok(HumanPromptDrain::Started(started))
     }
 
-    fn retain_unsent_human_promotion(
+    pub(crate) fn retain_unsent_human_promotion(
         &self,
         session_id: &str,
         started: &StartedQueuedTurn,
@@ -1235,6 +1235,7 @@ impl AppState {
             std::mem::take(&mut record.queued_prompt_durability_holds);
         snapshot.prompt_deliveries = std::mem::take(&mut record.prompt_deliveries);
         snapshot.work_binding = record.engram.work_binding.take();
+        snapshot.unheld_work_binding = record.engram.unheld_work_binding.take();
         snapshot.named_root = record.engram.named_root.take();
         snapshot.pending_naming_selection = record.engram.pending_naming_selection.take();
         snapshot.restart_recovery = record.restart_recovery.take();

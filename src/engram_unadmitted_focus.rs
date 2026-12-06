@@ -416,6 +416,7 @@ impl AppState {
         inner.sessions[index]
             .engram
             .clear_unheld_work_binding_matching(&binding);
+        mark_stale_other_claim_holders_unheld_locked(&mut inner, store, session, binding);
         Ok(())
     }
 

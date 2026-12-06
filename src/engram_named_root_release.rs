@@ -154,6 +154,46 @@ pub(crate) fn engram_named_root_claim_holder<'a>(
     })
 }
 
+/// Marks every other same-store session's cached `work_binding` for the same
+/// claim unheld when its `claim_fence` is no newer than `confirmed`'s fence.
+/// Call only after `holder_session_id`'s confirmed hold has been published and
+/// persisted so status listing and automatic reclamation stop selecting a stale
+/// former holder while preserving higher fences, unrelated stores/claims, and
+/// each superseded session's `work_binding` for active-turn closing custody.
+pub(crate) fn mark_stale_other_claim_holders_unheld_locked(
+    inner: &mut StateInner,
+    store: &EngramAuthorityStoreKey,
+    holder_session_id: &str,
+    confirmed: &EngramControlWorkBinding,
+) {
+    let stale_other_holders = inner
+        .sessions
+        .iter()
+        .enumerate()
+        .filter_map(|(other_index, other)| {
+            if other.session.id == holder_session_id {
+                return None;
+            }
+            if engram_session_reader_view_locked(inner, &other.session.id)
+                .is_none_or(|view| view.store != Some(store))
+            {
+                return None;
+            }
+            let binding = other.engram.work_binding.as_ref().filter(|binding| {
+                binding.work_id == confirmed.work_id
+                    && binding.claim_id == confirmed.claim_id
+                    && binding.claim_fence <= confirmed.claim_fence
+            })?;
+            Some((other_index, binding.clone()))
+        })
+        .collect::<Vec<_>>();
+    for (other_index, binding) in stale_other_holders {
+        inner.sessions[other_index]
+            .engram
+            .mark_work_binding_unheld(&binding);
+    }
+}
+
 /// Whether `session_id` has persisted adopter provenance or a store-scoped
 /// cached/recently-unheld binding matching `root`'s claim (for example, a
 /// post-handoff holder that adopted `root`'s generation and completed the work

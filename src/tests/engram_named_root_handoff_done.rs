@@ -1141,3 +1141,824 @@ fn pre_upgrade_canonical_own_audit_replays_and_preserves_reason_conflict_contrac
     assert_eq!(audits.len(), 1);
     assert_eq!(audits[0].reason, "pre-upgrade reason");
 }
+
+fn create_other_store_session(turn: &EOCheckedTurn, label: &str) -> String {
+    let other_root = turn.root.join(format!("other-store-{label}"));
+    fs::create_dir_all(&other_root).unwrap();
+    let other_root_str = other_root.to_string_lossy().into_owned();
+    let mut inner = turn.state.inner.lock().unwrap();
+    let template = inner
+        .projects
+        .first()
+        .and_then(|project| project.engram.clone())
+        .expect("fixture project engram settings");
+    let mut other_engram = template;
+    let mut other_store = other_engram
+        .authority_store_key
+        .clone()
+        .expect("fixture authority store");
+    other_store.project_id = format!("{}-other-{label}", other_store.project_id);
+    other_engram.authority_store_key = Some(other_store);
+    let remote_id = inner.projects[0].remote_id.clone();
+    let other_project_id = inner
+        .create_project(
+            Some(format!("Other Store {label}")),
+            other_root_str.clone(),
+            remote_id,
+        )
+        .id
+        .clone();
+    assert_ne!(
+        other_project_id, inner.projects[0].id,
+        "other store test project must be distinct from the fixture project"
+    );
+    inner
+        .projects
+        .iter_mut()
+        .find(|project| project.id == other_project_id)
+        .expect("other project")
+        .engram = Some(other_engram);
+    let session_id = inner
+        .create_session(
+            Agent::Codex,
+            Some("OtherStore".to_owned()),
+            other_root_str,
+            Some(other_project_id),
+            None,
+        )
+        .session
+        .id
+        .clone();
+    turn.state.commit_locked(&mut inner).unwrap();
+    session_id
+}
+
+fn prepare_focus_refresh_inputs(
+    state: &AppState,
+    session_id: &str,
+    prior_binding: &EngramControlWorkBinding,
+) -> (EngramRuntimeClosingJob, EngramBindingTarget) {
+    let mut inner = state.inner.lock().unwrap();
+    let index = inner.find_session_index(session_id).expect("session");
+    inner.sessions[index].engram.work_binding = Some(prior_binding.clone());
+    inner.sessions[index].engram.named_root = Some(EngramNamedRootState::None);
+    inner.sessions[index].engram.unheld_work_binding = None;
+    inner.sessions[index].session.status = SessionStatus::Idle;
+    let generation = inner.sessions[index].active_turn_generation;
+    let scope =
+        EngramRuntimeClosingScope::capture(&inner, session_id).expect("capture closing scope");
+    let target = AppState::engram_source_root_target_locked(&inner, session_id)
+        .expect("target resolution")
+        .expect("engram target");
+    let trace = EngramRuntimeObservedTurn::started("msg-focus-refresh".to_owned(), generation);
+    (EngramRuntimeClosingJob::new(trace, None, scope), target)
+}
+
+#[test]
+fn prospective_focus_refresh_after_handoff_invalidates_stale_former_holder_and_preserves_guards() {
+    // Part A: after an accepted same-claim handoff without an explicit re-name,
+    // persistence failure leaves the former holder untouched, while successful
+    // prospective focus refresh marks the stale same-store former holder unheld
+    // (preserving its work_binding for closing custody) so listing and
+    // automatic reclamation select the successor even while the former holder
+    // is busy.
+    let (mut turn, _tree, _transport, entry, successor_binding, successor) =
+        handoff_fixture("focus-refresh-handoff-stale-holder", false);
+    let project = turn.record(|record| record.session.project_id.clone().unwrap());
+    let initial_binding = turn
+        .record(|record| record.engram.work_binding.clone())
+        .expect("former holder cached binding");
+    let mut prior_other_binding = initial_binding.clone();
+    prior_other_binding.work_id = format!("{}-prior", initial_binding.work_id);
+    prior_other_binding.claim_id = format!("{}-prior", initial_binding.claim_id);
+    prior_other_binding.run_id = format!("{}-prior", initial_binding.run_id);
+    prior_other_binding.root_execution_id = format!("{}-prior", initial_binding.root_execution_id);
+
+    let unrelated_claim_session =
+        create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+    let mut unrelated_binding = initial_binding.clone();
+    unrelated_binding.work_id = format!("{}-unrelated", initial_binding.work_id);
+    unrelated_binding.claim_id = format!("{}-unrelated", initial_binding.claim_id);
+    unrelated_binding.run_id = format!("{}-unrelated", initial_binding.run_id);
+    unrelated_binding.root_execution_id =
+        format!("{}-unrelated", initial_binding.root_execution_id);
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&turn.session_id).unwrap();
+        inner.sessions[former_idx].session.status = SessionStatus::Active;
+        let unrelated_idx = inner.find_session_index(&unrelated_claim_session).unwrap();
+        inner.sessions[unrelated_idx]
+            .engram
+            .set_confirmed_work_binding(unrelated_binding.clone());
+    }
+
+    turn.state
+        .select_test_engram_budget_clock(EngramBudgetClock::scripted());
+    let (job, target) = prepare_focus_refresh_inputs(&turn.state, &successor, &prior_other_binding);
+    let deadline = target.budget_clock.now() + Duration::from_secs(30);
+
+    // Persistence failure must roll back the successor and leave the former
+    // holder's cached binding untouched.
+    let real_persistence_path = turn.state.persistence_path.clone();
+    turn.state.shutdown_persist_blocking();
+    turn.state.persistence_path = Arc::new(turn.root.clone());
+    let persist_err = turn
+        .state
+        .refresh_runtime_observation_focus(&successor, &job, &target, &successor_binding, deadline)
+        .expect_err("focus refresh must fail when session persistence fails");
+    assert_eq!(persist_err.status, StatusCode::INTERNAL_SERVER_ERROR);
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let succ_idx = inner.find_session_index(&successor).unwrap();
+        assert_eq!(
+            inner.sessions[succ_idx].engram.work_binding.as_ref(),
+            Some(&prior_other_binding),
+            "successor binding rolls back on persistence failure"
+        );
+        assert_eq!(
+            inner.sessions[succ_idx].engram.named_root,
+            Some(EngramNamedRootState::None),
+            "successor named_root rolls back on persistence failure"
+        );
+        let former_idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "former holder must not be marked unheld when persistence fails"
+        );
+    }
+
+    // Restore working persistence and run the prospective focus refresh.
+    turn.state.persistence_path = real_persistence_path;
+    turn.state
+        .refresh_runtime_observation_focus(&successor, &job, &target, &successor_binding, deadline)
+        .expect("prospective focus refresh succeeds after handoff without explicit re-name");
+
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&turn.session_id).unwrap();
+        let succ_idx = inner.find_session_index(&successor).unwrap();
+        let unrelated_idx = inner.find_session_index(&unrelated_claim_session).unwrap();
+        assert_eq!(
+            inner.sessions[succ_idx].engram.active_cached_work_binding(),
+            Some(&successor_binding)
+        );
+        assert_eq!(
+            inner.sessions[former_idx].engram.work_binding.as_ref(),
+            Some(&initial_binding),
+            "former holder keeps work_binding for active-turn closing custody"
+        );
+        assert_eq!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .as_ref(),
+            Some(&initial_binding),
+            "former holder's stale fence is marked unheld after successor publication"
+        );
+        assert!(
+            inner.sessions[former_idx]
+                .engram
+                .active_cached_work_binding()
+                .is_none()
+        );
+        assert!(
+            inner.sessions[unrelated_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "unrelated claim in the same store remains untouched"
+        );
+        assert_eq!(
+            engram_named_root_current_owner(&inner, &entry).as_deref(),
+            Some(successor.as_str()),
+            "automatic reclamation owner must select the successor, not the stale former holder"
+        );
+    }
+    let rows = turn.state.engram_named_root_status();
+    let row = rows
+        .iter()
+        .find(|row| row.claim_id == entry.claim_id && row.generation == entry.generation)
+        .expect("named root status row");
+    assert_eq!(
+        row.claim_binding,
+        format!("current, idle: {successor}"),
+        "status listing must report the successor rather than the busy former holder"
+    );
+    assert_eq!(
+        row.reclamation, "planned: eligible for the automatic pass",
+        "reclamation must not skip because the stale former holder is busy"
+    );
+    // Live-claim protection stays intact against the successor's live hold.
+    let live_err = own_release(&turn.state, &turn.session_id, &entry, "still held")
+        .expect_err("live successor claim must still block release");
+    assert_eq!(live_err.status, StatusCode::CONFLICT);
+    assert!(
+        live_err.message.contains(&successor),
+        "live-claim refusal should identify successor {successor}, got: {}",
+        live_err.message
+    );
+
+    // Part B: higher-fence same-claim holders and unrelated-store holders are
+    // never marked unheld by prospective focus refresh.
+    let (turn_b, _tree_b, _transport_b, _entry_b, successor_binding_b, successor_b) =
+        handoff_fixture("focus-refresh-guards", false);
+    let project_b = turn_b.record(|record| record.session.project_id.clone().unwrap());
+    let initial_binding_b = turn_b
+        .record(|record| record.engram.work_binding.clone())
+        .expect("former holder cached binding");
+    let mut prior_other_b = initial_binding_b.clone();
+    prior_other_b.work_id = format!("{}-prior-b", initial_binding_b.work_id);
+    prior_other_b.claim_id = format!("{}-prior-b", initial_binding_b.claim_id);
+    prior_other_b.run_id = format!("{}-prior-b", initial_binding_b.run_id);
+    prior_other_b.root_execution_id = format!("{}-prior-b", initial_binding_b.root_execution_id);
+
+    let higher_fence_session =
+        create_test_project_session(&turn_b.state, Agent::Codex, &project_b, &turn_b.root);
+    let mut higher_binding = successor_binding_b.clone();
+    higher_binding.claim_fence += 1;
+    let other_store_session = create_other_store_session(&turn_b, "focus");
+    {
+        let mut inner = turn_b.state.inner.lock().unwrap();
+        let higher_idx = inner.find_session_index(&higher_fence_session).unwrap();
+        inner.sessions[higher_idx]
+            .engram
+            .set_confirmed_work_binding(higher_binding.clone());
+        let other_store_idx = inner.find_session_index(&other_store_session).unwrap();
+        inner.sessions[other_store_idx]
+            .engram
+            .set_confirmed_work_binding(initial_binding_b.clone());
+    }
+
+    turn_b
+        .state
+        .select_test_engram_budget_clock(EngramBudgetClock::scripted());
+    let (job_b, target_b) =
+        prepare_focus_refresh_inputs(&turn_b.state, &successor_b, &prior_other_b);
+    let deadline_b = target_b.budget_clock.now() + Duration::from_secs(30);
+    turn_b
+        .state
+        .refresh_runtime_observation_focus(
+            &successor_b,
+            &job_b,
+            &target_b,
+            &successor_binding_b,
+            deadline_b,
+        )
+        .expect("prospective focus refresh succeeds");
+    {
+        let inner = turn_b.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&turn_b.session_id).unwrap();
+        let higher_idx = inner.find_session_index(&higher_fence_session).unwrap();
+        let other_store_idx = inner.find_session_index(&other_store_session).unwrap();
+        assert_eq!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .as_ref(),
+            Some(&initial_binding_b),
+            "older same-store holder is marked unheld"
+        );
+        assert!(
+            inner.sessions[higher_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "strictly higher fence must never be marked unheld"
+        );
+        assert!(
+            inner.sessions[other_store_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "unrelated store must never be marked unheld"
+        );
+    }
+}
+
+fn setup_continuation_promotion_fixture(
+    label: &str,
+) -> (
+    EOCheckedTurn,
+    Arc<SessionAwareHeldClaimsTransport>,
+    EngramWorkSourceRoot,
+    EngramControlWorkBinding,
+    EngramControlWorkBinding,
+    String,
+    String,
+) {
+    let (turn, tree) = root_fixture(label);
+    request_fixture_name(&turn, Some(&tree)).expect("initial naming");
+    let (entry, successor_binding, project) = {
+        let inner = turn.state.inner.lock().unwrap();
+        let entry = inner.engram_work_source_roots[0].clone();
+        let binding = engram_named_root_association(&inner, &entry)
+            .cloned()
+            .expect("canonical run association");
+        let project = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == turn.session_id)
+            .and_then(|record| record.session.project_id.clone())
+            .expect("project id");
+        (entry, binding, project)
+    };
+    let mut former_binding = successor_binding.clone();
+    former_binding.claim_fence = successor_binding.claim_fence.saturating_sub(1);
+    let transport = SessionAwareHeldClaimsTransport::install(&turn, &entry.store.project_id);
+    let former_holder =
+        create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+    // Place the stale former holder ahead of the successor in `inner.sessions`
+    // so naive first-match scans select the former holder unless invalidated.
+    let cont_prompt_id = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let former_pos = inner.find_session_index(&former_holder).unwrap();
+        let mut former_record = inner.sessions.remove(former_pos);
+        former_record.session.status = SessionStatus::Active;
+        former_record
+            .engram
+            .set_confirmed_work_binding(former_binding.clone());
+        inner.sessions.insert(0, former_record);
+
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        let cont_id = inner.next_message_id();
+        let continuation = EngramNamedRootContinuation {
+            store: entry.store.clone(),
+            work_id: entry.work_id.clone(),
+            work_ref: entry.short_ref.clone(),
+            claim_id: entry.claim_id.clone(),
+            claim_fence: entry.claim_fence,
+            generation: entry.generation,
+            root: entry.root.clone(),
+            origin_turn_ref: "turn-origin-cont".to_owned(),
+            wait_for_turn_ref: None,
+            kind: EngramNamedRootContinuationKind::OpenNamedRoot,
+        };
+        let record = inner.session_mut_by_index(succ_idx).unwrap();
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        record.engram.work_binding = None;
+        record.engram.named_root = None;
+        record.engram.unheld_work_binding = None;
+        record.engram.pending_naming_selection = None;
+        record.queued_prompts.push_back(QueuedPromptRecord {
+            source: QueuedPromptSource::Orchestrator,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                id: cont_id.clone(),
+                timestamp: stamp_now(),
+                text: "Continue in named root after reload.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        });
+        record
+            .engram
+            .named_root_continuations
+            .insert(cont_id.clone(), continuation);
+        sync_pending_prompts(record);
+        turn.state.commit_locked(&mut inner).unwrap();
+        cont_id
+    };
+    transport.set_held(&former_holder, Vec::new());
+    transport.set_held(
+        &turn.session_id,
+        vec![held_claim_for(
+            &entry,
+            Some(successor_binding.clone()),
+            successor_binding.claim_fence,
+        )],
+    );
+    (
+        turn,
+        transport,
+        entry,
+        former_binding,
+        successor_binding,
+        former_holder,
+        cont_prompt_id,
+    )
+}
+
+#[test]
+fn acceptance_continuation_promotion_invalidates_stale_former_holder_and_preserves_dry_run_and_rollback()
+ {
+    let (mut turn, _transport, entry, former_binding, successor_binding, former_holder, cont_id) =
+        setup_continuation_promotion_fixture("continuation-handoff-stale-holder");
+    let project = turn.record(|record| record.session.project_id.clone().unwrap());
+    let unrelated_claim_session =
+        create_test_project_session(&turn.state, Agent::Codex, &project, &turn.root);
+    let mut unrelated_binding = successor_binding.clone();
+    unrelated_binding.work_id = format!("{}-unrelated", successor_binding.work_id);
+    unrelated_binding.claim_id = format!("{}-unrelated", successor_binding.claim_id);
+    unrelated_binding.run_id = format!("{}-unrelated", successor_binding.run_id);
+    unrelated_binding.root_execution_id =
+        format!("{}-unrelated", successor_binding.root_execution_id);
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&unrelated_claim_session).unwrap();
+        inner.sessions[idx]
+            .engram
+            .set_confirmed_work_binding(unrelated_binding);
+    }
+
+    // 1. Dry-run readiness probe must NOT mark the stale former holder unheld
+    // or leave any tentative binding installed on the successor.
+    let check = turn
+        .state
+        .check_named_root_continuation_for_dispatch_off_lock(&turn.session_id, &cont_id);
+    assert_eq!(
+        check,
+        NamedRootContinuationDispatchCheck::Ready(successor_binding.clone())
+    );
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&former_holder).unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "dry-run probe must never invalidate another session's binding"
+        );
+        assert!(inner.sessions[succ_idx].engram.work_binding.is_none());
+    }
+
+    // 2a. Turn-start failure during continuation opening must roll back
+    // `unheld_work_binding` and leave the stale former holder untouched.
+    let original_agent = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        let original_agent = inner.sessions[succ_idx].session.agent;
+        inner.sessions[succ_idx].engram.work_binding = Some(successor_binding.clone());
+        inner.sessions[succ_idx].engram.named_root = Some(EngramNamedRootState::Bound {
+            workspace_id: entry.root.clone(),
+            generation: entry.generation as i64,
+            named_at: entry.named_at.clone(),
+        });
+        inner.sessions[succ_idx].engram.unheld_work_binding = Some(successor_binding.clone());
+        inner.sessions[succ_idx].session.agent = match original_agent {
+            Agent::Claude => Agent::Codex,
+            _ => Agent::Claude,
+        };
+        original_agent
+    };
+    let start_err = match turn
+        .state
+        .dispatch_next_queued_turn_with_prompt(&turn.session_id, false)
+    {
+        Err(err) => err,
+        Ok(_) => panic!("continuation promotion must fail when turn start rejects runtime"),
+    };
+    assert!(
+        start_err
+            .to_string()
+            .contains("failed to dispatch queued prompt"),
+        "{start_err:#}"
+    );
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&former_holder).unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "former holder must stay untouched when continuation turn start fails"
+        );
+        assert_eq!(
+            inner.sessions[succ_idx].engram.unheld_work_binding.as_ref(),
+            Some(&successor_binding),
+            "successor unheld_work_binding must roll back when turn start fails"
+        );
+        inner.sessions[succ_idx].session.agent = original_agent;
+    }
+
+    // 2b. Persistence failure during promotion must roll back the successor
+    // (including its prior unheld marker) and leave the former holder untouched.
+    let real_persistence_path = turn.state.persistence_path.clone();
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        inner.sessions[succ_idx].engram.work_binding = Some(successor_binding.clone());
+        inner.sessions[succ_idx].engram.named_root = Some(EngramNamedRootState::Bound {
+            workspace_id: entry.root.clone(),
+            generation: entry.generation as i64,
+            named_at: entry.named_at.clone(),
+        });
+        inner.sessions[succ_idx].engram.unheld_work_binding = Some(successor_binding.clone());
+    }
+    turn.state.shutdown_persist_blocking();
+    turn.state.persistence_path = Arc::new(turn.root.clone());
+    let persist_err = match turn
+        .state
+        .dispatch_next_queued_turn_with_prompt(&turn.session_id, false)
+    {
+        Err(err) => err,
+        Ok(_) => panic!("continuation promotion must fail when session delta persistence fails"),
+    };
+    assert!(
+        persist_err
+            .to_string()
+            .contains("failed to persist the promoted queue head"),
+        "{persist_err:#}"
+    );
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&former_holder).unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "former holder must stay untouched when continuation persistence rolls back"
+        );
+        assert_eq!(
+            inner.sessions[succ_idx].engram.unheld_work_binding.as_ref(),
+            Some(&successor_binding),
+            "successor unheld_work_binding must roll back on persistence failure"
+        );
+    }
+
+    // Restore persistence and reloaded successor state, then promote durably.
+    turn.state.persistence_path = real_persistence_path;
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        inner.sessions[succ_idx].engram.work_binding = None;
+        inner.sessions[succ_idx].engram.named_root = None;
+        inner.sessions[succ_idx].engram.unheld_work_binding = None;
+    }
+    let promoted = turn
+        .state
+        .dispatch_next_queued_turn_with_prompt(&turn.session_id, false)
+        .expect("continuation promotion succeeds once persistence is healthy")
+        .expect("queued continuation is promoted");
+    assert!(promoted.is_named_root_continuation);
+    assert_eq!(promoted.queued.pending_prompt.id, cont_id);
+
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&former_holder).unwrap();
+        let succ_idx = inner.find_session_index(&turn.session_id).unwrap();
+        let unrelated_idx = inner.find_session_index(&unrelated_claim_session).unwrap();
+        assert_eq!(
+            inner.sessions[succ_idx].engram.active_cached_work_binding(),
+            Some(&successor_binding)
+        );
+        assert_eq!(
+            inner.sessions[former_idx].engram.work_binding.as_ref(),
+            Some(&former_binding),
+            "former holder keeps work_binding for active-turn closing custody"
+        );
+        assert_eq!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .as_ref(),
+            Some(&former_binding),
+            "durable continuation promotion marks stale same-store former holder unheld"
+        );
+        assert!(
+            inner.sessions[unrelated_idx]
+                .engram
+                .unheld_work_binding
+                .is_none()
+        );
+        // Simulate the promoted turn finishing while the former holder stays busy.
+        inner.sessions[succ_idx].session.status = SessionStatus::Idle;
+        assert_eq!(
+            engram_named_root_current_owner(&inner, &entry).as_deref(),
+            Some(turn.session_id.as_str()),
+            "automatic reclamation owner selects the successor after continuation promotion"
+        );
+    }
+    let rows = turn.state.engram_named_root_status();
+    let row = rows
+        .iter()
+        .find(|row| row.claim_id == entry.claim_id && row.generation == entry.generation)
+        .expect("named root status row");
+    assert_eq!(
+        row.claim_binding,
+        format!("current, idle: {}", turn.session_id)
+    );
+    assert_eq!(row.reclamation, "planned: eligible for the automatic pass");
+
+    // 3. Higher fences and unrelated stores stay untouched on continuation promotion.
+    let (turn_b, _transport_b, _entry_b, former_binding_b, successor_binding_b, former_b, _) =
+        setup_continuation_promotion_fixture("continuation-handoff-guards");
+    let project_b = turn_b.record(|record| record.session.project_id.clone().unwrap());
+    let higher_fence_session =
+        create_test_project_session(&turn_b.state, Agent::Codex, &project_b, &turn_b.root);
+    let mut higher_binding = successor_binding_b.clone();
+    higher_binding.claim_fence += 1;
+    let other_store_session = create_other_store_session(&turn_b, "cont");
+    {
+        let mut inner = turn_b.state.inner.lock().unwrap();
+        let higher_idx = inner.find_session_index(&higher_fence_session).unwrap();
+        inner.sessions[higher_idx]
+            .engram
+            .set_confirmed_work_binding(higher_binding);
+        let other_store_idx = inner.find_session_index(&other_store_session).unwrap();
+        inner.sessions[other_store_idx]
+            .engram
+            .set_confirmed_work_binding(former_binding_b.clone());
+    }
+    let promoted_b = turn_b
+        .state
+        .dispatch_next_queued_turn_with_prompt(&turn_b.session_id, false)
+        .expect("guard continuation promotion succeeds")
+        .expect("guard continuation promoted");
+    assert!(promoted_b.is_named_root_continuation);
+    {
+        let inner = turn_b.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&former_b).unwrap();
+        let higher_idx = inner.find_session_index(&higher_fence_session).unwrap();
+        let other_store_idx = inner.find_session_index(&other_store_session).unwrap();
+        assert_eq!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .as_ref(),
+            Some(&former_binding_b)
+        );
+        assert!(
+            inner.sessions[higher_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "strictly higher fence must never be marked unheld on continuation promotion"
+        );
+        assert!(
+            inner.sessions[other_store_idx]
+                .engram
+                .unheld_work_binding
+                .is_none(),
+            "unrelated store must never be marked unheld on continuation promotion"
+        );
+    }
+}
+
+#[test]
+fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
+    let (turn, _tree, _transport, entry, successor_binding, successor) =
+        handoff_fixture("human-retain-preserves-unheld", false);
+    turn.state
+        .select_test_engram_budget_clock(EngramBudgetClock::scripted());
+    let initial_binding = turn
+        .record(|record| record.engram.work_binding.clone())
+        .expect("former holder cached binding");
+    let mut prior_other_binding = initial_binding.clone();
+    prior_other_binding.work_id = format!("{}-prior", initial_binding.work_id);
+    prior_other_binding.claim_id = format!("{}-prior", initial_binding.claim_id);
+    prior_other_binding.run_id = format!("{}-prior", initial_binding.run_id);
+    prior_other_binding.root_execution_id = format!("{}-prior", initial_binding.root_execution_id);
+
+    // Promote a queued human prompt on the former holder (`turn.session_id`)
+    // before the successor publishes its confirmed hold, capturing a
+    // `QueuePromotionSnapshot` whose `unheld_work_binding` is `None`.
+    let (started_human, unsent) = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&turn.session_id).unwrap();
+        let prompt_id = inner.next_message_id();
+        let queued = QueuedPromptRecord {
+            source: QueuedPromptSource::Human,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                id: prompt_id.clone(),
+                timestamp: stamp_now(),
+                text: "Human prompt promoted before handoff refresh.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+                engram_interrupted: false,
+                is_engram_retained: false,
+            },
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            engram_waiting: false,
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: true,
+        };
+        inner.sessions[former_idx]
+            .queued_prompts
+            .push_back(queued.clone());
+        sync_pending_prompts(&mut inner.sessions[former_idx]);
+        let snapshot = inner.sessions[former_idx].capture_queue_promotion_snapshot();
+        assert!(snapshot.unheld_work_binding.is_none());
+        let engram_mcp = engram_mcp_runtime_config_for_session_locked(&inner, &turn.session_id);
+        let project_env = project_environment_for_session_locked(&inner, &turn.session_id);
+        let mut started = turn
+            .state
+            .start_turn_on_record_with_environment(
+                inner.session_mut_by_index(former_idx).unwrap(),
+                prompt_id.clone(),
+                queued.pending_prompt.text.clone(),
+                Vec::new(),
+                None,
+                None,
+                engram_mcp,
+                false,
+                project_env,
+                false,
+            )
+            .expect("start human turn on former holder");
+        started.dispatch.set_human_prompt_id(prompt_id.clone());
+        let record = &mut inner.sessions[former_idx];
+        record.human_prompt_turn = Some(HumanPromptTurn {
+            prompt_id: prompt_id.clone(),
+            generation: record.active_turn_generation,
+        });
+        record.queued_prompts[0].engram_ordinary_handoff = true;
+        mark_prompt_delivery_promoted(
+            record,
+            &queued,
+            &mut started.dispatch,
+            &prompt_id,
+            &turn.state.server_instance_id,
+        );
+        sync_pending_prompts(record);
+        let unsent = crate::human_prompts::UnsentHumanPromotion::capture(record, snapshot, &queued)
+            .expect("capture unsent human promotion");
+        (
+            StartedQueuedTurn {
+                dispatch: started.dispatch,
+                queued,
+                is_named_root_continuation: false,
+            },
+            unsent,
+        )
+    };
+
+    // While the former holder is Active between human promotion and its
+    // persistence confirmation, the successor publishes its confirmed hold via
+    // prospective focus refresh, marking the former holder's stale fence unheld.
+    let (job, target) = prepare_focus_refresh_inputs(&turn.state, &successor, &prior_other_binding);
+    let deadline = target.budget_clock.now() + Duration::from_secs(30);
+    turn.state
+        .refresh_runtime_observation_focus(&successor, &job, &target, &successor_binding, deadline)
+        .expect("successor focus refresh marks active former holder unheld");
+    assert_eq!(
+        turn.record(|record| record.engram.unheld_work_binding.clone()),
+        Some(initial_binding.clone())
+    );
+
+    // Retaining the unsent human promotion after a persistence deadline must
+    // preserve the concurrent unheld marker instead of restoring stale `None`.
+    assert!(
+        turn.state
+            .retain_unsent_human_promotion(&turn.session_id, &started_human, unsent, false),
+        "unsent human promotion retain should apply"
+    );
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let former_idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert_eq!(
+            inner.sessions[former_idx].engram.work_binding.as_ref(),
+            Some(&initial_binding),
+            "current work_binding stays intact on human retain"
+        );
+        assert_eq!(
+            inner.sessions[former_idx]
+                .engram
+                .unheld_work_binding
+                .as_ref(),
+            Some(&initial_binding),
+            "concurrent unheld_work_binding marker must not be overwritten by promotion snapshot"
+        );
+        assert!(
+            inner.sessions[former_idx]
+                .engram
+                .active_cached_work_binding()
+                .is_none()
+        );
+        assert_eq!(
+            engram_named_root_current_owner(&inner, &entry).as_deref(),
+            Some(successor.as_str())
+        );
+    }
+    let rows = turn.state.engram_named_root_status();
+    let row = rows
+        .iter()
+        .find(|row| row.claim_id == entry.claim_id && row.generation == entry.generation)
+        .expect("named root status row");
+    assert_eq!(row.claim_binding, format!("current, idle: {successor}"));
+    assert_eq!(row.reclamation, "planned: eligible for the automatic pass");
+}

@@ -2129,6 +2129,12 @@ impl AppState {
             inner.sessions[index]
                 .engram
                 .clear_unheld_work_binding_matching(&association.binding);
+            mark_stale_other_claim_holders_unheld_locked(
+                &mut inner,
+                &association.store,
+                session_id,
+                &association.binding,
+            );
             Self::engram_source_root_target_locked(&inner, session_id)
                 .map_err(ApiError::conflict)?
                 .ok_or_else(|| ApiError::conflict("ordinary naming connection disappeared"))
@@ -3179,32 +3185,12 @@ impl AppState {
         inner.sessions[index]
             .engram
             .clear_unheld_work_binding_matching(&association.binding);
-        let stale_other_holders = inner
-            .sessions
-            .iter()
-            .enumerate()
-            .filter_map(|(other_index, other)| {
-                if other.session.id == session_id {
-                    return None;
-                }
-                if engram_session_reader_view_locked(&inner, &other.session.id)
-                    .is_none_or(|view| view.store != Some(&store))
-                {
-                    return None;
-                }
-                let binding = other.engram.work_binding.as_ref().filter(|binding| {
-                    binding.work_id == claim.work_id
-                        && binding.claim_id == claim.claim_id
-                        && binding.claim_fence <= claim.claim_fence
-                })?;
-                Some((other_index, binding.clone()))
-            })
-            .collect::<Vec<_>>();
-        for (other_index, binding) in stale_other_holders {
-            inner.sessions[other_index]
-                .engram
-                .mark_work_binding_unheld(&binding);
-        }
+        mark_stale_other_claim_holders_unheld_locked(
+            &mut inner,
+            &store,
+            session_id,
+            &association.binding,
+        );
         // An acknowledged explicit clear supersedes only instructions that
         // existed when this request began. Absence or an Ended read alone
         // never means the holder deliberately cleared a name. This changes

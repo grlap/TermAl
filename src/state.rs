@@ -2694,6 +2694,7 @@ pub(crate) struct SessionRecord {
 /// latch cleared, status Active, and nothing delivered to the runtime.
 pub(crate) struct QueuePromotionSnapshot {
     pub(crate) work_binding: Option<EngramControlWorkBinding>,
+    pub(crate) unheld_work_binding: Option<EngramControlWorkBinding>,
     pub(crate) named_root: Option<EngramNamedRootState>,
     pub(crate) pending_naming_selection: Option<EngramPendingNamingSelection>,
     pub(crate) named_root_continuations: BTreeMap<String, EngramNamedRootContinuation>,
@@ -2871,6 +2872,7 @@ impl SessionRecord {
     pub(crate) fn capture_queue_promotion_snapshot(&self) -> QueuePromotionSnapshot {
         QueuePromotionSnapshot {
             work_binding: self.engram.work_binding.clone(),
+            unheld_work_binding: self.engram.unheld_work_binding.clone(),
             named_root: self.engram.named_root.clone(),
             pending_naming_selection: self.engram.pending_naming_selection.clone(),
             named_root_continuations: self.engram.named_root_continuations.clone(),
@@ -2971,6 +2973,7 @@ impl SessionRecord {
         self.active_turn_generation = snapshot.active_turn_generation;
         self.engram.unadmitted_active_turn = snapshot.unadmitted_active_turn;
         self.engram.work_binding = snapshot.work_binding;
+        self.engram.unheld_work_binding = snapshot.unheld_work_binding;
         self.engram.named_root = snapshot.named_root;
         self.engram.pending_naming_selection = snapshot.pending_naming_selection;
         self.human_prompt_turn = snapshot.human_prompt_turn;

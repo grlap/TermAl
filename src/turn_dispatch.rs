@@ -402,6 +402,7 @@ impl AppState {
             let previous = (
                 inner.sessions[index].engram.work_binding.clone(),
                 inner.sessions[index].engram.named_root.clone(),
+                inner.sessions[index].engram.unheld_work_binding.clone(),
             );
             if !ensure_named_root_continuation_opening_binding_locked(inner, index, cont, binding) {
                 return Ok(None);
@@ -430,9 +431,12 @@ impl AppState {
         ) {
             Ok(started) => started,
             Err(error) => {
-                if let Some((previous_binding, previous_root)) = previous_continuation_opening {
+                if let Some((previous_binding, previous_root, previous_unheld)) =
+                    previous_continuation_opening
+                {
                     inner.sessions[index].engram.work_binding = previous_binding;
                     inner.sessions[index].engram.named_root = previous_root;
+                    inner.sessions[index].engram.unheld_work_binding = previous_unheld;
                 }
                 return Err(annotate_queued_followup_start_failure(
                     inner,
@@ -2048,6 +2052,16 @@ impl AppState {
             {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
+            let promoted_continuation_hold = validated_continuation
+                .as_ref()
+                .filter(|(id, _)| id == &queued.pending_prompt.id)
+                .and_then(|(id, binding)| {
+                    inner.sessions[index]
+                        .engram
+                        .named_root_continuations
+                        .get(id)
+                        .map(|cont| (cont.store.clone(), binding.clone()))
+                });
             let promotion_snapshot = inner.sessions[index].capture_queue_promotion_snapshot();
             let Some(started) = self.start_next_queued_turn_with_engram_locked(
                 &mut inner,
@@ -2093,6 +2107,11 @@ impl AppState {
                 }
             };
             finish_engram_named_root_selection_locked(&mut inner, index);
+            if let Some((store, binding)) = promoted_continuation_hold {
+                mark_stale_other_claim_holders_unheld_locked(
+                    &mut inner, &store, session_id, &binding,
+                );
+            }
             let StartedTurn {
                 dispatch,
                 message_delta,
