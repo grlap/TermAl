@@ -2304,7 +2304,7 @@ fn shared_codex_turn_started_event_cancels_the_real_waiter_watchdog() {
         &session_id,
         "thread-cancelled-watchdog",
         Some(SharedCodexTurnStartedWatchdogConfig::fixed(
-            Duration::from_secs(30),
+            phase_sync::BEYOND_DEADLOCK_GUARD,
         )),
         CodexPromptCommand {
             active_turn_generation: 10,
@@ -2321,7 +2321,8 @@ fn shared_codex_turn_started_event_cancels_the_real_waiter_watchdog() {
         },
     )
     .expect("turn/start should be written");
-    let (_request_id, response_tx) = take_pending_codex_request(&pending_requests);
+    let (request_id, response_tx) = take_pending_codex_request(&pending_requests);
+    let waiter_done = register_codex_turn_start_waiter_done(&request_id);
     response_tx
         .send(Ok(json!({ "turn": { "id": "turn-cancelled-watchdog" } })))
         .expect("turn/start response should send");
@@ -2354,9 +2355,13 @@ fn shared_codex_turn_started_event_cancels_the_real_waiter_watchdog() {
         &runtime.input_tx,
     )
     .expect("turn/started should cancel the watchdog");
+    // Only the response waiter can issue a watchdog command, so once it has
+    // exited an empty channel proves that none was issued.
+    recv_within_guard(&waiter_done, "cancelled watchdog waiter completion")
+        .expect("the cancelled watchdog should release its waiter");
     assert!(matches!(
-        input_rx.recv_timeout(Duration::from_millis(200)),
-        Err(mpsc::RecvTimeoutError::Timeout)
+        input_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
     ));
     let inner = state.inner.lock().expect("state mutex poisoned");
     let record = inner
@@ -2430,7 +2435,7 @@ async fn idless_turn_started_before_response_reconciles_without_arming_watchdog(
         &session_id,
         "thread-idless-before-response",
         Some(SharedCodexTurnStartedWatchdogConfig::fixed(
-            Duration::from_secs(30),
+            phase_sync::BEYOND_DEADLOCK_GUARD,
         )),
         CodexPromptCommand {
             active_turn_generation: 11,
@@ -2448,6 +2453,7 @@ async fn idless_turn_started_before_response_reconciles_without_arming_watchdog(
     )
     .expect("turn/start should be written");
     let (request_id, response_tx) = take_pending_codex_request(&pending_requests);
+    let waiter_done = register_codex_turn_start_waiter_done(&request_id);
 
     handle_shared_codex_app_server_message(
         &json!({
@@ -2528,9 +2534,13 @@ async fn idless_turn_started_before_response_reconciles_without_arming_watchdog(
             .unwrap(),
         None
     );
+    // Only the response waiter can issue a watchdog command, so once it has
+    // exited an empty channel proves that none was issued.
+    recv_within_guard(&waiter_done, "reconciled response waiter completion")
+        .expect("the reconciled response should release its waiter");
     assert!(matches!(
-        input_rx.recv_timeout(Duration::from_millis(200)),
-        Err(mpsc::RecvTimeoutError::Timeout)
+        input_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
     ));
     let inner = state.inner.lock().expect("state mutex poisoned");
     let record = inner
@@ -2599,7 +2609,7 @@ fn idless_turn_completed_before_response_finishes_the_armed_turn() {
         &session_id,
         "thread-idless-completed-before-response",
         Some(SharedCodexTurnStartedWatchdogConfig::fixed(
-            Duration::from_secs(30),
+            phase_sync::BEYOND_DEADLOCK_GUARD,
         )),
         CodexPromptCommand {
             active_turn_generation: 12,
@@ -2616,7 +2626,8 @@ fn idless_turn_completed_before_response_finishes_the_armed_turn() {
         },
     )
     .expect("turn/start should be written");
-    let (_request_id, response_tx) = take_pending_codex_request(&pending_requests);
+    let (request_id, response_tx) = take_pending_codex_request(&pending_requests);
+    let waiter_done = register_codex_turn_start_waiter_done(&request_id);
 
     for message in [
         json!({
@@ -2673,10 +2684,13 @@ fn idless_turn_completed_before_response_finishes_the_armed_turn() {
             "turn": { "id": "turn-too-late-for-completed" }
         })))
         .expect("the late response should still release its waiter");
-    std::thread::sleep(Duration::from_millis(25));
+    // Only the response waiter can issue a watchdog command, so once it has
+    // exited an empty channel proves that none was issued.
+    recv_within_guard(&waiter_done, "late response waiter completion")
+        .expect("the late response should release its waiter");
     assert!(matches!(
-        input_rx.recv_timeout(Duration::from_millis(200)),
-        Err(mpsc::RecvTimeoutError::Timeout)
+        input_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
     ));
     let inner = state.inner.lock().expect("state mutex poisoned");
     let record = inner
@@ -4739,7 +4753,7 @@ fn engram_bootstrap_config_failure_is_visible_and_allows_retry() {
         *f.runtime.stdout_activity.lock().unwrap() =
             std::time::Instant::now() - Duration::from_secs(900);
         answer_engram_config_for_test(&f.pending, response);
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let surfaced = phase_sync::PollGuard::new();
         loop {
             let snapshot = f.state.full_snapshot();
             let session = snapshot
@@ -4752,11 +4766,7 @@ fn engram_bootstrap_config_failure_is_visible_and_allows_retry() {
                     Message::Text { text, .. } if text.contains("config/read"))));
                 break;
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "config failure was not surfaced"
-            );
-            std::thread::sleep(Duration::from_millis(10));
+            surfaced.wait("config failure should be surfaced");
         }
         assert!(
             f.runtime
@@ -4947,7 +4957,7 @@ fn engram_bootstrap_closed_writer_channel_releases_setup() {
     let (_, replacement_rx) = mpsc::channel();
     drop(std::mem::replace(&mut f.input_rx, replacement_rx));
     answer_engram_config_for_test(&f.pending, Ok(json!({"config": {}})));
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let released = phase_sync::PollGuard::new();
     loop {
         let sessions = f.runtime.sessions.lock().unwrap();
         let pending = sessions
@@ -4957,11 +4967,7 @@ fn engram_bootstrap_closed_writer_channel_releases_setup() {
             break;
         }
         drop(sessions);
-        assert!(
-            std::time::Instant::now() < deadline,
-            "closed writer stranded config setup"
-        );
-        std::thread::sleep(Duration::from_millis(10));
+        released.wait("closed writer should release the config setup");
     }
     assert!(f.pending.lock().unwrap().is_empty());
     assert_eq!(f.messages().len(), 1);

@@ -691,11 +691,6 @@ pub(crate) fn prepare_with_lock_timing(
     prepare_with_hook_and_lock_timing(spec, force_unavailable, false, |_| {}, lock_wait)
 }
 
-#[cfg(test)]
-thread_local! {
-    static TEST_BEFORE_INHERITANCE_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
 fn membership_failure(job: &mut Option<OwnedHandle>, process: HANDLE) -> Option<String> {
     let lease = job.as_ref()?;
     let mut member = 0;
@@ -804,12 +799,6 @@ fn prepare_with_hook_and_lock_timing(
                 attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST as usize, job_list.unwrap())?;
             }
             let waiting = std::time::Instant::now();
-            #[cfg(test)]
-            TEST_BEFORE_INHERITANCE_LOCK.with(|hook| {
-                if let Some(hook) = hook.borrow_mut().take() {
-                    hook();
-                }
-            });
             #[cfg(not(test))]
             let inheritance_guard = crate::host_command::inheritance_lock();
             #[cfg(test)]

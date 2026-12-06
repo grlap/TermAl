@@ -8,13 +8,12 @@
 
 use super::*;
 
-const LIVE_RESPONSE_DELAY: Duration = Duration::from_millis(350);
-
 #[derive(Clone, Copy, Debug)]
 enum BoundaryFault {
-    DelayAfterReply {
+    /// The real reply arrives and its call's deadline is delivered in its
+    /// place. The outcome is chosen here, never by how long the reply took.
+    DeadlineAfterReply {
         operation: &'static str,
-        delay: Duration,
     },
     DropAfterReply {
         operation: &'static str,
@@ -28,7 +27,7 @@ enum BoundaryFault {
 impl BoundaryFault {
     fn operation(self) -> &'static str {
         match self {
-            Self::DelayAfterReply { operation, .. }
+            Self::DeadlineAfterReply { operation }
             | Self::DropAfterReply { operation }
             | Self::LoseBeforeSend { operation } => operation,
         }
@@ -38,8 +37,6 @@ impl BoundaryFault {
 #[derive(Clone, Debug)]
 struct BoundaryObservation {
     request: Value,
-    timeout: Duration,
-    elapsed: Duration,
     disposition: &'static str,
 }
 
@@ -177,26 +174,18 @@ impl EngramControlTransport for BoundaryFaultTransport {
             .and_then(|_| self.matching_fault(&operation));
 
         let disposition = match fault {
-            Some(BoundaryFault::DelayAfterReply { delay, .. }) => {
-                let remaining = timeout.saturating_sub(started_at.elapsed());
-                if delay >= remaining {
-                    std::thread::sleep(remaining);
-                    self.inner.shutdown_session(&connection.session_id);
-                    self.observations
-                        .lock()
-                        .expect("live boundary observations mutex poisoned")
-                        .push(BoundaryObservation {
-                            request: request_value,
-                            timeout,
-                            elapsed: started_at.elapsed(),
-                            disposition: "deadline_after_reply",
-                        });
-                    return Err(EngramTransportError::deadline(format!(
-                        "live test delayed {operation} reply through its TermAl deadline"
-                    )));
-                }
-                std::thread::sleep(delay);
-                "delayed_after_reply"
+            Some(BoundaryFault::DeadlineAfterReply { .. }) => {
+                self.inner.shutdown_session(&connection.session_id);
+                self.observations
+                    .lock()
+                    .expect("live boundary observations mutex poisoned")
+                    .push(BoundaryObservation {
+                        request: request_value,
+                        disposition: "deadline_after_reply",
+                    });
+                return Err(EngramTransportError::deadline(format!(
+                    "live test delivered the TermAl deadline in place of the {operation} reply"
+                )));
             }
             Some(BoundaryFault::DropAfterReply { .. }) => {
                 self.inner.shutdown_session(&connection.session_id);
@@ -205,8 +194,6 @@ impl EngramControlTransport for BoundaryFaultTransport {
                     .expect("live boundary observations mutex poisoned")
                     .push(BoundaryObservation {
                         request: request_value,
-                        timeout,
-                        elapsed: started_at.elapsed(),
                         disposition: "dropped_after_reply",
                     });
                 return Err(EngramTransportError::transport(format!(
@@ -224,8 +211,6 @@ impl EngramControlTransport for BoundaryFaultTransport {
             .expect("live boundary observations mutex poisoned")
             .push(BoundaryObservation {
                 request: request_value,
-                timeout,
-                elapsed: started_at.elapsed(),
                 disposition,
             });
         result
@@ -576,9 +561,8 @@ fn ordinary_live_prompt_does_not_wait_for_a_work_service_deadline() {
     ] {
         let fixture = live_root_fixture(
             "ordinary-service-deadline",
-            [BoundaryFault::DelayAfterReply {
+            [BoundaryFault::DeadlineAfterReply {
                 operation: "work_session_read",
-                delay: DEADLOCK_GUARD,
             }],
         );
         let prompt = "Preserve the ordinary prompt while optional work reporting is unavailable.";
@@ -684,18 +668,8 @@ fn ordinary_live_writer_contention_and_retired_sidecar_do_not_block_handoff() {
 
 #[test]
 #[ignore = "requires reviewed TERMAL_TEST_LIVE_ENGRAM_BINARY"]
-fn ordinary_live_slow_read_keeps_its_real_budget_without_authorizing_a_turn() {
+fn ordinary_live_read_identifies_the_session_without_authorizing_a_turn() {
     let fixture = named_root_completion_live::completion_fixture();
-    fixture
-        .live
-        .transport
-        .faults
-        .lock()
-        .unwrap()
-        .push_back(BoundaryFault::DelayAfterReply {
-            operation: "work_session_read",
-            delay: LIVE_RESPONSE_DELAY,
-        });
     let target = fixture.target(&fixture.live.session_id);
     let session = target
         .adapter
@@ -706,13 +680,16 @@ fn ordinary_live_slow_read_keeps_its_real_budget_without_authorizing_a_turn() {
         )
         .unwrap();
     assert_eq!(session, fixture.live.session_id);
-    let observations = fixture.live.transport.observations();
-    let delayed = observations
-        .iter()
-        .find(|row| row.disposition == "delayed_after_reply")
-        .unwrap();
-    assert!(delayed.elapsed >= LIVE_RESPONSE_DELAY);
-    assert!(delayed.timeout > LIVE_RESPONSE_DELAY);
+    assert!(
+        fixture
+            .live
+            .transport
+            .observations()
+            .iter()
+            .any(|row| row.request["operation"] == "work_session_read"
+                && row.disposition == "returned"),
+        "the real service answers the read"
+    );
     let prompt = "A read is evidence of service identity, never a grant.";
     let dispatch = dispatch_live_root(&fixture.live.state, &session, prompt, None);
     deliver_turn_dispatch(&fixture.live.state, dispatch).unwrap();

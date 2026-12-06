@@ -77,6 +77,9 @@ impl History {
 #[derive(Clone, Debug, Default, serde::Serialize)]
 struct WaitSummary {
     waits: usize,
+    /// Acquisitions that found the window owned by another launch. This is an
+    /// observed lock state, not a duration.
+    contended: usize,
     first_wait_started_ns: Option<u128>,
     last_wait_ended_ns: Option<u128>,
     total_wait_ns: u128,
@@ -88,6 +91,7 @@ struct WaitSummary {
 impl WaitSummary {
     fn merge(&mut self, other: Self) {
         self.waits += other.waits;
+        self.contended += other.contended;
         self.total_wait_ns += other.total_wait_ns;
         if let Some(start) = other.first_wait_started_ns {
             self.first_wait_started_ns = Some(
@@ -116,6 +120,15 @@ static ORIGIN: OnceLock<Instant> = OnceLock::new();
 static HISTORY: OnceLock<Mutex<History>> = OnceLock::new();
 thread_local! {
     static OBSERVATION: RefCell<Option<Rc<RefCell<WaitSummary>>>> = const { RefCell::new(None) };
+    static ON_CONTENTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// Runs `hook` on this thread the next time one of its acquisitions finds the
+/// window owned by another launch, before it queues for the window. A test
+/// that owns the window can keep it until this fires and so knows, without a
+/// clock, that the other launch really had to wait.
+pub(crate) fn on_next_contention(hook: impl FnOnce() + 'static) {
+    ON_CONTENTION.with(|slot| slot.replace(Some(Box::new(hook))));
 }
 
 fn now_ns() -> u128 {
@@ -187,12 +200,20 @@ pub(crate) fn acquire(site: &'static str) -> Guard {
     let phases = Vec::with_capacity(8);
     let observation = OBSERVATION.with(|slot| slot.borrow().clone());
     let started_ns = now_ns();
-    let guard = super::inheritance_lock();
+    let (guard, contended) = match super::try_inheritance_lock() {
+        Some(guard) => (guard, false),
+        None => {
+            if let Some(hook) = ON_CONTENTION.with(|slot| slot.take()) {
+                hook();
+            }
+            (super::inheritance_lock(), true)
+        }
+    };
     let acquired_ns = now_ns();
     if let Some(observation) = observation {
-        observation
-            .borrow_mut()
-            .merge(history().intersecting(started_ns, acquired_ns));
+        let mut wait = history().intersecting(started_ns, acquired_ns);
+        wait.contended = usize::from(contended);
+        observation.borrow_mut().merge(wait);
     }
     Guard {
         guard: Some(guard),

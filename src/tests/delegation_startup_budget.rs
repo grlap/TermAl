@@ -866,38 +866,42 @@ fn delegation_startup_budget_sql_writer_is_excluded_through_installation() {
 }
 
 #[test]
-fn delegation_startup_budget_state_wait_does_not_exhaust_sql_admission_budget() {
+fn delegation_startup_budget_state_wait_holds_neither_writer_admission_nor_sql_reservation() {
     let fixture = PendingInventoryFixture::new();
+    let writer = sqlite_state_write_lock(&fixture.state.persistence_path);
     let mut holder = None;
-    let mut release = None;
     fixture
         .state
         .load_delegation_inventory_observed(|phase| {
             if phase == "publication_reserved" {
                 let state = fixture.state.clone();
+                let writer = Arc::clone(&writer);
                 let (held, held_rx) = mpsc::channel();
-                let (release_tx, release_rx) = mpsc::channel::<()>();
                 holder = Some(std::thread::spawn(move || {
                     let _inner = state.inner.lock().unwrap();
-                    let started = std::time::Instant::now();
                     held.send(()).unwrap();
-                    // The receive timeout establishes an actual state-lock hold
-                    // beyond the SQL budget, without relying on scheduling sleeps.
-                    assert!(matches!(
-                        release_rx.recv_timeout(SQLITE_BUSY_TIMEOUT + Duration::from_millis(50),),
-                        Err(mpsc::RecvTimeoutError::Timeout)
-                    ));
-                    assert!(started.elapsed() > SQLITE_BUSY_TIMEOUT);
+                    // The loader owns writer admission and the SQLite
+                    // reservation at this phase and gives them up only after
+                    // it has found the state lock held here. So this admission
+                    // is granted while the loader waits for state, and the
+                    // state lock is kept until that has been observed.
+                    let _admitted =
+                        lock_sqlite_state_writer_for(&writer, crate::TEST_PHASE_DEADLOCK_GUARD)
+                            .expect("the loader must release writer admission while it waits");
+                    let connection =
+                        rusqlite::Connection::open(state.persistence_path.as_path()).unwrap();
+                    connection.busy_timeout(Duration::ZERO).unwrap();
+                    connection
+                        .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
+                        .expect("the loader must release its SQLite reservation while it waits");
                 }));
                 held_rx
                     .recv_timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
                     .unwrap();
-                release = Some(release_tx);
             }
         })
         .expect("ordinary state contention must not make inventory permanently unavailable");
     holder.unwrap().join().unwrap();
-    drop(release);
     let inner = fixture.state.inner.lock().unwrap();
     assert!(inner.delegation_inventory_complete());
     assert_eq!(inner.delegations.len(), 1);

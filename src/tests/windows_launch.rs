@@ -2,7 +2,7 @@ use super::*;
 use std::io::Read;
 use std::time::Instant;
 
-const GUARD: Duration = Duration::from_secs(30);
+const GUARD: Duration = crate::TEST_PHASE_DEADLOCK_GUARD;
 
 fn expired_read_cleanup_control(withhold_certificate: bool) {
     let root_lease = Arc::new(crate::TestTempRoot::create("termal-expired-read-cleanup"));
@@ -231,7 +231,7 @@ fn native_windows_uncertified_job_keeps_shutdown_pending_and_root_owned() {
 fn native_windows_bounded_read_reports_inheritance_lock_budget() {
     // Deliberate contention belongs in its own process: holding this suite's
     // launch lock would make unrelated bounded-reader tests time out too.
-    let mut command = LaunchSpec::new(std::env::current_exe().unwrap());
+    let mut command = crate::Command::new(std::env::current_exe().unwrap());
     command
         .args([
             "--exact",
@@ -240,17 +240,59 @@ fn native_windows_bounded_read_reports_inheritance_lock_budget() {
             "--test-threads=1",
         ])
         .env("TERMAL_TEST_LOCK_BUDGET_CHILD", "1")
-        .current_dir(root());
-    let output =
-        crate::run_bounded_read_command(&mut command, Instant::now() + GUARD, 64 * 1024, true)
-            .unwrap();
+        .current_dir(root())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let child = Arc::new(crate::host_command::spawn_shared(&mut command).unwrap());
+    let (stdout, stdout_ended) = collect_pipe(child.take_stdout().unwrap());
+    let (stderr, stderr_ended) = collect_pipe(child.take_stderr().unwrap());
+    let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+    let waiter = child.clone();
+    std::thread::spawn(move || {
+        let _ = exit_tx.send(waiter.wait());
+    });
+    // The shared guard is the only time limit here and only detects a hang:
+    // a child that does not exit and close its output is terminated and
+    // reaped, which also ends the launches it still holds in its jobs.
+    let exit = exit_rx.recv_timeout(GUARD).ok().filter(|_| {
+        stdout_ended.recv_timeout(GUARD).is_ok() && stderr_ended.recv_timeout(GUARD).is_ok()
+    });
+    let text = |pipe: &Mutex<Vec<u8>>| String::from_utf8_lossy(&pipe.lock().unwrap()).into_owned();
+    let Some(exit) = exit else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!(
+            "the lock-budget child outlived the shared deadlock guard: stdout={} stderr={}",
+            text(&stdout),
+            text(&stderr)
+        );
+    };
     assert!(
-        output.status.success(),
+        exit.unwrap().success(),
         "stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        text(&stdout),
+        text(&stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("lock-budget-observed"));
+    assert!(text(&stdout).contains("lock-budget-observed"));
+}
+
+/// Collects a pipe on its own thread. The receiver fires at end of stream;
+/// the buffer shows what arrived so far when the stream never ends.
+fn collect_pipe(
+    mut pipe: impl Read + Send + 'static,
+) -> (Arc<Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>) {
+    let collected = Arc::new(Mutex::new(Vec::new()));
+    let buffer = collected.clone();
+    let (ended_tx, ended_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+            buffer.lock().unwrap().extend_from_slice(&chunk[..read]);
+        }
+        let _ = ended_tx.send(());
+    });
+    (collected, ended_rx)
 }
 
 #[test]
@@ -266,43 +308,53 @@ fn native_windows_lock_budget_child() {
     let worker_process = process.clone();
     let worker = std::thread::spawn(move || {
         start_rx.recv_timeout(GUARD).unwrap();
-        let budget = Duration::from_secs(2);
-        let deadline = Instant::now() + budget;
-        TEST_BEFORE_INHERITANCE_LOCK.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move || waiting_tx.send(()).unwrap()));
+        // Runs only if this launch's own acquisition finds the creation
+        // window owned, after its pre-launch deadline check and before it
+        // queues for the window. The expiry is delivered at that event and
+        // takes effect at the read's next deadline check, once the launch has
+        // left the window. No sleep or launch-speed margin decides the failure.
+        crate::host_command::telemetry::on_next_contention(move || {
+            crate::TEST_BOUNDED_READ_DEADLINE_AFTER_SETUP
+                .with(|deadline| deadline.set(Some(Instant::now() - Duration::from_secs(1))));
+            waiting_tx.send(()).unwrap();
         });
         let mut command = node_spec("hold");
         command.arg(marker);
-        let error =
-            crate::run_bounded_read_windows_with_setup(&mut command, deadline, 4096, |child| {
+        crate::run_bounded_read_windows_with_setup(
+            &mut command,
+            Instant::now() + GUARD,
+            4096,
+            |child| {
                 *worker_process.lock().unwrap() = Some(child.clone());
                 Ok(())
-            })
-            .unwrap_err();
-        (error, budget)
+            },
+        )
+        .unwrap_err()
     });
     let blocker = prepare_with_hook(&node_spec("parity"), false, false, |_| {
         start_tx.send(()).unwrap();
-        waiting_rx.recv_timeout(GUARD).unwrap();
-        let release = Instant::now() + Duration::from_secs(2);
-        // Expiry is the injected failure, not a throughput/success oracle.
-        // The worker has passed its pre-launch deadline check and is now
-        // about to wait on this exact inherited-handle creation window.
-        while let Some(remaining) = release.checked_duration_since(Instant::now()) {
-            std::thread::sleep(remaining);
-        }
+        // This closure runs inside the creation window. The window stays
+        // owned until the worker's acquisition has been refused, so the
+        // worker can only launch after this launch has left the window.
+        waiting_rx
+            .recv_timeout(GUARD)
+            .expect("the worker's launch must find the creation window owned");
     })
     .unwrap();
-    let (error, budget) = worker.join().unwrap();
+    let error = worker.join().unwrap();
     drop(blocker);
     let detail = error.downcast_ref::<crate::BoundedReadFailure>().unwrap();
     assert_eq!(detail.stage, "wait", "{error:#}");
     assert_eq!(detail.kind, "TimedOut", "{error:#}");
+    assert_eq!(detail.read_expired_at_return, Some(true), "{error:#}");
+    // The failure reports the wait for the window: at least one of the
+    // read's own acquisitions found it owned. A read may take the window more
+    // than once, so the count is not pinned.
+    let report = detail.to_string();
     assert!(
-        detail.launch_lock_wait.is_some_and(|wait| wait >= budget),
+        report.contains("\"contended\":") && !report.contains("\"contended\":0"),
         "{error:#}"
     );
-    assert!(detail.elapsed >= budget, "{error:#}");
     assert!(
         error.chain().any(|cause| cause
             .downcast_ref::<io::Error>()

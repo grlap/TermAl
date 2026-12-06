@@ -16,6 +16,15 @@ pub(crate) fn inheritance_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poison| poison.into_inner());
     guard
 }
+/// `None` means another launch owns the window at this very attempt.
+#[cfg(all(windows, test))]
+fn try_inheritance_lock() -> Option<MutexGuard<'static, ()>> {
+    match INHERITANCE_LOCK.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(poison)) => Some(poison.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
 #[cfg(all(windows, test))]
 pub(crate) fn inheritance_is_locked() -> bool {
     INHERITANCE_LOCK.try_lock().is_err()

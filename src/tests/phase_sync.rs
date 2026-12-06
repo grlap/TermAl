@@ -213,17 +213,14 @@ fn release_owner_opens_before_scoped_join_and_preserves_the_original_panic() {
     }
 }
 
-/// How long a gate may stay closed. A test can legitimately hold a worker across
-/// a slow host's boot, so this only detects a hang: well above the phase waits,
-/// because a regression can park the test thread itself on a gate, or park a
-/// worker holding what the test thread is waiting for. Without a limit the test
-/// would never end and the run would save no results.
-const GATE_HANG_LIMIT: Duration = Duration::from_secs(600);
-
-/// Holds a worker until the flag reads `value`.
+/// Holds a worker until the flag reads `value`. A gate that stays closed past
+/// the shared deadlock guard is a hang: a regression can park the test thread
+/// itself on a gate, or park a worker holding what the test thread is waiting
+/// for, and without a limit the test would never end and the run would save no
+/// results.
 #[track_caller]
 pub(crate) fn wait_for_gate(gate: &(Mutex<bool>, Condvar), value: bool) {
-    wait_for_gate_within(gate, value, GATE_HANG_LIMIT);
+    wait_for_gate_within(gate, value, DEADLOCK_GUARD);
 }
 
 /// Panics past `limit` with the gate's lock released, so the failure doesn't
@@ -564,15 +561,7 @@ fn parked_process_requires_termination_before_exit_can_be_observed() {
     let owner = ParkedProcess::spawn();
     // Negative observation: omitting cleanup must not publish an exit while
     // the owner retains the input pipe. No timeout can release that pipe.
-    assert!(
-        wait_for_shared_child_exit_timeout(
-            &owner.process,
-            Duration::from_millis(10),
-            "retained parked fixture without termination",
-        )
-        .unwrap()
-        .is_none()
-    );
+    assert!(owner.process.try_wait().unwrap().is_none());
     owner.process.kill().unwrap();
     process_exit(&owner.process, "explicitly terminated parked fixture");
 }
