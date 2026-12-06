@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosed satellite setup durability race in placement_refuses_draining from retained FULL test-60dc8d33, moved satellite configure_federation + enroll_federation_peer to synchronous SQLite setup before start_writer (matching Central Pair::new), added deterministic scripted-clock witness regression verifying Deadline + WriteFailed leaf diagnostics and post-start queued writer ACK, and landed exact commit 022032da20c638b35f1dab1b513f67df2d86e6d6 (binary installed byte-equal at 2026-12-06T11:42:34.5217733Z).",
+    "completed_at": "2026-12-06T11:48:48.819355300Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
