@@ -1,0 +1,34 @@
+{
+  "id": "01a24938-26c2-7133-835a-17f0903c2671",
+  "external_ref": null,
+  "title": "Replace the remaining real-clock deadlines, silence timers and timestamp comparisons in Rust tests found by the review of 94a3c24fb",
+  "outcome": "The rule Greg approved on 2026-12-05 (recorded on w-5009a350eddc, landed as a31429221): a test never expects something to finish within a time and never compares measured times; the shared deadlock guard is the only time limit a test may use. The round 5 review of 94a3c24fb (item w-706a1640beaf) found Rust tests that still break it in lines that candidate does not touch. Outcome: each listed test proves its behaviour without reading a real clock to judge the result, or the site is recorded as allowed with the reason.",
+  "acceptance": [
+    "src/tests/shared_codex.rs: the two bootstrap tests with a private 10-second polling deadline (base lines 4742 and 4947) wait for an explicit completion signal under the shared deadlock guard",
+    "src/tests/shared_codex.rs: the three watchdog tests (base lines 2358, 2532, 2678) prove that no command was issued by observing watchdog cancellation or waiter completion, with no 200 ms silence window and no 25 ms sleep",
+    "src/tests/phase_sync.rs: fixture hangs use the shared deadlock guard in place of the separate 600-second limit (base line 216), and the parked-process test (base lines 563-569) queries the child's exit state without a 10 ms absence timer",
+    "src/tests/delegation_startup_budget.rs:890, src/tests/windows_launch.rs:305 and src/tests/engram_root_recovery_live.rs:714: each elapsed-time floor is replaced by an injected clock, an explicit expiry or a count, or is recorded as allowed with the reason",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "review-finding",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

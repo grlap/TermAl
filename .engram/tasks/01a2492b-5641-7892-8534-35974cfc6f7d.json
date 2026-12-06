@@ -1,0 +1,31 @@
+{
+  "id": "01a2492b-5641-7892-8534-35974cfc6f7d",
+  "external_ref": null,
+  "title": "Diagnose recurring rustc memory allocation failures in Central Windows TermAl FULL",
+  "outcome": "Identify the cause of recurrent rustc/LLVM allocation failures before TermAl's Windows test binary starts and provide a measured, bounded recovery for the Central FULL gate, with the normal gate and evidence requirements preserved.",
+  "acceptance": [
+    "Retain the failed run IDs, exact inputs, failing compiler stage and diagnostics. Determine what Windows or compiler evidence identifies the memory limit, or record the precise gap if historical telemetry is unavailable.",
+    "Use a read-only diagnosis first. A diagnostic experiment changes one justified run-local variable at a time and keeps the exact candidate input fixed. Record the test binary compile and execution outcome. Avoid blind FULL retries and global machine changes.",
+    "Give the Merger an evidence-backed disposition for resuming the standard exact-input FULL or the specific remaining blocker and recovery owner. Preserve any existing failed gate records."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "build-reliability",
+    "central",
+    "test-infrastructure",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
