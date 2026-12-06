@@ -4170,3 +4170,1115 @@ fn delegation_wait_reconciles_when_child_session_is_removed() {
 
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
+
+#[test]
+fn canceled_delegation_with_emitted_output_marks_findings_incomplete_instead_of_none() {
+    let find_fan_in_prompt = |state: &AppState, parent_id: &str, title: &str| -> String {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == parent_id)
+            .expect("parent session should exist");
+        parent
+            .session
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains(title) => Some(text.clone()),
+                _ => None,
+            })
+            .or_else(|| {
+                parent
+                    .queued_prompts
+                    .iter()
+                    .rev()
+                    .map(|queued| queued.pending_prompt.text.clone())
+                    .find(|text| text.contains(title))
+            })
+            .unwrap_or_else(|| panic!("parent should receive fan-in prompt `{title}`"))
+    };
+
+    // Case 1: Stop-conflict cancellation after an Explorer already emitted a
+    // High finding packet must mark findings incomplete in compact results and
+    // fan-in while the original output remains retrievable (never Findings: None),
+    // and must also report originalOutputUnavailable after child deletion.
+    let state = test_app_state();
+    install_delegation_codex_runtime(&state, "cancel-stop-conflict-explorer");
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Inspect cancellation findings.".to_owned(),
+                title: Some("Stop-conflict canceled explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("explorer delegation should be created");
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Canceled explorer fan-in".to_owned()),
+            },
+        )
+        .expect("wait should be scheduled");
+
+    let high_packet = "## Result\n\nStatus: completed\n\nSummary:\nFound one High issue before stop.\n\nFindings:\n- **High · `src/lib.rs:42` — Unchecked cancellation drops finding.**\n\nChanged files:\n- None";
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .expect("child session should exist");
+        let msg_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        // Simulate an in-progress stop on the live child runtime so
+        // cancel_delegation takes the stop-conflict path without appending a
+        // trailing stop marker over the emitted packet.
+        child.session.status = SessionStatus::Stopping;
+        child.runtime_stop_in_progress = true;
+    }
+
+    let canceled = state
+        .cancel_delegation(&parent_id, &created.delegation.id)
+        .expect("cancel_delegation should settle on stop conflict");
+    assert_eq!(canceled.delegation.status, DelegationStatus::Canceled);
+    let cancel_result = canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("canceled delegation should include compact result");
+    assert_eq!(cancel_result.status, DelegationStatus::Canceled);
+    assert_eq!(cancel_result.findings_incomplete, Some(true));
+    assert_eq!(cancel_result.original_output_unavailable, None);
+
+    let compact = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .expect("compact result should be readable");
+    assert_eq!(compact.result.status, DelegationStatus::Canceled);
+    assert_eq!(compact.result.findings_incomplete, Some(true));
+    assert_eq!(compact.result.original_output_unavailable, None);
+
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .expect("paged original output should remain readable");
+    assert!(!raw.summary_fallback);
+    assert!(raw.complete);
+    assert_eq!(raw.output, high_packet);
+
+    let fan_in_prompt = find_fan_in_prompt(&state, &parent_id, "Canceled explorer fan-in");
+    assert!(
+        fan_in_prompt
+            .contains("- Findings incomplete. Read the original with `termal_get_session_result`"),
+        "fan-in must direct reader to the retrievable original output: {fan_in_prompt}"
+    );
+    assert!(
+        !fan_in_prompt.contains("Findings:\n- None"),
+        "fan-in must never report Findings: None while original output contains findings: {fan_in_prompt}"
+    );
+
+    // Deleting the canceled child later must project both flags on compact reads
+    // and replace the live paging locator with unavailability disclosure.
+    state
+        .kill_session(&created.delegation.child_session_id)
+        .expect("child deletion should succeed");
+    let after_delete = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .expect("compact result should remain readable after child deletion");
+    assert_eq!(after_delete.result.findings_incomplete, Some(true));
+    assert_eq!(after_delete.result.original_output_unavailable, Some(true));
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Canceled deleted explorer fan-in".to_owned()),
+            },
+        )
+        .expect("post-delete wait should fan in immediately");
+    let deleted_section =
+        find_fan_in_prompt(&state, &parent_id, "Canceled deleted explorer fan-in");
+    assert!(deleted_section.contains("The original child transcript is unavailable on the host"));
+    assert!(!deleted_section.contains("Findings:\n- None"));
+    assert!(!deleted_section.contains("For full output add"));
+
+    // Case 2: Successful (non-conflict) cancellation after an Explorer emitted
+    // a High finding appends the host stop marker. Paged output keeps the stop
+    // boundary, while compact notes and fan-in must mark findings incomplete
+    // and direct the reader to the child session transcript instead of only
+    // pointing to the stop-marker page.
+    let normal = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Inspect before normal cancel.".to_owned(),
+                title: Some("Normal canceled explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("normal explorer should be created");
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&normal.delegation.child_session_id)
+            .expect("normal child should exist");
+        let msg_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("normal child should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+    }
+    let normal_canceled = state
+        .cancel_delegation(&parent_id, &normal.delegation.id)
+        .expect("normal cancel_delegation should succeed");
+    assert_eq!(
+        normal_canceled.delegation.status,
+        DelegationStatus::Canceled
+    );
+    let normal_result = normal_canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("normal canceled result");
+    assert_eq!(normal_result.findings_incomplete, Some(true));
+    assert_eq!(normal_result.original_output_unavailable, None);
+    assert!(
+        normal_result
+            .notes
+            .iter()
+            .any(|note| note.contains(&normal.delegation.child_session_id)
+                && note.contains("Pre-stop assistant output")),
+        "compact notes should direct caller to child transcript when stop marker masks pre-stop findings: {:?}",
+        normal_result.notes
+    );
+    let normal_raw = state
+        .get_delegation_result_output(&parent_id, &normal.delegation.id, 0, 4096)
+        .expect("normal canceled paged output should keep stop boundary");
+    assert_eq!(normal_raw.output, SESSION_STOPPED_BY_USER_MESSAGE);
+    assert!(!normal_raw.summary_fallback);
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![normal.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Normal canceled explorer fan-in".to_owned()),
+            },
+        )
+        .expect("normal canceled wait should fan in immediately");
+    let normal_fan_in = find_fan_in_prompt(&state, &parent_id, "Normal canceled explorer fan-in");
+    assert!(
+        normal_fan_in.contains("Pre-stop assistant output may exist before the host stop marker")
+            && normal_fan_in.contains(&normal.delegation.child_session_id),
+        "fan-in should direct reader to child transcript when stop marker masks pre-stop findings: {normal_fan_in}"
+    );
+    assert!(!normal_fan_in.contains("Findings:\n- None"));
+    assert!(!normal_fan_in.contains("For full output add"));
+
+    // The stop-marker note is projected dynamically at read time rather than
+    // persisted: once findingsIncomplete is stripped to simulate a legacy
+    // pre-Wave-9 direct-canceled record, read-time projection switches to
+    // unconfirmed-attribution guidance with summary fallback, and deleting the
+    // child suppresses the history pointer so no stale child locator remains.
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter_mut()
+            .find(|record| record.id == normal.delegation.id)
+            .expect("normal canceled record should exist");
+        let stored_result = record.result.as_mut().expect("stored result");
+        assert!(
+            stored_result.notes.is_empty(),
+            "stop-marker guidance must not be persisted on the stored record"
+        );
+        record.attempt.failed_without_output = false;
+        stored_result.findings_incomplete = None;
+    }
+    let legacy_masked = state
+        .get_delegation_result(&parent_id, &normal.delegation.id)
+        .expect("legacy stop-marker-masked record should be readable");
+    assert_eq!(legacy_masked.result.findings_incomplete, Some(true));
+    assert_eq!(legacy_masked.result.original_output_unavailable, Some(true));
+    assert!(
+        legacy_masked.result.notes.iter().any(|note| note
+            .contains(&normal.delegation.child_session_id)
+            && note.contains("Current-attempt attribution is unconfirmed")
+            && note.contains("summaryFallback: true")
+            && note.contains("transcript history with unconfirmed attempt attribution")),
+        "legacy stop-marker-masked compact read should project unconfirmed-attribution history guidance: {:?}",
+        legacy_masked.result.notes
+    );
+    let legacy_masked_raw = state
+        .get_delegation_result_output(&parent_id, &normal.delegation.id, 0, 4096)
+        .expect("legacy stop-marker-masked output should return summary fallback");
+    assert!(legacy_masked_raw.summary_fallback);
+    assert_eq!(legacy_masked_raw.output, legacy_masked.result.summary);
+    state
+        .kill_session(&normal.delegation.child_session_id)
+        .expect("deleting normally canceled child should succeed");
+    let after_normal_delete = state
+        .get_delegation_result(&parent_id, &normal.delegation.id)
+        .expect("compact result should remain readable after deleting normally canceled child");
+    assert_eq!(after_normal_delete.result.findings_incomplete, Some(true));
+    assert_eq!(
+        after_normal_delete.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        after_normal_delete.result.notes.is_empty(),
+        "deleting the canceled child must suppress the stale stop-marker note: {:?}",
+        after_normal_delete.result.notes
+    );
+
+    // Case 5: Cold canceled Explorer fan-in must remain zero-hydration while
+    // warning that paged output may stop at the host cancellation marker and
+    // naming the child session for pre-stop inspection.
+    let cold_state = test_app_state();
+    install_delegation_codex_runtime(&cold_state, "cancel-cold-explorer");
+    let cold_parent = test_session_id(&cold_state, Agent::Codex);
+    let cold_created = cold_state
+        .create_read_only_delegation(
+            &cold_parent,
+            CreateDelegationRequest {
+                prompt: "Inspect before cold cancel.".to_owned(),
+                title: Some("Cold canceled explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("cold explorer should be created");
+    {
+        let mut inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&cold_created.delegation.child_session_id)
+            .expect("cold child should exist");
+        for step in 0..SESSION_IN_MEMORY_MESSAGE_LIMIT {
+            let msg_id = inner.next_message_id();
+            let child = inner
+                .session_mut_by_index(child_index)
+                .expect("cold child should be mutable");
+            push_message_on_record(
+                child,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: msg_id,
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    text: if step + 1 == SESSION_IN_MEMORY_MESSAGE_LIMIT {
+                        high_packet.to_owned()
+                    } else {
+                        format!("Pre-stop progress line {step}.")
+                    },
+                    expanded_text: None,
+                    source: None,
+                },
+            );
+        }
+    }
+    let cold_canceled = cold_state
+        .cancel_delegation(&cold_parent, &cold_created.delegation.id)
+        .expect("cold explorer cancel should succeed");
+    assert_eq!(cold_canceled.delegation.status, DelegationStatus::Canceled);
+    {
+        let mut inner = cold_state.inner.lock().expect("state mutex poisoned");
+        inner.finish_body_sequence_commits();
+        persist_state(cold_state.persistence_path.as_ref(), &inner)
+            .expect("cold state should persist before trim");
+        let watermark = inner.last_mutation_stamp;
+        let ids = inner
+            .sessions
+            .iter()
+            .map(|record| record.session.id.clone())
+            .collect::<Vec<_>>();
+        inner.trim_persisted_session_tails(watermark, &ids);
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_created.delegation.child_session_id)
+            .expect("cold child should exist");
+        assert!(
+            cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT,
+            "canceled child should be trimmed cold before fan-in"
+        );
+    }
+    cold_state
+        .create_delegation_wait(
+            &cold_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![cold_created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Cold canceled explorer fan-in".to_owned()),
+            },
+        )
+        .expect("cold canceled wait should fan in immediately");
+    {
+        let inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_created.delegation.child_session_id)
+            .expect("cold child should exist");
+        assert!(
+            cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT,
+            "cold fan-in must not hydrate the canceled child transcript"
+        );
+    }
+    let cold_fan_in =
+        find_fan_in_prompt(&cold_state, &cold_parent, "Cold canceled explorer fan-in");
+    assert!(
+        cold_fan_in.contains("cold transcript")
+            && cold_fan_in.contains("host cancellation marker")
+            && cold_fan_in.contains(&cold_created.delegation.child_session_id)
+            && cold_fan_in.contains("summaryFallback: true"),
+        "cold canceled fan-in must warn about both cancellation marker and cold summary fallback: {cold_fan_in}"
+    );
+    assert!(!cold_fan_in.contains("Findings:\n- None"));
+
+    let cold_compact = cold_state
+        .get_delegation_result(&cold_parent, &cold_created.delegation.id)
+        .expect("cold canceled compact result should be readable");
+    assert_eq!(cold_compact.result.findings_incomplete, Some(true));
+    assert_eq!(cold_compact.result.original_output_unavailable, None);
+    assert!(
+        cold_compact
+            .result
+            .notes
+            .iter()
+            .any(|note| note.contains("cold transcript")
+                && note.contains("host cancellation marker")
+                && note.contains(&cold_created.delegation.child_session_id)
+                && note.contains("summaryFallback: true")),
+        "cold canceled compact read must project conditional stop-marker and cold-fallback guidance without hydrating: {:?}",
+        cold_compact.result.notes
+    );
+    {
+        let inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_created.delegation.child_session_id)
+            .expect("cold child should exist");
+        assert!(
+            cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT,
+            "cold compact read must not hydrate the canceled child transcript"
+        );
+    }
+
+    // Cold legacy direct-canceled Explorer (findingsIncomplete: None, both
+    // private provenance flags false) must stay summary-only without hydrating
+    // the cold child transcript, while pointing separately to the child session
+    // as transcript history with unconfirmed attempt attribution.
+    {
+        let mut inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter_mut()
+            .find(|record| record.id == cold_created.delegation.id)
+            .expect("cold delegation should exist");
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record
+            .result
+            .as_mut()
+            .expect("cold result")
+            .findings_incomplete = None;
+    }
+    let cold_legacy_compact = cold_state
+        .get_delegation_result(&cold_parent, &cold_created.delegation.id)
+        .expect("cold legacy canceled compact result should be readable");
+    assert_eq!(cold_legacy_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        cold_legacy_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        cold_legacy_compact.result.notes.iter().any(|note| note
+            .contains("Current-attempt attribution is unconfirmed")
+            && note.contains("summaryFallback: true")
+            && note.contains(&cold_created.delegation.child_session_id)
+            && note.contains("transcript history with unconfirmed attempt attribution")),
+        "cold legacy canceled compact read must report unconfirmed attribution and point separately to child history: {:?}",
+        cold_legacy_compact.result.notes
+    );
+    let cold_legacy_raw = cold_state
+        .get_delegation_result_output(&cold_parent, &cold_created.delegation.id, 0, 4096)
+        .expect("cold legacy canceled output must return summary fallback");
+    assert!(cold_legacy_raw.summary_fallback);
+    assert_eq!(cold_legacy_raw.output, cold_legacy_compact.result.summary);
+    assert!(
+        !cold_legacy_raw
+            .output
+            .contains("Unchecked cancellation drops finding")
+    );
+    cold_state
+        .create_delegation_wait(
+            &cold_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![cold_created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Cold legacy canceled explorer fan-in".to_owned()),
+            },
+        )
+        .expect("cold legacy canceled wait should fan in immediately");
+    let cold_legacy_fan_in = find_fan_in_prompt(
+        &cold_state,
+        &cold_parent,
+        "Cold legacy canceled explorer fan-in",
+    );
+    assert!(
+        cold_legacy_fan_in.contains("Current-attempt attribution is unconfirmed")
+            && cold_legacy_fan_in.contains("summaryFallback: true")
+            && cold_legacy_fan_in.contains(&cold_created.delegation.child_session_id)
+            && cold_legacy_fan_in
+                .contains("transcript history with unconfirmed attempt attribution"),
+        "cold legacy canceled fan-in must warn about unconfirmed attribution and point separately to child history: {cold_legacy_fan_in}"
+    );
+    assert!(!cold_legacy_fan_in.contains("For full output add"));
+    assert!(!cold_legacy_fan_in.contains("Findings:\n- None"));
+    {
+        let mut inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_created.delegation.child_session_id)
+            .expect("cold child should exist");
+        assert!(
+            cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT,
+            "cold legacy reads must not hydrate the canceled child transcript"
+        );
+        let record = inner
+            .delegations
+            .iter_mut()
+            .find(|record| record.id == cold_created.delegation.id)
+            .expect("cold delegation should exist");
+        record
+            .result
+            .as_mut()
+            .expect("cold result")
+            .findings_incomplete = Some(true);
+    }
+
+    // Case 6: A clipped resident tail (full 64-message tail resident with
+    // message_start_index > 0 and earlier finding pushed past the tail) ending
+    // in the host stop marker must still classify as StopMarkerMasked in both
+    // compact reads and fan-in.
+    {
+        let mut inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&cold_created.delegation.child_session_id)
+            .expect("cold child should exist");
+        let mut tail_messages = Vec::with_capacity(SESSION_IN_MEMORY_MESSAGE_LIMIT);
+        for step in 0..(SESSION_IN_MEMORY_MESSAGE_LIMIT - 1) {
+            let cmd_id = inner.next_message_id();
+            tail_messages.push(Message::Command {
+                id: cmd_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                command: format!("echo clipped-step-{step}"),
+                command_language: Some("shell".to_owned()),
+                output: format!("clipped-step-{step}"),
+                output_language: Some("text".to_owned()),
+                status: CommandStatus::Success,
+            });
+        }
+        let stop_id = inner.next_message_id();
+        tail_messages.push(Message::Text {
+            attachments: Vec::new(),
+            id: stop_id,
+            timestamp: stamp_now(),
+            author: Author::Assistant,
+            text: SESSION_STOPPED_BY_USER_MESSAGE.to_owned(),
+            expanded_text: None,
+            source: None,
+        });
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("cold child should be mutable");
+        child.session.messages = tail_messages.into();
+        child.message_start_index = 4;
+    }
+    let clipped_compact = cold_state
+        .get_delegation_result(&cold_parent, &cold_created.delegation.id)
+        .expect("clipped resident canceled compact result should be readable");
+    assert_eq!(clipped_compact.result.findings_incomplete, Some(true));
+    assert_eq!(clipped_compact.result.original_output_unavailable, None);
+    assert!(
+        clipped_compact.result.notes.iter().any(|note| note
+            .contains("Pre-stop assistant output may exist before the host stop marker")
+            && note.contains(&cold_created.delegation.child_session_id)),
+        "clipped resident tail ending in stop marker must project stop-marker guidance: {:?}",
+        clipped_compact.result.notes
+    );
+    cold_state
+        .create_delegation_wait(
+            &cold_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![cold_created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Clipped canceled explorer fan-in".to_owned()),
+            },
+        )
+        .expect("clipped canceled wait should fan in immediately");
+    let clipped_fan_in = find_fan_in_prompt(
+        &cold_state,
+        &cold_parent,
+        "Clipped canceled explorer fan-in",
+    );
+    assert!(
+        clipped_fan_in.contains("Pre-stop assistant output may exist before the host stop marker")
+            && clipped_fan_in.contains(&cold_created.delegation.child_session_id),
+        "clipped resident tail fan-in must not direct reader to a stop-marker page as full original: {clipped_fan_in}"
+    );
+    assert!(!clipped_fan_in.contains("For full output add"));
+    let _ = fs::remove_file(cold_state.persistence_path.as_path());
+
+    // Case 3: Canceling an Explorer before it emitted any non-stop assistant
+    // output confirms no output and does not set findingsIncomplete: true.
+    let quiet = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Wait quietly.".to_owned(),
+                title: Some("Quiet canceled explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("quiet explorer should be created");
+    let quiet_canceled = state
+        .cancel_delegation(&parent_id, &quiet.delegation.id)
+        .expect("quiet explorer cancel should succeed");
+    assert_eq!(quiet_canceled.delegation.status, DelegationStatus::Canceled);
+    let quiet_result = quiet_canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("quiet canceled result");
+    assert_eq!(quiet_result.findings_incomplete, Some(false));
+    assert!(quiet_result.notes.is_empty());
+
+    // Case 4: Legacy persisted Canceled Explorer record (findingsIncomplete: None,
+    // failed_without_output: false) fails closed at compact read without mutating
+    // the stored record.
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter_mut()
+            .find(|record| record.id == quiet.delegation.id)
+            .expect("quiet record should exist");
+        record.attempt.failed_without_output = false;
+        record.result.as_mut().expect("result").findings_incomplete = None;
+    }
+    let legacy = state
+        .get_delegation_result(&parent_id, &quiet.delegation.id)
+        .expect("legacy canceled record should be readable");
+    assert_eq!(legacy.result.findings_incomplete, Some(true));
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == quiet.delegation.id)
+            .expect("quiet record should exist");
+        assert_eq!(
+            record
+                .result
+                .as_ref()
+                .expect("stored result")
+                .findings_incomplete,
+            None,
+            "legacy read-boundary projection must not mutate the stored record"
+        );
+    }
+
+    // Case 4b: Ordinary pre-Wave-9 legacy direct-canceled Explorer whose warm
+    // child transcript retains a High finding (findingsIncomplete: None, both
+    // private provenance flags false) must report incomplete findings + summary
+    // fallback while pointing separately to the intact child session as
+    // transcript history with unconfirmed attempt attribution, and drop that
+    // history pointer once the child session is deleted.
+    let legacy_high_created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore auth checks before legacy direct cancel.".to_owned(),
+                title: Some("Legacy direct-canceled explorer with High".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("legacy High explorer should be created");
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&legacy_high_created.delegation.child_session_id)
+            .expect("legacy High child should exist");
+        let message_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("legacy High child should be mutable");
+        child.session.status = SessionStatus::Stopping;
+        child.runtime_stop_in_progress = true;
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: message_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+    }
+    let confirmed_high_cancel = state
+        .cancel_delegation(&parent_id, &legacy_high_created.delegation.id)
+        .expect("stop-conflict cancel on explorer with High should succeed");
+    assert_eq!(
+        confirmed_high_cancel.delegation.status,
+        DelegationStatus::Canceled
+    );
+    let confirmed_high_raw = state
+        .get_delegation_result_output(&parent_id, &legacy_high_created.delegation.id, 0, 4096)
+        .expect("confirmed current-attempt cancel should keep exact paged output");
+    assert!(!confirmed_high_raw.summary_fallback);
+    assert_eq!(confirmed_high_raw.output, high_packet);
+
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter_mut()
+            .find(|record| record.id == legacy_high_created.delegation.id)
+            .expect("legacy High record should exist");
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        let result = record.result.as_mut().expect("legacy High result");
+        result.summary = "Delegation canceled.".to_owned();
+        result.findings_incomplete = None;
+    }
+    let legacy_high_compact = state
+        .get_delegation_result(&parent_id, &legacy_high_created.delegation.id)
+        .expect("legacy High canceled compact result should be readable");
+    assert_eq!(legacy_high_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        legacy_high_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        legacy_high_compact.result.notes.iter().any(|note| note
+            .contains("Current-attempt attribution is unconfirmed")
+            && note.contains("summaryFallback: true")
+            && note.contains(&legacy_high_created.delegation.child_session_id)
+            && note.contains("transcript history with unconfirmed attempt attribution")),
+        "legacy High direct-canceled compact read must point separately to intact child history: {:?}",
+        legacy_high_compact.result.notes
+    );
+    let legacy_high_raw = state
+        .get_delegation_result_output(&parent_id, &legacy_high_created.delegation.id, 0, 4096)
+        .expect("legacy High canceled output must return summary fallback");
+    assert!(legacy_high_raw.summary_fallback);
+    assert_eq!(legacy_high_raw.output, "Delegation canceled.");
+    assert!(
+        !legacy_high_raw
+            .output
+            .contains("Unchecked cancellation drops finding")
+    );
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![legacy_high_created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Legacy direct-canceled High fan-in".to_owned()),
+            },
+        )
+        .expect("legacy High canceled wait should fan in immediately");
+    let legacy_high_fan_in =
+        find_fan_in_prompt(&state, &parent_id, "Legacy direct-canceled High fan-in");
+    assert!(
+        legacy_high_fan_in.contains("Current-attempt attribution is unconfirmed")
+            && legacy_high_fan_in.contains("summaryFallback: true")
+            && legacy_high_fan_in.contains(&legacy_high_created.delegation.child_session_id)
+            && legacy_high_fan_in
+                .contains("transcript history with unconfirmed attempt attribution"),
+        "legacy High direct-canceled fan-in must report unconfirmed attribution and point separately to child history: {legacy_high_fan_in}"
+    );
+    assert!(!legacy_high_fan_in.contains("For full output add"));
+    assert!(!legacy_high_fan_in.contains("Findings:\n- None"));
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == legacy_high_created.delegation.child_session_id)
+            .expect("legacy High child transcript must remain preserved on host");
+        assert!(
+            child.session.messages.iter().any(|message| matches!(
+                message,
+                Message::Text { text, .. } if text == high_packet
+            )),
+            "legacy High child transcript must retain its original High packet"
+        );
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == legacy_high_created.delegation.id)
+            .expect("legacy High record should exist");
+        assert_eq!(
+            record
+                .result
+                .as_ref()
+                .expect("stored legacy High result")
+                .findings_incomplete,
+            None,
+            "legacy unconfirmed-attribution projection must not mutate stored record"
+        );
+    }
+    state
+        .kill_session(&legacy_high_created.delegation.child_session_id)
+        .expect("deleting legacy High child session should succeed");
+    let legacy_high_deleted = state
+        .get_delegation_result(&parent_id, &legacy_high_created.delegation.id)
+        .expect("deleted legacy High compact result should remain readable");
+    assert_eq!(legacy_high_deleted.result.findings_incomplete, Some(true));
+    assert_eq!(
+        legacy_high_deleted.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        !legacy_high_deleted
+            .result
+            .notes
+            .iter()
+            .any(|note| note.contains("remains available on the host")),
+        "deleted legacy High child must not retain a stale history pointer: {:?}",
+        legacy_high_deleted.result.notes
+    );
+
+    // Case 7: Canceling an unstarted Explorer follow-up (both by removing its
+    // last queued prompt and via cancel_delegation while awaiting first turn)
+    // must not attribute Attempt 1's High finding packet to the canceled
+    // attempt in compact results, fan-in, or paged output.
+    for cancel_via_queue_removal in [true, false] {
+        let followup_created = state
+            .create_read_only_delegation(
+                &parent_id,
+                CreateDelegationRequest {
+                    prompt: "Initial attempt that finds a High issue.".to_owned(),
+                    title: Some(if cancel_via_queue_removal {
+                        "Unstarted followup queue-canceled explorer".to_owned()
+                    } else {
+                        "Unstarted followup direct-canceled explorer".to_owned()
+                    }),
+                    cwd: None,
+                    agent: Some(Agent::Codex),
+                    model: None,
+                    mode: Some(DelegationMode::Explorer),
+                    write_policy: Some(DelegationWritePolicy::ReadOnly),
+                },
+            )
+            .expect("followup explorer should be created");
+        finish_delegation_child_with_assistant_text(
+            &state,
+            &followup_created.delegation.child_session_id,
+            high_packet,
+        );
+        let attempt_1 = state
+            .get_delegation_result(&parent_id, &followup_created.delegation.id)
+            .expect("attempt 1 should complete with its High finding");
+        assert_eq!(attempt_1.result.status, DelegationStatus::Completed);
+        assert_eq!(attempt_1.result.findings_incomplete, Some(true));
+        let attempt_1_raw = state
+            .get_delegation_result_output(&parent_id, &followup_created.delegation.id, 0, 4096)
+            .expect("attempt 1 original output should be readable");
+        assert!(!attempt_1_raw.summary_fallback);
+        assert_eq!(attempt_1_raw.output, high_packet);
+
+        let queued_prompt_id = "followup-unstarted-prompt".to_owned();
+        {
+            let mut inner = state.inner.lock().expect("state mutex poisoned");
+            let delegation_index = inner
+                .find_delegation_index(&followup_created.delegation.id)
+                .expect("followup delegation should exist");
+            rearm_terminal_delegation_for_followup_locked(&mut inner, delegation_index);
+            inner.delegations[delegation_index].queued_followup_prompt_id =
+                Some(queued_prompt_id.clone());
+            let child_index = inner
+                .find_session_index(&followup_created.delegation.child_session_id)
+                .expect("followup child should exist");
+            let child = inner
+                .session_mut_by_index(child_index)
+                .expect("followup child should be mutable");
+            child.session.status = SessionStatus::Idle;
+            child.queued_prompts.push_back(QueuedPromptRecord {
+                engram_ordinary_handoff: false,
+                promoted_message_index: None,
+                promotion_disposition_known: true,
+                engram_waiting: false,
+                engram_bind: None,
+                engram_evaluate: None,
+                engram_interrupted: false,
+                source: QueuedPromptSource::User,
+                attachments: Vec::new(),
+                pending_prompt: PendingPrompt {
+                    engram_interrupted: false,
+                    is_engram_retained: false,
+                    id: queued_prompt_id.clone(),
+                    attachments: Vec::new(),
+                    timestamp: stamp_now(),
+                    text: "Queued follow-up that never starts.".to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            });
+            if cancel_via_queue_removal {
+                child.queued_prompts.clear();
+                let delta = reconcile_removed_followup_prompt_locked(
+                    &mut inner,
+                    &followup_created.delegation.child_session_id,
+                    &queued_prompt_id,
+                )
+                .expect("removing last queued follow-up prompt should cancel delegation");
+                assert!(matches!(delta, DelegationLifecycleDelta::Canceled { .. }));
+            }
+        }
+        if !cancel_via_queue_removal {
+            let direct_cancel = state
+                .cancel_delegation(&parent_id, &followup_created.delegation.id)
+                .expect("canceling unstarted follow-up should succeed");
+            assert_eq!(direct_cancel.delegation.status, DelegationStatus::Canceled);
+        }
+
+        let canceled_compact = state
+            .get_delegation_result(&parent_id, &followup_created.delegation.id)
+            .expect("canceled unstarted follow-up compact result should be readable");
+        assert_eq!(canceled_compact.result.status, DelegationStatus::Canceled);
+        assert_eq!(canceled_compact.result.findings_incomplete, Some(false));
+        assert_eq!(
+            canceled_compact.result.original_output_unavailable,
+            Some(true)
+        );
+        assert!(canceled_compact.result.notes.is_empty());
+
+        let canceled_raw = state
+            .get_delegation_result_output(&parent_id, &followup_created.delegation.id, 0, 4096)
+            .expect("canceled unstarted follow-up output should return summary fallback");
+        assert!(canceled_raw.summary_fallback);
+        assert_eq!(canceled_raw.output, canceled_compact.result.summary);
+        assert!(
+            !canceled_raw
+                .output
+                .contains("Unchecked cancellation drops finding")
+        );
+
+        let wait_title = if cancel_via_queue_removal {
+            "Unstarted followup queue-canceled fan-in"
+        } else {
+            "Unstarted followup direct-canceled fan-in"
+        };
+        state
+            .create_delegation_wait(
+                &parent_id,
+                CreateDelegationWaitRequest {
+                    delegation_ids: vec![followup_created.delegation.id.clone()],
+                    mode: DelegationWaitMode::All,
+                    title: Some(wait_title.to_owned()),
+                },
+            )
+            .expect("unstarted follow-up wait should fan in immediately");
+        let fan_in = find_fan_in_prompt(&state, &parent_id, wait_title);
+        assert!(
+            fan_in.contains(
+                "Original child output is unavailable on the host (summary fallback only)."
+            )
+        );
+        assert!(!fan_in.contains("For full output add"));
+        assert!(!fan_in.contains("Findings incomplete"));
+
+        if cancel_via_queue_removal {
+            // Warm resident simulation of a legacy pre-upgrade persisted record
+            // whose unstarted follow-up cancellation summary survived while
+            // both private flags and findingsIncomplete defaulted to false/None.
+            {
+                let mut inner = state.inner.lock().expect("state mutex poisoned");
+                let record = inner
+                    .delegations
+                    .iter_mut()
+                    .find(|record| record.id == followup_created.delegation.id)
+                    .expect("followup record should exist");
+                record.attempt.failed_without_output = false;
+                record.attempt.original_output_unavailable = false;
+                record
+                    .result
+                    .as_mut()
+                    .expect("followup result")
+                    .findings_incomplete = None;
+            }
+            let legacy_compact = state
+                .get_delegation_result(&parent_id, &followup_created.delegation.id)
+                .expect("legacy unstarted follow-up compact result should be readable");
+            assert_eq!(legacy_compact.result.findings_incomplete, Some(false));
+            assert_eq!(
+                legacy_compact.result.original_output_unavailable,
+                Some(true)
+            );
+            assert!(legacy_compact.result.notes.is_empty());
+            let legacy_raw = state
+                .get_delegation_result_output(&parent_id, &followup_created.delegation.id, 0, 4096)
+                .expect("legacy unstarted follow-up output must remain summary-only");
+            assert!(legacy_raw.summary_fallback);
+            assert_eq!(legacy_raw.output, FOLLOWUP_CANCELED_BEFORE_START_SUMMARY);
+            assert!(
+                !legacy_raw
+                    .output
+                    .contains("Unchecked cancellation drops finding")
+            );
+            state
+                .create_delegation_wait(
+                    &parent_id,
+                    CreateDelegationWaitRequest {
+                        delegation_ids: vec![followup_created.delegation.id.clone()],
+                        mode: DelegationWaitMode::All,
+                        title: Some("Legacy unstarted followup fan-in".to_owned()),
+                    },
+                )
+                .expect("legacy unstarted follow-up wait should fan in immediately");
+            let legacy_fan_in =
+                find_fan_in_prompt(&state, &parent_id, "Legacy unstarted followup fan-in");
+            assert!(legacy_fan_in.contains(
+                "Original child output is unavailable on the host (summary fallback only)."
+            ));
+            assert!(!legacy_fan_in.contains("For full output add"));
+            assert!(!legacy_fan_in.contains("Findings incomplete"));
+        } else {
+            // Warm resident simulation of a legacy pre-upgrade direct-canceled
+            // unstarted follow-up where the old path stored the generic
+            // "Delegation canceled." summary, cleared queued_followup_prompt_id,
+            // and left both private flags false and findingsIncomplete None.
+            // Must not serve Attempt 1's High packet as summaryFallback: false;
+            // reports incomplete findings + summary fallback with a separate
+            // pointer to the intact child session as unconfirmed history.
+            {
+                let mut inner = state.inner.lock().expect("state mutex poisoned");
+                let record = inner
+                    .delegations
+                    .iter_mut()
+                    .find(|record| record.id == followup_created.delegation.id)
+                    .expect("followup record should exist");
+                record.attempt.failed_without_output = false;
+                record.attempt.original_output_unavailable = false;
+                let result = record.result.as_mut().expect("followup result");
+                result.summary = "Delegation canceled.".to_owned();
+                result.findings_incomplete = None;
+            }
+            let legacy_direct_compact = state
+                .get_delegation_result(&parent_id, &followup_created.delegation.id)
+                .expect("legacy direct-canceled follow-up compact result should be readable");
+            assert_eq!(legacy_direct_compact.result.findings_incomplete, Some(true));
+            assert_eq!(
+                legacy_direct_compact.result.original_output_unavailable,
+                Some(true)
+            );
+            assert!(
+                legacy_direct_compact.result.notes.iter().any(|note| note
+                    .contains("Current-attempt attribution is unconfirmed")
+                    && note.contains("summaryFallback: true")
+                    && note.contains(&followup_created.delegation.child_session_id)
+                    && note.contains("transcript history with unconfirmed attempt attribution")),
+                "legacy direct-canceled follow-up compact read must point separately to child history: {:?}",
+                legacy_direct_compact.result.notes
+            );
+            let legacy_direct_raw = state
+                .get_delegation_result_output(&parent_id, &followup_created.delegation.id, 0, 4096)
+                .expect("legacy direct-canceled follow-up output must return summary fallback");
+            assert!(legacy_direct_raw.summary_fallback);
+            assert_eq!(legacy_direct_raw.output, "Delegation canceled.");
+            assert!(
+                !legacy_direct_raw
+                    .output
+                    .contains("Unchecked cancellation drops finding")
+            );
+            state
+                .create_delegation_wait(
+                    &parent_id,
+                    CreateDelegationWaitRequest {
+                        delegation_ids: vec![followup_created.delegation.id.clone()],
+                        mode: DelegationWaitMode::All,
+                        title: Some("Legacy direct-canceled unstarted followup fan-in".to_owned()),
+                    },
+                )
+                .expect("legacy direct-canceled follow-up wait should fan in immediately");
+            let legacy_direct_fan_in = find_fan_in_prompt(
+                &state,
+                &parent_id,
+                "Legacy direct-canceled unstarted followup fan-in",
+            );
+            assert!(
+                legacy_direct_fan_in.contains("Current-attempt attribution is unconfirmed")
+                    && legacy_direct_fan_in.contains("summaryFallback: true")
+                    && legacy_direct_fan_in.contains(&followup_created.delegation.child_session_id)
+                    && legacy_direct_fan_in
+                        .contains("transcript history with unconfirmed attempt attribution"),
+                "legacy direct-canceled follow-up fan-in must report unconfirmed attribution and point separately to child history: {legacy_direct_fan_in}"
+            );
+            assert!(!legacy_direct_fan_in.contains("For full output add"));
+            assert!(!legacy_direct_fan_in.contains("Findings:\n- None"));
+        }
+    }
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}

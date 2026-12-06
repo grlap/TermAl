@@ -473,4 +473,43 @@ describe("formatDelegationResultPrompt", () => {
       ),
     );
   });
+
+  it("adds conditional cancellation-marker guidance for incomplete canceled results", () => {
+    expect(
+      formatPrompt({
+        childSessionId: "child-canceled-1",
+        status: "canceled",
+        summary: "Delegation canceled.",
+        findingsIncomplete: true,
+      }),
+    ).toBe(
+      expectedPrompt("canceled", "child-canceled-1", [
+        "Summary:",
+        "Delegation canceled.",
+        "",
+        'Findings incomplete. Try reading the original with termal_get_session_result using {"delegationId":"delegation-1","outputOffset":0,"outputLimit":4096} and page until complete; if paged output stops at the host cancellation marker instead of pre-stop output, inspect child session child-canceled-1 directly if its transcript is available (if the transcript is cold and no longer retains the original, summaryFallback: true returns only the summary fallback).',
+      ]),
+    );
+  });
+
+  it("keeps originalOutputUnavailable precedence over canceled guidance", () => {
+    expect(
+      formatPrompt({
+        childSessionId: "child-canceled-deleted",
+        status: "canceled",
+        summary: "Delegation canceled.",
+        findingsIncomplete: true,
+        originalOutputUnavailable: true,
+      }),
+    ).toBe(
+      expectedPrompt("canceled", "child-canceled-deleted", [
+        "Summary:",
+        "Delegation canceled.",
+        "",
+        "Host-recorded child output: original transcript unavailable (summary fallback only).",
+        "",
+        "Findings incomplete. The original child transcript is unavailable on the host (child session child-canceled-deleted is no longer present or no longer retains the original output), so termal_get_session_result can only return the summary fallback.",
+      ]),
+    );
+  });
 });

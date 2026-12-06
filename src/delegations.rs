@@ -1225,12 +1225,7 @@ impl AppState {
             if !delegation_is_terminal(delegation.status) || delegation.result.is_none() {
                 return Err(ApiError::conflict("delegation result is not available yet"));
             }
-            if delegation.mode == DelegationMode::Worker
-                && delegation
-                    .result
-                    .as_ref()
-                    .is_some_and(|result| result.worker_output_unavailable == Some(true))
-            {
+            if delegation_result_output_is_summary_only(delegation) {
                 let summary = delegation
                     .result
                     .as_ref()
@@ -1274,17 +1269,14 @@ impl AppState {
             if !delegation_is_terminal(delegation.status) || delegation.result.is_none() {
                 return Err(ApiError::conflict("delegation result is not available yet"));
             }
-            let unavailable_worker_output = delegation.mode == DelegationMode::Worker
-                && delegation
-                    .result
-                    .as_ref()
-                    .is_some_and(|result| result.worker_output_unavailable == Some(true));
+            let summary_only_output = delegation_result_output_is_summary_only(delegation);
             let child = inner
                 .find_session_index(&delegation.child_session_id)
                 .and_then(|child_index| inner.sessions.get(child_index));
             // A persistence pass may have trimmed the child after its window
             // was checked, without moving its stamp: read the window again.
-            if cold_child_window.is_none()
+            if !summary_only_output
+                && cold_child_window.is_none()
                 && child.is_some_and(|child| {
                     child.is_local_session()
                         && child.session.messages.len()
@@ -1301,7 +1293,7 @@ impl AppState {
                 ));
             }
             let cold_session = match (child, &cold_child_window) {
-                (Some(child), Some(window)) => {
+                (Some(child), Some(window)) if !summary_only_output => {
                     if child.mutation_stamp != window.session_mutation_stamp {
                         return Err(ApiError::conflict(
                             "the delegation child changed while its output was read; retry",
@@ -1313,7 +1305,7 @@ impl AppState {
                 }
                 _ => None,
             };
-            let transcript_output = if unavailable_worker_output {
+            let transcript_output = if summary_only_output {
                 None
             } else {
                 cold_session
@@ -1557,10 +1549,20 @@ impl AppState {
             if delegation_is_terminal(inner.delegations[index].status) {
                 refreshed_delta
             } else {
-                mark_delegation_canceled_locked(&mut inner, index, cancel_reason)
+                mark_delegation_canceled_with_options_locked(
+                    &mut inner,
+                    index,
+                    cancel_reason,
+                    canceling_unstarted_followup,
+                )
             }
         } else {
-            mark_delegation_canceled_locked(&mut inner, index, cancel_reason)
+            mark_delegation_canceled_with_options_locked(
+                &mut inner,
+                index,
+                cancel_reason,
+                canceling_unstarted_followup,
+            )
         };
         let mut detached_child = detach_terminal_delegation_child_runtime_locked(&mut inner, index);
         if canceling_unstarted_followup {
@@ -3545,7 +3547,55 @@ pub(crate) fn limit_delegation_wait_resume_prompt(prompt: String) -> String {
 enum OriginalOutputAvailability {
     Available,
     ColdUnchecked,
+    StopMarkerMasked,
+    LegacyUnconfirmedAttribution,
     Unavailable,
+}
+
+pub(crate) const FOLLOWUP_CANCELED_BEFORE_START_SUMMARY: &str =
+    "Follow-up prompt canceled before it started.";
+
+fn delegation_is_legacy_unstarted_followup_cancel(delegation: &DelegationRecord) -> bool {
+    matches!(
+        delegation.mode,
+        DelegationMode::Explorer | DelegationMode::Worker
+    ) && delegation.status == DelegationStatus::Canceled
+        && delegation
+            .result
+            .as_ref()
+            .is_some_and(|result| result.summary == FOLLOWUP_CANCELED_BEFORE_START_SUMMARY)
+}
+
+fn delegation_is_legacy_canceled_with_unconfirmed_attribution(
+    delegation: &DelegationRecord,
+) -> bool {
+    matches!(
+        delegation.mode,
+        DelegationMode::Explorer | DelegationMode::Worker
+    ) && delegation.status == DelegationStatus::Canceled
+        && !delegation.attempt.failed_without_output
+        && !delegation.attempt.original_output_unavailable
+        && !delegation_is_legacy_unstarted_followup_cancel(delegation)
+        && delegation.result.as_ref().is_some_and(|result| {
+            result.findings_incomplete.is_none()
+                && !(delegation.mode == DelegationMode::Worker
+                    && result.worker_output_unavailable == Some(true))
+        })
+}
+
+fn delegation_result_output_is_summary_only(delegation: &DelegationRecord) -> bool {
+    (delegation.mode == DelegationMode::Worker
+        && delegation
+            .result
+            .as_ref()
+            .is_some_and(|result| result.worker_output_unavailable == Some(true)))
+        || (matches!(
+            delegation.mode,
+            DelegationMode::Explorer | DelegationMode::Worker
+        ) && delegation.status == DelegationStatus::Canceled
+            && (delegation.attempt.original_output_unavailable
+                || delegation_is_legacy_unstarted_followup_cancel(delegation)
+                || delegation_is_legacy_canceled_with_unconfirmed_attribution(delegation)))
 }
 
 fn delegation_original_output_availability_in_state(
@@ -3558,7 +3608,9 @@ fn delegation_original_output_availability_in_state(
     ) {
         return OriginalOutputAvailability::Available;
     }
-    if delegation.attempt.original_output_unavailable {
+    if delegation.attempt.original_output_unavailable
+        || delegation_is_legacy_unstarted_followup_cancel(delegation)
+    {
         return OriginalOutputAvailability::Unavailable;
     }
     if delegation.mode == DelegationMode::Worker
@@ -3578,16 +3630,36 @@ fn delegation_original_output_availability_in_state(
     let child_window_is_cold = child.is_local_session()
         && child.session.messages.len()
             < SESSION_IN_MEMORY_MESSAGE_LIMIT.min(session_message_count(child) as usize);
+    if delegation_is_legacy_canceled_with_unconfirmed_attribution(delegation) {
+        if child_window_is_cold
+            || child.message_start_index > 0
+            || child.session.messages.iter().any(|message| {
+                assistant_delegation_result_candidate_raw_text(message)
+                    .is_some_and(|raw| !raw.trim().is_empty() && !is_delegation_stop_marker(raw))
+            })
+        {
+            return OriginalOutputAvailability::LegacyUnconfirmedAttribution;
+        }
+        return OriginalOutputAvailability::Unavailable;
+    }
     if child_window_is_cold {
         // The output endpoint hydrates only the retained cold SQLite tail on
         // demand; never perform transcript I/O during fan-in rendering, and
         // warn conditionally because the cold tail's content is unchecked.
         return OriginalOutputAvailability::ColdUnchecked;
     }
-    if delegation_child_authoritative_output_for_delegation(&child.session, delegation).is_some() {
-        OriginalOutputAvailability::Available
-    } else {
-        OriginalOutputAvailability::Unavailable
+    match delegation_child_authoritative_output_for_delegation(&child.session, delegation) {
+        Some(output)
+            if delegation.status == DelegationStatus::Canceled
+                && is_delegation_stop_marker(output)
+                && (latest_non_stop_current_turn_assistant_message_id(&child.session)
+                    .is_some()
+                    || !child_current_turn_window_complete(child)) =>
+        {
+            OriginalOutputAvailability::StopMarkerMasked
+        }
+        Some(_) => OriginalOutputAvailability::Available,
+        None => OriginalOutputAvailability::Unavailable,
     }
 }
 
@@ -3662,6 +3734,10 @@ fn delegation_wait_result_section_with_availability(
         || state_original_output_availability == OriginalOutputAvailability::Unavailable
     {
         OriginalOutputAvailability::Unavailable
+    } else if state_original_output_availability == OriginalOutputAvailability::Available
+        && delegation_is_legacy_canceled_with_unconfirmed_attribution(delegation)
+    {
+        OriginalOutputAvailability::LegacyUnconfirmedAttribution
     } else {
         state_original_output_availability
     };
@@ -3683,9 +3759,26 @@ fn delegation_wait_result_section_with_availability(
                     "- Findings incomplete. The original child transcript is unavailable on the host (child session `{}` is no longer present or no longer retains the original output), so `termal_get_session_result` can only return the summary fallback.",
                     delegation.child_session_id
                 ),
-                OriginalOutputAvailability::ColdUnchecked => format!(
-                    "- Findings incomplete. Child session `{}` has a cold transcript (not checked during fan-in); try reading the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}` and page until `complete`, noting that `summaryFallback: true` means only the summary fallback remains in the retained cold tail.",
-                    delegation.child_session_id, delegation.id
+                OriginalOutputAvailability::ColdUnchecked => {
+                    if delegation.status == DelegationStatus::Canceled {
+                        format!(
+                            "- Findings incomplete. Child session `{}` has a cold transcript (not checked during fan-in); try reading the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}` and page until `complete` (for a canceled child, if paged output stops at the host cancellation marker instead of pre-stop output, inspect child session `{}` directly for any pre-stop findings; `summaryFallback: true` means only the summary fallback remains in the retained cold tail).",
+                            delegation.child_session_id, delegation.id, delegation.child_session_id
+                        )
+                    } else {
+                        format!(
+                            "- Findings incomplete. Child session `{}` has a cold transcript (not checked during fan-in); try reading the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}` and page until `complete`, noting that `summaryFallback: true` means only the summary fallback remains in the retained cold tail.",
+                            delegation.child_session_id, delegation.id
+                        )
+                    }
+                }
+                OriginalOutputAvailability::StopMarkerMasked => format!(
+                    "- Findings incomplete. Pre-stop assistant output may exist before the host stop marker; paged `termal_get_session_result` output stops at the cancellation boundary, so inspect child session `{}` directly for any pre-stop findings.",
+                    delegation.child_session_id
+                ),
+                OriginalOutputAvailability::LegacyUnconfirmedAttribution => format!(
+                    "- Findings incomplete. Current-attempt attribution is unconfirmed for this legacy canceled record, so `termal_get_session_result` can only return the summary fallback (`summaryFallback: true`); child session `{}` remains available on the host as transcript history with unconfirmed attempt attribution and can be inspected separately.",
+                    delegation.child_session_id
                 ),
                 OriginalOutputAvailability::Available => format!(
                     "- Findings incomplete. Read the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}`, then page until `complete`.",
@@ -3714,20 +3807,40 @@ fn delegation_wait_result_section_with_availability(
     let full_output_guidance = match original_output_availability {
         OriginalOutputAvailability::Unavailable => {
             if findings_incomplete {
-                " Original child output is unavailable on the host (summary fallback only; findings may be incomplete)."
+                " Original child output is unavailable on the host (summary fallback only; findings may be incomplete).".to_owned()
             } else {
-                " Original child output is unavailable on the host (summary fallback only)."
+                " Original child output is unavailable on the host (summary fallback only).".to_owned()
             }
         }
         OriginalOutputAvailability::ColdUnchecked => {
-            if findings_incomplete {
-                " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete`, noting that if the original is no longer in the retained cold tail, the endpoint returns only the summary fallback (`summaryFallback: true`) and findings may be incomplete."
+            if delegation.status == DelegationStatus::Canceled {
+                if findings_incomplete {
+                    format!(
+                        " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete` (for a canceled child, if paged output stops at the host cancellation marker, inspect child session `{}` directly for pre-stop output; if the original is no longer in the retained cold tail, the endpoint returns only the summary fallback (`summaryFallback: true`) and findings may be incomplete).",
+                        delegation.child_session_id
+                    )
+                } else {
+                    format!(
+                        " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete` (for a canceled child, if paged output stops at the host cancellation marker, inspect child session `{}` directly for pre-stop output; returns summary fallback if the original is no longer in the retained cold tail).",
+                        delegation.child_session_id
+                    )
+                }
+            } else if findings_incomplete {
+                " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete`, noting that if the original is no longer in the retained cold tail, the endpoint returns only the summary fallback (`summaryFallback: true`) and findings may be incomplete.".to_owned()
             } else {
-                " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete` (returns summary fallback if the original is no longer in the retained cold tail)."
+                " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete` (returns summary fallback if the original is no longer in the retained cold tail).".to_owned()
             }
         }
+        OriginalOutputAvailability::StopMarkerMasked => format!(
+            " Paged output stops at the host cancellation marker; inspect child session `{}` directly for pre-stop output.",
+            delegation.child_session_id
+        ),
+        OriginalOutputAvailability::LegacyUnconfirmedAttribution => format!(
+            " Current-attempt attribution is unconfirmed for this legacy canceled record (summary fallback only; findings may be incomplete); child session `{}` remains available on the host as transcript history with unconfirmed attempt attribution.",
+            delegation.child_session_id
+        ),
         OriginalOutputAvailability::Available => {
-            " For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`."
+            " For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`.".to_owned()
         }
     };
     let mut section = format!(
@@ -4743,6 +4856,15 @@ pub(crate) fn mark_delegation_canceled_locked(
     delegation_index: usize,
     reason: Option<String>,
 ) -> Option<DelegationLifecycleDelta> {
+    mark_delegation_canceled_with_options_locked(inner, delegation_index, reason, false)
+}
+
+pub(crate) fn mark_delegation_canceled_with_options_locked(
+    inner: &mut StateInner,
+    delegation_index: usize,
+    reason: Option<String>,
+    canceled_before_start: bool,
+) -> Option<DelegationLifecycleDelta> {
     let delegation = inner.delegations.get(delegation_index)?.clone();
     if delegation_is_terminal(delegation.status) {
         return None;
@@ -4750,6 +4872,27 @@ pub(crate) fn mark_delegation_canceled_locked(
     let canceled_at = stamp_now();
     let raw_summary = reason.as_deref().unwrap_or("Delegation canceled.");
     let public_summary = compact_delegation_public_summary(raw_summary);
+    let prose_mode = matches!(
+        delegation.mode,
+        DelegationMode::Explorer | DelegationMode::Worker
+    );
+    let child = inner
+        .find_session_index(&delegation.child_session_id)
+        .and_then(|child_index| inner.sessions.get(child_index));
+    let (findings_incomplete, confirmed_no_output) = if !prose_mode {
+        (None, false)
+    } else if canceled_before_start {
+        (Some(false), true)
+    } else if let Some(child) = child {
+        let has_output =
+            latest_non_stop_current_turn_assistant_message_id(&child.session).is_some();
+        let confirmed_no_output = !has_output && child_current_turn_window_complete(child);
+        (Some(!confirmed_no_output), confirmed_no_output)
+    } else {
+        // Child session is absent, so output presence is unknown; fail closed.
+        (Some(true), false)
+    };
+    let child_absent = child.is_none();
     let mut result = DelegationResult {
         base_revision: None,
         worktree_path: None,
@@ -4761,7 +4904,7 @@ pub(crate) fn mark_delegation_canceled_locked(
         status: DelegationStatus::Canceled,
         summary: raw_summary.to_owned(),
         findings: Vec::new(),
-        findings_incomplete: None,
+        findings_incomplete,
         changed_files: Vec::new(),
         observed_workspace_changes: Vec::new(),
         observed_workspace_changes_omitted: 0,
@@ -4770,14 +4913,21 @@ pub(crate) fn mark_delegation_canceled_locked(
         notes: Vec::new(),
     };
     record_delegation_workspace_observations(inner, &delegation, &mut result);
+    let confirmed_no_output = prose_mode
+        && (canceled_before_start
+            || (confirmed_no_output && result.worker_output_unavailable != Some(true)));
+    if !confirmed_no_output && prose_mode {
+        result.findings_incomplete = Some(true);
+    }
     let record = inner.delegations.get_mut(delegation_index)?;
     record.status = DelegationStatus::Canceled;
     record.queued_followup_prompt_id = None;
     record.completed_at = Some(canceled_at.clone());
     clear_delegation_attempt_presentation(record);
     record.attempt.failed_output_message_id = None;
-    record.attempt.failed_without_output = false;
-    record.attempt.original_output_unavailable = false;
+    record.attempt.failed_without_output = confirmed_no_output;
+    record.attempt.original_output_unavailable =
+        prose_mode && (canceled_before_start || (child_absent && !confirmed_no_output));
     record.result = Some(result);
     // Explicit user cancellation wins the lifecycle status, but an accepted
     // structured submission remains persisted for diagnostics and future
@@ -6153,18 +6303,27 @@ pub(crate) fn delegation_result_for_record(
         record.mode,
         DelegationMode::Explorer | DelegationMode::Worker
     );
+    let legacy_unstarted_followup_cancel = delegation_is_legacy_unstarted_followup_cancel(record);
     let prose_incomplete = prose_mode
         && (result.status == DelegationStatus::Completed
             || (result.status == DelegationStatus::Failed
-                && !record.attempt.failed_without_output));
+                && !record.attempt.failed_without_output)
+            || (result.status == DelegationStatus::Canceled
+                && !record.attempt.failed_without_output
+                && !legacy_unstarted_followup_cancel));
     if prose_incomplete && result.findings_incomplete != Some(true) {
         // Ordinary prose-derived Explorer/Worker results (and legacy failures
-        // without recorded no-output provenance) cannot certify finding
-        // exhaustiveness at compact delivery. Keep the stored record intact.
+        // or cancellations without recorded no-output provenance) cannot
+        // certify finding exhaustiveness at compact delivery. Keep the stored
+        // record intact.
         result.to_mut().findings_incomplete = Some(true);
+    } else if legacy_unstarted_followup_cancel && result.findings_incomplete.is_none() {
+        result.to_mut().findings_incomplete = Some(false);
     }
     let desired_original_unavailable = (prose_mode
         && (record.attempt.original_output_unavailable
+            || legacy_unstarted_followup_cancel
+            || delegation_is_legacy_canceled_with_unconfirmed_attribution(record)
             || (record.mode == DelegationMode::Worker
                 && result.worker_output_unavailable == Some(true))
             || result.original_output_unavailable == Some(true)))
@@ -6180,12 +6339,37 @@ pub(crate) fn delegation_result_for_record_in_state<'a>(
     record: &'a DelegationRecord,
 ) -> Option<std::borrow::Cow<'a, DelegationResult>> {
     let mut result = delegation_result_for_record(record)?;
-    let desired_original_unavailable =
-        (delegation_original_output_availability_in_state(inner, record)
-            == OriginalOutputAvailability::Unavailable)
-            .then_some(true);
+    let availability = delegation_original_output_availability_in_state(inner, record);
+    let desired_original_unavailable = matches!(
+        availability,
+        OriginalOutputAvailability::Unavailable
+            | OriginalOutputAvailability::LegacyUnconfirmedAttribution
+    )
+    .then_some(true);
     if result.original_output_unavailable != desired_original_unavailable {
         result.to_mut().original_output_unavailable = desired_original_unavailable;
+    }
+    if result.findings_incomplete == Some(true) && record.status == DelegationStatus::Canceled {
+        let note = match availability {
+            OriginalOutputAvailability::StopMarkerMasked => Some(format!(
+                "Pre-stop assistant output may exist before the host stop marker; paged termal_get_session_result output returns only the cancellation boundary, so inspect child session `{}` directly for any pre-stop findings.",
+                record.child_session_id
+            )),
+            OriginalOutputAvailability::ColdUnchecked => Some(format!(
+                "Child session `{}` has a cold transcript (not checked during compact read); for a canceled child, if paged termal_get_session_result output stops at the host cancellation marker instead of pre-stop output, inspect child session `{}` directly for any pre-stop findings (`summaryFallback: true` means only the summary fallback remains in the retained cold tail).",
+                record.child_session_id, record.child_session_id
+            )),
+            OriginalOutputAvailability::LegacyUnconfirmedAttribution => Some(format!(
+                "Current-attempt attribution is unconfirmed for this legacy canceled record, so termal_get_session_result returns only the summary fallback (`summaryFallback: true`); child session `{}` remains available on the host as transcript history with unconfirmed attempt attribution and can be inspected separately.",
+                record.child_session_id
+            )),
+            OriginalOutputAvailability::Available | OriginalOutputAvailability::Unavailable => None,
+        };
+        if let Some(note) = note
+            && !result.notes.iter().any(|existing| existing == &note)
+        {
+            result.to_mut().notes.push(note);
+        }
     }
     Some(result)
 }

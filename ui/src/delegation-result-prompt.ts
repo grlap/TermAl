@@ -121,7 +121,9 @@ export function formatDelegationResultPrompt(result: DelegationPromptResult) {
         ? `Findings incomplete. The current-attempt worker transcript is unavailable on the host, so termal_get_session_result can only return the summary fallback; inspect child session ${result.childSessionId} separately if its transcript is available.`
         : result.originalOutputUnavailable === true
           ? `Findings incomplete. The original child transcript is unavailable on the host (child session ${result.childSessionId} is no longer present or no longer retains the original output), so termal_get_session_result can only return the summary fallback.`
-          : `Findings incomplete. Read the original with termal_get_session_result using ${JSON.stringify({ delegationId: result.delegationId, outputOffset: 0, outputLimit: 4096 })}, then page until complete (if the transcript is cold and no longer retains the original, summaryFallback: true returns only the summary fallback).`;
+          : result.status === "canceled"
+            ? `Findings incomplete. Try reading the original with termal_get_session_result using ${JSON.stringify({ delegationId: result.delegationId, outputOffset: 0, outputLimit: 4096 })} and page until complete; if paged output stops at the host cancellation marker instead of pre-stop output, inspect child session ${result.childSessionId} directly if its transcript is available (if the transcript is cold and no longer retains the original, summaryFallback: true returns only the summary fallback).`
+            : `Findings incomplete. Read the original with termal_get_session_result using ${JSON.stringify({ delegationId: result.delegationId, outputOffset: 0, outputLimit: 4096 })}, then page until complete (if the transcript is cold and no longer retains the original, summaryFallback: true returns only the summary fallback).`;
     bodySections.push("", guidance);
   }
   const changedFiles = result.changedFiles ?? [];

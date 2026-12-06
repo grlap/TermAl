@@ -693,10 +693,11 @@ pub(crate) fn reconcile_removed_followup_prompt_locked(
         inner.mark_delegation_mutated(index);
         None
     } else {
-        mark_delegation_canceled_locked(
+        mark_delegation_canceled_with_options_locked(
             inner,
             index,
-            Some("Follow-up prompt canceled before it started.".to_owned()),
+            Some(FOLLOWUP_CANCELED_BEFORE_START_SUMMARY.to_owned()),
+            true,
         )
     }
 }
