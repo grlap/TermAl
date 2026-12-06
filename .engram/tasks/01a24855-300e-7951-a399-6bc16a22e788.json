@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The mailbox relay settled-history test no longer asserts a latency ceiling; its page-count assertions are unchanged. Reviewed candidate c1b0bf3e9 (clean pair), carried and landed by the Merger as 79129c563b2b73107d430a5eb1515891644037dc after FULL test-9253a405 PASS; post-landing focused run test-ac69c301 PASS 13/13 on the landed commit; independent acceptance evaluation 5cc018fcad354f1488bd03071efe2194: 4 of 4 pass.",
+    "completed_at": "2026-12-06T00:25:38.558561600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
