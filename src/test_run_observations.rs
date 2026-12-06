@@ -993,28 +993,37 @@ impl AppState {
     /// A late provider end no longer has that turn's recorder. Close its exact
     /// launch obligation and project the same unknown outcome for a missing artifact.
     pub(crate) fn finish_late_launcher_output(&self, session_id: &str, execution: &str) {
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let Some(index) = inner.find_session_index(session_id) else {
-            return;
+        let notices = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_session_index(session_id) else {
+                return;
+            };
+            let closed = inner.sessions[index]
+                .pending_launcher_outputs
+                .remove(execution)
+                .is_some();
+            if closed
+                && let Some(Some(row)) = inner.test_run_observations.update(execution, |row| {
+                    if row.launch_only
+                        && row.artifact.is_none()
+                        && row.summary.state == TestRunState::Running
+                    {
+                        test_run_observation_launch_unconfirmed(row);
+                        Some(row.clone())
+                    } else {
+                        None
+                    }
+                })
+            {
+                self.persist_test_command_observation_locked(&mut inner, row);
+            }
+            if closed {
+                collect_unassociated_launch_notices_locked(&mut inner, index, session_id)
+            } else {
+                Vec::new()
+            }
         };
-        if inner.sessions[index]
-            .pending_launcher_outputs
-            .remove(execution)
-            .is_some()
-            && let Some(Some(row)) = inner.test_run_observations.update(execution, |row| {
-                if row.launch_only
-                    && row.artifact.is_none()
-                    && row.summary.state == TestRunState::Running
-                {
-                    test_run_observation_launch_unconfirmed(row);
-                    Some(row.clone())
-                } else {
-                    None
-                }
-            })
-        {
-            self.persist_test_command_observation_locked(&mut inner, row);
-        }
+        self.publish_unassociated_launch_notices(session_id, notices);
     }
 
     pub(crate) fn finish_launcher_outputs(&self, session_id: &str, ids: Vec<String>) {

@@ -2402,6 +2402,15 @@ pub(crate) struct EngramSessionState {
     /// from withholding: invalidating a check need not publish a notice.
     /// In memory only; cleared with `running_command_keys`.
     pub(crate) uncredited_command_notice_keys: BTreeSet<String>,
+    /// Bound committed-input runs registered by this session awaiting launcher
+    /// observation settlement, used to surface immediate launch feedback if the
+    /// invoking command or output owner closes without an associated direct
+    /// launcher observation (including when a historical item completes after a
+    /// successor turn opens). Bounded and in memory only.
+    pub(crate) turn_registered_bound_runs: Vec<String>,
+    /// Bound registered runs already given an early unassociated-launch
+    /// notice, so each run is warned at most once. Bounded and in memory only.
+    pub(crate) unassociated_launch_notice_runs: std::collections::VecDeque<String>,
     /// Checks a turn boundary closed with outcome Unknown because no end was
     /// reported for them, newest last, so an end reported later is told to
     /// the holder once (`engram_close_unended_checks`). Bounded
@@ -2560,6 +2569,8 @@ impl Default for EngramSessionState {
             capture_workers: Arc::default(),
             withheld_command_keys: BTreeSet::new(),
             uncredited_command_notice_keys: BTreeSet::new(),
+            turn_registered_bound_runs: Vec::new(),
+            unassociated_launch_notice_runs: std::collections::VecDeque::new(),
             unended_check_closures: std::collections::VecDeque::new(),
             next_turn_check_sequence: 0,
             shell_directory: None,

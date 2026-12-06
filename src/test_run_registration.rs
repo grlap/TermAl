@@ -1471,6 +1471,19 @@ impl AppState {
                 .test_runs
                 .registration_failures
                 .remove(&request.run_id);
+            if engram_verification_record_registration_bound(&expected)
+                && expected.declared_native.is_none()
+                && expected.causal_binding.is_none()
+                && let Some(index) = inner.find_session_index(session_id)
+            {
+                let tracked = &mut inner.sessions[index].engram.turn_registered_bound_runs;
+                if !tracked.iter().any(|id| id == &expected.run_id) {
+                    if tracked.len() >= 64 {
+                        tracked.remove(0);
+                    }
+                    tracked.push(expected.run_id.clone());
+                }
+            }
             // A published registration can make its run compaction-eligible.
             inner.test_runs.compaction_examined_revision = None;
             diagnostics.published = true;

@@ -1588,7 +1588,14 @@ lend another run's counts. A failing focused run is recorded as failed, as
 before. With `focused --detach`, the launcher exit reports startup. A registered
 committed-input run sends the worker’s verification at completion. The host
 uses the original command and the reported run directory to associate that
-verification. If Codex reuses both the item ID and the launcher command in a later
+verification. In a POSIX shell (`bash`, `sh`, or `zsh`), unquoted leading
+`CARGO_TARGET_DIR`, `TMPDIR`, `TMP`, and `TEMP` overrides before direct
+`node scripts/test-launcher.mjs focused ... --detach` invocations stay within
+this recognized launch boundary; other environment overrides and outer wrappers
+(such as Python or `env`) stay unassociated, never bind printed locator text,
+and surface early notices in the session transcript and next-prompt feedback at
+command exit and in `termal_resume_after_test_runs` wait creation `notices`
+distinguishing registration from host verification credit. If Codex reuses both the item ID and the launcher command in a later
 turn, a delayed completion can name the later turn. In that case the host waits
 for the same run directory in the later command’s streamed output and completion.
 Check the run summary for its settlement status. A passing focused run

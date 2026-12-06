@@ -125,3 +125,53 @@ fn focused_launcher_notices_preserve_quoted_inner_arguments() {
         );
     }
 }
+
+#[test]
+fn detached_focused_notice_recognizes_safe_posix_env_prefix_and_rejects_unsafe_ones() {
+    let safe = "/bin/zsh -lc 'CARGO_TARGET_DIR=/tmp/cargo-target TMPDIR=/tmp/run-tmp node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib'";
+    let notice = engram_unsupported_focused_line(safe)
+        .expect("safe POSIX env-prefixed detached launch gets detached launch feedback");
+    assert!(notice.contains("uses --detach"), "{notice}");
+    assert!(notice.contains("run summary"), "{notice}");
+
+    let escaped_space = "/bin/zsh -lc 'CARGO_TARGET_DIR=/tmp/my\\ target TMPDIR=/tmp/run\\ tmp node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib'";
+    let escaped_notice = engram_unsupported_focused_line(escaped_space)
+        .expect("escaped-space POSIX env-prefixed detached launch gets detached launch feedback");
+    assert!(escaped_notice.contains("uses --detach"), "{escaped_notice}");
+    assert!(escaped_notice.contains("run summary"), "{escaped_notice}");
+
+    let raw_claude_bash = "TMPDIR=/tmp/work node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib";
+    let raw_claude_notice =
+        engram_unsupported_focused_line_in(raw_claude_bash, EngramShellDialect::Bash).expect(
+            "Claude Bash provenance env-prefixed detached launch gets feedback on all OSes",
+        );
+    assert!(
+        raw_claude_notice.contains("uses --detach") && raw_claude_notice.contains("run summary"),
+        "{raw_claude_notice}"
+    );
+    assert!(
+        engram_unsupported_focused_line_in(
+            "CARGO_TARGET_DIR=$HOME/t node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib",
+            EngramShellDialect::Bash,
+        )
+        .is_none(),
+        "shell variable expansion in env prefix must match launch recognition refusal"
+    );
+
+    let plain = "/bin/zsh -lc 'CARGO_TARGET_DIR=/tmp/cargo-target node scripts/test-launcher.mjs focused --input plain --detach --notify coordinator -- cargo test --lib'";
+    let plain_notice =
+        engram_unsupported_focused_line(plain).expect("plain detached env-prefixed gets notice");
+    assert!(plain_notice.contains("Plain input"), "{plain_notice}");
+
+    for rejected in [
+        "/bin/zsh -lc 'CARGO_TARGET_DIR=$HOME/t node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib'",
+        "/bin/zsh -lc 'PATH=/tmp/evil node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib'",
+        "/bin/zsh -lc 'NODE_OPTIONS=--require=/tmp/x.js node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib'",
+        "pwsh -Command 'CARGO_TARGET_DIR=/tmp/t node scripts/test-launcher.mjs focused --input commit --detach --notify coordinator -- cargo test --lib'",
+    ] {
+        assert!(
+            engram_unsupported_focused_line(rejected).is_none(),
+            "unsafe or non-POSIX env prefix must stay outside direct launcher feedback: {rejected}"
+        );
+    }
+}

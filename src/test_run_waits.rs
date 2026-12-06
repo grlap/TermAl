@@ -159,6 +159,8 @@ pub(crate) struct TestRunWaitResponse {
     pub(crate) resume_prompt_queued: bool,
     pub(crate) resume_dispatch_requested: bool,
     pub(crate) server_instance_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) notices: Vec<String>,
 }
 
 /// A settled run's verdict, as the resume prompt names it.
@@ -1129,6 +1131,54 @@ impl AppState {
             .get(&wait.id)
             .copied()
             .unwrap_or_default();
+        let notices = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let mut notices = Vec::new();
+            for label in &wait.runs {
+                if label.remote.is_some() || label.observation.is_some() {
+                    continue;
+                }
+                let Some(registration) = inner.test_run_registrations.get(&label.run_id) else {
+                    continue;
+                };
+                if !engram_verification_record_registration_bound(registration)
+                    || registration.declared_native.is_some()
+                    || registration.causal_binding.is_some()
+                {
+                    continue;
+                }
+                match registration.verification_record.as_ref() {
+                    Some(TestRunVerificationAck::Unassociated { reason, .. }) => {
+                        notices.push(format!(
+                            "Registered test run `{}` is already unassociated (no host check credit): {}. Registration tracks the run, but a direct launcher invocation that unambiguously reports this run's directory is required for host verification credit.",
+                            registration.run_id, reason
+                        ));
+                    }
+                    None
+                    | Some(
+                        TestRunVerificationAck::Received { .. }
+                        | TestRunVerificationAck::BindingRetry { .. },
+                    ) => {
+                        if inner
+                            .test_run_observations
+                            .index()
+                            .artifact_run(&registration.run_id)
+                            .next()
+                            .is_none()
+                            && let Some(reason) =
+                                engram_verification_record_unassociable_locked(&inner, registration)
+                        {
+                            notices.push(format!(
+                                "Registered test run `{}` currently has no associated or open direct launcher observation in this worktree ({}). Registration tracks the run and this wait will resume on its outcome, but without an unambiguous direct launcher observation it cannot earn host verification credit; run `node scripts/test-launcher.mjs ...` directly in the named root without an outer wrapper or conflicting STARTED output.",
+                                registration.run_id, reason
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            notices
+        };
         Ok(TestRunWaitResponse {
             revision: refresh.revision.unwrap_or(revision),
             wait_id: wait.id.clone(),
@@ -1138,6 +1188,7 @@ impl AppState {
             resume_prompt_queued: queued.prompt_queued,
             resume_dispatch_requested: queued.dispatch_requested,
             server_instance_id: self.server_instance_id.clone(),
+            notices,
         })
     }
 

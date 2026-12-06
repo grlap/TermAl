@@ -208,18 +208,64 @@ pub(crate) fn engram_plain_check_command_in(
     })
 }
 
-fn engram_parse_focused_launch(
-    command: &str,
+/// Bounded safe leading POSIX environment assignments admitted ahead of a
+/// detached committed-input focused launcher invocation. Only unquoted
+/// isolated build/temp directory overrides (`CARGO_TARGET_DIR`, `TMPDIR`,
+/// `TMP`, `TEMP`) in a Bash/POSIX shell dialect are skipped; execution, PATH,
+/// loader, host, or tracker variables, duplicates, quoted names, empty values,
+/// and network paths fail closed (`None`).
+pub(crate) fn engram_focused_launch_env_prefix_len(
+    line: &str,
+    dialect: EngramShellDialect,
+    words: &[(usize, String)],
+) -> Option<usize> {
+    if dialect != EngramShellDialect::Bash {
+        return Some(0);
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut prefix_len = 0;
+    for (start, word) in words {
+        let Some((name, value)) = word.split_once('=') else {
+            break;
+        };
+        let allowed = matches!(name, "CARGO_TARGET_DIR" | "TMPDIR" | "TMP" | "TEMP");
+        let unquoted_name = line.get(*start..).is_some_and(|rest| {
+            rest.starts_with(name) && rest.as_bytes().get(name.len()) == Some(&b'=')
+        });
+        if !allowed
+            || !unquoted_name
+            || value.is_empty()
+            || engram_network_path(value)
+            || seen.contains(&name)
+        {
+            return None;
+        }
+        seen.push(name);
+        prefix_len += 1;
+    }
+    (prefix_len < words.len()).then_some(prefix_len)
+}
+
+/// Shared shell dialect precedence for focused launch recognition and feedback.
+pub(crate) fn engram_focused_launch_dialect(
+    wrapper: EngramShellDialect,
     runtime: EngramShellDialect,
-) -> Option<EngramCheckCommand> {
-    let (line, wrapper) = engram_unwrap_shell_command(command);
-    let dialect = match (wrapper, runtime) {
+) -> EngramShellDialect {
+    match (wrapper, runtime) {
         (EngramShellDialect::Unknown, EngramShellDialect::Unknown) if cfg!(unix) => {
             EngramShellDialect::Bash
         }
         (EngramShellDialect::Unknown, runtime) => runtime,
         (wrapper, _) => wrapper,
-    };
+    }
+}
+
+fn engram_parse_focused_launch(
+    command: &str,
+    runtime: EngramShellDialect,
+) -> Option<EngramCheckCommand> {
+    let (line, wrapper) = engram_unwrap_shell_command(command);
+    let dialect = engram_focused_launch_dialect(wrapper, runtime);
     // Dollar and backtick expansions can also occur inside double quotes.
     if line.contains(['$', '`', '\n', '\r'])
         || (matches!(
@@ -237,7 +283,13 @@ fn engram_parse_focused_launch(
     {
         return None;
     }
-    let argv: Vec<_> = scan.words.into_iter().map(|(_, word)| word).collect();
+    let argv_start = engram_focused_launch_env_prefix_len(&line, dialect, &scan.words)?;
+    let argv: Vec<_> = scan
+        .words
+        .into_iter()
+        .skip(argv_start)
+        .map(|(_, word)| word)
+        .collect();
     let program = engram_program_name(&argv[0]);
     engram_is_launch_only_focused_command(&program, &argv[1..]).then(|| EngramCheckCommand {
         kind: EngramVerificationKind::Test,
@@ -405,7 +457,7 @@ fn engram_shell_word_spans(line: &str) -> Option<Vec<(usize, String)>> {
 }
 
 /// `engram_shell_words_as`, each word with the byte offset it starts at.
-fn engram_shell_word_spans_as(line: &str, bash: bool) -> Option<Vec<(usize, String)>> {
+pub(crate) fn engram_shell_word_spans_as(line: &str, bash: bool) -> Option<Vec<(usize, String)>> {
     let dialect = if bash {
         EngramShellDialect::Bash
     } else {

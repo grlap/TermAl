@@ -1325,7 +1325,7 @@ impl AppState {
         let recognised = ran.and_then(|ran| engram_check_command_in(ran, dialect));
         let unsupported_focused = recognised
             .is_none()
-            .then(|| ran.and_then(engram_unsupported_focused_line))
+            .then(|| ran.and_then(|ran| engram_unsupported_focused_line_in(ran, dialect)))
             .flatten();
         // A runtime that reports no directory may run its commands in one
         // shell, which keeps a `cd` for the commands after it.
@@ -2280,9 +2280,16 @@ impl AppState {
             && runtime_observation_check_owner(record).is_some()
             && record.engram.running_command_keys.contains_key(key)
         {
+            let dialect = match provenance {
+                EngramObservationProvenance::Claude(_) => EngramShellDialect::Bash,
+                EngramObservationProvenance::Ambient
+                | EngramObservationProvenance::Runtime { .. } => EngramShellDialect::Unknown,
+            };
             record.engram.set_pending_uncredited_command_line(
                 key,
-                argument_refusal.or_else(|| ran.and_then(engram_unsupported_focused_line)),
+                argument_refusal.or_else(|| {
+                    ran.and_then(|ran| engram_unsupported_focused_line_in(ran, dialect))
+                }),
             );
         }
         if let (Some((sequence, _, _, _, workdir, _, _)), Some(stands)) = (started, stands)
@@ -2712,302 +2719,349 @@ impl AppState {
         // and those of the writers not resolved yet.
         let workdir_worktree = engram_worktree_root(FsPath::new(&workdir));
         let resolved_writers = engram_resolve_writer_worktrees(unresolved_writers);
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        // Before any writer is counted below, in this same hold of the lock.
-        engram_note_writer_worktrees(&mut inner, resolved_writers);
-        let Some(index) = inner.find_session_index(session_id) else {
-            return;
-        };
-        // Whether the session's grant may take this end, decided in the
-        // section that applies it.
-        let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
-        engram_note_session_worktree(
-            inner
-                .session_mut_by_index(index)
-                .expect("session index should be valid"),
-            &workdir,
-            workdir_worktree,
-        );
-        // A command whose start was reported fenced the carried checks of
-        // other sessions then, by its line and where it may write. One whose
-        // start TermAl was never told (a runtime that reports only a
-        // command's end) may have written wherever the session writes.
-        let start_reported = inner.sessions[index]
-            .engram
-            .running_command_worktrees
-            .iter()
-            .any(|(running, _)| running == key);
-        engram_mark_checks_overlapped_by(
-            &mut inner,
-            index,
-            if start_reported {
-                EngramWriterAct::Presence
-            } else {
-                EngramWriterAct::UnreportedCommand
-            },
-        );
-        // Only a check of the grant the session runs under can be reported;
-        // one a grant left behind as it ended takes no closing snapshot.
-        let host_turn_ref =
-            runtime_observation_check_owner(&inner.sessions[index]).map(str::to_owned);
-        let running_check = |check: &EngramTurnCheck| {
-            check.key == key
-                && check.end.is_none()
-                && host_turn_ref.as_deref() == Some(check.host_turn_ref.as_str())
-        };
-        let root_provenance = engram_turn_root_capture_locked(&inner, session_id);
-        // A session in a turn now was in one while the check ran. Its turn
-        // start or its own reports marked the check already; this catches a
-        // turn that began where no mark was made.
-        let other_writer = inner.sessions[index]
-            .engram
-            .active_turn_checks
-            .iter()
-            .find(|check| running_check(check))
-            .and_then(|check| {
-                engram_other_writer_cause(&inner, index, &engram_path_key(&check.target.root))
-            });
-        // The check ends here and a background gate's is carried or refused
-        // by what fenced it: reconciled first with every retained hazard
-        // (`engram_claude_interference.rs`).
-        engram_reconcile_claude_consumer(&mut inner, index);
-        // A launcher full gate's batch members, read from the root table
-        // before the session is borrowed, with the fences their claims had at
-        // the launch; used only if it is carried below
-        // (`engram_batch_binds.rs`). A launch whose held claims could not be
-        // read binds none of them, and their holder is told.
-        let (launch_bind_targets, unbindable_lines) = inner.sessions[index]
-            .engram
-            .active_turn_checks
-            .iter()
-            .find(|check| running_check(check))
-            .filter(|check| engram_check_is_launcher_full(&check.command))
-            .map(|check| {
-                engram_launch_batch_members(&inner, index, session_id, check, launch_held.as_ref())
-            })
-            .unwrap_or_default();
-        let record = inner
-            .session_mut_by_index(index)
-            .expect("session index should be valid");
-        // A `cd` the command made counts from now on, if it ran; a replaced
-        // runtime's shell is not the session's.
-        if disposition != ClaudeObservationDisposition::Replaced {
-            engram_settle_shell_move(record, key, exit);
-        }
-        if exit != Some(EngramCommandExit::NotFinished) {
-            record.engram.running_command_keys.remove(key);
-            engram_forget_running_codex_test(&mut record.engram, key);
-            record.engram.withheld_command_keys.remove(key);
-            record.engram.uncredited_command_notice_keys.remove(key);
-            record
+        let published_unassociated_notices = (|| -> Vec<String> {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            // Before any writer is counted below, in this same hold of the lock.
+            engram_note_writer_worktrees(&mut inner, resolved_writers);
+            let Some(index) = inner.find_session_index(session_id) else {
+                return Vec::new();
+            };
+            // Whether the session's grant may take this end, decided in the
+            // section that applies it.
+            let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
+            engram_note_session_worktree(
+                inner
+                    .session_mut_by_index(index)
+                    .expect("session index should be valid"),
+                &workdir,
+                workdir_worktree,
+            );
+            // A command whose start was reported fenced the carried checks of
+            // other sessions then, by its line and where it may write. One whose
+            // start TermAl was never told (a runtime that reports only a
+            // command's end) may have written wherever the session writes.
+            let start_reported = inner.sessions[index]
                 .engram
                 .running_command_worktrees
-                .retain(|(running, _)| running != key);
-        }
-        // An end of another turn's or a replaced runtime's command ends none
-        // of the grant's checks: it is kept for no grant and the live grant
-        // is excluded from it (`claude_outstanding_work.rs`). One a turn no
-        // prompt owns hides is kept as unassigned, and still ends a check its
-        // own key started.
-        if let Some((turn, check_id, outcome)) = &observed_completion {
-            observe_runtime_unadmitted_captured_end(
-                record,
-                provenance,
-                &EngramRecorderObservation::CommandFinished {
-                    key,
-                    command,
-                    reported_command,
-                    output,
-                    exit,
-                    runtime_output_cut,
-                },
-                turn,
-                check_id,
-                None,
-                *outcome,
-            );
-        }
-        if let Some((turn, check_id, _)) = &observed_launcher
-            && runtime_unadmitted_trace(record, provenance).is_some_and(|trace| {
-                trace.host_turn_ref == *turn
-                    && trace
-                        .commands
-                        .iter()
-                        .rev()
-                        .find(|entry| entry.tool_key == key)
-                        .is_some_and(|entry| entry.check.host_check_id == *check_id)
-            })
-        {
-            // Only EO receives the no-test outcome. Native diagnostics retain
-            // the actual process exit and their independently read artifacts.
-            observe_runtime_unadmitted_command(
-                record,
-                provenance,
-                &EngramRecorderObservation::CommandFinished {
-                    key,
-                    command,
-                    reported_command,
-                    output,
-                    exit: Some(EngramCommandExit::Unknown),
-                    runtime_output_cut,
+                .iter()
+                .any(|(running, _)| running == key);
+            engram_mark_checks_overlapped_by(
+                &mut inner,
+                index,
+                if start_reported {
+                    EngramWriterAct::Presence
+                } else {
+                    EngramWriterAct::UnreportedCommand
                 },
             );
-        }
-        if let Some((turn, check_id, binding, outcome, _)) = &observed_declared {
-            observe_runtime_unadmitted_declared_end(
-                record,
-                provenance,
-                &EngramRecorderObservation::CommandFinished {
-                    key,
-                    command,
-                    reported_command,
-                    output,
-                    exit,
-                    runtime_output_cut,
-                },
-                turn,
-                check_id,
-                binding,
-                *outcome,
-            );
-        }
-        claude_exclude_observation(
-            record,
-            disposition,
-            provenance,
-            &EngramRecorderObservation::CommandFinished {
-                key,
-                command,
-                reported_command,
-                output,
-                exit,
-                runtime_output_cut,
-            },
-        );
-        // An end under the key of a check a turn boundary closed with outcome
-        // Unknown, with no check running under that key: told to the holder
-        // once, with its exit status and the command it was reported for,
-        // whichever turn it arrives in, and the closure retired; never a
-        // second outcome. It is told as what was observed, not as that check's
-        // end: a runtime may reuse a key for another command, report a start
-        // that starts no check, or name a command by a title only. A check
-        // started under the key since retired the closure, so its own end is
-        // never told here.
-        if exit != Some(EngramCommandExit::NotFinished)
-            && !record
+            // Only a check of the grant the session runs under can be reported;
+            // one a grant left behind as it ended takes no closing snapshot.
+            let host_turn_ref =
+                runtime_observation_check_owner(&inner.sessions[index]).map(str::to_owned);
+            let running_check = |check: &EngramTurnCheck| {
+                check.key == key
+                    && check.end.is_none()
+                    && host_turn_ref.as_deref() == Some(check.host_turn_ref.as_str())
+            };
+            let root_provenance = engram_turn_root_capture_locked(&inner, session_id);
+            // A session in a turn now was in one while the check ran. Its turn
+            // start or its own reports marked the check already; this catches a
+            // turn that began where no mark was made.
+            let other_writer = inner.sessions[index]
                 .engram
                 .active_turn_checks
                 .iter()
-                .any(|check| check.key == key && check.end.is_none())
-            && let Some(position) = record
+                .find(|check| running_check(check))
+                .and_then(|check| {
+                    engram_other_writer_cause(&inner, index, &engram_path_key(&check.target.root))
+                });
+            // The check ends here and a background gate's is carried or refused
+            // by what fenced it: reconciled first with every retained hazard
+            // (`engram_claude_interference.rs`).
+            engram_reconcile_claude_consumer(&mut inner, index);
+            // A launcher full gate's batch members, read from the root table
+            // before the session is borrowed, with the fences their claims had at
+            // the launch; used only if it is carried below
+            // (`engram_batch_binds.rs`). A launch whose held claims could not be
+            // read binds none of them, and their holder is told.
+            let (launch_bind_targets, unbindable_lines) = inner.sessions[index]
                 .engram
-                .unended_check_closures
+                .active_turn_checks
                 .iter()
-                .position(|closed| closed.key == key)
-            && let Some(closed) = record.engram.unended_check_closures.remove(position)
-        {
-            engram_publish_check_notice(
-                session_id,
-                &mut record.engram,
-                engram_late_end_line(&closed.command, command, exit),
-                &mut std::io::stderr(),
+                .find(|check| running_check(check))
+                .filter(|check| engram_check_is_launcher_full(&check.command))
+                .map(|check| {
+                    engram_launch_batch_members(
+                        &inner,
+                        index,
+                        session_id,
+                        check,
+                        launch_held.as_ref(),
+                    )
+                })
+                .unwrap_or_default();
+            let published_unassociated_notices = if exit != Some(EngramCommandExit::NotFinished)
+                && disposition == ClaudeObservationDisposition::Current
+            {
+                collect_unassociated_launch_notices_locked(&mut inner, index, session_id)
+            } else {
+                Vec::new()
+            };
+            let record = inner
+                .session_mut_by_index(index)
+                .expect("session index should be valid");
+            // A `cd` the command made counts from now on, if it ran; a replaced
+            // runtime's shell is not the session's.
+            if disposition != ClaudeObservationDisposition::Replaced {
+                engram_settle_shell_move(record, key, exit);
+            }
+            if exit != Some(EngramCommandExit::NotFinished) {
+                record.engram.running_command_keys.remove(key);
+                engram_forget_running_codex_test(&mut record.engram, key);
+                record.engram.withheld_command_keys.remove(key);
+                record.engram.uncredited_command_notice_keys.remove(key);
+                record
+                    .engram
+                    .running_command_worktrees
+                    .retain(|(running, _)| running != key);
+            }
+            // An end of another turn's or a replaced runtime's command ends none
+            // of the grant's checks: it is kept for no grant and the live grant
+            // is excluded from it (`claude_outstanding_work.rs`). One a turn no
+            // prompt owns hides is kept as unassigned, and still ends a check its
+            // own key started.
+            if let Some((turn, check_id, outcome)) = &observed_completion {
+                observe_runtime_unadmitted_captured_end(
+                    record,
+                    provenance,
+                    &EngramRecorderObservation::CommandFinished {
+                        key,
+                        command,
+                        reported_command,
+                        output,
+                        exit,
+                        runtime_output_cut,
+                    },
+                    turn,
+                    check_id,
+                    None,
+                    *outcome,
+                );
+            }
+            if let Some((turn, check_id, _)) = &observed_launcher
+                && runtime_unadmitted_trace(record, provenance).is_some_and(|trace| {
+                    trace.host_turn_ref == *turn
+                        && trace
+                            .commands
+                            .iter()
+                            .rev()
+                            .find(|entry| entry.tool_key == key)
+                            .is_some_and(|entry| entry.check.host_check_id == *check_id)
+                })
+            {
+                // Only EO receives the no-test outcome. Native diagnostics retain
+                // the actual process exit and their independently read artifacts.
+                observe_runtime_unadmitted_command(
+                    record,
+                    provenance,
+                    &EngramRecorderObservation::CommandFinished {
+                        key,
+                        command,
+                        reported_command,
+                        output,
+                        exit: Some(EngramCommandExit::Unknown),
+                        runtime_output_cut,
+                    },
+                );
+            }
+            if let Some((turn, check_id, binding, outcome, _)) = &observed_declared {
+                observe_runtime_unadmitted_declared_end(
+                    record,
+                    provenance,
+                    &EngramRecorderObservation::CommandFinished {
+                        key,
+                        command,
+                        reported_command,
+                        output,
+                        exit,
+                        runtime_output_cut,
+                    },
+                    turn,
+                    check_id,
+                    binding,
+                    *outcome,
+                );
+            }
+            claude_exclude_observation(
+                record,
+                disposition,
+                provenance,
+                &EngramRecorderObservation::CommandFinished {
+                    key,
+                    command,
+                    reported_command,
+                    output,
+                    exit,
+                    runtime_output_cut,
+                },
             );
-        }
-        if disposition.excludes_live_grant() {
-            return;
-        }
-        let workers = record.engram.capture_workers.clone();
-        let Some(position) = record
-            .engram
-            .active_turn_checks
-            .iter()
-            .position(|check| running_check(check))
-        else {
-            return;
-        };
-        // A launcher full gate whose result marks only its launch is carried
-        // past this turn until its run settles, or dropped when it can earn
-        // no credit (`engram_carried_checks.rs`).
-        let launch = engram_launch_disposition(
-            &record.engram.active_turn_checks[position].command,
-            exit.unwrap_or(EngramCommandExit::Unknown),
-        );
-        let launch = match launch {
-            EngramLaunchDisposition::Carry => {
-                let check = &record.engram.active_turn_checks[position];
-                // An ordinary ACP launch may end without command text. Its
-                // unchanged captured start still identifies the launch. An
-                // explicitly reported command must match, even if unrecognized.
-                let matches = engram_check_end_matches(check, &reading, starting_check.as_ref())
-                    || (reported_command.is_none()
-                        && !check.command.literal_pipe
-                        && engram_check_start_matches(check, starting_check.as_ref()));
-                if matches {
-                    EngramLaunchDisposition::Carry
-                } else {
-                    EngramLaunchDisposition::Drop(ENGRAM_LAUNCH_DROP_ASSOCIATION)
-                }
+            // An end under the key of a check a turn boundary closed with outcome
+            // Unknown, with no check running under that key: told to the holder
+            // once, with its exit status and the command it was reported for,
+            // whichever turn it arrives in, and the closure retired; never a
+            // second outcome. It is told as what was observed, not as that check's
+            // end: a runtime may reuse a key for another command, report a start
+            // that starts no check, or name a command by a title only. A check
+            // started under the key since retired the closure, so its own end is
+            // never told here.
+            if exit != Some(EngramCommandExit::NotFinished)
+                && !record
+                    .engram
+                    .active_turn_checks
+                    .iter()
+                    .any(|check| check.key == key && check.end.is_none())
+                && let Some(position) = record
+                    .engram
+                    .unended_check_closures
+                    .iter()
+                    .position(|closed| closed.key == key)
+                && let Some(closed) = record.engram.unended_check_closures.remove(position)
+            {
+                engram_publish_check_notice(
+                    session_id,
+                    &mut record.engram,
+                    engram_late_end_line(&closed.command, command, exit),
+                    &mut std::io::stderr(),
+                );
             }
-            other => other,
-        };
-        match launch {
-            EngramLaunchDisposition::Ordinary => {}
-            EngramLaunchDisposition::Carry => {
-                let mut launched = record.engram.active_turn_checks.remove(position);
-                if let Some(cause) = other_writer {
-                    launched.note_overlap(|| cause);
+            if disposition.excludes_live_grant() {
+                return published_unassociated_notices;
+            }
+            let workers = record.engram.capture_workers.clone();
+            let Some(position) = record
+                .engram
+                .active_turn_checks
+                .iter()
+                .position(|check| running_check(check))
+            else {
+                return published_unassociated_notices;
+            };
+            // A launcher full gate whose result marks only its launch is carried
+            // past this turn until its run settles, or dropped when it can earn
+            // no credit (`engram_carried_checks.rs`).
+            let launch = engram_launch_disposition(
+                &record.engram.active_turn_checks[position].command,
+                exit.unwrap_or(EngramCommandExit::Unknown),
+            );
+            let launch = match launch {
+                EngramLaunchDisposition::Carry => {
+                    let check = &record.engram.active_turn_checks[position];
+                    // An ordinary ACP launch may end without command text. Its
+                    // unchanged captured start still identifies the launch. An
+                    // explicitly reported command must match, even if unrecognized.
+                    let matches =
+                        engram_check_end_matches(check, &reading, starting_check.as_ref())
+                            || (reported_command.is_none()
+                                && !check.command.literal_pipe
+                                && engram_check_start_matches(check, starting_check.as_ref()));
+                    if matches {
+                        EngramLaunchDisposition::Carry
+                    } else {
+                        EngramLaunchDisposition::Drop(ENGRAM_LAUNCH_DROP_ASSOCIATION)
+                    }
                 }
-                if let Some(line) = engram_carry_check(record, launched, launch_bind_targets) {
+                other => other,
+            };
+            match launch {
+                EngramLaunchDisposition::Ordinary => {}
+                EngramLaunchDisposition::Carry => {
+                    let mut launched = record.engram.active_turn_checks.remove(position);
+                    if let Some(cause) = other_writer {
+                        launched.note_overlap(|| cause);
+                    }
+                    if let Some(line) = engram_carry_check(record, launched, launch_bind_targets) {
+                        eprintln!("engram> session={session_id} {line}");
+                        record.engram.set_pending_source_root_line(line);
+                    }
+                    for line in unbindable_lines {
+                        eprintln!("engram> session={session_id} {line}");
+                        record.engram.set_pending_source_root_line(line);
+                    }
+                    return published_unassociated_notices;
+                }
+                EngramLaunchDisposition::Drop(why) => {
+                    let dropped = record.engram.active_turn_checks.remove(position);
+                    // A refused invocation may still have started a run.
+                    if engram_dropped_launch_may_have_run(why) {
+                        engram_note_unmatched_launch(
+                            record,
+                            &dropped.target.root,
+                            &dropped.started_at,
+                        );
+                    }
+                    let line = engram_dropped_launch_line(&dropped.command, why);
                     eprintln!("engram> session={session_id} {line}");
                     record.engram.set_pending_source_root_line(line);
+                    return published_unassociated_notices;
                 }
-                for line in unbindable_lines {
-                    eprintln!("engram> session={session_id} {line}");
-                    record.engram.set_pending_source_root_line(line);
-                }
-                return;
             }
-            EngramLaunchDisposition::Drop(why) => {
-                let dropped = record.engram.active_turn_checks.remove(position);
-                // A refused invocation may still have started a run.
-                if engram_dropped_launch_may_have_run(why) {
-                    engram_note_unmatched_launch(record, &dropped.target.root, &dropped.started_at);
-                }
-                let line = engram_dropped_launch_line(&dropped.command, why);
-                eprintln!("engram> session={session_id} {line}");
-                record.engram.set_pending_source_root_line(line);
-                return;
+            let check = &mut record.engram.active_turn_checks[position];
+            if let Some(cause) = other_writer {
+                check.note_overlap(|| cause);
+            }
+            // A provider's background reply can carry the original explicit RUN
+            // locator without ending the process. Keep a simple launcher check
+            // open for the existing native running/carry and terminal owners.
+            if exit == Some(EngramCommandExit::NotFinished)
+                && check.command.simple
+                && !check.command.literal_pipe
+                && EngramHost::launcher_arguments(&check.command).is_some()
+                && engram_check_end_matches(check, &reading, starting_check.as_ref())
+            {
+                return published_unassociated_notices;
+            }
+            engram_record_check_end(
+                check,
+                reading,
+                starting_check.as_ref(),
+                #[cfg(test)]
+                output,
+                exit,
+                runtime_output_cut,
+                &workers,
+                root_provenance,
+                &self.capture_lifetime,
+                self.clone(),
+                session_id.to_owned(),
+            );
+            published_unassociated_notices
+        })();
+        self.publish_unassociated_launch_notices(session_id, published_unassociated_notices);
+    }
+
+    pub(crate) fn publish_unassociated_launch_notices(
+        &self,
+        session_id: &str,
+        notices: Vec<String>,
+    ) {
+        for notice in notices {
+            if let Err(err) = self.push_message(
+                session_id,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: self.allocate_message_id(),
+                    timestamp: stamp_now(),
+                    author: Author::System,
+                    text: notice,
+                    expanded_text: None,
+                    source: None,
+                },
+            ) {
+                eprintln!(
+                    "runtime state warning> failed to record the unassociated launch notice of session `{session_id}`: {err:#}"
+                );
             }
         }
-        let check = &mut record.engram.active_turn_checks[position];
-        if let Some(cause) = other_writer {
-            check.note_overlap(|| cause);
-        }
-        // A provider's background reply can carry the original explicit RUN
-        // locator without ending the process. Keep a simple launcher check
-        // open for the existing native running/carry and terminal owners.
-        if exit == Some(EngramCommandExit::NotFinished)
-            && check.command.simple
-            && !check.command.literal_pipe
-            && EngramHost::launcher_arguments(&check.command).is_some()
-            && engram_check_end_matches(check, &reading, starting_check.as_ref())
-        {
-            return;
-        }
-        engram_record_check_end(
-            check,
-            reading,
-            starting_check.as_ref(),
-            #[cfg(test)]
-            output,
-            exit,
-            runtime_output_cut,
-            &workers,
-            root_provenance,
-            &self.capture_lifetime,
-            self.clone(),
-            session_id.to_owned(),
-        );
     }
 
     /// A command in `session_id` will never report its end (Claude's Bash call
@@ -3175,4 +3229,103 @@ impl AppState {
         // going.
         engram_fence_carried_checks_for_edit(&mut inner.sessions[index], target);
     }
+}
+
+pub(crate) fn collect_unassociated_launch_notices_locked(
+    inner: &mut StateInner,
+    index: usize,
+    session_id: &str,
+) -> Vec<String> {
+    let mut notices = Vec::new();
+    let mut resolved = Vec::new();
+    for run_id in &inner.sessions[index].engram.turn_registered_bound_runs {
+        if inner.sessions[index]
+            .engram
+            .unassociated_launch_notice_runs
+            .iter()
+            .any(|warned| warned == run_id)
+        {
+            resolved.push(run_id.clone());
+            continue;
+        }
+        let Some(registration) = inner.test_run_registrations.get(run_id) else {
+            resolved.push(run_id.clone());
+            continue;
+        };
+        if registration.initiating_session_id != session_id
+            || !engram_verification_record_registration_bound(registration)
+        {
+            resolved.push(run_id.clone());
+            continue;
+        }
+        match registration.verification_record.as_ref() {
+            Some(TestRunVerificationAck::Unassociated { reason, .. }) => {
+                notices.push((run_id.clone(), reason.clone(), true));
+                resolved.push(run_id.clone());
+                continue;
+            }
+            None
+            | Some(
+                TestRunVerificationAck::Received { .. }
+                | TestRunVerificationAck::BindingRetry { .. },
+            ) => {}
+            Some(_) => {
+                resolved.push(run_id.clone());
+                continue;
+            }
+        }
+        if inner
+            .test_run_observations
+            .index()
+            .artifact_run(run_id)
+            .next()
+            .is_some()
+        {
+            resolved.push(run_id.clone());
+            continue;
+        }
+        if let Some(reason) = engram_verification_record_unassociable_locked(inner, registration) {
+            notices.push((run_id.clone(), reason, false));
+            resolved.push(run_id.clone());
+        }
+    }
+    let record = inner
+        .session_mut_by_index(index)
+        .expect("session index should be valid");
+    if !resolved.is_empty() {
+        record
+            .engram
+            .turn_registered_bound_runs
+            .retain(|id| !resolved.iter().any(|done| done == id));
+    }
+    let mut published = Vec::new();
+    for (run_id, reason, already_unassociated) in notices {
+        if !record
+            .engram
+            .unassociated_launch_notice_runs
+            .iter()
+            .any(|warned| warned == &run_id)
+        {
+            if record.engram.unassociated_launch_notice_runs.len() >= 64 {
+                record.engram.unassociated_launch_notice_runs.pop_front();
+            }
+            record
+                .engram
+                .unassociated_launch_notice_runs
+                .push_back(run_id.clone());
+            let notice = if already_unassociated {
+                format!(
+                    "[TermAl] Registered test run `{run_id}` is already unassociated (no host verification credit): {reason}. Registration tracks the run, but a direct launcher invocation that unambiguously reports this run's directory is required for host verification credit."
+                )
+            } else {
+                format!(
+                    "[TermAl] Registered test run `{run_id}` currently has no associated or open direct launcher observation ({reason}). Registration tracks the run, but without an unambiguous direct launcher observation it cannot earn host verification credit; run `node scripts/test-launcher.mjs ...` directly in the named root without an outer wrapper or conflicting STARTED output."
+                )
+            };
+            eprintln!("engram> session={session_id} {notice}");
+            record.engram.set_pending_source_root_line(notice.clone());
+            published.push(notice);
+        }
+    }
+    published
 }

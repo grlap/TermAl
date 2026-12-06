@@ -1460,8 +1460,11 @@ of the reviewed `/review-changes` contract.
     rejected, which leaves at least 16 KiB for excerpts.
 - **`mode`.** Defaults to `all`.
 - **Result.** `{ waitId, runIds, mode }`, plus the record (`wait`), the
-  revision, and whether a resume was queued (`resumePromptQueued`) and
-  dispatched (`resumeDispatchRequested`) at once.
+  revision, whether a resume was queued (`resumePromptQueued`) and
+  dispatched (`resumeDispatchRequested`) at once, and optional `notices`
+  (omitted when empty) reporting immediate launch-association warnings for
+  waited local bound runs that are already unassociated or currently lack an
+  associated or open direct launcher observation.
 - **HTTP.** The tool posts to `POST /api/sessions/{id}/test-run-waits`, where
   `{id}` is the waiting session; it answers `201`.
 - **Already settled.** A wait on runs that have already settled queues its

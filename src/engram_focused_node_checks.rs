@@ -234,19 +234,30 @@ pub(crate) fn engram_focused_node_completion(
 /// Describe non-test commands separately from unsupported test forms. This
 /// changes feedback only; recognized checks (including Builds) stay excluded.
 pub(crate) fn engram_unsupported_focused_line(command: &str) -> Option<String> {
-    if engram_check_command(command).is_some() {
+    engram_unsupported_focused_line_in(command, EngramShellDialect::Unknown)
+}
+
+/// Provenance-aware variant of `engram_unsupported_focused_line`, sharing
+/// shell-dialect precedence and `$` refusal on POSIX env prefixes with
+/// `engram_parse_focused_launch`.
+pub(crate) fn engram_unsupported_focused_line_in(
+    command: &str,
+    runtime: EngramShellDialect,
+) -> Option<String> {
+    if engram_check_command_in(command, runtime).is_some() {
         return None;
     }
     let command_line = command.trim();
-    let line = if let Some((_, inner)) = engram_one_call_prefix(command_line) {
-        let (line, dialect) = engram_unwrap_shell_command(inner);
+    let (line, dialect) = if let Some((_, inner)) = engram_one_call_prefix(command_line) {
+        let (line, wrapper) = engram_unwrap_shell_command(inner);
         // The supported one-call form never starts another shell after pushd.
-        if dialect != EngramShellDialect::Unknown {
+        if wrapper != EngramShellDialect::Unknown {
             return None;
         }
-        line
+        (line, engram_focused_launch_dialect(wrapper, runtime))
     } else {
-        engram_unwrap_shell_command(command_line).0
+        let (line, wrapper) = engram_unwrap_shell_command(command_line);
+        (line, engram_focused_launch_dialect(wrapper, runtime))
     };
     // Diagnose only a supported simple envelope, not arbitrary shell scripts.
     // This is feedback classification and never admits a Test or Build.
@@ -256,7 +267,16 @@ pub(crate) fn engram_unsupported_focused_line(command: &str) -> Option<String> {
     {
         return None;
     }
-    let words = engram_shell_words(&line)?;
+    let spans = engram_shell_word_spans_as(&line, dialect == EngramShellDialect::Bash)?;
+    let env_prefix_len = engram_focused_launch_env_prefix_len(&line, dialect, &spans)?;
+    if env_prefix_len > 0 && line.contains('$') {
+        return None;
+    }
+    let words: Vec<String> = spans
+        .into_iter()
+        .skip(env_prefix_len)
+        .map(|(_, word)| word)
+        .collect();
     let inner = match engram_focused_launcher(&engram_program_name(&words[0]), &words[1..])? {
         Ok(launch) if launch.detached => {
             if !launch.has_notify {
@@ -281,13 +301,15 @@ pub(crate) fn engram_unsupported_focused_line(command: &str) -> Option<String> {
                 "[TermAl] Focused launcher {line:?} uses --detach. The worker runs separately. {status}"
             ));
         }
-        Ok(launch) => launch.inner,
-        Err(reason) => {
+        Ok(launch) if env_prefix_len == 0 => launch.inner,
+        Ok(_) => return None,
+        Err(reason) if env_prefix_len == 0 => {
             return Some(format!(
                 "[TermAl] Unsupported focused launcher form {line:?}: {reason}; \
                  no Test or Build record will follow; use supported foreground launcher options."
             ));
         }
+        Err(_) => return None,
     };
     let [inner, inner_args @ ..] = inner else {
         return None;
