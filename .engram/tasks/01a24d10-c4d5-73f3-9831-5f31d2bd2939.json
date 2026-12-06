@@ -1,0 +1,29 @@
+{
+  "id": "01a24d10-c4d5-73f3-9831-5f31d2bd2939",
+  "external_ref": null,
+  "title": "Describe paging limits accurately in Insert result for retained child history",
+  "outcome": "When the delegation result endpoint can return only the summary because current-attempt attribution of older child output cannot be established, Insert result describes the paging limit and preserves the host’s statement that child history remains available. Genuine transcript absence still gets accurate guidance.",
+  "acceptance": [
+    "For a retained legacy child transcript with unresolved attempt attribution, the inserted result describes summary-only paging without implying the child or its history is gone.",
+    "Existing unavailable-output and stop-marker guidance remains accurate, with deterministic UI formatting coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegation-results",
+    "review-low",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
