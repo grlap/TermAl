@@ -23,12 +23,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Two landings on origin/master. Main change af4fe73fdb49db881fbfab885f807439d39f5d32 (pushed 2026-12-06T06:03:50.8291049Z): the watchdog, phase_sync and elapsed-time-floor sites no longer read a real clock to judge a result. Follow-up 35814affe53d52706f2f18eb8c96631f5613d9c3 (pushed 2026-12-06T09:46:05.7346180Z, clean carry of reviewed 02a27b2e): the two Engram bootstrap tests wait once on the config/read reply waiter's explicit completion signal under the shared deadlock guard, and that waiter has no time limit in test builds; production limit stays 30 s. FULL test-a39ecd4d PASS and release test-1c61f5fb PASS on 35814aff, installed 09:50:01Z. Independent evaluation 4cdcc3b4bd134ec1851739b35674bed6: 5/5 pass. The Low of the main change stays on w-5eb74a6e54e9.",
+    "completed_at": "2026-12-06T09:56:04.343618500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
