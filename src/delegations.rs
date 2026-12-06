@@ -3387,11 +3387,12 @@ pub(crate) fn delegation_wait_resume_prompt_locked(
     }
 
     Some((
-        limit_delegation_wait_resume_prompt(build_delegation_wait_resume_prompt(
+        limit_delegation_wait_resume_prompt(build_delegation_wait_resume_prompt_with_availability(
             wait,
             &records,
             &terminal_records,
             &held_records,
+            |delegation| delegation_original_output_availability_in_state(inner, delegation),
         )),
         !held_records.is_empty(),
     ))
@@ -3438,11 +3439,28 @@ pub(crate) fn queue_delegation_wait_resume_locked(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_delegation_wait_resume_prompt(
     wait: &DelegationWaitRecord,
     records: &[&DelegationRecord],
     terminal_records: &[&DelegationRecord],
     held_records: &[&DelegationRecord],
+) -> String {
+    build_delegation_wait_resume_prompt_with_availability(
+        wait,
+        records,
+        terminal_records,
+        held_records,
+        |_| OriginalOutputAvailability::Available,
+    )
+}
+
+fn build_delegation_wait_resume_prompt_with_availability(
+    wait: &DelegationWaitRecord,
+    records: &[&DelegationRecord],
+    terminal_records: &[&DelegationRecord],
+    held_records: &[&DelegationRecord],
+    original_output_availability: impl Fn(&DelegationRecord) -> OriginalOutputAvailability,
 ) -> String {
     let attention_required = !held_records.is_empty();
     let title = wait.title.as_deref().unwrap_or(if attention_required {
@@ -3480,7 +3498,12 @@ pub(crate) fn build_delegation_wait_resume_prompt(
         .join("\n");
     let results = terminal_records
         .iter()
-        .map(|delegation| delegation_wait_result_section(delegation))
+        .map(|delegation| {
+            delegation_wait_result_section_with_availability(
+                delegation,
+                original_output_availability(delegation),
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n\n---\n\n");
     let results = if results.is_empty() {
@@ -3516,7 +3539,68 @@ pub(crate) fn limit_delegation_wait_resume_prompt(prompt: String) -> String {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OriginalOutputAvailability {
+    Available,
+    ColdUnchecked,
+    Unavailable,
+}
+
+fn delegation_original_output_availability_in_state(
+    inner: &StateInner,
+    delegation: &DelegationRecord,
+) -> OriginalOutputAvailability {
+    if !matches!(
+        delegation.mode,
+        DelegationMode::Explorer | DelegationMode::Worker
+    ) {
+        return OriginalOutputAvailability::Available;
+    }
+    if delegation.attempt.original_output_unavailable {
+        return OriginalOutputAvailability::Unavailable;
+    }
+    if delegation.mode == DelegationMode::Worker
+        && delegation
+            .result
+            .as_ref()
+            .is_some_and(|result| result.worker_output_unavailable == Some(true))
+    {
+        return OriginalOutputAvailability::Unavailable;
+    }
+    let Some(child) = inner
+        .find_session_index(&delegation.child_session_id)
+        .and_then(|child_index| inner.sessions.get(child_index))
+    else {
+        return OriginalOutputAvailability::Unavailable;
+    };
+    let child_window_is_cold = child.is_local_session()
+        && child.session.messages.len()
+            < SESSION_IN_MEMORY_MESSAGE_LIMIT.min(session_message_count(child) as usize);
+    if child_window_is_cold {
+        // The output endpoint hydrates only the retained cold SQLite tail on
+        // demand; never perform transcript I/O during fan-in rendering, and
+        // warn conditionally because the cold tail's content is unchecked.
+        return OriginalOutputAvailability::ColdUnchecked;
+    }
+    if delegation_child_authoritative_output_for_delegation(&child.session, delegation).is_some() {
+        OriginalOutputAvailability::Available
+    } else {
+        OriginalOutputAvailability::Unavailable
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> String {
+    delegation_wait_result_section_with_availability(
+        delegation,
+        OriginalOutputAvailability::Available,
+    )
+}
+
+fn delegation_wait_result_section_with_availability(
+    delegation: &DelegationRecord,
+    state_original_output_availability: OriginalOutputAvailability,
+) -> String {
     let normalized = delegation_result_for_record(delegation);
     let result = normalized.as_deref();
     let summary = result
@@ -3571,8 +3655,14 @@ pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> S
 
     let worker_output_unavailable =
         result.is_some_and(|result| result.worker_output_unavailable == Some(true));
-    let original_output_unavailable =
-        worker_output_unavailable || delegation.attempt.original_output_unavailable;
+    let original_output_availability = if worker_output_unavailable
+        || delegation.attempt.original_output_unavailable
+        || state_original_output_availability == OriginalOutputAvailability::Unavailable
+    {
+        OriginalOutputAvailability::Unavailable
+    } else {
+        state_original_output_availability
+    };
     let findings_incomplete = result.is_some_and(|result| result.findings_incomplete == Some(true));
     let rendered_summary = if findings_incomplete {
         quote_markdown_block(summary)
@@ -3585,16 +3675,21 @@ pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> S
                 "- Findings incomplete. The current-attempt worker transcript is unavailable on the host, so `termal_get_session_result` can only return the summary fallback; inspect child session `{}` separately if its transcript is available.",
                 delegation.child_session_id
             )
-        } else if delegation.attempt.original_output_unavailable {
-            format!(
-                "- Findings incomplete. The original child transcript is unavailable on the host because child session `{}` is no longer present, so `termal_get_session_result` can only return the summary fallback.",
-                delegation.child_session_id
-            )
         } else {
-            format!(
-                "- Findings incomplete. Read the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}`, then page until `complete`.",
-                delegation.id
-            )
+            match original_output_availability {
+                OriginalOutputAvailability::Unavailable => format!(
+                    "- Findings incomplete. The original child transcript is unavailable on the host (child session `{}` is no longer present or no longer retains the original output), so `termal_get_session_result` can only return the summary fallback.",
+                    delegation.child_session_id
+                ),
+                OriginalOutputAvailability::ColdUnchecked => format!(
+                    "- Findings incomplete. Child session `{}` has a cold transcript (not checked during fan-in); try reading the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}` and page until `complete`, noting that `summaryFallback: true` means only the summary fallback remains in the retained cold tail.",
+                    delegation.child_session_id, delegation.id
+                ),
+                OriginalOutputAvailability::Available => format!(
+                    "- Findings incomplete. Read the original with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"outputOffset\":0,\"outputLimit\":4096}}`, then page until `complete`.",
+                    delegation.id
+                ),
+            }
         };
         findings.insert(0, incomplete_line);
     }
@@ -3614,10 +3709,24 @@ pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> S
         notes.join("\n")
     };
 
-    let full_output_guidance = if original_output_unavailable {
-        ""
-    } else {
-        " For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`."
+    let full_output_guidance = match original_output_availability {
+        OriginalOutputAvailability::Unavailable => {
+            if findings_incomplete {
+                " Original child output is unavailable on the host (summary fallback only; findings may be incomplete)."
+            } else {
+                " Original child output is unavailable on the host (summary fallback only)."
+            }
+        }
+        OriginalOutputAvailability::ColdUnchecked => {
+            if findings_incomplete {
+                " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete`, noting that if the original is no longer in the retained cold tail, the endpoint returns only the summary fallback (`summaryFallback: true`) and findings may be incomplete."
+            } else {
+                " Child transcript is cold on disk (not checked during fan-in); try `\"outputOffset\":0` and `\"outputLimit\":4096` and page with `nextOffsetBytes` until `complete` (returns summary fallback if the original is no longer in the retained cold tail)."
+            }
+        }
+        OriginalOutputAvailability::Available => {
+            " For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`."
+        }
     };
     let mut section = format!(
         "### {} (`{}`)\n\nStatus: {}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`.{full_output_guidance}\n\nSummary:\n{}\n\nFindings:\n{}\n\nChanged files:\n{}\n\nNotes:\n{}",
@@ -4380,8 +4489,21 @@ pub(crate) fn reconcile_delegations_for_removed_session_locked(
     }
 
     let mut impacted = Vec::new();
-    for (index, delegation) in inner.delegations.iter().enumerate() {
+    let mut terminal_unavailable_indices = Vec::new();
+    for (index, delegation) in inner.delegations.iter_mut().enumerate() {
         if delegation_is_terminal(delegation.status) {
+            if matches!(
+                delegation.mode,
+                DelegationMode::Explorer | DelegationMode::Worker
+            ) && !delegation.attempt.original_output_unavailable
+                && (delegation.child_session_id == removed_session_id
+                    || child_session_ids_to_remove
+                        .iter()
+                        .any(|child_session_id| child_session_id == &delegation.child_session_id))
+            {
+                delegation.attempt.original_output_unavailable = true;
+                terminal_unavailable_indices.push(index);
+            }
             continue;
         }
         if delegation.child_session_id == removed_session_id {
@@ -4393,6 +4515,9 @@ pub(crate) fn reconcile_delegations_for_removed_session_locked(
         {
             impacted.push((index, "delegation parent session was removed", true));
         }
+    }
+    for index in terminal_unavailable_indices {
+        inner.mark_delegation_mutated(index);
     }
 
     let mut deltas = Vec::new();

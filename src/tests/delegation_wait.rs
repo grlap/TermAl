@@ -1668,6 +1668,586 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
     assert!(!review_section.contains("Findings incomplete"));
 }
 
+#[test]
+fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_original_instead_of_dead_locator()
+ {
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let hidden_high_tail = "High - Tail finding past the summary cutoff.";
+    let long_summary_output = format!(
+        "## Result\n\nStatus: completed\n\nSummary:\n{} {hidden_high_tail}\n\nFindings:\n- **Low · Visible low finding before truncation.**\n\nChanged files:\n- None",
+        "Context line for truncated explorer summary. ".repeat(220)
+    );
+    let second_output = "## Result\n\nStatus: completed\n\nSummary:\nSecond explorer finished with live transcript intact.\n\nFindings:\n- **Low · Live sibling finding.**\n\nChanged files:\n- None";
+
+    let first = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Inspect module A.".to_owned(),
+                title: Some("Removed completed explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let second = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Inspect module B.".to_owned(),
+                title: Some("Live sibling explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![first.delegation.id.clone(), second.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("All-mode fan-in after completed child removal".to_owned()),
+            },
+        )
+        .unwrap();
+
+    // First child completes while second child keeps the all-mode wait pending.
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &first.delegation.child_session_id,
+        &long_summary_output,
+    );
+    state
+        .refresh_delegation_for_child_session(&first.delegation.child_session_id)
+        .unwrap();
+    let first_before_kill = state
+        .get_delegation_result(&parent_id, &first.delegation.id)
+        .unwrap();
+    assert_eq!(first_before_kill.result.status, DelegationStatus::Completed);
+    assert_eq!(first_before_kill.result.findings_incomplete, Some(true));
+    assert!(!first_before_kill.result.summary.contains(hidden_high_tail));
+
+    // Capture persistence watermark before removing the completed child so we
+    // verify the terminal availability flag marks the delegation row dirty.
+    let pre_kill_watermark = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.collect_persist_delta(0).watermark
+    };
+
+    // Deliberately remove the completed first child before the second child finishes.
+    state
+        .kill_session(&first.delegation.child_session_id)
+        .unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let delta = inner.collect_persist_delta(pre_kill_watermark);
+        let changed = delta
+            .changed_delegations
+            .as_deref()
+            .expect("terminal child removal should mark the delegation dirty");
+        let saved = changed
+            .iter()
+            .find(|record| record.id == first.delegation.id)
+            .expect("removed child's terminal delegation should be included in persist delta");
+        assert!(saved.attempt.original_output_unavailable);
+    }
+    let first_page = state
+        .get_delegation_result_output(&parent_id, &first.delegation.id, 0, 4096)
+        .unwrap();
+    assert!(
+        first_page.summary_fallback,
+        "output endpoint falls back to clipped summary after child removal"
+    );
+    assert!(!first_page.output.contains(hidden_high_tail));
+    let first_wire = serde_json::to_value(
+        state
+            .get_delegation(&parent_id, &first.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        first_wire["delegation"]["attempt"]["originalOutputUnavailable"].is_null(),
+        "host-private availability flag must remain stripped from public wire JSON"
+    );
+
+    // Finish the second child (available-original control) to fire the all-mode fan-in.
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &second.delegation.child_session_id,
+        second_output,
+    );
+    state
+        .refresh_delegation_for_child_session(&second.delegation.child_session_id)
+        .unwrap();
+    let second_page = state
+        .get_delegation_result_output(&parent_id, &second.delegation.id, 0, 4096)
+        .unwrap();
+    assert!(!second_page.summary_fallback);
+    assert_eq!(second_page.output, second_output);
+
+    let wake = {
+        let inner = state.inner.lock().unwrap();
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == parent_id)
+            .unwrap();
+        parent
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains("All-mode fan-in after completed child removal") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .expect("second completion should fire the all-mode fan-in wake")
+    };
+    let (first_section, second_section) = wake
+        .split_once("\n\n---\n\n")
+        .expect("all-mode wake should contain both delegation result sections");
+    assert!(first_section.contains("### Removed completed explorer"));
+    assert!(second_section.contains("### Live sibling explorer"));
+
+    // Removed completed explorer: both Evidence and Findings guidance sections must
+    // report unavailable original + incompleteness and never emit a dead paging locator.
+    let (first_header, first_body) = first_section
+        .split_once("\n\nSummary:\n")
+        .expect("section should have header and summary");
+    assert!(
+        first_header.contains("Original child output is unavailable")
+            && first_header.contains("summary fallback")
+            && first_header.contains("incomplete"),
+        "Evidence guidance must explicitly report unavailable original and incompleteness: {first_header}"
+    );
+    assert!(!first_header.contains("For full output"));
+    assert!(!first_header.contains("\"outputOffset\":0"));
+    assert!(!first_header.contains("nextOffsetBytes"));
+    assert!(
+        first_body.contains("Findings incomplete.")
+            && first_body.contains("summary fallback")
+            && first_body.contains(&first.delegation.child_session_id),
+        "Findings guidance must explicitly report incompleteness and unavailable original: {first_body}"
+    );
+    assert!(first_body.contains("Visible low finding before truncation."));
+    assert!(!first_body.contains("Read the original with `termal_get_session_result`"));
+    assert!(!first_body.contains("\"outputOffset\":0"));
+    assert!(!first_body.contains("Findings:\n- None"));
+
+    // Live sibling control: exact original is available, so both guidance sections keep
+    // the real paging locator and never claim summary fallback.
+    let (second_header, second_body) = second_section
+        .split_once("\n\nSummary:\n")
+        .expect("sibling section should have header and summary");
+    assert!(
+        second_header
+            .contains("For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`")
+    );
+    assert!(second_header.contains("nextOffsetBytes"));
+    assert!(!second_header.contains("summary fallback"));
+    assert!(
+        second_body
+            .contains("Findings incomplete. Read the original with `termal_get_session_result`")
+    );
+    assert!(second_body.contains("\"outputOffset\":0"));
+    assert!(!second_body.contains("summary fallback"));
+
+    // Legacy restored record whose child session is absent and whose persisted
+    // `original_output_unavailable` flag defaulted to false must also avoid a dead locator
+    // during all-mode fan-in without any transcript I/O.
+    let legacy_state = test_app_state();
+    let legacy_parent = test_session_id(&legacy_state, Agent::Codex);
+    let legacy_sibling = legacy_state
+        .create_read_only_delegation(
+            &legacy_parent,
+            CreateDelegationRequest {
+                prompt: "Inspect sibling.".to_owned(),
+                title: Some("Legacy wait live sibling".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let legacy_record: DelegationRecord = serde_json::from_value(serde_json::json!({
+        "id": "delegation-explorer-legacy-absent",
+        "parentSessionId": legacy_parent,
+        "childSessionId": "session-absent-legacy-child",
+        "agent": "Codex",
+        "mode": "explorer",
+        "writePolicy": { "kind": "readOnly" },
+        "title": "Restored absent explorer",
+        "prompt": "Explore legacy module.",
+        "cwd": "/repo",
+        "status": "completed",
+        "createdAt": "2026-12-06T00:00:00Z",
+        "updatedAt": "2026-12-06T00:01:00Z",
+        "result": {
+            "delegationId": "delegation-explorer-legacy-absent",
+            "childSessionId": "session-absent-legacy-child",
+            "status": "completed",
+            "summary": "Clipped legacy summary.",
+            "findings": [{ "severity": "Low", "message": "Legacy low finding." }],
+            "findingsIncomplete": false,
+            "changedFiles": [],
+            "filesInspected": [],
+            "commandsRun": [],
+            "notes": []
+        }
+    }))
+    .unwrap();
+    assert!(!legacy_record.attempt.original_output_unavailable);
+    {
+        let mut inner = legacy_state.inner.lock().unwrap();
+        inner.delegations.push(legacy_record);
+    }
+    legacy_state
+        .create_delegation_wait(
+            &legacy_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![
+                    "delegation-explorer-legacy-absent".to_owned(),
+                    legacy_sibling.delegation.id.clone(),
+                ],
+                mode: DelegationWaitMode::All,
+                title: Some("Legacy absent-child fan-in".to_owned()),
+            },
+        )
+        .unwrap();
+    let legacy_page = legacy_state
+        .get_delegation_result_output(&legacy_parent, "delegation-explorer-legacy-absent", 0, 4096)
+        .unwrap();
+    assert!(legacy_page.summary_fallback);
+    finish_delegation_child_with_assistant_text(
+        &legacy_state,
+        &legacy_sibling.delegation.child_session_id,
+        second_output,
+    );
+    legacy_state
+        .refresh_delegation_for_child_session(&legacy_sibling.delegation.child_session_id)
+        .unwrap();
+    let legacy_wake = {
+        let inner = legacy_state.inner.lock().unwrap();
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == legacy_parent)
+            .unwrap();
+        parent
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains("Legacy absent-child fan-in") => Some(text.clone()),
+                _ => None,
+            })
+            .expect("sibling completion should fire the legacy absent-child fan-in")
+    };
+    let (legacy_section, _) = legacy_wake
+        .split_once("\n\n---\n\n")
+        .expect("legacy wake should contain both sections");
+    assert!(legacy_section.contains("### Restored absent explorer"));
+    let (legacy_header, legacy_body) = legacy_section
+        .split_once("\n\nSummary:\n")
+        .expect("legacy section should have header and summary");
+    assert!(
+        legacy_header.contains("Original child output is unavailable")
+            && legacy_header.contains("summary fallback")
+            && legacy_header.contains("incomplete"),
+        "legacy absent-child Evidence line must report unavailable original and incompleteness: {legacy_header}"
+    );
+    assert!(!legacy_header.contains("For full output"));
+    assert!(!legacy_header.contains("\"outputOffset\":0"));
+    assert!(
+        legacy_body.contains("Findings incomplete.")
+            && legacy_body.contains("summary fallback")
+            && legacy_body.contains("session-absent-legacy-child"),
+        "legacy absent-child Findings line must report incompleteness and unavailable original: {legacy_body}"
+    );
+    assert!(!legacy_body.contains("Read the original with `termal_get_session_result`"));
+    assert!(!legacy_body.contains("\"outputOffset\":0"));
+
+    // Reviewer control: removing a completed structured Reviewer's child session while a
+    // second child keeps an all-mode wait pending must leave the Reviewer contract intact.
+    let (review_state, _sender, review_parent) = mailbox_test_state();
+    let (review_id, review_child) =
+        install_required_review_delegation(&review_state, &review_parent);
+    let review_sibling = review_state
+        .create_read_only_delegation(
+            &review_parent,
+            CreateDelegationRequest {
+                prompt: "Inspect sibling during review.".to_owned(),
+                title: Some("Reviewer wait sibling".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    review_state
+        .create_delegation_wait(
+            &review_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![review_id.clone(), review_sibling.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Reviewer child removed control fan-in".to_owned()),
+            },
+        )
+        .unwrap();
+    let mut clean_review = structured_review_request();
+    clean_review.summary = "Clean structured review.".to_owned();
+    clean_review.findings.clear();
+    review_state
+        .submit_delegation_review_result(&review_child, clean_review)
+        .unwrap();
+    finish_delegation_child_with_assistant_text(&review_state, &review_child, "Review complete.");
+    review_state
+        .refresh_delegation_for_child_session(&review_child)
+        .unwrap();
+    review_state.kill_session(&review_child).unwrap();
+    {
+        let inner = review_state.inner.lock().unwrap();
+        let review_record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == review_id)
+            .unwrap();
+        assert!(
+            !review_record.attempt.original_output_unavailable,
+            "removing a completed Reviewer child must not alter Reviewer availability provenance"
+        );
+    }
+    finish_delegation_child_with_assistant_text(
+        &review_state,
+        &review_sibling.delegation.child_session_id,
+        second_output,
+    );
+    review_state
+        .refresh_delegation_for_child_session(&review_sibling.delegation.child_session_id)
+        .unwrap();
+    let review_wake = {
+        let inner = review_state.inner.lock().unwrap();
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == review_parent)
+            .unwrap();
+        parent
+            .queued_prompts
+            .iter()
+            .find_map(|queued| {
+                queued
+                    .pending_prompt
+                    .text
+                    .contains("Reviewer child removed control fan-in")
+                    .then(|| queued.pending_prompt.text.clone())
+            })
+            .expect("sibling completion should fire the reviewer control fan-in")
+    };
+    let (review_section, _) = review_wake
+        .split_once("\n\n---\n\n")
+        .expect("reviewer control wake should contain both sections");
+    assert!(review_section.contains("Findings:\n- None"));
+    assert!(!review_section.contains("Findings incomplete"));
+    assert!(!review_section.contains("summary fallback"));
+
+    // Cold completed explorer whose retained 64-message SQLite tail contains only
+    // non-result command records: fan-in must not perform transcript I/O or promise
+    // unconditional original availability, and must emit conditional cold-tail
+    // guidance acknowledging `summaryFallback: true` in both guidance sections.
+    let cold_state = test_app_state();
+    let cold_parent = test_session_id(&cold_state, Agent::Codex);
+    let cold_first = cold_state
+        .create_read_only_delegation(
+            &cold_parent,
+            CreateDelegationRequest {
+                prompt: "Inspect cold module.".to_owned(),
+                title: Some("Cold completed explorer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    let cold_second = cold_state
+        .create_read_only_delegation(
+            &cold_parent,
+            CreateDelegationRequest {
+                prompt: "Inspect warm sibling.".to_owned(),
+                title: Some("Cold wait warm sibling".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    cold_state
+        .create_delegation_wait(
+            &cold_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![
+                    cold_first.delegation.id.clone(),
+                    cold_second.delegation.id.clone(),
+                ],
+                mode: DelegationWaitMode::All,
+                title: Some("Cold child all-mode fan-in".to_owned()),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = cold_state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&cold_first.delegation.child_session_id)
+            .unwrap();
+        let result_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: result_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: long_summary_output.clone(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        for step in 0..SESSION_IN_MEMORY_MESSAGE_LIMIT {
+            let cmd_id = inner.next_message_id();
+            push_message_on_record(
+                &mut inner.sessions[child_index],
+                Message::Command {
+                    id: cmd_id,
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    command: format!("echo step-{step}"),
+                    command_language: Some("shell".to_owned()),
+                    output: format!("step-{step}"),
+                    output_language: Some("text".to_owned()),
+                    status: CommandStatus::Success,
+                },
+            );
+        }
+        inner.sessions[child_index].session.status = SessionStatus::Idle;
+    }
+    cold_state
+        .refresh_delegation_for_child_session(&cold_first.delegation.child_session_id)
+        .unwrap();
+    {
+        let mut inner = cold_state.inner.lock().unwrap();
+        inner.finish_body_sequence_commits();
+        persist_state(cold_state.persistence_path.as_ref(), &inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        let ids = inner
+            .sessions
+            .iter()
+            .map(|record| record.session.id.clone())
+            .collect::<Vec<_>>();
+        inner.trim_persisted_session_tails(watermark, &ids);
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_first.delegation.child_session_id)
+            .unwrap();
+        assert!(
+            cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT,
+            "finished explorer child should be trimmed cold before sibling completion"
+        );
+    }
+    finish_delegation_child_with_assistant_text(
+        &cold_state,
+        &cold_second.delegation.child_session_id,
+        second_output,
+    );
+    cold_state
+        .refresh_delegation_for_child_session(&cold_second.delegation.child_session_id)
+        .unwrap();
+    let cold_wake = {
+        let inner = cold_state.inner.lock().unwrap();
+        // Rendering the fan-in must not hydrate the cold child in memory.
+        let cold_child = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_first.delegation.child_session_id)
+            .unwrap();
+        assert!(cold_child.session.messages.len() < SESSION_IN_MEMORY_MESSAGE_LIMIT);
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == cold_parent)
+            .unwrap();
+        parent
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains("Cold child all-mode fan-in") => Some(text.clone()),
+                _ => None,
+            })
+            .expect("sibling completion should fire the cold-child fan-in")
+    };
+    let cold_page = cold_state
+        .get_delegation_result_output(&cold_parent, &cold_first.delegation.id, 0, 4096)
+        .unwrap();
+    assert!(
+        cold_page.summary_fallback,
+        "hydrating only the 64-command cold tail has no assistant candidate and returns summaryFallback=true"
+    );
+    let (cold_section, _) = cold_wake
+        .split_once("\n\n---\n\n")
+        .expect("cold-child wake should contain both sections");
+    assert!(cold_section.contains("### Cold completed explorer"));
+    let (cold_header, cold_body) = cold_section
+        .split_once("\n\nSummary:\n")
+        .expect("cold section should have header and summary");
+    assert!(
+        cold_header.contains("cold on disk")
+            && cold_header.contains("summaryFallback: true")
+            && cold_header.contains("incomplete")
+            && cold_header.contains("\"outputOffset\":0"),
+        "cold Evidence guidance must be conditional and acknowledge summaryFallback: {cold_header}"
+    );
+    assert!(!cold_header.contains("For full output add"));
+    assert!(
+        cold_body.contains("Findings incomplete.")
+            && cold_body.contains("cold transcript")
+            && cold_body.contains("summaryFallback: true")
+            && cold_body.contains("\"outputOffset\":0"),
+        "cold Findings guidance must be conditional and acknowledge summaryFallback: {cold_body}"
+    );
+    assert!(!cold_body.contains("Read the original with `termal_get_session_result`"));
+    let _ = fs::remove_file(cold_state.persistence_path.as_path());
+}
+
 fn assert_explorer_result_delivery(
     output: &str,
     expected_severities: &[&str],
