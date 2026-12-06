@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed as abca866e783c965e2061dbabe6c926d2768e9dfe on origin/master (clean carry of reviewed candidate 963bcae8): in test builds the Codex account request, sign-in and process-exit limits are the shared deadlock guard, guard expiry fails the owning fixture, and the tests' own waits follow explicit signals; production limits unchanged. Cause established from traced runs: one mechanism (a real-time account wait running out around the re-executed test binary) gives 409 before the request is answered, NeedsLogin while enrolling, Unknown afterwards. FULL test-02441d2f PASS, release test-2c493872 PASS, installed 08:23:50Z. Independent evaluation a6f0a37fc0fd44c2bec425ba04b34299: 4/4 pass. Follow-up Low tracked as w-92d6ddfcddf4.",
+    "completed_at": "2026-12-06T09:06:46.517031400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

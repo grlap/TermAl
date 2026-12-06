@@ -1,0 +1,30 @@
+{
+  "id": "01a24a8b-f2f5-7572-91b1-a3870af819a5",
+  "external_ref": null,
+  "title": "Diagnose satellite durability admission failure in the Windows draining-placement test",
+  "outcome": "The Windows placement_refuses_draining test reaches its intended assertion deterministically. Its satellite failed before ENTRY_CONFIGURED with a durability admission error during a FULL gate for the delegation parser. Establish why the affected fixture missed the handoff and make the smallest evidence-backed correction while preserving the product's real durability requirements.",
+  "acceptance": [
+    "Retained run evidence identifies the failed satellite operation and distinguishes an affected fixture's durability failure from concurrent unrelated writer diagnostics.",
+    "A deterministic regression or equivalent controlled fixture check exercises the diagnosed failure point without real-time assertions or synthetic load, and the corrected draining-placement test reaches and checks the expected placement refusal.",
+    "The correction preserves the real durability acknowledgement and leaf failure reporting; the exact candidate passes focused validation and the normal independent review and FULL gate if source changes land."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "federation",
+    "full-gate",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

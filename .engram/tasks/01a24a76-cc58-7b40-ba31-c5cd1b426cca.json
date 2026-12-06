@@ -1,0 +1,28 @@
+{
+  "id": "01a24a76-cc58-7b40-ba31-c5cd1b426cca",
+  "external_ref": null,
+  "title": "Move detached-launch notice handling out of the per-turn check module",
+  "outcome": "Resolve the Claude Round 3 Low finding about the growth of src/engram_turn_checks.rs from the detached-launch feedback change. Once that change lands, put its launch-notice collection and publication alongside test-run observations where appropriate, reusing the existing state and call paths. Keep this independently reviewable from the correctness fix.",
+  "acceptance": [
+    "The detached-launch notice collection and publication no longer enlarge src/engram_turn_checks.rs, and their existing entry points and behavior stay intact.",
+    "Existing focused coverage for early launch feedback, pending verification and terminal receipts passes on the refactor."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "maintainability",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

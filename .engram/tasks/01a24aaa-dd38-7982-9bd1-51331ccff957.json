@@ -1,0 +1,28 @@
+{
+  "id": "01a24aaa-dd38-7982-9bd1-51331ccff957",
+  "external_ref": null,
+  "title": "Share eligibility predicate, formatter, and exhaustive ack matching across unassociated-launch notices",
+  "outcome": "Eliminate eligibility filter and wording drift between wait-creation notices and transcript unassociated-launch notices using one shared helper with exhaustive TestRunVerificationAck matching.",
+  "acceptance": [
+    "Wait-creation notices in src/test_run_waits.rs and transcript/next-prompt notices share one eligibility predicate and formatter with consistent terminology and exhaustive TestRunVerificationAck matching (no catch-all arm).",
+    "Existing detached-focused and test-run-wait notice tests pass on the shared helper."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

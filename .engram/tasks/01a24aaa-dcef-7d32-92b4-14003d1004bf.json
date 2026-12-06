@@ -1,0 +1,28 @@
+{
+  "id": "01a24aaa-dcef-7d32-92b4-14003d1004bf",
+  "external_ref": null,
+  "title": "Publish early unassociated-launch notices after Engram-reported-end output closure",
+  "outcome": "Evaluate and publish early unassociated-launch notices after finish_launcher_outputs in note_engram_reported_end_with_settlement so all launcher-output closure paths share the same early feedback timing.",
+  "acceptance": [
+    "When note_engram_reported_end_with_settlement closes pending launcher outputs via finish_launcher_outputs without associating a tracked bound run, early unassociated-launch transcript and next-prompt notices are collected and published once.",
+    "A deterministic test exercises Engram-reported-end output closure and verifies early notice publication."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

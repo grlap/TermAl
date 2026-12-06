@@ -1,0 +1,28 @@
+{
+  "id": "01a24aaa-dcb1-7213-a0be-4c5788a21cc4",
+  "external_ref": null,
+  "title": "Clarify test-run wait creation notice wording for mode=any waits",
+  "outcome": "Keep wait-creation unassociated notices accurate for mode=any waits without promising a wake on the warned run when another run may consume the wait first.",
+  "acceptance": [
+    "Wait-creation unassociated notices in src/test_run_waits.rs do not promise that a mode=any wait will resume on the warned run's outcome when another run can settle and consume the wait first.",
+    "A deterministic test verifies the wait-creation notice wording for mode=any waits."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

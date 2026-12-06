@@ -1,0 +1,28 @@
+{
+  "id": "01a24aaa-dd95-7c81-ac0f-8c0cd9392c11",
+  "external_ref": null,
+  "title": "Remove internal turn_registered_bound_runs assertion in detached-focused test helper",
+  "outcome": "Keep detached-focused regression tests strictly behavior-based by removing the internal turn_registered_bound_runs field assertion and explicitly asserting the successor-turn run in Case D.",
+  "acceptance": [
+    "register_bound_committed_run_via_api in src/tests/engram_verification_detached_focused.rs asserts observable behavior rather than reading the internal turn_registered_bound_runs field, and Case D explicitly asserts the successor-turn run's notice behavior.",
+    "Focused detached-focused verification tests pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

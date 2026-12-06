@@ -1,0 +1,28 @@
+{
+  "id": "01a24aaa-dc4d-7183-880c-0d09130ea8d9",
+  "external_ref": null,
+  "title": "Match open launcher observations by run compatibility in engram_verification_record_unassociable_locked",
+  "outcome": "Narrow engram_verification_record_unassociable_locked open-observation checks to run-compatible launcher invocations so an unrelated concurrent detached launcher in the same worktree does not defer another run's early unassociated warning or settlement.",
+  "acceptance": [
+    "engram_verification_record_unassociable_locked ignores open pending_launcher_outputs whose invocation cannot validly report the registered run's artifact (such as mismatched focused worker arguments or mode), without weakening owner, runtime, worktree, or request identity checks.",
+    "A deterministic regression covers a historical conflicting-STARTED Codex close while a different direct detached focused launcher invocation remains open in the same worktree, verifying immediate transcript, next-prompt, and wait-creation notice delivery for the historical run."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
