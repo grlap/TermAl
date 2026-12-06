@@ -24,12 +24,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The approved five-point test rule (no test expects completion within a time or compares measured times; the shared deadlock guard is the only time limit; no stress, load or scale tests in the unit suite; acceptance never requires proof by elapsed time or load; reviewers report each as Medium) is written into AGENTS.md, CLAUDE.md, the coder test checks, the testing reviewer lens, the team-roles bans, the coordinator and evaluator role references and the acceptance-criteria guidance. Landed as a31429221f9ec86be1805db4e9ca115067b83ed8 on origin/master (10 Markdown files, no installation). Clean review pair on the exact commit, doc-link gate passed on the exact input, post-landing check test-8a1bc652-a64e-4ea1-b492-c1f98164f056 passed in the named root, independent acceptance evaluation recorded with all 5 criteria passed.",
+    "completed_at": "2026-12-06T03:07:39.546258100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
