@@ -91,6 +91,66 @@ fn explorer_duplicate_findings_under_distinct_nested_headings_mark_incomplete() 
 }
 
 #[test]
+fn explorer_additional_findings_and_bare_colon_bullets_cannot_yield_clean_empty_packet() {
+    for output in [
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\n## Additional findings\n- High: Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nFiles Inspected:\n- None\n## Additional findings\n- High: Reject malformed headers.",
+        "## Additional findings\n- High: Reject malformed headers.\n\n## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High: Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High (src/wire.rs:42): Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High ( src/wire.rs:42 ): Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High ( line 42 ): Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High (legacy/src/wire.rs:42 - Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High (legacy/src/wire.rs:42 - Reject malformed headers (including empty values).",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High `src/x.rs - Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High `legacy/src/wire.rs:42 - Reject malformed `Host` header.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High `src/Integration Tests — Windows.rs:42` - Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- **High.** Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- **High** Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High severity: Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High priority: Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- Severity: High — Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n1) High: Reject malformed headers.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- High: 0 byte write truncates the file.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n## Informational and actionable findings\n- **High · Reject malformed headers.**",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n## High: Findings disappear",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n## [High] Priority queue drops jobs",
+    ] {
+        let (response, wake) = explorer_result_and_resume_wake(output);
+        let compact = serde_json::to_value(&response.result).unwrap();
+        assert_eq!(
+            (
+                compact["findingsIncomplete"].as_bool(),
+                wake.contains("Findings:\n- None")
+            ),
+            (Some(true), false),
+            "additional findings / bare-colon bullets must never produce a clean empty packet: {wake}"
+        );
+        assert!(wake.contains("Findings incomplete"));
+        assert!(wake.contains(&response.result.delegation_id));
+        assert!(wake.contains("termal_get_session_result"));
+    }
+
+    // Mixed informational/non-actionable headings inside Findings must never
+    // silently drop subsequent findings or clear findingsIncomplete.
+    for output in [
+        "## Result\nStatus: completed\nSummary: Two findings.\nFindings:\n- High src/a.rs:1 - First issue.\nNon-actionable observations:\n- Low src/b.rs:2 - Second issue.\nFiles Inspected:\n- None",
+        "## Result\nStatus: completed\nSummary: Two findings.\n## Findings\n### Parser\n- **High · First issue.**\n### Low and informational findings\n- **Low · Second issue.**\n## Files Inspected\n- None",
+    ] {
+        assert_explorer_result_delivery(output, &["High", "Low"], true);
+    }
+
+    // Explicit zero-count severity breakdown, Note prose, and Low risk prose
+    // outside Findings (in Notes) still yield a clean empty packet.
+    let (clean_response, clean_wake) = explorer_result_and_resume_wake(
+        "## Result\nStatus: completed\nSummary: Clean review.\nFindings:\n- None\nNotes:\n- High: 0\n- High severity: 0\n- **High** — 0 findings\n- High (src/wire.rs:42): 0 findings\n- High `src/a — b.rs` — 0 findings\n- Medium: none\n- Low: 0 findings\n- Note: only the parser changed.\n- Low risk: narrow change.\nFiles Inspected:\n- None",
+    );
+    assert_eq!(clean_response.result.findings_incomplete, Some(false));
+    assert!(clean_wake.contains("Findings:\n- None"));
+    assert!(!clean_wake.contains("Findings incomplete"));
+}
+
+#[test]
 fn explorer_preamble_subsection_findings_cannot_yield_clean_empty_packet() {
     for output in [
         "## Findings\n\n### Input validation\n- **High · Reject missing headers.**\n\n## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None",
@@ -152,18 +212,23 @@ fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
         false,
     );
 
-    // Same-level sibling `### Resolved issues` under `### Findings` must exit
-    // capture instead of promoting resolved items into actionable findings.
-    let same_level_sibling = "## Result\nStatus: completed\nSummary: Review finished.\n### Findings\n- None\n\n### Resolved issues\n- **High · Reject invalid IDs.** Fixed in this revision.";
-    let (response, wake) = explorer_result_and_resume_wake(same_level_sibling);
-    assert!(
-        response.result.findings.is_empty(),
-        "same-level sibling under ### Findings must not promote resolved items into findings: {:?}",
-        response.result.findings
-    );
-    assert_eq!(response.result.findings_incomplete, Some(true));
-    assert!(wake.contains("Findings incomplete"));
-    assert!(!wake.contains("Findings:\n- None"));
+    // Same-level sibling `### Resolved issues` / `### Resolved findings` under
+    // `### Findings` must exit capture instead of promoting resolved items into
+    // actionable findings.
+    for sibling_heading in ["### Resolved issues", "### Resolved findings"] {
+        let same_level_sibling = format!(
+            "## Result\nStatus: completed\nSummary: Review finished.\n### Findings\n- None\n\n{sibling_heading}\n- **High · Reject invalid IDs.** Fixed in this revision."
+        );
+        let (response, wake) = explorer_result_and_resume_wake(&same_level_sibling);
+        assert!(
+            response.result.findings.is_empty(),
+            "same-level sibling {sibling_heading} under ### Findings must not promote resolved items into findings: {:?}",
+            response.result.findings
+        );
+        assert_eq!(response.result.findings_incomplete, Some(true));
+        assert!(wake.contains("Findings incomplete"));
+        assert!(!wake.contains("Findings:\n- None"));
+    }
 
     // Deeper subsection `#### Input validation` and pure severity grouping
     // headings like `#### High Severity` or `#### **High** Severity` under

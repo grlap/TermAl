@@ -1310,13 +1310,58 @@ fn is_delegation_review_severity_grouping_heading(heading_body: &str) -> bool {
         )
 }
 
-fn is_unambiguous_severity_heading(heading_body: &str) -> bool {
-    if parse_delegation_review_actionable_finding_line(heading_body).is_some()
-        || is_unambiguous_compact_finding_line(heading_body)
+const SEVERITY_PREFIX_SEPARATORS: [&str; 7] = [" · ", " — ", " – ", " - ", ": ", ":** ", ".** "];
+
+fn strip_severity_prefix_separator(text: &str) -> Option<&str> {
+    SEVERITY_PREFIX_SEPARATORS
+        .iter()
+        .find_map(|separator| text.strip_prefix(separator))
+}
+
+fn is_explicit_zero_finding_value(value: &str) -> bool {
+    let trimmed = value
+        .trim()
+        .trim_matches(|ch: char| matches!(ch, '*' | '`' | '.'))
+        .trim();
+    [
+        "none",
+        "no findings",
+        "no issues found",
+        "0",
+        "0 findings",
+        "0 finding",
+        "0 issues",
+        "0 issue",
+        "0 items",
+        "0 item",
+    ]
+    .iter()
+    .any(|marker| trimmed.eq_ignore_ascii_case(marker))
+}
+
+fn strip_optional_severity_prefix(text: &str) -> &str {
+    let trimmed = text.trim();
+    let without_bold = trimmed.strip_prefix("**").unwrap_or(trimmed);
+    if without_bold
+        .get(.."severity".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("severity"))
     {
-        return true;
+        let rest = &without_bold["severity".len()..];
+        let rest = rest
+            .strip_prefix(":**")
+            .or_else(|| rest.strip_prefix("**:"))
+            .or_else(|| rest.strip_prefix(':'));
+        if let Some(after_colon) = rest {
+            return after_colon.trim_start();
+        }
     }
-    let trimmed = heading_body.trim().trim_start_matches("**");
+    trimmed
+}
+
+fn is_unambiguous_severity_prefixed_text(text: &str) -> bool {
+    let text = strip_optional_severity_prefix(text);
+    let bold_wrapped = text.starts_with("**");
+    let trimmed = text.trim_start_matches("**");
     let bracketed = trimmed.starts_with('[');
     let stripped = trimmed.trim_start_matches('[').trim_start();
     let Some(sev_end) = stripped.find(|ch: char| !ch.is_ascii_alphabetic()) else {
@@ -1327,24 +1372,45 @@ fn is_unambiguous_severity_heading(heading_body: &str) -> bool {
         return false;
     }
     let after_severity = &stripped[sev_end..];
-    let rest = if bracketed {
-        let after_bracket = after_severity
-            .strip_prefix(']')
-            .unwrap_or(after_severity)
-            .trim_start_matches("**");
-        if after_severity.starts_with(']')
-            && after_bracket.starts_with(char::is_whitespace)
-            && !after_bracket.trim().is_empty()
-        {
-            return true;
-        }
-        after_bracket
+    let (rest, wrapped_with_badge) = if bracketed {
+        let Some(after_bracket) = after_severity.strip_prefix(']') else {
+            return false;
+        };
+        (after_bracket.trim_start_matches("**"), true)
+    } else if bold_wrapped && let Some(after_bold) = after_severity.strip_prefix("**") {
+        (after_bold, true)
     } else {
-        after_severity.trim_start_matches("**")
+        (after_severity, false)
     };
-    [" · ", " — ", " – ", " - ", ": ", ":** "]
-        .iter()
-        .any(|separator| rest.starts_with(separator) && !rest[separator.len()..].trim().is_empty())
+    if let Some(tail) = strip_severity_prefix_separator(rest) {
+        return !tail.trim().is_empty() && !is_explicit_zero_finding_value(tail);
+    }
+    if let Some(after_ws) = rest.strip_prefix(char::is_whitespace) {
+        let after_ws = after_ws.trim_start();
+        let word_end = after_ws
+            .find(|ch: char| !ch.is_ascii_alphabetic())
+            .unwrap_or(after_ws.len());
+        let word = &after_ws[..word_end];
+        if word.eq_ignore_ascii_case("severity") || word.eq_ignore_ascii_case("priority") {
+            let after_qualifier = after_ws[word_end..].trim_start_matches("**");
+            if let Some(tail) = strip_severity_prefix_separator(after_qualifier) {
+                return !tail.trim().is_empty() && !is_explicit_zero_finding_value(tail);
+            }
+            if after_qualifier.trim().is_empty() {
+                return false;
+            }
+        }
+    }
+    wrapped_with_badge
+        && rest.starts_with(char::is_whitespace)
+        && !rest.trim().is_empty()
+        && !is_explicit_zero_finding_value(rest)
+}
+
+fn is_unambiguous_severity_heading(heading_body: &str) -> bool {
+    parse_delegation_review_actionable_finding_line(heading_body).is_some()
+        || is_unambiguous_compact_finding_line(heading_body)
+        || is_unambiguous_severity_prefixed_text(heading_body)
 }
 
 fn parse_delegation_review_findings_impl(
@@ -1451,44 +1517,42 @@ fn parse_delegation_review_compact_finding_line(line: &str) -> Option<Delegation
     parse_delegation_finding_line(line)
 }
 
-fn is_unambiguous_compact_finding_line(line: &str) -> bool {
-    let text = normalize_delegation_result_list_item(line);
-    if text.is_empty()
-        || text.starts_with('#')
-        || text.starts_with('|')
-        || is_delegation_no_findings_marker(text)
-    {
-        return false;
-    }
-    let Some((head, message)) = text.split_once(" - ") else {
-        return false;
-    };
-    let head = head.trim();
-    let message = message.trim();
-    if head.is_empty() || message.is_empty() {
-        return false;
-    }
-    let (severity, location) = if let Some((sev, loc)) = head.split_once(char::is_whitespace)
-        && is_delegation_review_severity(sev.trim())
-        && loc
+fn is_valid_compact_finding_head(head: &str) -> bool {
+    let (severity, location) = if let Some((sev, loc)) = head.split_once(char::is_whitespace) {
+        let unwrapped = loc
             .trim()
-            .strip_prefix('`')
-            .and_then(|s| s.strip_suffix('`'))
-            .is_some_and(|inner| !inner.is_empty() && !inner.contains('`'))
-    {
-        (sev.trim(), loc.trim())
+            .strip_prefix('(')
+            .and_then(|inner| inner.strip_suffix(')'))
+            .map(str::trim)
+            .unwrap_or_else(|| loc.trim());
+        if is_delegation_review_severity(sev.trim())
+            && unwrapped
+                .strip_prefix('`')
+                .and_then(|s| s.strip_suffix('`'))
+                .is_some_and(|inner| !inner.is_empty() && !inner.contains('`'))
+        {
+            (sev.trim(), unwrapped)
+        } else {
+            parse_delegation_finding_head(head)
+        }
     } else {
         parse_delegation_finding_head(head)
     };
     if !is_delegation_review_severity(severity) {
         return false;
     }
+    let location = location
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .map(str::trim)
+        .unwrap_or(location);
     let backticked_inner = location
         .strip_prefix('`')
         .and_then(|s| s.strip_suffix('`'))
         .filter(|inner| !inner.is_empty() && !inner.contains('`'));
     // Outside `Findings:`, require either a non-Note bare severity head
-    // (`High - ...`), a file/line or filename location (`High src/wire.rs:42 - ...`,
+    // (`High - ...` / `High: ...`), a file/line or filename location
+    // (`High src/wire.rs:42 - ...`, `High (src/wire.rs:42): ...`,
     // `High `src/Integration Tests.rs` - ...`, `High `Cargo.toml` - ...`),
     // or `line N` so ordinary prose like `Low risk - narrow change.`,
     // `Low compatibility risk on Windows/macOS for this change - ...`, or
@@ -1504,6 +1568,108 @@ fn is_unambiguous_compact_finding_line(line: &str) -> bool {
         || location
             .strip_prefix("line ")
             .is_some_and(|n| looks_like_delegation_line_spec(n.trim()))
+}
+
+enum CompactSeparatorScan {
+    Matched,
+    ExplicitZero,
+    NoMatch { saw_wrapper: bool },
+}
+
+fn scan_compact_finding_separators(text: &str, group_wrappers: bool) -> CompactSeparatorScan {
+    // Single left-to-right scan tracking optional backtick/paren wrapper spans
+    // and outside token count. Every valid `head` has at most the severity
+    // token plus one location token (possibly backtick-quoted or parenthesized
+    // with spaces) or `line N` (two tokens), so scanning stops as soon as a
+    // fourth token starts outside active wrappers.
+    let mut in_backticks = false;
+    let mut in_parens = false;
+    let mut in_token = false;
+    let mut saw_wrapper = false;
+    let mut outside_tokens = 0usize;
+    for (index, ch) in text.char_indices() {
+        if group_wrappers && ch == '`' {
+            saw_wrapper = true;
+            if !in_backticks && !in_parens && !in_token {
+                outside_tokens += 1;
+                if outside_tokens > 3 {
+                    break;
+                }
+                in_token = true;
+            }
+            in_backticks = !in_backticks;
+            continue;
+        }
+        if in_backticks {
+            continue;
+        }
+        if in_parens {
+            if ch == ')' {
+                in_parens = false;
+            }
+            continue;
+        }
+        if group_wrappers && ch == '(' && outside_tokens == 1 && !in_token {
+            saw_wrapper = true;
+            outside_tokens += 1;
+            in_token = true;
+            in_parens = true;
+            continue;
+        }
+        let tail = &text[index..];
+        if let Some(message) = [" - ", " — ", " – ", " · ", ": "]
+            .iter()
+            .find_map(|separator| tail.strip_prefix(separator))
+        {
+            let head = text[..index].trim();
+            let message = message.trim();
+            if !head.is_empty() && !message.is_empty() && is_valid_compact_finding_head(head) {
+                if is_explicit_zero_finding_value(message) {
+                    return CompactSeparatorScan::ExplicitZero;
+                }
+                return CompactSeparatorScan::Matched;
+            }
+        }
+        if ch.is_whitespace() {
+            in_token = false;
+        } else if !in_token {
+            outside_tokens += 1;
+            if outside_tokens > 3 {
+                break;
+            }
+            in_token = true;
+        }
+    }
+    CompactSeparatorScan::NoMatch { saw_wrapper }
+}
+
+fn is_unambiguous_compact_finding_line(line: &str) -> bool {
+    let text = normalize_delegation_result_list_item(line);
+    if text.is_empty()
+        || text.starts_with('#')
+        || text.starts_with('|')
+        || is_delegation_no_findings_marker(text)
+    {
+        return false;
+    }
+    if is_unambiguous_severity_prefixed_text(text) {
+        return true;
+    }
+    let Some((first_word, _)) = text.split_once(char::is_whitespace) else {
+        return false;
+    };
+    if !is_delegation_review_severity(first_word) {
+        return false;
+    }
+    match scan_compact_finding_separators(text, true) {
+        CompactSeparatorScan::Matched => true,
+        CompactSeparatorScan::ExplicitZero => false,
+        CompactSeparatorScan::NoMatch { saw_wrapper: true } => matches!(
+            scan_compact_finding_separators(text, false),
+            CompactSeparatorScan::Matched
+        ),
+        CompactSeparatorScan::NoMatch { saw_wrapper: false } => false,
+    }
 }
 
 fn dedupe_and_bound_delegation_findings(findings: &mut Vec<DelegationFinding>) -> bool {
@@ -1846,9 +2012,11 @@ fn normalize_delegation_result_list_item(line: &str) -> &str {
         .or_else(|| line.trim().strip_prefix("* "))
         .unwrap_or_else(|| line.trim())
         .trim();
-    if let Some((number, item)) = text.split_once(". ")
-        && !number.is_empty()
-        && number.bytes().all(|byte| byte.is_ascii_digit())
+    let digits_len = text.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_len > 0
+        && let Some(item) = text[digits_len..]
+            .strip_prefix(". ")
+            .or_else(|| text[digits_len..].strip_prefix(") "))
     {
         return item.trim();
     }
