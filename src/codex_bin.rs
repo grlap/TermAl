@@ -27,7 +27,11 @@
 // `"command started"` / `"command completed"` display strings the
 // session sidebar expects. Called from `codex_app_requests.rs`.
 
-use super::*;
+use crate::host_command::Command;
+use anyhow::{Result, anyhow};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 
 /// Handles Codex command.
 pub(crate) fn codex_command() -> Result<Command> {

@@ -2,7 +2,8 @@
 // Does not discover runs, index artifacts, or grant verification credit.
 // Split from test_run_registration.rs's global allowed-directory scan.
 
-use super::*;
+use std::fs;
+use std::path::Path as FsPath;
 pub(crate) fn test_run_registration_target(common: &FsPath, run: &FsPath) -> bool {
     let Ok(common) = fs::canonicalize(common) else {
         return false;

@@ -38,7 +38,7 @@
 // for either, which is ergonomic but weakens the type-level contract at
 // call sites that currently rely on `&str` conventions.
 
-use super::*;
+use serde::{Deserialize, Serialize};
 
 macro_rules! define_typed_id {
     ($name:ident, $doc:expr) => {

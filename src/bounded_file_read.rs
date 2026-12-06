@@ -2,7 +2,13 @@
 // delegation paths. The file opening and identity checks come from the former
 // schema-1 checker.
 
-use super::*;
+use anyhow::{Result, bail};
+use std::path::Path as FsPath;
+#[cfg(all(test, unix))]
+use std::path::PathBuf;
+#[cfg(all(test, unix))]
+use std::sync::Mutex;
+use std::{fs, io};
 
 /// Read bounded bytes and the metadata of the one file version they
 /// came from: the path, the opened handle and the path again after the

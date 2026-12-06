@@ -9,7 +9,7 @@ quotes. Does not own the writer loop (app_boot.rs), the SQL (persist.rs) or
 fence resolution (persist_fence.rs). New file.
 */
 
-use super::*;
+use std::time::Duration;
 
 /// A tick at least this slow writes one log line; faster ticks write none.
 pub(crate) const PERSIST_SLOW_TICK_LOG_THRESHOLD: Duration = Duration::from_secs(1);

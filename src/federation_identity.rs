@@ -2,7 +2,10 @@
 // Does not own credentials, transport, placement mutation or SQLite writes.
 // New foundation shared by the registry and federation link; not an extraction.
 
-use super::*;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub(crate) const FEDERATION_STALE_AUTHORITY: &str =
     "federation authority changed; refresh enrollment and retry";

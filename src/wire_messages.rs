@@ -23,7 +23,15 @@
 // `submit_mcp_elicitation`, `submit_codex_app_request`), but those
 // routes are thin; all the vocabulary lives here.
 
-use super::*;
+use crate::api_sse::FileChangeSummaryEntry;
+use crate::engram_host_adapter::EngramControlCard;
+use crate::persisted_state::session_flag_is_false;
+use crate::test_run_cards::{TestRunCardSnapshot, test_run_card_preview_text};
+use crate::turns::{make_preview, prompt_preview_text};
+use crate::wire::{ApprovalDecision, Author, ChangeType, CommandStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Enumerates parallel agent states.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]

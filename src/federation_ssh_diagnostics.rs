@@ -1,7 +1,8 @@
 // Owns bounded SSH stderr classification and exit observations for the owned
 // child. Does not expose raw diagnostics, grant authority or replace cleanup.
 
-use super::*;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 pub(crate) const FEDERATION_SSH_DIAGNOSTIC_BYTES: usize = 4096;
 
 #[derive(Default)]

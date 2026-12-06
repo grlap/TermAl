@@ -80,7 +80,57 @@
 // api.rs can now stay focused on axum HTTP route handlers + the
 // `impl AppState` block.
 
-use super::*;
+use crate::MessageSequence;
+use crate::acceptance_evaluation::{
+    AcceptanceCriterionBinding, acceptance_evaluation_receipt_extract,
+};
+use crate::acceptance_evaluation_attempts::AcceptanceEvaluationAttemptHistory;
+use crate::acceptance_evidence_selection::AcceptanceSelectedEvidence;
+use crate::acceptance_settings::AcceptanceEvaluatorDefaults;
+use crate::acceptance_source::{
+    AcceptanceSourcePayload, deserialize_acceptance_optional_source_id,
+};
+use crate::codex_reviewer_mcp::CodexReviewerMcpObservation;
+use crate::delegation_review_attempts::{ReviewAttemptProvenance, ReviewAttemptReadState};
+use crate::delegations::{
+    default_delegation_result_output_page_bytes, delegation_result_for_policy,
+    delegation_result_for_record, is_zero_count, truncate_chars,
+};
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramProjectSettings, default_engram_execution_observability,
+};
+use crate::engram_named_root_binding::EngramWorkNamingToken;
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_roots::{AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot};
+use crate::engram_store_transient::ENGRAM_STORE_TRANSIENT_API_CODE;
+use crate::gemini::GeminiReasoning;
+use crate::mailbox_relay_errors::NATIVE_MAILBOX_HOME_ASSOCIATION_MISSING_CODE;
+use crate::mailbox_relay_routes::UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE;
+use crate::orchestrators::{OrchestratorInstance, is_false};
+use crate::output_encoding::{Json, OutputLimitResponse, ResponseMutationOutcome};
+use crate::project_environment::ProjectEnvironment;
+use crate::prompt_delivery::{PromptDeliveryView, ProviderHandoffHistoryView, ProviderHandoffView};
+use crate::queue_pause_reason::QueuePauseReason;
+use crate::session_runtime::AcpAgent;
+use crate::state_lock_observer::StateLockBlock;
+use crate::test_run_cards::TestRunCardSnapshot;
+use crate::test_run_transport_projection::{
+    SessionTestRunActivitySnapshot, TestRunActivitiesSnapshot, TestRunOverviewSnapshot,
+};
+use crate::test_run_waits::{TestRunWaitConsumedReason, TestRunWaitRecord};
+use crate::test_runs::TestRunSummary;
+use crate::turns::{AppPreferences, LOCAL_REMOTE_ID, RemoteConfig, default_local_remote_id};
+use crate::wire_messages::{
+    MailboxMessageSource, McpElicitationAction, Message, ParallelAgentProgress, PendingPrompt,
+};
+use anyhow::{Context, Result, bail};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 
 /// In-process classifier metadata for `ApiError`.
 ///

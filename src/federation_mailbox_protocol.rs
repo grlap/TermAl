@@ -2,7 +2,24 @@
 // Does not authenticate channels or store mail and sender retry intents. New
 // domain protocol beside mailboxes.rs; standalone mailbox APIs stay unchanged.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_delivery::FederationDelivery;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationSessionIdentity,
+};
+use crate::federation_mailbox_alias::FederationMailboxAliasBasis;
+use crate::federation_mailbox_reads::{
+    FEDERATION_MAILBOX_FROZEN_KEYS, FEDERATION_MAILBOX_PAGE_BYTES, FEDERATION_MAILBOX_READ_TTL_MS,
+    FederationMailboxReadCache, federation_mailbox_read_now_ms,
+};
+use crate::mailboxes::{MAX_MAILBOX_BODY_BYTES, MAX_MAILBOX_METADATA_BYTES};
+use crate::state::{SessionRecord, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
 
 pub(crate) const FEDERATION_MAILBOX_SCHEMA_VERSION: &str = "2";
 pub(crate) const FEDERATION_MAILBOX_WIRE_VERSION: u16 = 2;

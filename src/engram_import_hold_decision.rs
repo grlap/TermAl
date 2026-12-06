@@ -5,7 +5,13 @@
 // its persistence or activation, any lock, any dispatch or handoff path, or
 // any hold installation or release; nothing in production calls it yet.
 
-use super::*;
+use crate::engram_import_reconciliation::{
+    EngramImportAssociationState, EngramImportCoverage, EngramImportEntryState,
+    EngramImportFencePhase, EngramImportOriginalBinding, EngramImportReconciliationJournal,
+    EngramImportReconciliationRecord, EngramImportReconciliationScope,
+    EngramImportReconciliationState,
+};
+use anyhow::Result;
 
 #[cfg_attr(not(test), allow(dead_code))]
 /// The exact scope of one dispatch candidate, as its caller knows it.

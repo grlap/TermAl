@@ -17,11 +17,18 @@
 // other Unix hosts end only the server. The keeper signals only its own
 // unreaped children, whose pids cannot be reused while they stay unreaped.
 
-use super::*;
+use crate::host_command::Command;
+#[cfg(test)]
+use anyhow::anyhow;
+use anyhow::{Context, Result, bail};
+#[cfg(test)]
+use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::sync::atomic::AtomicI32;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::{fs, io};
 
 /// The first argument that selects keeper mode in the TermAl executable.
 pub(crate) const CODEX_KEEPER_MODE: &str = "__codex-keeper";

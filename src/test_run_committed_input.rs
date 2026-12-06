@@ -10,7 +10,8 @@
 // decision: it reports what the launcher recorded and infers nothing from
 // any other field. New module, declared beside src/test_runs_disk.rs.
 
-use super::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The only input kind the launcher records today.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]

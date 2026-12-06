@@ -1,7 +1,18 @@
 // Encoded HTTP/SSE output has one safety budget. Domain data and transcript
 // retention remain owned by their existing producers.
 
-use super::*;
+use crate::federation_crypto::FEDERATION_MAC_HEADER;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::http::StatusCode;
+use axum::response::sse::Event;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::io;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const MAX_ENCODED_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(test)]
@@ -482,7 +493,12 @@ pub(crate) async fn output_limit_http_guard(
 #[cfg(test)]
 mod output_encoding_tests {
     use super::*;
+    use axum::Router;
+    use axum::response::sse::Sse;
+    use axum::routing::post;
     use serde::ser::{SerializeSeq, Serializer};
+    use std::convert::Infallible;
+    use std::sync::Arc;
     use tower::ServiceExt;
 
     #[test]
