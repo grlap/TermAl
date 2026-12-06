@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Detached focused --input commit --detach launcher handling landed at 0faf021b51e07c4fa3ac5821209e454ef94142bd: safe POSIX build/temp env-prefix recognition, early launch and terminal verification-state feedback across turns and wait notices, FULL gate PASS, binary installed, and post-landing independent acceptance evaluation PASS (ad50054f103d493796a3000b3d6a13c7).",
+    "completed_at": "2026-12-06T11:14:48.265281500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
