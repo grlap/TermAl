@@ -1,0 +1,31 @@
+{
+  "id": "01a24a2d-fbe8-71a3-8fe9-92d6ddfcddf4",
+  "external_ref": null,
+  "title": "The boot recovery account test no longer checks at the signed-out point that no turn request has reached the fixture, and no test reads the account status while a sign-in is pending",
+  "outcome": "Found by the round 4 review of candidate 963bcae89689fdf591f9e2cb1534b2cca1ed5075 (item w-55389a499b99; Claude reviewer delegation-0849f342-e6f2-4791-832d-7d73d4247e33, one Low and one Note). (1) Low, src/codex_account/tests.rs, helper assert_codex_recovery_with_saved_queue: before that candidate the test asserted, once the account had settled as signedOut, that the boot fixture had not received a turn/start (a marker file was absent). The candidate reports the turn over a TCP connection to a listener the test owns and, at the signed-out point, asserts only that no shared Codex runtime is running. A regression that sends the recovery turn early to a server shut down before the settle (for example the server that checks the saved account) leaves its report in the listener's queue; after /login the test's accept returns that early report and the test passes although the fence failed. (2) Note, Fixture::settled: the old polling loop, depending on timing, read a pending status body and checked it for the secret sentinel; now only the settled body is checked. Outcome: the test again fails when a turn request reached the fixture before sign-in, and one test deterministically reads the status while a sign-in is pending and finds no secret in it - both without a clock, sleep or timer polling.",
+  "acceptance": [
+    "In assert_codex_recovery_with_saved_queue, at the point where the account has settled as signedOut and before /login, the test fails if a turn report is already waiting on its listener (for example a non-blocking accept that must report that nothing is pending)",
+    "One account test requests the status immediately after an accepted login, while the phase is pending, and asserts the secret sentinel is absent from that body",
+    "Neither check sleeps, polls on a timer or uses a time limit other than the shared deadlock guard",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex-runtime",
+    "review-finding",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

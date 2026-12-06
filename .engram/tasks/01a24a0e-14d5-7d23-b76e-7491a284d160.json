@@ -1,0 +1,28 @@
+{
+  "id": "01a24a0e-14d5-7d23-b76e-7491a284d160",
+  "external_ref": null,
+  "title": "Detect component-labeled inline severity lines outside Findings",
+  "outcome": "Detect component-labeled inline severity lines and headings outside Findings without flagging clean review metadata such as Risk or Confidence.",
+  "acceptance": [
+    "Component-labeled inline severities outside canonical Findings (e.g. `- Parser: High — Header validation is bypassed.` and `### Parser: High — Header validation is bypassed`) mark `findingsIncomplete = true` instead of yielding a clean empty packet.",
+    "Clean review metadata labels (e.g. `- Risk: Low — narrow parser-only change.` and `- Confidence: High — all paths traced.`) remain clean (`findingsIncomplete = false`).",
+    "Deterministic end-to-end regression tests cover both positive and negative cases without timing or prose-pinning assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegation-results"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

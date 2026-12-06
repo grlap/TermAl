@@ -1,0 +1,28 @@
+{
+  "id": "01a24a1f-4aca-77a0-8220-82fd929a72ad",
+  "external_ref": null,
+  "title": "Avoid false incomplete markers on closing hashes and hyphenated Code Review Findings headings",
+  "outcome": "Strip closing Markdown heading hashes and avoid treating hyphenated descriptive words in decorated Code Review Findings headings as inline findings.",
+  "acceptance": [
+    "Closing Markdown hash markers on an explicit empty Findings heading (e.g. `### Findings: None ###` with `- None` body) stay clean (`findingsIncomplete = false`).",
+    "A decorated Code Review Findings heading with a descriptive hyphenated word such as `### Findings: Code Review — High-level parser review` stays clean when its actionable findings parse completely, while `### Findings: Code Review — High — Header validation is bypassed` still marks `findingsIncomplete = true`.",
+    "Deterministic unit/end-to-end tests cover both positive and negative cases without timing or prose-pinning assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegation-results"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
