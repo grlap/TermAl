@@ -201,17 +201,12 @@ pub(crate) fn parse_delegation_result_packet(text: &str) -> Option<ParsedDelegat
             return None;
         }
     } else {
-        findings_incomplete |= preamble_findings
-            .iter()
-            .any(|finding| !findings.contains(finding));
+        findings_incomplete |= !preamble_findings.is_empty();
     }
     let other_packet_text = other_packet_lines.join("\n");
     let (other_packet_findings, other_packet_incomplete) =
         parse_delegation_review_findings_impl(&other_packet_text, false);
-    findings_incomplete |= other_packet_incomplete
-        || other_packet_findings
-            .iter()
-            .any(|finding| !findings.contains(finding));
+    findings_incomplete |= other_packet_incomplete || !other_packet_findings.is_empty();
     findings_incomplete |= search_window.len() != text.len()
         || findings_refer_to_prior_sections
         || (findings.is_empty() && (!findings_explicitly_empty || contradiction_note));
@@ -1512,6 +1507,7 @@ fn is_unambiguous_compact_finding_line(line: &str) -> bool {
 }
 
 fn dedupe_and_bound_delegation_findings(findings: &mut Vec<DelegationFinding>) -> bool {
+    let original_count = findings.len();
     let mut seen = std::collections::HashSet::new();
     findings.retain(|finding| {
         seen.insert((
@@ -1521,9 +1517,8 @@ fn dedupe_and_bound_delegation_findings(findings: &mut Vec<DelegationFinding>) -
             finding.message.clone(),
         ))
     });
-    let deduped_count = findings.len();
     findings.truncate(MAX_DELEGATION_RESULT_FINDINGS);
-    findings.len() != deduped_count
+    findings.len() != original_count
 }
 
 fn delegation_review_findings_section_heading(cleaned: &str) -> Option<FindingsSectionTransition> {

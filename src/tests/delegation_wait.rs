@@ -46,14 +46,48 @@ fn explorer_middle_dot_findings_reach_result_endpoint_and_resume_wake() {
         &["High", "Medium", "High"],
         true,
     );
-    // When every non-blank line inside Findings maps to a structured finding
-    // (including exact duplicates collapsed without truncation), the compact
-    // result is complete (findingsIncomplete == false).
+    // When every non-blank line inside Findings maps to a distinct structured
+    // finding without truncation or deduplication loss, the compact result is
+    // complete (findingsIncomplete == false).
     assert_explorer_result_delivery(
-        "## Result\nStatus: completed\nSummary: Two findings.\n### Findings:\n- **High · Reject an invalid device field.**\n- **High · Reject an invalid device field.**\n- **Medium · Record the exact final spelling.**\n### Files Inspected:\n- None",
+        "## Result\nStatus: completed\nSummary: Two findings.\n### Findings:\n- **High · Reject an invalid device field.**\n- **Medium · Record the exact final spelling.**\n### Files Inspected:\n- None",
         &["High", "Medium"],
         false,
     );
+    // Collapsing identical finding tuples reduces the reported count, so the
+    // compact result must mark findingsIncomplete == true and direct the reader
+    // to the exact original output instead of presenting a complete count.
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Three findings.\n### Findings:\n- **High · Reject an invalid device field.**\n- **High · Reject an invalid device field.**\n- **Medium · Record the exact final spelling.**\n### Files Inspected:\n- None",
+        &["High", "Medium"],
+        true,
+    );
+}
+
+#[test]
+fn explorer_duplicate_findings_under_distinct_nested_headings_mark_incomplete() {
+    for output in [
+        "## Result\nStatus: completed\nSummary: Two High findings.\n## Findings\n### Parser\n- **High · Reject invalid input.**\n### Formatter\n- **High · Reject invalid input.**\n## Files Inspected\n- None",
+        "## Actionable\n### Parser\n- **High · Reject invalid input.**\n\n## Result\nStatus: completed\nSummary: Two High findings.\n## Findings\n### Formatter\n- **High · Reject invalid input.**\n## Files Inspected\n- None",
+        "## Result\nStatus: completed\nSummary: Two High findings.\n## Findings\n### Formatter\n- **High · Reject invalid input.**\n## Commands Run\n- None\n## Actionable\n### Parser\n- **High · Reject invalid input.**\n## Files Inspected\n- None",
+    ] {
+        let (response, wake) = explorer_result_and_resume_wake(output);
+        let compact = serde_json::to_value(&response.result).unwrap();
+        assert_eq!(
+            response
+                .result
+                .findings
+                .iter()
+                .map(|finding| finding.severity.as_str())
+                .collect::<Vec<_>>(),
+            vec!["High"]
+        );
+        assert_eq!(compact["findingsIncomplete"].as_bool(), Some(true));
+        assert!(!wake.contains("Findings:\n- None"));
+        assert!(wake.contains("Findings incomplete"));
+        assert!(wake.contains(&response.result.delegation_id));
+        assert!(wake.contains("termal_get_session_result"));
+    }
 }
 
 #[test]
