@@ -1135,10 +1135,7 @@ fn delegation_result_section_heading(cleaned: &str) -> Option<DelegationResultSe
         return None;
     }
     let label = delegation_review_section_label(cleaned)?;
-    let section_label = label
-        .split_once(':')
-        .map(|(prefix, _)| prefix.trim())
-        .unwrap_or(label.as_str());
+    let section_label = delegation_review_section_prefix(&label);
     match section_label {
         "summary" => Some(DelegationResultSection::Summary),
         "findings" => Some(DelegationResultSection::Findings),
@@ -1732,7 +1729,9 @@ fn delegation_review_findings_section_heading(cleaned: &str) -> Option<FindingsS
                 informational: false,
             })
         }
-        _ if label.starts_with("findings:") => Some(FindingsSectionTransition::Enter),
+        _ if delegation_review_section_prefix(&label) == "findings" => {
+            Some(FindingsSectionTransition::Enter)
+        }
         _ if is_decorated_code_review_heading(&label) => {
             Some(FindingsSectionTransition::ExitKnownSection {
                 informational: false,
@@ -1746,6 +1745,13 @@ fn delegation_review_findings_section_heading(cleaned: &str) -> Option<FindingsS
         _ if cleaned.starts_with('#') => Some(FindingsSectionTransition::ExitOtherHeading),
         _ => None,
     }
+}
+
+fn delegation_review_section_prefix(label: &str) -> &str {
+    label
+        .split_once(':')
+        .map(|(prefix, _)| prefix.trim())
+        .unwrap_or(label)
 }
 
 fn delegation_review_section_label(cleaned: &str) -> Option<String> {

@@ -152,37 +152,45 @@ fn explorer_additional_findings_and_bare_colon_bullets_cannot_yield_clean_empty_
 
 #[test]
 fn explorer_inline_finding_on_findings_heading_marks_incomplete() {
-    // Inline finding text placed directly on a `Findings:` heading must never
-    // be silently consumed while leaving a later structured finding looking complete.
-    assert_explorer_result_delivery(
-        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: High — Header validation is bypassed\n- **Low · Error text is misleading.**",
-        &["Low"],
-        true,
-    );
-
-    let (empty_body_response, empty_body_wake) = explorer_result_and_resume_wake(
+    // Inline finding text placed directly on a `Findings:` heading (with or
+    // without whitespace before `:`) must never produce a clean empty packet
+    // or leave a later structured finding looking complete.
+    for empty_body_output in [
         "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: High — Header validation is bypassed\n- None",
-    );
-    let compact = serde_json::to_value(&empty_body_response.result).unwrap();
-    assert_eq!(
-        (
-            compact["findingsIncomplete"].as_bool(),
-            empty_body_wake.contains("Findings:\n- None")
-        ),
-        (Some(true), false),
-        "inline finding on Findings heading with - None body must never yield a clean empty packet: {empty_body_wake}"
-    );
-    assert!(empty_body_wake.contains("Findings incomplete"));
-    assert!(empty_body_wake.contains(&empty_body_response.result.delegation_id));
-    assert!(empty_body_wake.contains("termal_get_session_result"));
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings : High — Header validation is bypassed\n- None",
+    ] {
+        let (empty_body_response, empty_body_wake) =
+            explorer_result_and_resume_wake(empty_body_output);
+        let compact = serde_json::to_value(&empty_body_response.result).unwrap();
+        assert_eq!(
+            (
+                compact["findingsIncomplete"].as_bool(),
+                empty_body_wake.contains("Findings:\n- None")
+            ),
+            (Some(true), false),
+            "inline finding on Findings heading with - None body must never yield a clean empty packet: {empty_body_wake}"
+        );
+        assert!(empty_body_wake.contains("Findings incomplete"));
+        assert!(empty_body_wake.contains(&empty_body_response.result.delegation_id));
+        assert!(empty_body_wake.contains("termal_get_session_result"));
+    }
 
-    // Standard decorated `### Findings: Code Review — 2026-08-02` without
-    // severity text remains clean when its actionable findings parse completely.
-    assert_explorer_result_delivery(
+    for inline_output in [
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: High — Header validation is bypassed\n- **Low · Error text is misleading.**",
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings : High — Header validation is bypassed\n- **Low · Error text is misleading.**",
+    ] {
+        assert_explorer_result_delivery(inline_output, &["Low"], true);
+    }
+
+    // Standard decorated `### Findings: Code Review — 2026-08-02` (with or
+    // without whitespace before `:`) without severity text remains clean when
+    // its actionable findings parse completely.
+    for clean_output in [
         "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: Code Review — 2026-08-02\n#### Actionable\n- **Low · Error text is misleading.**",
-        &["Low"],
-        false,
-    );
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings : Code Review — 2026-08-02\n#### Actionable\n- **Low · Error text is misleading.**",
+    ] {
+        assert_explorer_result_delivery(clean_output, &["Low"], false);
+    }
 }
 
 #[test]
