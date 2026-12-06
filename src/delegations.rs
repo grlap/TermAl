@@ -174,7 +174,7 @@ const MAX_DELEGATION_WAIT_IDS: usize = 10;
 pub(crate) const MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES: usize = 64 * 1024;
 // Isolated worktrees materialize dirty tracked state through binary patches.
 pub(crate) const MAX_ISOLATED_WORKTREE_PATCH_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const DELEGATION_WAIT_RESUME_TRUNCATED_MARKER: &str = "\n\n[TermAl truncated this compact delegation fan-in prompt. Fetch full child output with `termal_get_session_result` using `outputOffset` and `outputLimit`.]";
+pub(crate) const DELEGATION_WAIT_RESUME_TRUNCATED_MARKER: &str = "\n\n[TermAl truncated this compact delegation fan-in prompt. Retrieve each delegation's retained compact result with `termal_get_session_result` using `{\"delegationId\":\"...\"}`; fetch paged original child output with `outputOffset` and `outputLimit` only when that result reports the original output is available.]";
 pub(crate) const DELEGATED_CHILD_SESSION_MARKER: &str =
     "You are a delegated child session for TermAl delegation";
 const DELEGATION_REVIEW_RESULT_PROTOCOL_INSTRUCTIONS: &str = r#"
@@ -3575,6 +3575,14 @@ pub(crate) fn build_delegation_wait_resume_prompt(
     )
 }
 
+const FAN_IN_COMPACT_BULK_FIELD_THRESHOLD_BYTES: usize = 512;
+const FAN_IN_COMPACT_SUMMARY_SOFT_BYTES: usize = 512;
+const FAN_IN_COMPACT_SUMMARY_HARD_BYTES: usize = 160;
+const FAN_IN_COMPACT_TITLE_BYTES: usize = 256;
+const FAN_IN_COMPACT_FINDING_LINE_BYTES: usize = 240;
+const FAN_IN_COMPACT_FINDINGS_SOFT_BYTES: usize = 2048;
+const FAN_IN_COMPACT_HOLD_DETAIL_BYTES: usize = 512;
+
 fn build_delegation_wait_resume_prompt_with_availability(
     wait: &DelegationWaitRecord,
     records: &[&DelegationRecord],
@@ -3597,58 +3605,415 @@ fn build_delegation_wait_resume_prompt_with_availability(
     } else {
         "completed"
     };
-    let overview = records
+    let mut section_parts = terminal_records
         .iter()
         .map(|delegation| {
-            let hold = delegation_current_hold(delegation).map_or_else(String::new, |hold| {
-                format!(
-                    " ({}, hold generation {})",
-                    delegation_hold_reason_label(hold.reason),
-                    hold.generation
-                )
-            });
-            format!(
-                "- `{}`: {}{hold} - {}",
-                delegation.id,
-                delegation_status_label(public_delegation_status(delegation)),
-                delegation.title
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let results = terminal_records
-        .iter()
-        .map(|delegation| {
-            delegation_wait_result_section_with_availability(
+            delegation_wait_result_section_parts(
                 delegation,
                 original_output_availability(delegation),
             )
         })
-        .collect::<Vec<_>>()
-        .join("\n\n---\n\n");
-    let results = if results.is_empty() {
-        "- None yet".to_owned()
-    } else {
-        results
-    };
-    let mut prompt = format!(
-        "{title}\n\nWait id: `{}`\nMode: `{mode}`\nWait outcome: `{outcome}`\nParent session: `{}`\n\nDelegations:\n{}\n\nResults:\n{}",
-        wait.id, wait.parent_session_id, overview, results
-    );
-    if attention_required {
-        let held = held_records
+        .collect::<Vec<_>>();
+    let full_held_sections = held_records
+        .iter()
+        .filter_map(|delegation| {
+            delegation_current_hold(delegation)
+                .map(|hold| delegation_wait_hold_section(delegation, hold))
+        })
+        .collect::<Vec<_>>();
+    let assemble = |budgeted: bool,
+                    compact_titles: bool,
+                    sections: &[DelegationWaitResultSectionParts],
+                    held_sections: &[String]|
+     -> String {
+        let rendered_title = if compact_titles {
+            truncate_to_byte_limit_with_marker(title.to_owned(), FAN_IN_COMPACT_TITLE_BYTES, "...")
+        } else {
+            title.to_owned()
+        };
+        let overview = records
             .iter()
-            .filter_map(|delegation| {
-                delegation_current_hold(delegation)
-                    .map(|hold| delegation_wait_hold_section(delegation, hold))
+            .map(|delegation| {
+                let hold = delegation_current_hold(delegation).map_or_else(String::new, |hold| {
+                    format!(
+                        " ({}, hold generation {})",
+                        delegation_hold_reason_label(hold.reason),
+                        hold.generation
+                    )
+                });
+                let item_title = if compact_titles {
+                    truncate_to_byte_limit_with_marker(
+                        delegation.title.clone(),
+                        FAN_IN_COMPACT_TITLE_BYTES,
+                        "...",
+                    )
+                } else {
+                    delegation.title.clone()
+                };
+                format!(
+                    "- `{}`: {}{hold} - {item_title}",
+                    delegation.id,
+                    delegation_status_label(public_delegation_status(delegation)),
+                )
             })
             .collect::<Vec<_>>()
-            .join("\n\n---\n\n");
-        prompt.push_str(&format!(
-            "\n\nNeeds attention (held, not completed; this wait has ended):\n{held}"
-        ));
+            .join("\n");
+        let results = if sections.is_empty() {
+            "- None yet".to_owned()
+        } else {
+            sections
+                .iter()
+                .map(|section| section.render(budgeted, compact_titles))
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n")
+        };
+        let mut prompt = format!(
+            "{rendered_title}\n\nWait id: `{}`\nMode: `{mode}`\nWait outcome: `{outcome}`\nParent session: `{}`\n\nDelegations:\n{}\n\nResults:\n{}",
+            wait.id, wait.parent_session_id, overview, results
+        );
+        if attention_required {
+            let held = held_sections.join("\n\n---\n\n");
+            prompt.push_str(&format!(
+                "\n\nNeeds attention (held, not completed; this wait has ended):\n{held}"
+            ));
+        }
+        prompt
+    };
+
+    let full_prompt = assemble(false, false, &section_parts, &full_held_sections);
+    if full_prompt.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return full_prompt;
     }
-    prompt
+
+    // Progressive, priority-preserving compaction within the 64 KiB fan-in cap:
+    // trim bulk low-priority fields (Notes, Changed files, Summary) across
+    // terminal sections before condensing Findings, while preserving every
+    // delegation's findings/incomplete/original-availability disclosures and
+    // any held-child attention sections.
+    let mut held_sections = full_held_sections;
+    let mut compact_titles = false;
+
+    // 1a. Omit oversized Notes sections (> 512 B) first so small host notes survive.
+    for section in &mut section_parts {
+        if section.notes_rendered_bytes() > FAN_IN_COMPACT_BULK_FIELD_THRESHOLD_BYTES {
+            section.omit_notes();
+        }
+    }
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+
+    // 1b. Omit remaining non-empty Notes sections.
+    for section in &mut section_parts {
+        section.omit_notes();
+    }
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+
+    // 2a. Omit oversized Changed files sections (> 512 B), then remaining non-empty ones.
+    for section in &mut section_parts {
+        if section.changed_files_rendered_bytes() > FAN_IN_COMPACT_BULK_FIELD_THRESHOLD_BYTES {
+            section.omit_changed_files();
+        }
+    }
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+    for section in &mut section_parts {
+        section.omit_changed_files();
+    }
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+
+    // 3. Truncate oversized Summary blocks while keeping quote-prefixing when incomplete.
+    for limit in [
+        FAN_IN_COMPACT_SUMMARY_SOFT_BYTES,
+        FAN_IN_COMPACT_SUMMARY_HARD_BYTES,
+    ] {
+        for section in &mut section_parts {
+            section.truncate_summary(limit);
+        }
+        let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+        if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+            return candidate;
+        }
+    }
+
+    // 4. Bound oversized titles and held-child Detail lines while keeping all hold metadata.
+    compact_titles = true;
+    held_sections = held_records
+        .iter()
+        .filter_map(|delegation| {
+            delegation_current_hold(delegation)
+                .map(|hold| compact_delegation_wait_hold_section(delegation, hold))
+        })
+        .collect();
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+
+    // 5a. Cap individual long finding messages on large finding lists first, then all lists.
+    for section in &mut section_parts {
+        if section.findings_rendered_bytes() > FAN_IN_COMPACT_FINDINGS_SOFT_BYTES {
+            section.cap_finding_lines(FAN_IN_COMPACT_FINDING_LINE_BYTES);
+        }
+    }
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+    for section in &mut section_parts {
+        section.cap_finding_lines(FAN_IN_COMPACT_FINDING_LINE_BYTES);
+    }
+    let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+    if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+        return candidate;
+    }
+
+    // 5b. Condense the largest uncondensed findings sections to exact severity
+    // counts one by one (always preserving incomplete/unavailability disclosures)
+    // until the combined prompt fits within 64 KiB.
+    loop {
+        let Some((largest_index, _)) = section_parts
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| section.can_condense_findings())
+            .max_by_key(|(_, section)| section.findings_rendered_bytes())
+        else {
+            break;
+        };
+        section_parts[largest_index].condense_findings();
+        let candidate = assemble(true, compact_titles, &section_parts, &held_sections);
+        if candidate.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES {
+            return candidate;
+        }
+    }
+
+    assemble(true, compact_titles, &section_parts, &held_sections)
+}
+
+fn compact_delegation_wait_hold_section(
+    delegation: &DelegationRecord,
+    hold: &DelegationHold,
+) -> String {
+    let mut compact_delegation = delegation.clone();
+    compact_delegation.title = truncate_to_byte_limit_with_marker(
+        delegation.title.clone(),
+        FAN_IN_COMPACT_TITLE_BYTES,
+        "...",
+    );
+    let mut compact_hold = hold.clone();
+    compact_hold.detail = truncate_to_byte_limit_with_marker(
+        hold.detail.trim().to_owned(),
+        FAN_IN_COMPACT_HOLD_DETAIL_BYTES,
+        "... [detail truncated; inspect delegation status for full text]",
+    );
+    delegation_wait_hold_section(&compact_delegation, &compact_hold)
+}
+
+fn summarize_delegation_finding_severities(findings: &[DelegationFinding]) -> String {
+    const CANONICAL_ORDER: [&str; 5] = ["Critical", "High", "Medium", "Low", "Note"];
+    let mut canonical_counts = [0usize; 5];
+    let mut other_counts = BTreeMap::<String, usize>::new();
+    for finding in findings {
+        let trimmed = finding.severity.trim();
+        if let Some(position) = CANONICAL_ORDER
+            .iter()
+            .position(|label| label.eq_ignore_ascii_case(trimmed))
+        {
+            canonical_counts[position] += 1;
+        } else {
+            let label = if trimmed.is_empty() {
+                "Unspecified".to_owned()
+            } else {
+                trimmed.to_owned()
+            };
+            *other_counts.entry(label).or_insert(0) += 1;
+        }
+    }
+    let mut parts = Vec::new();
+    for (label, count) in CANONICAL_ORDER.iter().zip(canonical_counts) {
+        if count > 0 {
+            parts.push(format!("{count} {label}"));
+        }
+    }
+    for (label, count) in other_counts {
+        parts.push(format!("{count} {label}"));
+    }
+    parts.join(", ")
+}
+
+struct DelegationWaitResultSectionParts {
+    recovery_selector: String,
+    header_prefix: String,
+    compact_header_prefix: String,
+    budgeted_header_prefix: String,
+    budgeted_compact_header_prefix: String,
+    findings_incomplete: bool,
+    raw_summary: String,
+    rendered_summary: String,
+    incomplete_line: Option<String>,
+    finding_lines: Vec<String>,
+    finding_lines_truncated: bool,
+    finding_count: usize,
+    finding_severity_summary: String,
+    findings_condensed: bool,
+    changed_files_lines: Vec<String>,
+    changed_files_omitted_count: Option<usize>,
+    notes_lines: Vec<String>,
+    notes_omitted_count: Option<usize>,
+    footer: String,
+}
+
+impl DelegationWaitResultSectionParts {
+    fn notes_rendered_bytes(&self) -> usize {
+        if self.notes_omitted_count.is_some() || self.notes_lines.is_empty() {
+            0
+        } else {
+            self.notes_lines.iter().map(|line| line.len() + 1).sum()
+        }
+    }
+
+    fn omit_notes(&mut self) {
+        if self.notes_omitted_count.is_none() && !self.notes_lines.is_empty() {
+            self.notes_omitted_count = Some(self.notes_lines.len());
+            self.notes_lines.clear();
+        }
+    }
+
+    fn changed_files_rendered_bytes(&self) -> usize {
+        if self.changed_files_omitted_count.is_some() || self.changed_files_lines.is_empty() {
+            0
+        } else {
+            self.changed_files_lines
+                .iter()
+                .map(|line| line.len() + 1)
+                .sum()
+        }
+    }
+
+    fn omit_changed_files(&mut self) {
+        if self.changed_files_omitted_count.is_none() && !self.changed_files_lines.is_empty() {
+            self.changed_files_omitted_count = Some(self.changed_files_lines.len());
+            self.changed_files_lines.clear();
+        }
+    }
+
+    fn truncate_summary(&mut self, max_bytes: usize) {
+        if self.raw_summary.len() <= max_bytes {
+            return;
+        }
+        let marker = format!(
+            "... [summary truncated to fit fan-in budget; retrieve with `termal_get_session_result` using {}]",
+            self.recovery_selector
+        );
+        let truncated = truncate_to_byte_limit_with_marker(
+            self.raw_summary.clone(),
+            max_bytes.max(marker.len() + 32),
+            &marker,
+        );
+        self.rendered_summary = if self.findings_incomplete {
+            quote_markdown_block(&truncated)
+        } else {
+            truncated
+        };
+    }
+
+    fn findings_rendered_bytes(&self) -> usize {
+        if self.findings_condensed {
+            0
+        } else {
+            self.finding_lines.iter().map(|line| line.len() + 1).sum()
+        }
+    }
+
+    fn cap_finding_lines(&mut self, max_line_bytes: usize) {
+        if self.findings_condensed {
+            return;
+        }
+        for line in &mut self.finding_lines {
+            if line.len() > max_line_bytes {
+                *line = truncate_to_byte_limit_with_marker(line.clone(), max_line_bytes, "...");
+                self.finding_lines_truncated = true;
+            }
+        }
+    }
+
+    fn can_condense_findings(&self) -> bool {
+        !self.findings_condensed && !self.finding_lines.is_empty()
+    }
+
+    fn condense_findings(&mut self) {
+        if !self.can_condense_findings() {
+            return;
+        }
+        self.findings_condensed = true;
+        self.finding_lines.clear();
+        self.finding_lines_truncated = false;
+    }
+
+    fn render(&self, budgeted: bool, compact_titles: bool) -> String {
+        let mut findings = Vec::new();
+        if let Some(incomplete_line) = self.incomplete_line.as_ref() {
+            findings.push(incomplete_line.clone());
+        }
+        if self.findings_condensed {
+            findings.push(format!(
+                "- Findings condensed to fit fan-in budget ({}; total {}). Retrieve the full findings list with `termal_get_session_result` using {}.",
+                self.finding_severity_summary, self.finding_count, self.recovery_selector
+            ));
+        } else {
+            findings.extend(self.finding_lines.iter().cloned());
+            if self.finding_lines_truncated {
+                findings.push(format!(
+                    "- Finding details truncated to fit fan-in budget; retrieve the full findings list with `termal_get_session_result` using {}.",
+                    self.recovery_selector
+                ));
+            }
+        }
+        let findings = if findings.is_empty() {
+            "- None".to_owned()
+        } else {
+            findings.join("\n")
+        };
+        let changed_files = if let Some(omitted) = self.changed_files_omitted_count {
+            format!(
+                "- {omitted} changed file(s) omitted to fit fan-in budget; retrieve with `termal_get_session_result` using {}.",
+                self.recovery_selector
+            )
+        } else if self.changed_files_lines.is_empty() {
+            "- None".to_owned()
+        } else {
+            self.changed_files_lines.join("\n")
+        };
+        let notes = if let Some(omitted) = self.notes_omitted_count {
+            format!(
+                "- {omitted} note(s) omitted to fit fan-in budget; retrieve with `termal_get_session_result` using {}.",
+                self.recovery_selector
+            )
+        } else if self.notes_lines.is_empty() {
+            "- None".to_owned()
+        } else {
+            self.notes_lines.join("\n")
+        };
+        let header = match (budgeted, compact_titles) {
+            (false, false) => &self.header_prefix,
+            (false, true) => &self.compact_header_prefix,
+            (true, false) => &self.budgeted_header_prefix,
+            (true, true) => &self.budgeted_compact_header_prefix,
+        };
+        format!(
+            "{header}\n\nSummary:\n{}\n\nFindings:\n{findings}\n\nChanged files:\n{changed_files}\n\nNotes:\n{notes}{}",
+            self.rendered_summary, self.footer
+        )
+    }
 }
 
 pub(crate) fn limit_delegation_wait_resume_prompt(prompt: String) -> String {
@@ -3781,16 +4146,14 @@ fn delegation_original_output_availability_in_state(
 
 #[cfg(test)]
 pub(crate) fn delegation_wait_result_section(delegation: &DelegationRecord) -> String {
-    delegation_wait_result_section_with_availability(
-        delegation,
-        OriginalOutputAvailability::Available,
-    )
+    delegation_wait_result_section_parts(delegation, OriginalOutputAvailability::Available)
+        .render(false, false)
 }
 
-fn delegation_wait_result_section_with_availability(
+fn delegation_wait_result_section_parts(
     delegation: &DelegationRecord,
     state_original_output_availability: OriginalOutputAvailability,
-) -> String {
+) -> DelegationWaitResultSectionParts {
     let normalized = delegation_result_for_record(delegation);
     let result = normalized.as_deref();
     let summary = result
@@ -3815,7 +4178,7 @@ fn delegation_wait_result_section_with_availability(
             format!("recorded commands: {command_count}; errors: {command_errors}; unfinished/unknown: {command_unfinished}; inspected files: {inspected_count}")
         },
     );
-    let changed_files = result
+    let changed_files_lines = result
         .map(|result| {
             result
                 .changed_files
@@ -3824,7 +4187,11 @@ fn delegation_wait_result_section_with_availability(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let mut findings = result
+    let finding_count = result.map_or(0, |result| result.findings.len());
+    let finding_severity_summary = result
+        .map(|result| summarize_delegation_finding_severities(&result.findings))
+        .unwrap_or_default();
+    let finding_lines = result
         .map(|result| {
             result
                 .findings
@@ -3833,7 +4200,7 @@ fn delegation_wait_result_section_with_availability(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let notes = result
+    let notes_lines = result
         .map(|result| {
             result
                 .notes
@@ -3863,8 +4230,8 @@ fn delegation_wait_result_section_with_availability(
     } else {
         summary.to_owned()
     };
-    if findings_incomplete {
-        let incomplete_line = if worker_output_unavailable {
+    let incomplete_line = if findings_incomplete {
+        Some(if worker_output_unavailable {
             format!(
                 "- Findings incomplete. The current-attempt worker transcript is unavailable on the host, so `termal_get_session_result` can only return the summary fallback; inspect child session `{}` separately if its transcript is available.",
                 delegation.child_session_id
@@ -3901,23 +4268,9 @@ fn delegation_wait_result_section_with_availability(
                     delegation.id
                 ),
             }
-        };
-        findings.insert(0, incomplete_line);
-    }
-    let findings = if findings.is_empty() {
-        "- None".to_owned()
+        })
     } else {
-        findings.join("\n")
-    };
-    let changed_files = if changed_files.is_empty() {
-        "- None".to_owned()
-    } else {
-        changed_files.join("\n")
-    };
-    let notes = if notes.is_empty() {
-        "- None".to_owned()
-    } else {
-        notes.join("\n")
+        None
     };
 
     let full_output_guidance = match original_output_availability {
@@ -3959,22 +4312,51 @@ fn delegation_wait_result_section_with_availability(
             " For full output add `\"outputOffset\":0` and `\"outputLimit\":4096`, then page with `nextOffsetBytes` until `complete`.".to_owned()
         }
     };
-    let mut section = format!(
-        "### {} (`{}`)\n\nStatus: {}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`.{full_output_guidance}\n\nSummary:\n{}\n\nFindings:\n{}\n\nChanged files:\n{}\n\nNotes:\n{}",
-        delegation.title,
-        delegation.id,
-        delegation_status_label(delegation.status),
-        delegation.child_session_id,
-        delegation.id,
-        rendered_summary,
-        findings,
-        changed_files,
-        notes
+    let status_label = delegation_status_label(delegation.status);
+    let pinned_reviewer_attempt = (delegation.mode == DelegationMode::Reviewer
+        && delegation.review_result_submission_attempt > 0)
+        .then_some(delegation.review_result_submission_attempt);
+    let recovery_selector = if let Some(attempt) = pinned_reviewer_attempt {
+        format!(
+            "`{{\"delegationId\":\"{}\",\"submissionAttempt\":{attempt}}}` (if retention is refused, read `{{\"delegationId\":\"{}\"}}` only after confirming its `submissionAttempt` is {attempt})",
+            delegation.id, delegation.id
+        )
+    } else {
+        format!("`{{\"delegationId\":\"{}\"}}`", delegation.id)
+    };
+    let budgeted_full_output_guidance = if pinned_reviewer_attempt.is_some()
+        && original_output_availability == OriginalOutputAvailability::Available
+    {
+        " For full output, fetch that pinned compact result first, check `reviewAttemptProvenance.rawOutputAvailable`, and pass its `resultId` alongside `submissionAttempt` with `\"outputOffset\":0` and `\"outputLimit\":4096` on every page until `complete`.".to_owned()
+    } else {
+        full_output_guidance.clone()
+    };
+    let header_prefix = format!(
+        "### {} (`{}`)\n\nStatus: {status_label}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`.{full_output_guidance}",
+        delegation.title, delegation.id, delegation.child_session_id, delegation.id
     );
+    let budgeted_header_prefix = format!(
+        "### {} (`{}`)\n\nStatus: {status_label}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using {recovery_selector}.{budgeted_full_output_guidance}",
+        delegation.title, delegation.id, delegation.child_session_id
+    );
+    let compact_title = truncate_to_byte_limit_with_marker(
+        delegation.title.clone(),
+        FAN_IN_COMPACT_TITLE_BYTES,
+        "...",
+    );
+    let compact_header_prefix = format!(
+        "### {compact_title} (`{}`)\n\nStatus: {status_label}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`.{full_output_guidance}",
+        delegation.id, delegation.child_session_id, delegation.id
+    );
+    let budgeted_compact_header_prefix = format!(
+        "### {compact_title} (`{}`)\n\nStatus: {status_label}\nChild session: `{}`\nEvidence: {evidence}. Retrieve lists with `termal_get_session_result` using {recovery_selector}.{budgeted_full_output_guidance}",
+        delegation.id, delegation.child_session_id
+    );
+    let mut footer = String::new();
     if let Some(result) =
         result.filter(|result| result.base_revision.is_some() || result.worktree_path.is_some())
     {
-        section.push_str(&format!(
+        footer.push_str(&format!(
             "\n\nHost-recorded worker source (workspace locator, not a snapshot):\nBase revision: `{}`\nWorktree path: `{}`",
             result.base_revision.as_deref().unwrap_or("unavailable"),
             result.worktree_path.as_deref().unwrap_or("unavailable"),
@@ -3984,17 +4366,37 @@ fn delegation_wait_result_section_with_availability(
         !result.observed_workspace_changes.is_empty()
             || result.observed_workspace_changes_omitted > 0
     }) {
-        section.push_str(&format!(
+        footer.push_str(&format!(
             "\n\nChanges observed in the workspace during the run (not attributed to the child): {} paths retained; {} additional paths omitted. Retrieve retained paths with `termal_get_session_result`.",
             result.observed_workspace_changes.len(), result.observed_workspace_changes_omitted,
         ));
     }
     // The child's prose is not the record: say what the tracker accepted.
     if let Some(evaluation) = delegation.acceptance_evaluation.as_ref() {
-        section.push_str("\n\n");
-        section.push_str(&acceptance_evaluation_outcome_line(evaluation));
+        footer.push_str("\n\n");
+        footer.push_str(&acceptance_evaluation_outcome_line(evaluation));
     }
-    section
+    DelegationWaitResultSectionParts {
+        recovery_selector,
+        header_prefix,
+        compact_header_prefix,
+        budgeted_header_prefix,
+        budgeted_compact_header_prefix,
+        findings_incomplete,
+        raw_summary: summary.to_owned(),
+        rendered_summary,
+        incomplete_line,
+        finding_lines,
+        finding_lines_truncated: false,
+        finding_count,
+        finding_severity_summary,
+        findings_condensed: false,
+        changed_files_lines,
+        changed_files_omitted_count: None,
+        notes_lines,
+        notes_omitted_count: None,
+        footer,
+    }
 }
 
 pub(crate) fn format_delegation_finding(finding: &DelegationFinding) -> String {

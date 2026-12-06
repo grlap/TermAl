@@ -5282,3 +5282,363 @@ fn canceled_delegation_with_emitted_output_marks_findings_incomplete_instead_of_
     }
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
+
+#[test]
+fn fan_in_preserves_later_delegation_findings_unavailability_and_holds_within_budget() {
+    let state = test_app_state();
+    install_delegation_codex_runtime(&state, "fan-in-budget-parent");
+    let parent_id = test_session_id(&state, Agent::Codex);
+
+    let first = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Review with large notes.".to_owned(),
+                title: Some("Verbose reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("reviewer delegation should be created");
+    let large_note = "Reviewer provenance detail ".repeat(600); // ~16 KiB each, 5 notes ~= 80 KiB > 64 KiB
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&first.delegation.id)
+            .expect("reviewer delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.status = DelegationStatus::Completed;
+        record.review_result_submission_attempt = 1;
+        record.completed_at = Some(stamp_now());
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: first.delegation.id.clone(),
+            child_session_id: first.delegation.child_session_id.clone(),
+            status: DelegationStatus::Completed,
+            summary: "Reviewer completed cleanly with verbose notes.".to_owned(),
+            findings: vec![DelegationFinding {
+                severity: "Medium".to_owned(),
+                file: Some("src/reviewer.rs".to_owned()),
+                line: Some(12),
+                message: "First delegation Medium finding must survive.".to_owned(),
+            }],
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: (0..5).map(|i| format!("Note {i}: {large_note}")).collect(),
+        });
+    }
+
+    let second = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore auth boundaries.".to_owned(),
+                title: Some("Deleted explorer with High".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("explorer delegation should be created");
+    let high_packet = "## Result\n\nStatus: completed\n\nSummary:\nFound one High issue.\n\nFindings:\n- **High · `src/auth.rs:99` — Deleted explorer High finding must survive 64 KiB fan-in.**\n\nChanged files:\n- None";
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &second.delegation.child_session_id,
+        high_packet,
+    );
+    let _ = state
+        .get_delegation_result(&parent_id, &second.delegation.id)
+        .expect("explorer result should settle before child deletion");
+    state
+        .kill_session(&second.delegation.child_session_id)
+        .expect("deleting explorer child session should succeed");
+
+    let wait = DelegationWaitRecord {
+        id: "wait-fan-in-budget".to_owned(),
+        parent_session_id: parent_id.clone(),
+        delegation_ids: vec![first.delegation.id.clone(), second.delegation.id.clone()],
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Verbose reviewer plus deleted explorer".to_owned()),
+    };
+    let (prompt, attention_required) = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &wait)
+            .expect("completed delegations should produce fan-in prompt")
+    };
+    assert!(!attention_required);
+    assert!(
+        prompt.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES,
+        "fan-in prompt must respect 64 KiB cap (got {} bytes)",
+        prompt.len()
+    );
+    assert!(
+        prompt.contains("First delegation Medium finding must survive."),
+        "first delegation finding must survive: {prompt}"
+    );
+    assert!(
+        prompt.contains(&second.delegation.id)
+            && prompt.contains("Deleted explorer High finding must survive 64 KiB fan-in."),
+        "second delegation High finding must survive verbose first delegation notes"
+    );
+    assert!(
+        prompt.contains("Original child output is unavailable on the host")
+            && prompt.contains("The original child transcript is unavailable on the host"),
+        "second delegation original-unavailable disclosure must survive verbose first delegation notes"
+    );
+    assert!(
+        prompt.contains(&format!(
+            "Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"submissionAttempt\":1}}` (if retention is refused, read `{{\"delegationId\":\"{}\"}}` only after confirming its `submissionAttempt` is 1). For full output, fetch that pinned compact result first, check `reviewAttemptProvenance.rawOutputAvailable`, and pass its `resultId` alongside `submissionAttempt` with `\"outputOffset\":0` and `\"outputLimit\":4096` on every page until `complete`.",
+            first.delegation.id, first.delegation.id
+        )),
+        "budgeted Reviewer Evidence line and paging guidance must pin submissionAttempt, guard retention refusal, and require rawOutputAvailable + resultId"
+    );
+    assert!(
+        prompt.contains(&format!(
+            "- 5 note(s) omitted to fit fan-in budget; retrieve with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"submissionAttempt\":1}}` (if retention is refused, read `{{\"delegationId\":\"{}\"}}` only after confirming its `submissionAttempt` is 1).",
+            first.delegation.id, first.delegation.id
+        )),
+        "oversized Reviewer notes should be omitted with attempt-pinned delegation retrieval pointer and retention-refusal fallback"
+    );
+    assert!(
+        !prompt.contains(DELEGATION_WAIT_RESUME_TRUNCATED_MARKER),
+        "budgeted fan-in should fit without global end-of-prompt truncation"
+    );
+
+    // Case 2: Held child alongside verbose Reviewer notes + deleted Explorer
+    // must preserve the held attention block, held actions, and deleted
+    // Explorer's High finding + original-unavailable disclosure within 64 KiB.
+    let held_child = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Held sibling check.".to_owned(),
+                title: Some("Held sibling reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("held sibling delegation should be created");
+    let held_prompt_id = "held-sibling-prompt-1".to_owned();
+    let held_since = stamp_now();
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&held_child.delegation.child_session_id)
+            .expect("held child session should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("held child should be mutable");
+        child.session.status = SessionStatus::Idle;
+        child.orchestrator_auto_dispatch_blocked = true;
+        child.queued_prompts.push_back(QueuedPromptRecord {
+            engram_ordinary_handoff: false,
+            promoted_message_index: None,
+            promotion_disposition_known: false,
+            engram_waiting: false,
+            engram_bind: None,
+            engram_evaluate: None,
+            engram_interrupted: false,
+            source: QueuedPromptSource::User,
+            attachments: Vec::new(),
+            pending_prompt: PendingPrompt {
+                engram_interrupted: false,
+                is_engram_retained: false,
+                id: held_prompt_id.clone(),
+                attachments: Vec::new(),
+                timestamp: held_since.clone(),
+                text: "Held prompt".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        });
+        let delegation_index = inner
+            .find_delegation_index(&held_child.delegation.id)
+            .expect("held delegation should exist");
+        let held_record = &mut inner.delegations[delegation_index];
+        held_record.status = DelegationStatus::Running;
+        held_record.attempt.hold_generation = 1;
+        held_record.attempt.hold = Some(DelegationHold {
+            reason: DelegationHoldReason::DeliveryUnknown,
+            held_since: held_since.clone(),
+            last_activity_at: held_since.clone(),
+            generation: 1,
+            retry_eligible: false,
+            next_retry_at: None,
+            actions: vec![DelegationHoldAction::Cancel],
+            detail: "Delivery outcome unknown after restart.".to_owned(),
+            prompt_id: held_prompt_id.clone(),
+            attempts: 1,
+        });
+    }
+    let wait_with_hold = DelegationWaitRecord {
+        id: "wait-fan-in-budget-hold".to_owned(),
+        parent_session_id: parent_id.clone(),
+        delegation_ids: vec![
+            first.delegation.id.clone(),
+            second.delegation.id.clone(),
+            held_child.delegation.id.clone(),
+        ],
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Verbose reviewer, deleted explorer, and held sibling".to_owned()),
+    };
+    let (prompt_with_hold, attention_with_hold) = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &wait_with_hold)
+            .expect("terminal plus held delegations should produce fan-in prompt")
+    };
+    assert!(attention_with_hold);
+    assert!(prompt_with_hold.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES);
+    assert!(prompt_with_hold.contains("Deleted explorer High finding must survive 64 KiB fan-in."));
+    assert!(prompt_with_hold.contains("Original child output is unavailable on the host"));
+    assert!(
+        prompt_with_hold.contains("Needs attention (held, not completed; this wait has ended):")
+            && prompt_with_hold.contains(&held_child.delegation.id)
+            && prompt_with_hold.contains("Hold generation: 1")
+            && prompt_with_hold.contains("Delivery outcome unknown after restart."),
+        "held child attention section must survive verbose preceding results"
+    );
+
+    // Case 3: Multiple valid producer-contract Reviewer results (each with a
+    // <= 16 KiB summary and 80 <= 100 findings, collectively exceeding 64 KiB
+    // even after per-line capping) must condense oversized Reviewer findings to
+    // exact severity counts with attempt-pinned retrieval pointers while
+    // keeping the deleted Explorer's High finding, unavailability disclosure,
+    // and held sibling intact within 64 KiB.
+    let mut multi_reviewers = vec![first.delegation.id.clone()];
+    for reviewer_index in 1..4 {
+        let extra = state
+            .create_read_only_delegation(
+                &parent_id,
+                CreateDelegationRequest {
+                    prompt: format!("Valid reviewer #{reviewer_index}."),
+                    title: Some(format!("Valid verbose reviewer #{reviewer_index}")),
+                    cwd: None,
+                    agent: Some(Agent::Codex),
+                    model: None,
+                    mode: Some(DelegationMode::Reviewer),
+                    write_policy: Some(DelegationWritePolicy::ReadOnly),
+                },
+            )
+            .expect("extra reviewer delegation should be created");
+        multi_reviewers.push(extra.delegation.id);
+    }
+    let valid_large_summary = "Valid 12 KiB reviewer summary block. ".repeat(320); // ~11.8 KiB <= 16 KiB
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        for (reviewer_slot, reviewer_id) in multi_reviewers.iter().enumerate() {
+            let index = inner
+                .find_delegation_index(reviewer_id)
+                .expect("reviewer delegation should exist");
+            let child_session_id = inner.delegations[index].child_session_id.clone();
+            let record = &mut inner.delegations[index];
+            record.status = DelegationStatus::Completed;
+            record.review_result_submission_attempt = (reviewer_slot as u32) + 1;
+            record.completed_at = Some(stamp_now());
+            record.result = Some(DelegationResult {
+                base_revision: None,
+                worktree_path: None,
+                worker_output_unavailable: None,
+                original_output_unavailable: None,
+                reviewer_mcp_observations: Vec::new(),
+                delegation_id: reviewer_id.clone(),
+                child_session_id,
+                status: DelegationStatus::Completed,
+                summary: valid_large_summary.clone(),
+                findings: (0..80)
+                    .map(|i| DelegationFinding {
+                        severity: if i < 2 {
+                            "High".to_owned()
+                        } else {
+                            "Medium".to_owned()
+                        },
+                        file: Some(format!("src/r{reviewer_slot}_mod_{i}.rs")),
+                        line: Some(i + 1),
+                        message: format!(
+                            "Valid reviewer #{reviewer_slot} finding #{i} {}",
+                            "x".repeat(260)
+                        ),
+                    })
+                    .collect(),
+                findings_incomplete: Some(false),
+                changed_files: Vec::new(),
+                observed_workspace_changes: Vec::new(),
+                observed_workspace_changes_omitted: 0,
+                files_inspected: Vec::new(),
+                commands_run: Vec::new(),
+                notes: Vec::new(),
+            });
+        }
+    }
+    let mut multi_ids = multi_reviewers.clone();
+    multi_ids.push(second.delegation.id.clone());
+    multi_ids.push(held_child.delegation.id.clone());
+    let wait_multi_valid = DelegationWaitRecord {
+        id: "wait-fan-in-budget-multi-valid".to_owned(),
+        parent_session_id: parent_id.clone(),
+        delegation_ids: multi_ids,
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Four valid large reviewers, deleted explorer, and held sibling".to_owned()),
+    };
+    let (condensed_prompt, condensed_attention) = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &wait_multi_valid)
+            .expect("multi-reviewer fan-in should render within 64 KiB")
+    };
+    assert!(condensed_attention);
+    assert!(condensed_prompt.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES);
+    assert!(
+        condensed_prompt
+            .contains("Findings condensed to fit fan-in budget (2 High, 78 Medium; total 80)"),
+        "oversized valid Reviewer findings must condense to exact severity counts instead of dropping findings: {condensed_prompt}"
+    );
+    assert!(
+        multi_reviewers.iter().enumerate().any(|(slot, id)| {
+            let attempt = slot + 1;
+            condensed_prompt.contains(&format!(
+                "Retrieve the full findings list with `termal_get_session_result` using `{{\"delegationId\":\"{id}\",\"submissionAttempt\":{attempt}}}` (if retention is refused, read `{{\"delegationId\":\"{id}\"}}` only after confirming its `submissionAttempt` is {attempt})."
+            ))
+        }),
+        "condensed Reviewer findings must pin submissionAttempt with retention-refusal fallback in the retrieval pointer"
+    );
+    assert!(
+        condensed_prompt.contains("Deleted explorer High finding must survive 64 KiB fan-in.")
+            && condensed_prompt.contains("Original child output is unavailable on the host")
+            && condensed_prompt.contains(&held_child.delegation.id)
+            && condensed_prompt
+                .contains("Needs attention (held, not completed; this wait has ended):"),
+        "deleted Explorer High finding, unavailability disclosure, and held child must survive four valid oversized Reviewers"
+    );
+
+    // Defense-in-depth marker check: even when raw global truncation runs, it
+    // must direct readers to compact retained results first and never promise
+    // outputOffset paging unconditionally for unavailable originals.
+    let raw_truncated = limit_delegation_wait_resume_prompt(
+        "z".repeat(MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES + 128),
+    );
+    assert!(raw_truncated.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES);
+    assert!(raw_truncated.ends_with(DELEGATION_WAIT_RESUME_TRUNCATED_MARKER));
+    assert!(
+        DELEGATION_WAIT_RESUME_TRUNCATED_MARKER
+            .contains("only when that result reports the original output is available")
+    );
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
