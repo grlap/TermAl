@@ -1,0 +1,29 @@
+{
+  "id": "01a249d2-d59b-76d3-a7f9-5eb74a6e54e9",
+  "external_ref": null,
+  "title": "The lock-budget wrapper test's pipe collector reports a read error as end of output",
+  "outcome": "Independent follow-up for a Low review finding on the candidate of w-17f0903c2671 (round 5, commit f3aa2eb47a41410fac8a10272c4e62b1b96eb003; Codex review result review-result-96a0ce4fc649b3bdf87f7872f7a1400a120963ec87338f05e31580c16539b793). In src/tests/windows_launch.rs the helper `collect_pipe` reads the lock-budget child's stdout and stderr on a thread with `while let Ok(read @ 1..) = pipe.read(&mut chunk)` and then signals the end; a failed read therefore ends collection the same way as end of file, and the wrapper test `native_windows_bounded_read_reports_inheritance_lock_budget` goes on with whatever was collected. This cannot produce a false pass: the wrapper asserts the child's successful exit and the marker `lock-budget-observed` in the collected stdout, so truncated output fails the test. The cost is diagnostic only: a pipe read failure would show up as a missing marker instead of naming the read error. Intended outcome: the collector keeps the read error and the wrapper reports it in its failure message, without adding any time limit beyond the shared deadlock guard.",
+  "acceptance": [
+    "A failed read of the lock-budget child's stdout or stderr is reported as that error in the wrapper test's failure message instead of being treated as end of output",
+    "The wrapper test's pass conditions and its only time limit (the shared deadlock guard) are unchanged"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-finding",
+    "test-quality",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

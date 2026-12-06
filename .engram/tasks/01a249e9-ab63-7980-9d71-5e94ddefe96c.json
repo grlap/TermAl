@@ -1,0 +1,29 @@
+{
+  "id": "01a249e9-ab63-7980-9d71-5e94ddefe96c",
+  "external_ref": null,
+  "title": "A Codex account action fails when the app-server is slow to start or exit: the 12-second request limit includes the server's start",
+  "outcome": "Product observation made while diagnosing w-55389a499b99; not changed there, because that item keeps production budgets and behaviour. (1) An account request's limit starts when the request is queued: perform_codex_json_rpc_request_on_runtime (src/shared_codex_mgr.rs) waits `limit + 1 s` from the moment it sends the command, while the runtime's writer thread may still be waiting for the app-server's `initialize` reply (src/codex.rs, 180 s limit). The first request to every freshly started account server (`config/read`, ACCOUNT_RPC_TIMEOUT = 12 s in src/codex_account/wire.rs) therefore pays the whole process start inside its 12 s, and a slow start ends the action with \"Codex did not confirm the account request. Retry the account action.\" (2) reap_account_server (src/codex_account/operation.rs) gives a killed account server 5 s to exit; when the exit is observed later the action ends with \"A Codex process has not closed. Retry the account action before sending work.\" and the view becomes Unknown (or NeedsLogin while enrolling), although nothing is wrong with the account. Both were observed with a test fixture process on a busy host (trace in C:\\github\\Personal\\TermAl\\.evidence\\codex-account-22633\\trace-run1.tsv: first request 8.9 s of 13 s, exit not observed 5 s after a successful kill); whether the real Codex app-server reaches these limits on a user's machine is not measured. Intended outcome: decide whether an account request's budget should start once the server has answered `initialize`, and whether a late exit of an already killed account server should fail the action, so that /login, /logout and the boot check do not report an unknown account because a process was slow.",
+  "acceptance": [
+    "A decision is recorded, with its reason, on whether the account request budget starts after the app-server's initialize reply and on what a late exit of a killed account server does to the action",
+    "If behaviour changes, a deterministic test drives the start and exit delays with explicit signals or a controlled clock and shows the action's result"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "account",
+    "codex-runtime",
+    "robustness"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

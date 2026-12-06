@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosis closed, no source change and no landing. Cause of the recurring rustc \"memory allocation failed\" in Central Windows FULL: the system commit limit (72.87 GiB) is reached when two compilations of the termal test binary overlap (each peaks at about 18.6-21.6 GiB of commit on top of a 38-41 GiB non-compiler baseline); a single compilation fits. Controlled run on the fixed input da2848d1 (test-5fe41101-28fd-41d0-8670-216401a6db3d): compilation finished in 7m 27s with rustc peaking at 18.64 GiB and the system at 61.76 GiB of 72.87, no overlap with another test-binary compilation, no allocation failure. Its execution then failed on three load-dependent codex_account tests (8831 passed, 3 failed, 120 ignored), tracked independently as w-55389a499b99; the run earned no verification credit and is cited only as the observation for criterion 2. Independent evaluation c03b52f18af54cfc9581730497746136: 3/3 pass, requested without a named root per the Coordinator's decision 38a7176ff0a9430f92c5fb770809aab2. Follow-ups stay on their own items (structural build work under w-3e7193765fa0).",
+    "completed_at": "2026-12-06T05:32:14.630197900Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
