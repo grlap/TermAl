@@ -6,6 +6,7 @@
   "acceptance": [
     "After a work item is handed off between sessions on the same claim_id, re-named to the same worktree, and completed with done, the completed item's retained named source root can be released cleanly without a two-session 409 Conflict deadlock",
     "Deterministic unit/integration tests cover post-handoff named-root ownership transfer and post-done release without wall-clock sleeps or deadlines",
+    "After an accepted same-claim handoff without an explicit re-name, when prospective focus refresh or acceptance continuation successfully publishes a newer authoritative successor binding, named-root status listing and automatic reclamation stop selecting the stale same-store former holder (including while that former holder is busy), while preserving higher fences, unrelated stores/claims, live/ambiguous claim guards, and rollback on persistence failure",
     "The fix passes independent dual review and the applicable gate on the exact committed input"
   ],
   "acceptance_bindings": [],
@@ -17,7 +18,7 @@
     "host-recording",
     "named-root"
   ],
-  "assigned_to": null,
+  "assigned_to": "peer-actor-1de05e8334f101a0a0ca6128",
   "deferred_until": null,
   "lifecycle": "open",
   "parent_id": null,

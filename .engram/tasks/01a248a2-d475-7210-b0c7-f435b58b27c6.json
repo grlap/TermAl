@@ -20,12 +20,19 @@
   ],
   "assigned_to": "session-21463",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Scoped the Sessions Project dropdown to projects configured on the selected host or represented by a visible root session on that host (with All hosts restoring the full list and incompatible selections falling back to All projects in Sessions while preserving valid intersections, search, independent docked/standalone scoping, and other pickers). Landed on origin/master at 93bc4e013560e4e6576692006a156508b148fd78 (tree ed2f8be0b18b45ac107a4ddfbdfe39602a5e8288; FULL PASS test-0332ffcd-6516-4372-818a-2c65884e877e; engram-data bedb2368b2d89202c1745560941d4ebc07aa96ec; UI rebuilt and HTTP-verified per .tmp/ui-f435-93bc-receipt.json); post-landing Vitest 10/10 verification 7bb352919ede454fb04b9e0b83271f3a and independent acceptance evaluation d621a659bd774b7f8ea9d742ac637d5a passed all 3 criteria.",
+    "completed_at": "2026-12-06T12:25:10.840574Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
