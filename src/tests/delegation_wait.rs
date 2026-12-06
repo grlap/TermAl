@@ -6,10 +6,12 @@
 
 use super::delegation_support::{
     boot_on_delegation_root, finish_delegation_child_with_assistant_text,
-    install_delegation_codex_runtime, mark_delegation_as_unstructured_explorer,
+    install_delegation_codex_runtime, install_required_review_delegation,
+    mark_delegation_as_unstructured_explorer, structured_review_request,
     temp_delegation_state_paths, test_app_state_with_delegation_codex_runtime,
     test_app_state_with_drained_delegation_codex_runtime,
 };
+use super::mailboxes::mailbox_test_state;
 use super::*;
 
 fn test_app_state() -> AppState {
@@ -28,10 +30,12 @@ fn explorer_numbered_findings_reach_result_endpoint_and_resume_wake() {
         ],
         true,
     );
+    // Ordinary prose-derived explorer packets cannot certify finding
+    // exhaustiveness at compact delivery, even when Findings is `- None`.
     assert_explorer_result_delivery(
         "## Result\nStatus: completed\nSummary: Clean exploration.\nFindings:\n- None\nFiles Inspected:\n- None\nVerdict: **proceed.**",
         &[],
-        false,
+        true,
     );
 }
 
@@ -46,13 +50,12 @@ fn explorer_middle_dot_findings_reach_result_endpoint_and_resume_wake() {
         &["High", "Medium", "High"],
         true,
     );
-    // When every non-blank line inside Findings maps to a distinct structured
-    // finding without truncation or deduplication loss, the compact result is
-    // complete (findingsIncomplete == false).
+    // Recognized structured findings are preserved alongside the fail-closed
+    // incomplete marker on ordinary prose-derived explorer packets.
     assert_explorer_result_delivery(
         "## Result\nStatus: completed\nSummary: Two findings.\n### Findings:\n- **High · Reject an invalid device field.**\n- **Medium · Record the exact final spelling.**\n### Files Inspected:\n- None",
         &["High", "Medium"],
-        false,
+        true,
     );
     // Collapsing identical finding tuples reduces the reported count, so the
     // compact result must mark findingsIncomplete == true and direct the reader
@@ -141,13 +144,15 @@ fn explorer_additional_findings_and_bare_colon_bullets_cannot_yield_clean_empty_
     }
 
     // Explicit zero-count severity breakdown, Note prose, and Low risk prose
-    // outside Findings (in Notes) still yield a clean empty packet.
+    // outside Findings (in Notes) still avoid synthesizing bogus findings while
+    // keeping prose-derived compact delivery fail-closed.
     let (clean_response, clean_wake) = explorer_result_and_resume_wake(
         "## Result\nStatus: completed\nSummary: Clean review.\nFindings:\n- None\nNotes:\n- High: 0\n- High severity: 0\n- **High** — 0 findings\n- High (src/wire.rs:42): 0 findings\n- High `src/a — b.rs` — 0 findings\n- Medium: none\n- Low: 0 findings\n- Note: only the parser changed.\n- Low risk: narrow change.\nFiles Inspected:\n- None",
     );
-    assert_eq!(clean_response.result.findings_incomplete, Some(false));
-    assert!(clean_wake.contains("Findings:\n- None"));
-    assert!(!clean_wake.contains("Findings incomplete"));
+    assert!(clean_response.result.findings.is_empty());
+    assert_eq!(clean_response.result.findings_incomplete, Some(true));
+    assert!(!clean_wake.contains("Findings:\n- None"));
+    assert!(clean_wake.contains("Findings incomplete"));
 }
 
 #[test]
@@ -183,13 +188,13 @@ fn explorer_inline_finding_on_findings_heading_marks_incomplete() {
     }
 
     // Standard decorated `### Findings: Code Review — 2026-08-02` (with or
-    // without whitespace before `:`) without severity text remains clean when
-    // its actionable findings parse completely.
+    // without whitespace before `:`) still extracts its actionable findings
+    // while keeping prose-derived compact delivery fail-closed.
     for clean_output in [
         "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: Code Review — 2026-08-02\n#### Actionable\n- **Low · Error text is misleading.**",
         "## Result\nStatus: completed\nSummary: Review finished.\n### Findings : Code Review — 2026-08-02\n#### Actionable\n- **Low · Error text is misleading.**",
     ] {
-        assert_explorer_result_delivery(clean_output, &["Low"], false);
+        assert_explorer_result_delivery(clean_output, &["Low"], true);
     }
 }
 
@@ -215,13 +220,15 @@ fn explorer_plus_bullet_finding_outside_findings_cannot_yield_clean_empty_packet
         assert!(wake.contains("termal_get_session_result"));
     }
 
-    // Explicit zero-count and Note prose using `+ ` bullets still stay clean.
+    // Explicit zero-count and Note prose using `+ ` bullets still avoid bogus
+    // findings while keeping prose-derived compact delivery fail-closed.
     let (clean_response, clean_wake) = explorer_result_and_resume_wake(
         "## Result\nStatus: completed\nSummary: Clean review.\nFindings:\n- None\nNotes:\n+ High: 0 findings\n+ Note: only the parser changed.\nFiles Inspected:\n- None",
     );
-    assert_eq!(clean_response.result.findings_incomplete, Some(false));
-    assert!(clean_wake.contains("Findings:\n- None"));
-    assert!(!clean_wake.contains("Findings incomplete"));
+    assert!(clean_response.result.findings.is_empty());
+    assert_eq!(clean_response.result.findings_incomplete, Some(true));
+    assert!(!clean_wake.contains("Findings:\n- None"));
+    assert!(clean_wake.contains("Findings incomplete"));
 }
 
 #[test]
@@ -245,11 +252,12 @@ fn explorer_preamble_subsection_findings_cannot_yield_clean_empty_packet() {
         assert!(wake.contains("termal_get_session_result"));
     }
 
-    // Plain output with nested findings subsections retains the finding directly.
+    // Plain output with nested findings subsections retains the finding
+    // directly alongside the fail-closed prose incomplete marker.
     assert_explorer_result_delivery(
         "## Findings\n\n### Input validation\n- **High · Reject missing headers.**",
         &["High"],
-        false,
+        true,
     );
 }
 
@@ -276,14 +284,13 @@ fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
         assert!(!wake.contains("Findings:\n- None"));
     }
 
-    // Informational section after `Commands Run:` does not trigger a false positive,
-    // including indented/compact-format lines inside Informational, and clean prose
-    // in Notes (severity-prefixed phrases, slash-separated prose, bare Note bullets)
-    // stays complete.
+    // Informational section after `Commands Run:` and clean prose in Notes do
+    // not synthesize bogus findings while prose-derived delivery stays
+    // fail-closed.
     assert_explorer_result_delivery(
         "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- Low risk - narrow change.\n- Low compatibility risk on Windows/macOS for this change - rollout is unchanged.\n- Low v1.2 - release note.\n- Low `not a file` - ordinary prose.\n- Note - only the parser changed.\nCommands Run:\n- None\n## Informational\n- **Low · Style nit.**\n  - High src/wire.rs:42 - Informational example.",
         &[],
-        false,
+        true,
     );
 
     // Same-level sibling `### Resolved issues` / `### Resolved findings` under
@@ -306,7 +313,8 @@ fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
 
     // Deeper subsection `#### Input validation` and pure severity grouping
     // headings like `#### High Severity` or `#### **High** Severity` under
-    // `### Findings` stay clean.
+    // `### Findings` still extract their actionable findings while keeping
+    // prose-derived compact delivery fail-closed.
     for grouping_heading in [
         "#### Input validation",
         "#### High Severity",
@@ -318,7 +326,7 @@ fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
                 "## Result\nStatus: completed\nSummary: One finding.\n### Findings\n{grouping_heading}\n- **High · Reject missing headers.**"
             ),
             &["High"],
-            false,
+            true,
         );
     }
 
@@ -352,15 +360,16 @@ fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
     assert_explorer_result_delivery(
         "## Result\nStatus: completed\nSummary: Review finished.\n### Findings\n- None\n### Notes\n#### High-level overview\n- No issues found.",
         &[],
-        false,
+        true,
     );
 
-    // Standard structured review nested under packet `Findings:` cleanly
-    // transitions across known non-finding sections without false incompleteness.
+    // Standard structured review nested under packet `Findings:` still extracts
+    // its actionable findings while keeping prose-derived compact delivery
+    // fail-closed.
     assert_explorer_result_delivery(
         "## Result\nStatus: completed\nSummary: One actionable finding.\nFindings:\n# Code Review — 2026-08-02\n## Changes Reviewed\n- src/main.rs\n## Actionable\n- **High · Reject missing headers.**\n## Informational\n- None\n## Reviewer Summaries\n- Clean outside the finding above.",
         &["High"],
-        false,
+        true,
     );
 }
 
@@ -508,6 +517,28 @@ fn explorer_stopped_after_partial_findings_marks_incomplete() {
         .unwrap();
     assert_eq!(response.result.status, DelegationStatus::Failed);
     assert_eq!(response.result.findings_incomplete, Some(false));
+    let persisted = load_state(state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    let saved = persisted
+        .delegations
+        .iter()
+        .find(|record| record.id == created.delegation.id)
+        .unwrap();
+    assert!(saved.attempt.failed_without_output);
+    assert_eq!(
+        delegation_result_for_record(saved)
+            .unwrap()
+            .findings_incomplete,
+        Some(false)
+    );
+    let wire = serde_json::to_value(
+        state
+            .get_delegation(&parent_id, &created.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(wire["delegation"]["attempt"]["failedWithoutOutput"].is_null());
 }
 
 #[test]
@@ -1010,6 +1041,28 @@ fn explorer_runtime_error_and_missing_runtime_after_plain_findings_mark_incomple
         .unwrap();
     assert_eq!(response.result.status, DelegationStatus::Failed);
     assert_eq!(response.result.findings_incomplete, Some(false));
+    let persisted = load_state(state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    let saved = persisted
+        .delegations
+        .iter()
+        .find(|record| record.id == created.delegation.id)
+        .unwrap();
+    assert!(saved.attempt.failed_without_output);
+    assert_eq!(
+        delegation_result_for_record(saved)
+            .unwrap()
+            .findings_incomplete,
+        Some(false)
+    );
+    let wire = serde_json::to_value(
+        state
+            .get_delegation(&parent_id, &created.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(wire["delegation"]["attempt"]["failedWithoutOutput"].is_null());
 }
 
 #[test]
@@ -1078,7 +1131,541 @@ fn explorer_unparsed_findings_are_explicitly_incomplete() {
     let (response, wake) = explorer_result_and_resume_wake(&failed);
     assert_eq!(response.result.status, DelegationStatus::Failed);
     assert_eq!(response.result.findings_incomplete, Some(true));
+    let [failed_finding] = response.result.findings.as_slice() else {
+        panic!("expected one parsed finding preserved on explicit Status: failed packet");
+    };
+    assert_eq!(failed_finding.severity, "High");
     assert!(wake.contains("Findings incomplete"));
+    assert!(wake.contains(&format_delegation_finding(failed_finding)));
+    assert!(!wake.contains("Findings:\n- None"));
+}
+
+#[test]
+fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structured_reviewer_stays_complete()
+ {
+    // Case 1: Completed explorer packet with a valid Low bullet in Findings and
+    // a separate High finding written in plain prose past the 8,000-char
+    // Summary compaction cap. Compact delivery must preserve the recognized Low
+    // bullet, mark findingsIncomplete=true, direct the reader to the exact
+    // original delegation result, and allow paging to recover the truncated
+    // High prose.
+    let long_summary_prefix = "Checked parser and lifecycle paths. ".repeat(230);
+    assert!(long_summary_prefix.chars().count() > MAX_DELEGATION_RESULT_SUMMARY_CHARS);
+    let hidden_high_tail =
+        "High finding: missing header authentication allows bypassing access control.";
+    let long_summary_output = format!(
+        "## Result\nStatus: completed\nSummary: {long_summary_prefix}{hidden_high_tail}\nFindings:\n- **Low · Minor wording nit in error message.**\nFiles Inspected:\n- None"
+    );
+    let state = test_app_state();
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer summary truncation delivery".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Explorer summary truncation wake".to_owned()),
+            },
+        )
+        .unwrap();
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &created.delegation.child_session_id,
+        &long_summary_output,
+    );
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    let response = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .unwrap();
+    let compact = serde_json::to_value(&response.result).unwrap();
+    assert_eq!(compact["findingsIncomplete"].as_bool(), Some(true));
+    assert!(!response.result.summary.contains(hidden_high_tail));
+    assert_eq!(response.result.findings.len(), 1);
+    assert_eq!(response.result.findings[0].severity, "Low");
+    let wake = {
+        let inner = state.inner.lock().unwrap();
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == parent_id)
+            .unwrap();
+        parent
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains("Explorer summary truncation wake") => Some(text.clone()),
+                _ => None,
+            })
+            .expect("the terminal explorer should wake its waiting parent")
+    };
+    assert!(wake.contains("Findings incomplete"));
+    assert!(wake.contains(&created.delegation.id));
+    assert!(wake.contains("termal_get_session_result"));
+    assert!(wake.contains("\"outputOffset\":0"));
+    assert!(wake.contains(&format_delegation_finding(&response.result.findings[0])));
+    assert!(!wake.contains("Findings:\n- None"));
+    let mut recovered = String::new();
+    let mut offset = 0usize;
+    loop {
+        let page = state
+            .get_delegation_result_output(&parent_id, &created.delegation.id, offset, 4096)
+            .unwrap();
+        assert!(!page.summary_fallback);
+        recovered.push_str(&page.output);
+        if page.complete {
+            break;
+        }
+        offset = page.next_offset_bytes.expect("incomplete page has offset");
+    }
+    assert_eq!(recovered, long_summary_output);
+    assert!(recovered.contains(hidden_high_tail));
+
+    // Case 2: Plain prose in Notes without any severity keyword must still mark
+    // the compact prose result incomplete (both with `- None` and with a valid
+    // Low bullet) and never render `Findings:\n- None`.
+    for prose_output in [
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- Authentication check is bypassed when the header is omitted.\nFiles Inspected:\n- None",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- **Low · Minor wording nit in error message.**\nNotes:\n- Authentication check is bypassed when the header is omitted.\nFiles Inspected:\n- None",
+    ] {
+        let (prose_response, prose_wake) = explorer_result_and_resume_wake(prose_output);
+        let prose_compact = serde_json::to_value(&prose_response.result).unwrap();
+        assert_eq!(prose_compact["findingsIncomplete"].as_bool(), Some(true));
+        assert!(prose_wake.contains("Findings incomplete"));
+        assert!(prose_wake.contains(&prose_response.result.delegation_id));
+        assert!(prose_wake.contains("termal_get_session_result"));
+        assert!(prose_wake.contains("\"outputOffset\":0"));
+        assert!(!prose_wake.contains("Findings:\n- None"));
+    }
+
+    // Case 3: Persisted completed Explorer/Worker records saved earlier with
+    // `findingsIncomplete: false` still normalize fail-closed at compact
+    // retrieval and fan-in without rewriting stored history.
+    let persisted_explorer: DelegationRecord = serde_json::from_value(json!({
+        "id": "delegation-explorer-persisted",
+        "parentSessionId": "parent",
+        "childSessionId": "child-explorer",
+        "mode": "explorer",
+        "status": "completed",
+        "title": "Explorer",
+        "prompt": "Explore",
+        "cwd": "/repo",
+        "agent": "Codex",
+        "writePolicy": {"kind": "readOnly"},
+        "createdAt": "now",
+        "result": {
+            "delegationId": "delegation-explorer-persisted",
+            "childSessionId": "child-explorer",
+            "status": "completed",
+            "summary": "Clean exploration.",
+            "findings": [],
+            "findingsIncomplete": false,
+            "changedFiles": [],
+            "filesInspected": [],
+            "commandsRun": [],
+            "notes": []
+        }
+    }))
+    .unwrap();
+    let normalized = delegation_result_for_record(&persisted_explorer).unwrap();
+    assert_eq!(normalized.findings_incomplete, Some(true));
+    let section = delegation_wait_result_section(&persisted_explorer);
+    assert!(section.contains("Findings incomplete."));
+    assert!(section.contains("delegation-explorer-persisted"));
+    assert!(section.contains("termal_get_session_result"));
+    assert!(!section.contains("Findings:\n- None"));
+
+    let persisted_unavailable_worker: DelegationRecord = serde_json::from_value(json!({
+        "id": "delegation-worker-persisted-unavailable",
+        "parentSessionId": "parent",
+        "childSessionId": "child-worker-unavailable",
+        "mode": "worker",
+        "status": "completed",
+        "title": "Worker",
+        "prompt": "Implement",
+        "cwd": "/repo",
+        "agent": "Codex",
+        "writePolicy": {"kind": "isolatedWorktree", "ownedPaths": ["src/worker.rs"]},
+        "createdAt": "now",
+        "result": {
+            "delegationId": "delegation-worker-persisted-unavailable",
+            "childSessionId": "child-worker-unavailable",
+            "status": "completed",
+            "summary": "Worker completed.",
+            "findings": [
+                {
+                    "severity": "Low",
+                    "message": "Unattributed legacy worker finding."
+                }
+            ],
+            "findingsIncomplete": false,
+            "workerOutputUnavailable": true,
+            "changedFiles": [],
+            "filesInspected": [],
+            "commandsRun": [],
+            "notes": []
+        }
+    }))
+    .unwrap();
+    let normalized_worker = delegation_result_for_record(&persisted_unavailable_worker).unwrap();
+    assert_eq!(normalized_worker.findings_incomplete, Some(true));
+    assert!(
+        normalized_worker.findings.is_empty(),
+        "persisted Worker with workerOutputUnavailable=true must suppress unattributed findings"
+    );
+    let worker_section = delegation_wait_result_section(&persisted_unavailable_worker);
+    assert!(worker_section.contains("Findings incomplete."));
+    assert!(worker_section.contains("summary fallback"));
+    assert!(worker_section.contains("`child-worker-unavailable`"));
+    assert!(!worker_section.contains("Unattributed legacy worker finding."));
+    assert!(!worker_section.contains("Findings:\n- None"));
+
+    // Legacy persisted Failed Explorer record without recorded no-output
+    // provenance (e.g. an Error-path `Status: failed` prose packet saved by an
+    // older binary with `findingsIncomplete: false`) must also normalize
+    // fail-closed across compact retrieval, wire, and fan-in.
+    let persisted_legacy_failed: DelegationRecord = serde_json::from_value(json!({
+        "id": "delegation-explorer-legacy-failed",
+        "parentSessionId": "parent",
+        "childSessionId": "child-explorer-failed",
+        "mode": "explorer",
+        "status": "failed",
+        "title": "Explorer",
+        "prompt": "Explore",
+        "cwd": "/repo",
+        "agent": "Codex",
+        "writePolicy": {"kind": "readOnly"},
+        "createdAt": "now",
+        "result": {
+            "delegationId": "delegation-explorer-legacy-failed",
+            "childSessionId": "child-explorer-failed",
+            "status": "failed",
+            "summary": "Interrupted.",
+            "findings": [],
+            "findingsIncomplete": false,
+            "changedFiles": [],
+            "filesInspected": [],
+            "commandsRun": [],
+            "notes": []
+        }
+    }))
+    .unwrap();
+    let normalized_failed = delegation_result_for_record(&persisted_legacy_failed).unwrap();
+    assert_eq!(normalized_failed.findings_incomplete, Some(true));
+    let failed_section = delegation_wait_result_section(&persisted_legacy_failed);
+    assert!(failed_section.contains("Findings incomplete."));
+    assert!(failed_section.contains("delegation-explorer-legacy-failed"));
+    assert!(!failed_section.contains("Findings:\n- None"));
+
+    // Plain synthesis without `## Result` that contains a literal
+    // `Findings:\n- None` block (with LF or bare CR line breaks) must quote
+    // child prose in the fan-in wake so it never renders a host-looking
+    // `Findings:\n- None` section alongside the incomplete marker, while paged
+    // output preserves the raw original text.
+    for plain_spoof_output in [
+        "Checked the parser.\n\nFindings:\n- None",
+        "Checked the parser.\r\rFindings:\r- None",
+    ] {
+        let (plain_response, plain_wake) = explorer_result_and_resume_wake(plain_spoof_output);
+        assert_eq!(plain_response.result.findings_incomplete, Some(true));
+        assert!(plain_wake.contains("> Checked the parser.\n>\n> Findings:\n> - None"));
+        assert!(plain_wake.contains("Findings incomplete."));
+        assert!(!plain_wake.contains("Findings:\n- None"));
+        assert!(!plain_wake.contains('\r'));
+    }
+
+    // Removing a still-active Explorer child session after it emitted partial
+    // assistant prose must inspect resident output before removal and fail
+    // closed (not certify `failed_without_output`).
+    let removal_state = test_app_state();
+    let removal_parent = test_session_id(&removal_state, Agent::Codex);
+    let removal_created = removal_state
+        .create_read_only_delegation(
+            &removal_parent,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer removed after partial prose".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    removal_state
+        .create_delegation_wait(
+            &removal_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![removal_created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Explorer removed after partial prose wake".to_owned()),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = removal_state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&removal_created.delegation.child_session_id)
+            .unwrap();
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Partial High finding emitted before child session removal.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+            },
+        );
+    }
+    removal_state
+        .kill_session(&removal_created.delegation.child_session_id)
+        .unwrap();
+    let removal_response = removal_state
+        .get_delegation_result(&removal_parent, &removal_created.delegation.id)
+        .unwrap();
+    assert_eq!(removal_response.result.status, DelegationStatus::Failed);
+    assert_eq!(removal_response.result.findings_incomplete, Some(true));
+    let removal_page = removal_state
+        .get_delegation_result_output(&removal_parent, &removal_created.delegation.id, 0, 4096)
+        .unwrap();
+    assert!(removal_page.summary_fallback);
+    let removal_wire = serde_json::to_value(
+        removal_state
+            .get_delegation(&removal_parent, &removal_created.delegation.id)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(removal_wire["delegation"]["attempt"]["originalOutputUnavailable"].is_null());
+    let removal_wake = {
+        let inner = removal_state.inner.lock().unwrap();
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == removal_parent)
+            .unwrap();
+        parent
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains("Explorer removed after partial prose wake") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .expect("removing child session should wake waiting parent")
+    };
+    assert!(removal_wake.contains("Findings incomplete."));
+    assert!(removal_wake.contains("summary fallback"));
+    assert!(removal_wake.contains(&removal_created.delegation.child_session_id));
+    assert!(!removal_wake.contains("Read the original with `termal_get_session_result`"));
+    assert!(!removal_wake.contains("For full output"));
+    assert!(!removal_wake.contains("Findings:\n- None"));
+
+    // A clipped 64-message resident tail whose current-turn prompt and partial
+    // assistant finding were evicted must fail closed (never certify no-output)
+    // on lifecycle failure (lost runtime / error / removal).
+    let clipped_state = test_app_state();
+    let clipped_parent = test_session_id(&clipped_state, Agent::Codex);
+    let clipped_created = clipped_state
+        .create_read_only_delegation(
+            &clipped_parent,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer clipped resident tail".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = clipped_state.inner.lock().unwrap();
+        let child_index = inner
+            .find_session_index(&clipped_created.delegation.child_session_id)
+            .unwrap();
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "High finding before 64 tool commands evicted the prompt.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+            },
+        );
+        for index in 0..SESSION_IN_MEMORY_MESSAGE_LIMIT {
+            let cmd_id = inner.next_message_id();
+            push_message_on_record(
+                &mut inner.sessions[child_index],
+                Message::Command {
+                    id: cmd_id,
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    command: format!("rg pattern-{index}"),
+                    command_language: Some("shell".to_owned()),
+                    output: String::new(),
+                    output_language: Some("text".to_owned()),
+                    status: CommandStatus::Success,
+                },
+            );
+        }
+        trim_retained_session_messages(
+            &mut inner.sessions[child_index],
+            SESSION_IN_MEMORY_MESSAGE_LIMIT,
+        );
+        assert!(inner.sessions[child_index].message_start_index > 0);
+        inner.sessions[child_index].session.status = SessionStatus::Error;
+        inner.sessions[child_index].session.preview = "errored after clipped tail".to_owned();
+    }
+    clipped_state
+        .refresh_delegation_for_child_session(&clipped_created.delegation.child_session_id)
+        .unwrap();
+    let clipped_response = clipped_state
+        .get_delegation_result(&clipped_parent, &clipped_created.delegation.id)
+        .unwrap();
+    assert_eq!(clipped_response.result.status, DelegationStatus::Failed);
+    assert_eq!(clipped_response.result.findings_incomplete, Some(true));
+    let clipped_section = {
+        let inner = clipped_state.inner.lock().unwrap();
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == clipped_created.delegation.id)
+            .unwrap();
+        assert!(!record.attempt.failed_without_output);
+        delegation_wait_result_section(record)
+    };
+    assert!(clipped_section.contains("Findings incomplete."));
+    assert!(!clipped_section.contains("Findings:\n- None"));
+
+    // Removing a still-active Evaluator after diagnostic prose preserves the
+    // existing Evaluator failure presentation (no ordinary findings-incomplete
+    // warning added by Explorer/Worker failure provenance).
+    let eval_state = test_app_state();
+    let eval_parent = test_session_id(&eval_state, Agent::Codex);
+    let eval_created = eval_state
+        .create_read_only_delegation(
+            &eval_parent,
+            CreateDelegationRequest {
+                prompt: "Evaluate acceptance.".to_owned(),
+                title: Some("Evaluator removed after diagnostic prose".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .unwrap();
+    {
+        let mut inner = eval_state.inner.lock().unwrap();
+        let delegation_index = inner
+            .find_delegation_index(&eval_created.delegation.id)
+            .unwrap();
+        inner.delegations[delegation_index].mode = DelegationMode::Evaluator;
+        let child_index = inner
+            .find_session_index(&eval_created.delegation.child_session_id)
+            .unwrap();
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Diagnostic evaluator notes before removal.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source: None,
+            },
+        );
+    }
+    eval_state
+        .kill_session(&eval_created.delegation.child_session_id)
+        .unwrap();
+    let eval_response = eval_state
+        .get_delegation_result(&eval_parent, &eval_created.delegation.id)
+        .unwrap();
+    assert_eq!(eval_response.result.status, DelegationStatus::Failed);
+    assert_eq!(eval_response.result.findings_incomplete, Some(false));
+    let eval_section = {
+        let inner = eval_state.inner.lock().unwrap();
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == eval_created.delegation.id)
+            .unwrap();
+        delegation_wait_result_section(record)
+    };
+    assert!(!eval_section.contains("Findings incomplete"));
+
+    // Case 4: Validated structured Reviewer control stays complete when it
+    // submits zero findings: no `findingsIncomplete` flag, clean `Findings:\n- None`.
+    let (review_state, _sender, review_parent) = mailbox_test_state();
+    let (review_id, review_child) =
+        install_required_review_delegation(&review_state, &review_parent);
+    let mut clean_review = structured_review_request();
+    clean_review.summary = "Clean review.".to_owned();
+    clean_review.findings.clear();
+    review_state
+        .submit_delegation_review_result(&review_child, clean_review)
+        .unwrap();
+    finish_delegation_child_with_assistant_text(&review_state, &review_child, "Review complete.");
+    review_state
+        .refresh_delegation_for_child_session(&review_child)
+        .unwrap();
+    let review_response = review_state
+        .get_delegation_result(&review_parent, &review_id)
+        .unwrap();
+    assert_eq!(review_response.result.status, DelegationStatus::Completed);
+    assert_eq!(review_response.result.findings_incomplete, None);
+    assert!(review_response.result.findings.is_empty());
+    let review_section = {
+        let inner = review_state.inner.lock().unwrap();
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == review_id)
+            .unwrap();
+        delegation_wait_result_section(record)
+    };
+    assert!(review_section.contains("Findings:\n- None"));
+    assert!(!review_section.contains("Findings incomplete"));
 }
 
 fn assert_explorer_result_delivery(

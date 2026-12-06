@@ -175,6 +175,9 @@ pub(crate) fn record_worker_handoff(
         }
         result.observed_workspace_changes = observed.into_iter().collect();
     }
+    if result.worker_output_unavailable == Some(true) {
+        result.findings.clear();
+    }
     if !result
         .notes
         .iter()

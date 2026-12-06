@@ -1171,6 +1171,71 @@ async fn delegation_worker_handoff_started_prompt_eviction_has_unknown_attributi
 }
 
 #[tokio::test]
+async fn delegation_worker_handoff_failed_findings_respect_attempt_attribution() {
+    // Unattributed failed Worker packet after prompt eviction: suppress
+    // unattributed findings alongside notes and raw paging while keeping
+    // findingsIncomplete=true and workerOutputUnavailable=true.
+    let (fixture, delegation, child, _) = start_worker().await;
+    child_text(
+        &fixture,
+        &child,
+        Author::Assistant,
+        "## Result\nStatus: failed\n\nSummary:\nWorker failed.\n\nFindings:\n- **Low · Error text is misleading.**\n\nNotes:\n- Git handoff: unattributed.diff.",
+    );
+    {
+        let mut inner = fixture.state.inner.lock().expect("state lock");
+        let index = inner.find_session_index(&child).expect("child");
+        let record = inner.session_mut_by_index(index).expect("record");
+        let boundary = record
+            .session
+            .messages
+            .iter()
+            .rposition(|message| message.user_prompt_text().is_some())
+            .expect("prompt");
+        let retained = record.session.messages.len() - boundary - 1;
+        trim_retained_session_messages(record, retained);
+    }
+    complete_worker_turn(&fixture, &child);
+    let (_, result) = get_json(&fixture, &fixture.parent, &delegation, "result").await;
+    assert_eq!(result["result"]["status"], "failed");
+    assert_eq!(result["result"]["workerOutputUnavailable"], true);
+    assert_eq!(result["result"]["findingsIncomplete"], true);
+    assert!(
+        result["result"]
+            .get("findings")
+            .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
+        "unattributed Worker findings must be suppressed when attempt boundary is unavailable: {result}"
+    );
+    assert_unavailable_notes(&result);
+
+    // Attributable failed Worker packet with current prompt intact preserves
+    // its recognized finding alongside findingsIncomplete=true.
+    let (attr_fixture, attr_delegation, attr_child, _) = start_worker().await;
+    child_text(
+        &attr_fixture,
+        &attr_child,
+        Author::Assistant,
+        "## Result\nStatus: failed\n\nSummary:\nWorker failed.\n\nFindings:\n- **Low · Error text is misleading.**\n\nNotes:\n- Git handoff: attributable.diff.",
+    );
+    complete_worker_turn(&attr_fixture, &attr_child);
+    let (_, attr_result) = get_json(
+        &attr_fixture,
+        &attr_fixture.parent,
+        &attr_delegation,
+        "result",
+    )
+    .await;
+    assert_eq!(attr_result["result"]["status"], "failed");
+    assert_eq!(attr_result["result"]["workerOutputUnavailable"], false);
+    assert_eq!(attr_result["result"]["findingsIncomplete"], true);
+    let findings = attr_result["result"]["findings"]
+        .as_array()
+        .expect("findings array");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["severity"], "Low");
+}
+
+#[tokio::test]
 async fn delegation_worker_handoff_legacy_absent_flag_preserves_output_route() {
     let (fixture, delegation, child, _) = start_worker().await;
     finish_worker(

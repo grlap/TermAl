@@ -1687,6 +1687,17 @@ pub(crate) struct DelegationAttemptState {
     /// runtime-error boundaries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) failed_output_message_id: Option<String>,
+    /// Recorded at Failed settlement only when the host confirmed the child
+    /// produced no current-attempt assistant output, so legacy or prose-derived
+    /// failures without this provenance fail closed at compact delivery.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) failed_without_output: bool,
+    /// Recorded at Failed settlement when the child session was removed or
+    /// missing so no host transcript remains to page; stripped from client wire
+    /// payloads and used by fan-in to render unavailable-original guidance
+    /// without transcript I/O.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) original_output_unavailable: bool,
 }
 
 fn is_zero_u64(value: &u64) -> bool {
@@ -2969,15 +2980,20 @@ where
         client_record.get_or_insert_with(|| record.clone()).status = public_status;
     }
     // Clients get the hold; the pending-start flag, hold-generation counter,
-    // and failed-output message id are host-private bookkeeping.
+    // failed-output message id, no-output provenance, and removed-transcript
+    // availability flag are host-private bookkeeping.
     if record.attempt.pending_start
         || record.attempt.hold_generation != 0
         || record.attempt.failed_output_message_id.is_some()
+        || record.attempt.failed_without_output
+        || record.attempt.original_output_unavailable
     {
         let client = client_record.get_or_insert_with(|| record.clone());
         client.attempt.pending_start = false;
         client.attempt.hold_generation = 0;
         client.attempt.failed_output_message_id = None;
+        client.attempt.failed_without_output = false;
+        client.attempt.original_output_unavailable = false;
     }
     if let Some(std::borrow::Cow::Owned(result)) = delegation_result_for_record(record) {
         client_record.get_or_insert_with(|| record.clone()).result = Some(result);
