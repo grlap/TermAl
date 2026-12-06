@@ -151,6 +151,72 @@ fn explorer_additional_findings_and_bare_colon_bullets_cannot_yield_clean_empty_
 }
 
 #[test]
+fn explorer_inline_finding_on_findings_heading_marks_incomplete() {
+    // Inline finding text placed directly on a `Findings:` heading must never
+    // be silently consumed while leaving a later structured finding looking complete.
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: High — Header validation is bypassed\n- **Low · Error text is misleading.**",
+        &["Low"],
+        true,
+    );
+
+    let (empty_body_response, empty_body_wake) = explorer_result_and_resume_wake(
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: High — Header validation is bypassed\n- None",
+    );
+    let compact = serde_json::to_value(&empty_body_response.result).unwrap();
+    assert_eq!(
+        (
+            compact["findingsIncomplete"].as_bool(),
+            empty_body_wake.contains("Findings:\n- None")
+        ),
+        (Some(true), false),
+        "inline finding on Findings heading with - None body must never yield a clean empty packet: {empty_body_wake}"
+    );
+    assert!(empty_body_wake.contains("Findings incomplete"));
+    assert!(empty_body_wake.contains(&empty_body_response.result.delegation_id));
+    assert!(empty_body_wake.contains("termal_get_session_result"));
+
+    // Standard decorated `### Findings: Code Review — 2026-08-02` without
+    // severity text remains clean when its actionable findings parse completely.
+    assert_explorer_result_delivery(
+        "## Result\nStatus: completed\nSummary: Review finished.\n### Findings: Code Review — 2026-08-02\n#### Actionable\n- **Low · Error text is misleading.**",
+        &["Low"],
+        false,
+    );
+}
+
+#[test]
+fn explorer_plus_bullet_finding_outside_findings_cannot_yield_clean_empty_packet() {
+    for output in [
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\n### Commands Run\n- `git status`\n### Additional findings\n+ **High · Header validation is bypassed.**",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n+ 1. High: Header validation is bypassed.",
+        "## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None\nNotes:\n- 1. High: Header validation is bypassed.",
+    ] {
+        let (response, wake) = explorer_result_and_resume_wake(output);
+        let compact = serde_json::to_value(&response.result).unwrap();
+        assert_eq!(
+            (
+                compact["findingsIncomplete"].as_bool(),
+                wake.contains("Findings:\n- None")
+            ),
+            (Some(true), false),
+            "plus-bullet / numbered-bullet finding outside Findings must never yield a clean empty packet: {wake}"
+        );
+        assert!(wake.contains("Findings incomplete"));
+        assert!(wake.contains(&response.result.delegation_id));
+        assert!(wake.contains("termal_get_session_result"));
+    }
+
+    // Explicit zero-count and Note prose using `+ ` bullets still stay clean.
+    let (clean_response, clean_wake) = explorer_result_and_resume_wake(
+        "## Result\nStatus: completed\nSummary: Clean review.\nFindings:\n- None\nNotes:\n+ High: 0 findings\n+ Note: only the parser changed.\nFiles Inspected:\n- None",
+    );
+    assert_eq!(clean_response.result.findings_incomplete, Some(false));
+    assert!(clean_wake.contains("Findings:\n- None"));
+    assert!(!clean_wake.contains("Findings incomplete"));
+}
+
+#[test]
 fn explorer_preamble_subsection_findings_cannot_yield_clean_empty_packet() {
     for output in [
         "## Findings\n\n### Input validation\n- **High · Reject missing headers.**\n\n## Result\nStatus: completed\nSummary: Review finished.\nFindings:\n- None",

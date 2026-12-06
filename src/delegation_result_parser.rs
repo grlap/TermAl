@@ -1413,6 +1413,23 @@ fn is_unambiguous_severity_heading(heading_body: &str) -> bool {
         || is_unambiguous_severity_prefixed_text(heading_body)
 }
 
+fn delegation_review_section_inline_tail(cleaned: &str) -> Option<&str> {
+    let mut heading = cleaned.trim();
+    if heading.starts_with('#') {
+        heading = heading.trim_start_matches('#').trim();
+    }
+    heading = heading.strip_suffix(':').unwrap_or(heading).trim();
+    if let Some(inner) = heading
+        .strip_prefix("**")
+        .and_then(|value| value.strip_suffix("**"))
+    {
+        heading = inner.trim();
+    }
+    let (_, tail) = heading.split_once(':')?;
+    let tail = tail.trim().trim_end_matches(':').trim();
+    (!tail.is_empty()).then_some(tail)
+}
+
 fn parse_delegation_review_findings_impl(
     text: &str,
     allow_compact_packet_lines: bool,
@@ -1427,6 +1444,17 @@ fn parse_delegation_review_findings_impl(
         if let Some(transition) = delegation_review_findings_section_heading(cleaned) {
             match transition {
                 FindingsSectionTransition::Enter => {
+                    if let Some(tail) = delegation_review_section_inline_tail(cleaned) {
+                        let tail_unwrapped = strip_paired_bold(tail);
+                        let tail_lower = tail_unwrapped.to_ascii_lowercase();
+                        let is_clean_code_review = is_decorated_code_review_heading(&tail_lower)
+                            && !heading_mentions_delegation_review_severity(tail_unwrapped);
+                        let is_clean_empty = is_delegation_no_findings_marker(tail_unwrapped)
+                            || is_explicit_zero_finding_value(tail_unwrapped);
+                        if !is_clean_code_review && !is_clean_empty {
+                            incomplete = true;
+                        }
+                    }
                     in_findings = true;
                     in_informational = false;
                     findings_heading_level = markdown_heading_level(cleaned);
@@ -2006,11 +2034,13 @@ fn parse_delegation_finding_location(location: &str) -> (Option<String>, Option<
 }
 
 fn normalize_delegation_result_list_item(line: &str) -> &str {
-    let text = line
-        .trim()
-        .strip_prefix("- ")
-        .or_else(|| line.trim().strip_prefix("* "))
-        .unwrap_or_else(|| line.trim())
+    let trimmed = line.trim();
+    let text = trimmed
+        .strip_prefix('-')
+        .or_else(|| trimmed.strip_prefix('*'))
+        .or_else(|| trimmed.strip_prefix('+'))
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .unwrap_or(trimmed)
         .trim();
     let digits_len = text.bytes().take_while(u8::is_ascii_digit).count();
     if digits_len > 0
