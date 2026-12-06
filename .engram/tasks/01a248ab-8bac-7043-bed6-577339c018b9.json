@@ -23,12 +23,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed on origin/master as 74d4adbcfce0868d7e79559c1369f43a1bdfc64b (tree 55fad20db418fd2f0773134401fb7e8545c12b49), the Merger's carry of reviewed candidate 1ed56c43f onto c69abe573; the raw diff of the 17 paths is byte-equal before and after the carry. The 17 base modules (wire, wire_messages, federation_identity, federation_mailbox_protocol, mailbox_relay_protocol, output_encoding, federation_ssh_diagnostics, engram_import_reconciliation, engram_import_hold_decision, bounded_file_read, test_run_registration_target, test_run_committed_input, persist_tick_timings, codex_bin, codex_keeper, ids, wire_git) no longer take the crate root through `use super::*;` and import crate items by their defining module; only `use` statements changed. FULL test-5ea5cda4-cf2b-4b40-8c26-432ff629a08e PASS on the landed input, release test-a085a075-5327-4442-8f5b-6cc6bd93f555 PASS, binary installed 2026-12-06T04:56:21Z. Independent acceptance evaluation e9b258206b104d7f84982e477a03895a: 5 of 5 pass. First landed step of the crate split under w-3e7193765fa0.",
+    "completed_at": "2026-12-06T05:07:09.665076200Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

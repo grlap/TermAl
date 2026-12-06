@@ -1,0 +1,33 @@
+{
+  "id": "01a249bc-a07a-7661-b5d6-55389a499b99",
+  "external_ref": null,
+  "title": "The codex_account tests fail under host load: their verdict depends on a re-executed test binary answering within the 12-second account RPC budget",
+  "outcome": "Tests in src/codex_account/tests.rs fail intermittently when the host is busy, in full-suite runs on three different inputs. Observed: (1) 2026-12-06 run test-5fe41101-28fd-41d0-8670-216401a6db3d on da2848d1d (C:\\github\\Personal\\TermAl\\.git\\worktrees\\wt-oomdiag-22633\\review-runs\\test-5fe41101-28fd-41d0-8670-216401a6db3d\\focused.log, 8831 passed, 3 failed): codex_account_login_mirrors_profiles_and_logout_survives_restore (tests.rs:531, status 409 instead of 200), a_lost_thread_restarts_only_when_saved_since_the_last_account_action (tests.rs:1051, phase \"unknown\" instead of \"signedIn\"), codex_account_login_releases_the_boot_workflow_held_while_signed_out (tests.rs:426, \"unknown\" instead of \"signedIn\"); the host was also running a release build and another project's gate. (2) 2026-12-02 run test-a4f41bae-382a-4174-9513-038902687937 (worktree wt-nvme-landing): five codex_account tests failed with \"unknown\" or \"needsLogin\" instead of \"signedIn\" and 409 instead of 200. (3) 2026-12-01 FULL test-ceff2ac3-8da1-4cc9-85cc-f64cae5d6ca8 on 91e9ef854 (worktree merger-c50a-e55-21431): codex_account_idle_attachment_survives_and_successor_launches_use_managed_sign_in failed with \"needsLogin\". The same tests pass in the FULL gates of c69abe573 and 74d4adbcf. Reading of the code (not yet proven by a run): the fixture's Codex app-server is the test binary itself, re-executed with `--exact codex_account::tests::disposable_account_app_server` (tests.rs Fixture::install), and every account request to it goes through account_rpc with ACCOUNT_RPC_TIMEOUT = 12 s (src/codex_account/wire.rs:5); a request that is not answered in that real time makes change_account fail and the view becomes Unknown or NeedsLogin (src/codex_account/operation.rs:92-97), and the retiring waits use real 5-second limits (operation.rs:410, 458). Starting a multi-hundred-megabyte test binary while the suite runs at full parallelism can exceed those budgets. The tests' own waits are also real clocks (settled(): 30 s timeout with 25 ms sleeps, tests.rs:181-190; 15 s at 429 and 854). Intended outcome: the account tests prove their behaviour without depending on how fast the fixture process starts or answers - the product budgets are driven by a controlled clock or an explicit expiry, the fixture signals readiness by an event, and the only time limit left is the shared deadlock guard. Production budgets keep their values.",
+  "acceptance": [
+    "The cause of the Unknown, NeedsLogin and 409 results is established from evidence (the account view's message or an equivalent record), not only from reading the code",
+    "No codex_account test's verdict depends on the fixture app-server starting or answering within a real-time budget: product deadlines on the tested path are driven by a controlled clock or explicit expiry, and waits in the tests use only the shared deadlock guard",
+    "Production account budgets and behaviour keep their values",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "codex-runtime",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
