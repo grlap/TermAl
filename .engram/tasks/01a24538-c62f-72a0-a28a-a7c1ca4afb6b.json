@@ -20,12 +20,19 @@
   ],
   "assigned_to": "peer-actor-1de05e8334f101a0a0ca6128",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed residual stale-holder named-root selection across prospective focus refresh, ordinary naming bind, and validated named-root continuation promotion via shared mark_stale_other_claim_holders_unheld_locked; preserved unheld_work_binding across QueuePromotionSnapshot rollback, continuation turn-start rollback, and concurrent retain_unsent_human_promotion; verified deterministic RED->GREEN coverage (scripted clocks), clean R3 dual review (Codex + Claude), FULL gate PASS (test-c5ab9252-7c48-4cb9-9cf0-988d18ac0b59), landing on origin/master 334e3775cb6c18a43e7d4143a7f9d11abcfc0f7a, exact binary install (target/release/termal.exe, receipt .tmp/install-334e-21431.json), and independent acceptance evaluation 16c583dac7b24050b4ab933fe09a1884 (4/4 pass). Note: running Central host keeps pre-7beacc4f8 binary until Greg restarts TermAl.",
+    "completed_at": "2026-12-06T14:26:49.970725500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

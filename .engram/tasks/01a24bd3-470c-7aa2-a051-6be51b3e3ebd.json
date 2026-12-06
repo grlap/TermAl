@@ -1,0 +1,29 @@
+{
+  "id": "01a24bd3-470c-7aa2-a051-6be51b3e3ebd",
+  "external_ref": null,
+  "title": "Gate clipped-window findings_incomplete fallback in delegation_child_outcome on Explorer/Worker",
+  "outcome": "Preserve Evaluator runtime-error failure presentation when a clipped resident window has no assistant candidate, while keeping Explorer/Worker fail-closed.",
+  "acceptance": [
+    "In delegation_child_outcome, the clipped-window fallback condition for findings_incomplete applies only to Explorer/Worker modes (preserving pre-existing Reviewer/Evaluator presentation when a clipped tail reaches runtime-error without a resident assistant candidate).",
+    "A deterministic test verifies an unsubmitted Evaluator with a clipped 64-message tail reaching SessionStatus::Error keeps findings_incomplete=Some(false) without an ordinary findings-incomplete wake warning, while Explorer clipped-tail Error still fails closed."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegation-results",
+    "follow-up",
+    "low-review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
