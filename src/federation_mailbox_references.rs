@@ -20,13 +20,48 @@ macro_rules! reference_publication_observe {
 }
 
 #[cfg(test)]
+thread_local! {
+    static TEST_REFERENCE_PUBLICATION_DIAGNOSTICS: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn capture_reference_publication_diagnostics<R>(
+    work: impl FnOnce() -> R,
+) -> (R, Vec<String>) {
+    struct Restore(Option<Vec<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            let _ = TEST_REFERENCE_PUBLICATION_DIAGNOSTICS.try_with(|slot| {
+                *slot.borrow_mut() = previous;
+            });
+        }
+    }
+    let previous =
+        TEST_REFERENCE_PUBLICATION_DIAGNOSTICS.with(|slot| slot.borrow_mut().replace(Vec::new()));
+    let _restore = Restore(previous);
+    let result = work();
+    let messages = TEST_REFERENCE_PUBLICATION_DIAGNOSTICS
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_default();
+    (result, messages)
+}
+
+#[cfg(test)]
 pub(crate) fn reference_publication_observe_error<E: std::fmt::Debug + 'static>(
     stage: &str,
     error: &E,
 ) {
     // libtest retains this stderr with a failing test; the launcher keeps it
     // in rust-tests.log. Use the same formatter that the forced-error test checks.
-    eprintln!("{}", reference_publication_diagnostic_message(stage, error));
+    let message = reference_publication_diagnostic_message(stage, error);
+    let _ = TEST_REFERENCE_PUBLICATION_DIAGNOSTICS.try_with(|slot| {
+        if let Some(captured) = slot.borrow_mut().as_mut() {
+            captured.push(message.clone());
+        }
+    });
+    eprintln!("{message}");
 }
 
 #[cfg(test)]
