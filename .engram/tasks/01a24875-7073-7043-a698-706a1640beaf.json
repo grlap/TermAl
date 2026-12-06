@@ -24,12 +24,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed on origin/master as c69abe5739e1016f7bfccfc52fa1e8a28ee3682a (tree 67fdb7b72f2b42e308aff146a3a563afc06e7472), the Merger's clean carry of reviewed candidate 94a3c24fb. The four shared Codex patient-wait tests prove which budget ended the wait by the returned outcome and the number of scripted clock samples; the host-lifecycle shutdown test asserts no measured time; the ignored 3,200-run latency test and its 2-second budget are removed while the 320-run test keeps its assertions; production waits, budgets and constants are unchanged. Clean round 5 review pair with the Coordinator's scope decision; FULL test-27b3fb98-be9c-4164-b5b1-be4f79dfb650 PASS on the landed input; release test-24bc4a29-763c-4152-a778-d196ea9885b4 PASS and installed 2026-12-06T04:26:01Z. Independent acceptance evaluation f4f100776c0443ffbf59aebf70ccb0b7: 5 of 5 pass. The structured landing is omitted because the real push time is unknown (the push output was not captured; the Merger confirmed live origin/master at 2026-12-06T03:49:18Z, which is a confirmation time, not a push time; GitHub's events API did not list the push at 04:27Z or 04:45Z). Landing facts are in notes 6e49b414925d4cb983a79433d1e5183c and b2ac932f11484a0595a501d5702da827. Findings on lines this candidate does not touch are tracked on w-17f0903c2671 and w-5a83d3d3103e.",
+    "completed_at": "2026-12-06T04:45:10.579248100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

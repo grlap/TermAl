@@ -1,0 +1,33 @@
+{
+  "id": "01a24996-7ed6-73e0-b855-f369654b9efa",
+  "external_ref": null,
+  "title": "Give the Windows bounded-read cleanup, pipe-collection and Codex turn-started watchdog waits a controlled clock so their tests stop depending on real time",
+  "outcome": "Three test outcomes in files touched by w-17f0903c2671 still depend on a real clock through production waits that have no clock seam. All three exist unchanged on base c69abe5739e1016f7bfccfc52fa1e8a28ee3682a and were reported as Medium, pre-existing, by the Codex reviewer in round 2 of w-17f0903c2671 (delegation-a5ba6dd3-2f0b-4c25-bb92-335f5444846e). Removing them needs product seams (an injected clock or explicit expiry delivery), which is outside a tests-only change. Outcome: each of the three is driven by a controlled clock or an explicit event, with production budgets unchanged.",
+  "acceptance": [
+    "src/tests/windows_launch.rs expired-read cleanup tests (base lines 99 and 105, cleanup_certified=Some(true|false)): the cleanup certificate outcome is driven by an event or a controlled clock, not by the real one-second production cleanup deadline (src/bounded_read_process.rs base line 77) or the one-second pipe-collection limit (base lines 427 and 681)",
+    "src/tests/windows_launch.rs fixture provenance (base lines 454-484, `created >= earliest` on GetProcessTimes values): descendant identity is established by job membership or a retained process handle, without ordering measured creation times",
+    "src/tests/shared_codex.rs shared_codex_turn_started_watchdog_extends_while_stdout_is_active (base line 2116): the watchdog wait in src/codex.rs (base line 1452, wait_for_shared_codex_turn_started_or_timeout) takes its elapsed time from supplied samples as the response wait already does, so the test needs no real 1 ms timer",
+    "Production waits, budgets and constants keep their values",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "load-dependent",
+    "no-elapsed-time",
+    "review-finding",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a2499e-02d1-7b92-9a9a-816794481581",
+  "external_ref": null,
+  "title": "Preserve closed quoted location boundaries during compact finding fallback",
+  "outcome": "Preserve closed quoted location boundaries during compact-finding plain-path fallback so location-only notes with internal separators do not emit false incomplete-findings warnings.",
+  "acceptance": [
+    "A location-only Notes line containing a closed backticked filename with an internal separator (e.g. `- High `src/a — b.rs` (coverage checked)`) does not falsely set `findingsIncomplete = true` during plain-path fallback.",
+    "Existing unclosed-wrapper and message-punctuation regressions (e.g. `- High (legacy/src/wire.rs:42 - Reject malformed headers (including empty values).` and ``- High `legacy/src/wire.rs:42 - Reject malformed `Host` header.``) continue to mark `findingsIncomplete = true`.",
+    "Deterministic unit/end-to-end regression test covers the closed-location negative control without timing or prose-pinning assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegation-results"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
