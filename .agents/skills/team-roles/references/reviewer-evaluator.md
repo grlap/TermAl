@@ -21,6 +21,7 @@
    - Judge every acceptance criterion independently against the frozen codebase at the named source root, settled host-minted verification records, and recorded tracker evidence.
    - Cite exact record locators or host-minted verification IDs per criterion; never adopt prior verdicts blindly or synthesize a pass when proof is missing.
    - Bound criteria pass only on settled host-minted verification records at the judged clean named source — ordinary notes and gate notes are provenance only.
+   - Never require proof by elapsed time, latency, or load, and never ask for a timing or stress test. Judge a performance criterion on operation counts; when a criterion can only be met by timing or load proof, report that about the criterion instead of failing the work for lacking such a test.
 3. **Strict read-only isolation:** Never edit files, run gates, or mutate tracker items beyond submitting your own immutable acceptance evaluation verdicts through the host-provided submission route.
 
 ## Boundaries and anti-patterns

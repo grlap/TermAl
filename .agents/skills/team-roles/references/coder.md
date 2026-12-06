@@ -11,7 +11,7 @@
 2. **Implement and verify autonomously:**
    - Author minimal, in-scope code, tests, or documentation inside the owned worktree. File unrelated or confirmed pre-existing out-of-scope discoveries as separate Engram root items and return immediately to the active package.
    - Run targeted/focused checks **autonomously** in the owned worktree using the project's supported test launcher (`--input commit` on a clean candidate commit for host verification credit) without Merger queueing, slot requests, or GO prompts.
-   - Follow all four hard engineering bans (no Markdown prose-pinning tests, no wall-clock timer/deadline tests, no file/executable hashing on disk — `source_id` only, no executable stamping).
+   - Follow all four hard engineering bans (no Markdown prose-pinning tests, no elapsed-time expectations or stress tests, no file/executable hashing on disk — `source_id` only, no executable stamping).
 3. **Freeze and run independent code review:**
    - Format, review owned changes, commit a clean single candidate on an owned branch or detached HEAD per the project's commit policy (never directly on the default branch, never `--amend`/`rebase`/`force-push`, never placing tracker IDs in commit bodies or source code), then verify empty `git status --porcelain --untracked-files=all` before capturing the complete `source_id` once in a producer note on the item.
    - Run an independent two-vendor read-only `/review-code` pair (or the project's documented stand-in/family-split rule) on that exact frozen commit. Retrieve every original structured result packet and every full-output page by `delegationId`, `submissionAttempt`, and `resultId` before clearing findings.

@@ -9,9 +9,15 @@ Greg's words (2026-11-07, relayed by Engram::Asistant in TermAl mailbox 588693a8
 - No test reads, pins, or compares the content of `AGENTS.md`, `CLAUDE.md`, or other agent instruction files (`.claude/commands/`, `.claude/reviewers/`, skills). A test of the product's own handling of such files uses fixtures it creates itself. General-purpose link validation and Git input-identity checks are exempt.
 - No tautological tests: never write a test that only pins text or mirrors the implementation without verifying observable behavior.
 
-## No wall-clock timer or deadline tests
+## No elapsed-time expectations and no stress tests
 
-Greg's rule (2026-11-30): never add tests that rely on real-time timers, sleeps, or wall-clock completion deadlines (for example, expecting an operation, child process, or check to finish within 60 seconds, or asserting real-clock elapsed time). Test timeouts, expirations, and retries deterministically with an injected/controlled clock or explicit expiry delivery; test concurrency with explicit synchronization (barriers, channels, locks); test performance regressions by counting observable operations. Never fix a test by extending its timeout.
+Greg's rule (2026-11-30, tightened 2026-12-05): 'zadnych stress testow w unit testach'; 'zabezpieczenie przed deadlockiem jest OK / bardziej chodzi aby nie robic stress testow oczekujacych, ze cos skonczy sie w 5 sekund.. 1. to nie dziala, powoduje same problemy 2. patrzac po bledach i tak wychodza w normalnym uzytkowaniu termal/engram. cos jest wolne widze i robimy inwestygacje'.
+
+- **No elapsed-time expectations.** A test never expects an operation, child process, or check to finish within a time, and never compares measured times: not against an absolute limit, not against another measurement, and not with a "noise floor". Never rely on real-time timers or sleeps. Test timeouts, expirations, and retries deterministically with an injected/controlled clock or explicit expiry delivery; test concurrency with explicit synchronization (barriers, channels, locks); prove performance by counting observable operations (queries, page reads, steps, calls).
+- **One allowed time limit: the shared deadlock guard.** A test may wait under the project's shared deadlock guard (`TEST_PHASE_DEADLOCK_GUARD`, 60 seconds), one long constant whose only job is to turn a hang into a failure. Never define a shorter or per-test wait limit, and never treat the guard as a statement about performance. Never fix a test by extending its timeout.
+- **No stress, load, or scale tests in the unit-test suite.** Prove a boundary with the smallest input that crosses it.
+- **Timing is report-only.** A test may print a duration; nothing fails on it. Slow operations are found and investigated from normal use of TermAl and Engram.
+- **Acceptance criteria and evaluation.** A criterion never requires proof by elapsed time or load, and an acceptance evaluation never asks for one. A finding that does is returned as an evaluation error; it is not closed by adding a timing or stress test.
 
 ## Absolute ban on file hashing and executable stamping
 

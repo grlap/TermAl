@@ -30,7 +30,7 @@ Recover missing citations and results from the original runs before deciding wha
 
 ## Write atomic acceptance criteria
 
-Give each criterion one independently verifiable outcome. State its observable result and any required platform, timing, or authority. Split implementation behavior from validation, publication, live operation, or cleanup when those need different evidence or owners. For a one-time installation or [UI asset rebuild](../termal-integration/references/ui-assets.md), describe the event to verify and the artifact delivered.
+Give each criterion one independently verifiable outcome. State its observable result and any required platform, timing, or authority. Timing here means when the result must hold, such as after landing; never require proof by elapsed time or by load, and state a performance outcome as a count of operations ([TermAl checks](../coder-test-execution/references/termal-checks.md)). Split implementation behavior from validation, publication, live operation, or cleanup when those need different evidence or owners. For a one-time installation or [UI asset rebuild](../termal-integration/references/ui-assets.md), describe the event to verify and the artifact delivered.
 
 ## Close against the evidence
 

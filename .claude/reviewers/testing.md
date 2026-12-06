@@ -45,7 +45,14 @@ Focus: Test coverage for changes, test quality, Vitest patterns.
      the last: 'Poprawic reviewers aby nigdy to nie wróciło.'; the rule and
      the other three quotes are in [TermAl test checks](../../.agents/skills/coder-test-execution/references/termal-checks.md))
    - Report a test that asserts on implementation text or shape instead of runtime behavior; do not request such a guard (`source_id` is exempt).
-   - **No wall-clock timer or deadline tests:** Report as Medium, for rewrite or deletion, any test that uses a real-time timer, sleep, or wall-clock completion deadline (for example, expecting an operation, child process, or check to finish within N seconds such as 60s, or asserting real-clock elapsed time). Never ask for a wall-clock timer test and never fix a test by extending its timeout. Test timeouts, expirations, and retries deterministically with an injected/controlled clock or explicit expiry delivery; test concurrency with explicit synchronization (barriers, channels, locks); test performance by counting observable operations (Greg, 2026-11-30).
+   - **No elapsed-time expectations and no stress tests:** Report as Medium, for rewrite or deletion, any test that:
+     - expects an operation, child process, or check to finish within a time (for example within 5 or 60 seconds)
+     - asserts or compares real-clock elapsed time, whether against an absolute limit, against another measurement, or with a "noise floor"
+     - relies on a real-time timer or sleep, or sets its own wait limit instead of the project's shared deadlock guard
+     - is a stress, load, or scale test in the unit-test suite; a boundary is proven with the smallest input that crosses it
+   - The one allowed time limit is the shared deadlock guard (`TEST_PHASE_DEADLOCK_GUARD`): a single long constant that turns a hang into a failure. Do not report it, and do not accept a shorter or per-test limit in its place.
+   - Report as Medium any acceptance criterion, evaluation instruction, or reviewer instruction that asks for proof by elapsed time, latency, or load. Ask for an observable result or a count of operations in its place.
+   - Never ask for a timing, latency, or load test, never accept one as proof of an acceptance criterion, and never fix a test by extending its timeout. Test timeouts, expirations, and retries deterministically with an injected/controlled clock or explicit expiry delivery; test concurrency with explicit synchronization (barriers, channels, locks); test performance by counting observable operations (Greg, 2026-11-30 and 2026-12-05; the rule and his words are in [TermAl test checks](../../.agents/skills/coder-test-execution/references/termal-checks.md)).
 
 4. **React component tests** (Vitest + React Testing Library):
    - Test user interactions, not implementation details
