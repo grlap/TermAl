@@ -1,0 +1,34 @@
+{
+  "id": "01a24c8a-f7cb-7682-9792-eb868621ee17",
+  "external_ref": null,
+  "title": "Replace the root glob import with explicit imports in every production module of termal and derive the functional groups from the resulting graph",
+  "outcome": "Greg, 2026-12-06 in session-22633, on the measured test-crate split: \"nie widze sesnu tego podejscia / lepiej podzielic to funkcjonalnie (problem use super::*;) / i zobaczyc wtedy\". On origin/master fec54da9d 496 production files still begin with `use super::*;` (17 base modules were converted and landed as 74d4adbcf), so no production file states what it depends on. This item converts all of them in one scratch tree with the method that landed for the base modules - imports guessed from source text, then corrected by the compiler (errors are missed names, unused-import warnings are extra ones) on the binary and the test target, crate items imported by their defining module - so that the import blocks are the compiler-checked dependency graph of the production code. From that graph it records: the functional groups (by family: engram, federation, test runs, codex, acceptance, remote, delegation, session, mailbox, persistence, telegram, wire …), the edges between groups, the cycles between groups and the names that cause each, and how much of each group sits inside `impl AppState` blocks (199 files today) and therefore cannot leave the crate that defines AppState without further change. Test files keep their glob. Landing happens in separately reviewed and gated candidates, one functional group (or a few small ones) at a time, each containing only `use` statements; the order goes from the groups with the fewest users upward so that each candidate is small. No item, signature, visibility or behaviour changes.",
+  "acceptance": [
+    "No production file under src (outside src/tests) contains `use super::*;` at module level on master, and each imports crate items by their defining module",
+    "Every landed candidate contains only `use` statements: no item, signature, visibility or behaviour differs from its base",
+    "The binary target and the test target compile without a new warning and rustfmt accepts the files, including code compiled only on non-Windows targets",
+    "The functional groups, the edges and cycles between them with the names that cause each cycle, and the share of each group inside `impl AppState` are recorded from the compiler-checked imports",
+    "Each candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "rust",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

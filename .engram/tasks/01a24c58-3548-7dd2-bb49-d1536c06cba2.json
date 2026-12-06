@@ -1,0 +1,32 @@
+{
+  "id": "01a24c58-3548-7dd2-bb49-d1536c06cba2",
+  "external_ref": null,
+  "title": "Find where a promised coordination dispatch was lost for seven hours between mailbox notification and the recipient's turn",
+  "outcome": "Greg, 2026-12-06 in session-22633: \"cos czasem komunikacja zawodzi, ktos gubi powiadomienia, to problem na pozniej\". Deferred by Greg; recorded so the concrete case is not lost. Case: Merger session-21431 mail #177 (mailbox-message-9e4995b6-15e0-4e5e-a510-ec748d95ce85, 10:19:42Z) told session-22633 that the Coordinator was arranging the order of two heavy pilot compilations and to wait for his dispatch. The dispatch arrived as Coordinator mail #39 (mailbox-message-8f3a32dd-5392-47ae-bda1-7591e78cd89b) at 17:10:21Z, worded \"Odzyskuję zaległą dyspozycję po #177\". In between session-22633 sat idle and three of its Engram claims lapsed at 13:07Z. Not known: whether the Coordinator never received a wake for the Merger's request, received it and dropped it during a context change, or held it behind a wait that never fired. Also seen the same day in session-22633: two queued continuation wakes for mail that was already read and acknowledged (Coordinator #36, Merger #176), and Merger's cursor in the shared mailbox staying at 175 after sending #177. Outcome: the point where the dispatch was lost is identified from the mailbox, wake and session records, and either a defect is filed against the component that lost it or the case is explained as a session-side omission.",
+  "acceptance": [
+    "The delivery and wake state of every message involved in the 10:19Z-17:10Z gap is recorded from the mailbox records",
+    "The step that lost or delayed the dispatch is named, or the records are shown to be insufficient to tell",
+    "A follow-up defect exists for the responsible component, or the item records why none is needed"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "coordination",
+    "deferred",
+    "greg-directed",
+    "mailbox",
+    "notifications"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

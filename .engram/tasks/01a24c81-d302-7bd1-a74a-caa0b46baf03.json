@@ -1,0 +1,28 @@
+{
+  "id": "01a24c81-d302-7bd1-a74a-caa0b46baf03",
+  "external_ref": null,
+  "title": "Avoid full packet parsing during resident Explorer/Worker output availability checks",
+  "outcome": "Resident Explorer/Worker original-output availability checks avoid reparsing settled delegation packets under StateInner during status and list polling.",
+  "acceptance": [
+    "Availability checks on resident Explorer/Worker children verify current-turn assistant candidate presence without running full delegation result parsing under StateInner.",
+    "Existing delegation availability, fan-in, and compact result behavior remains unchanged with deterministic regression coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "delegation-results",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
