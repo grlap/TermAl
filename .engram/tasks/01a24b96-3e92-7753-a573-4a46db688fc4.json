@@ -1,0 +1,28 @@
+{
+  "id": "01a24b96-3e92-7753-a573-4a46db688fc4",
+  "external_ref": null,
+  "title": "Filter cached work binding before resolving reader view in mark_stale_other_claim_holders_unheld_locked",
+  "outcome": "Avoid quadratic session-index lookups in mark_stale_other_claim_holders_unheld_locked by filtering on cached work_binding before resolving the store reader view.",
+  "acceptance": [
+    "mark_stale_other_claim_holders_unheld_locked checks each other session's cached work_binding (work_id, claim_id, claim_fence <= confirmed.claim_fence) before calling engram_session_reader_view_locked so unrelated sessions incur O(N) work instead of O(N^2) under the state mutex.",
+    "Existing post-handoff named-root tests pass and dual review + applicable gate pass on the exact committed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "named-root",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a24b96-3da1-7123-986d-756227cc6f99",
+  "external_ref": null,
+  "title": "Gate focus-refresh, naming-bind, and continuation-promotion binding publication behind background persist acknowledgement",
+  "outcome": "Focus refresh, naming bind, and continuation promotion coordinate confirmed-hold publication and stale-holder invalidation with live background writer acknowledgement rather than enqueue-only BackgroundQueued completion.",
+  "acceptance": [
+    "Focus refresh, naming bind, and continuation promotion gate confirmed-hold publication and stale-holder invalidation on background writer acknowledgement rather than BackgroundQueued enqueue alone, or have a recorded architecture decision explaining why in-memory runtime bindings stay coupled to enqueue.",
+    "Deterministic tests with a live background persist writer cover held and rejected acknowledgements without wall-clock sleeps or deadlines.",
+    "The change passes independent dual review and the applicable gate on the exact committed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "durability",
+    "named-root",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
