@@ -711,6 +711,28 @@ pub(crate) fn set_test_kill_child_process_failure_count(
         });
 }
 
+/// A kill refused because the process is already exiting is no failure, so
+/// the exit gets this long to be observed before the refusal is reported.
+#[cfg(not(test))]
+const REFUSED_KILL_EXIT_WAIT: Duration = Duration::from_millis(50);
+// A busy host can hold a fixture process's exit for seconds. In tests the
+// limit only diagnoses a deadlock, as every other fixture wait does.
+#[cfg(test)]
+const REFUSED_KILL_EXIT_WAIT: Duration = TEST_PHASE_DEADLOCK_GUARD;
+
+/// Test-only mark on the error of a refused kill whose exit wait ran out, so
+/// a test can tell that hang from every other failure to stop a process.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct RefusedKillWaitRanOut;
+
+#[cfg(test)]
+impl std::fmt::Display for RefusedKillWaitRanOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the process did not exit after refusing the kill")
+    }
+}
+
 /// Kills child process.
 pub(crate) fn kill_child_process(process: &Arc<SharedChild>, label: &str) -> Result<()> {
     #[cfg(test)]
@@ -743,12 +765,15 @@ pub(crate) fn kill_child_process(process: &Arc<SharedChild>, label: &str) -> Res
     match process.kill() {
         Ok(()) => Ok(()),
         Err(err) => {
-            if wait_for_shared_child_exit_timeout(process, Duration::from_millis(50), label)?
-                .is_some()
+            if wait_for_shared_child_exit_timeout(process, REFUSED_KILL_EXIT_WAIT, label)?.is_some()
             {
                 Ok(())
             } else {
-                Err(err).with_context(|| format!("failed to terminate {label} process"))
+                #[cfg(not(test))]
+                let failure = Err(err);
+                #[cfg(test)]
+                let failure = Err(err).context(RefusedKillWaitRanOut);
+                failure.with_context(|| format!("failed to terminate {label} process"))
             }
         }
     }

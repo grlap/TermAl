@@ -228,13 +228,33 @@ impl AppState {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, CodexResponseError> {
+        self.perform_codex_json_rpc_request_within(
+            runtime,
+            method,
+            params,
+            timeout,
+            timeout + Duration::from_secs(1),
+        )
+    }
+
+    /// `reply_limit` runs from the moment the runtime writes the request.
+    /// `total_limit` runs from now, so it also covers the wait for the
+    /// runtime to reach the request, which includes a new server's start.
+    pub(crate) fn perform_codex_json_rpc_request_within(
+        &self,
+        runtime: &SharedCodexRuntime,
+        method: &str,
+        params: Value,
+        reply_limit: Duration,
+        total_limit: Duration,
+    ) -> Result<Value, CodexResponseError> {
         let (response_tx, response_rx) = mpsc::channel();
         runtime
             .input_tx
             .send(CodexRuntimeCommand::JsonRpcRequest {
                 method: method.to_owned(),
                 params,
-                timeout,
+                timeout: reply_limit,
                 response_tx,
             })
             .map_err(|err| {
@@ -243,7 +263,7 @@ impl AppState {
                 ))
             })?;
 
-        match response_rx.recv_timeout(timeout + Duration::from_secs(1)) {
+        match response_rx.recv_timeout(total_limit) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => Err(CodexResponseError::Timeout(format!(
                 "timed out waiting for Codex request `{method}`"

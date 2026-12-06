@@ -4,6 +4,7 @@ use axum::http::Request;
 use tower::ServiceExt;
 
 const FIXTURE: &str = "TERMAL_CODEX_ACCOUNT_FIXTURE";
+const TURN_REPORT: &str = "TERMAL_CODEX_ACCOUNT_FIXTURE_TURN_REPORT";
 const SECRET_SENTINEL: &str = "fixture-private-challenge";
 const LOGIN_ID: &str = "d5750c00-44b8-4dbe-8b5f-4c934fea7524";
 const FIXTURE_GRANT: &[u8] = b"disposable fixture grant";
@@ -109,7 +110,9 @@ fn disposable_account_app_server() {
                 json!({"thread":{"id":"fixture-recovery-thread","turns":[]}})
             }
             "turn/start" if behavior == "boot" => {
-                fs::write(home.join("fixture-turn-request"), request.to_string()).unwrap();
+                let endpoint = std::env::var(TURN_REPORT).expect("turn report endpoint");
+                let mut report = std::net::TcpStream::connect(endpoint).unwrap();
+                writeln!(report, "{request}").unwrap();
                 json!({"turn":{"id":"fixture-recovery-turn","status":"inProgress"}})
             }
             _ => panic!("unexpected account fixture method {method}"),
@@ -123,12 +126,19 @@ struct Fixture {
     state: AppState,
 }
 
+/// Where the "boot" fixture reports the `turn/start` it receives, so a test
+/// waits for the request itself and not for a file to appear.
+async fn turn_reports() -> (String, tokio::net::TcpListener) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    (listener.local_addr().unwrap().to_string(), listener)
+}
+
 impl Fixture {
     fn new(behavior: &'static str) -> Self {
-        Self::install(crate::tests::test_app_state(), behavior)
+        Self::install(crate::tests::test_app_state(), behavior, None)
     }
 
-    fn install(mut state: AppState, behavior: &'static str) -> Self {
+    fn install(mut state: AppState, behavior: &'static str, turn_report: Option<String>) -> Self {
         state.agent_runtime_spawning_enabled = true;
         state.set_local_http_base_url("http://127.0.0.1:8787".into());
         TEST_CODEX_APP_SERVER_FIXTURES.lock().unwrap().insert(
@@ -142,6 +152,9 @@ impl Fixture {
                         "--nocapture",
                     ])
                     .env(FIXTURE, behavior);
+                if let Some(endpoint) = &turn_report {
+                    command.env(TURN_REPORT, endpoint);
+                }
                 command
             }),
         );
@@ -178,20 +191,30 @@ impl Fixture {
         (status, serde_json::from_slice(&bytes).unwrap())
     }
 
+    /// Requires the action to be accepted, reporting the refusal otherwise.
+    async fn accepted(&self, action: &str) -> Value {
+        let (status, body) = self.request(json!({ "action": action })).await;
+        assert_eq!(status, StatusCode::OK, "account {action}: {body}");
+        body
+    }
+
     async fn settled(&self) -> Value {
-        tokio::time::timeout(Duration::from_secs(30), async {
-            loop {
-                let (status, body) = self.request(json!({"action":"status"})).await;
-                assert_eq!(status, StatusCode::OK);
-                assert!(!body.to_string().contains(SECRET_SENTINEL));
-                if body["status"]["phase"] != "pending" {
-                    return body;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .expect("fixture account action should settle")
+        let account = self.state.codex_account.clone();
+        tokio::task::spawn_blocking(move || account.wait_until_settled())
+            .await
+            .expect("fixture account action should settle");
+        let (status, body) = self.request(json!({"action":"status"})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.to_string().contains(SECRET_SENTINEL));
+        assert_ne!(body["status"]["phase"], "pending");
+        body
+    }
+
+    /// Settles in `phase`, reporting the whole account view otherwise.
+    async fn settled_as(&self, phase: &str) -> Value {
+        let body = self.settled().await;
+        assert_eq!(body["status"]["phase"], phase, "account view: {body}");
+        body
     }
 }
 
@@ -201,6 +224,19 @@ impl Drop for Fixture {
             .lock()
             .unwrap()
             .remove(&self.state.default_workdir);
+        // An account wait that ran out its deadlock guard fails the test even
+        // if a later step recovered. A test already failing keeps its own
+        // report.
+        if !std::thread::panicking() {
+            assert!(
+                !self
+                    .state
+                    .codex_account
+                    .guard_ran_out
+                    .load(Ordering::SeqCst),
+                "an account wait ran out its deadlock guard"
+            );
+        }
     }
 }
 
@@ -395,7 +431,8 @@ async fn assert_codex_recovery_with_saved_queue(signed_in_at_boot: bool) {
         )
         .unwrap()
     });
-    let fixture = Fixture::install(state, "boot");
+    let (endpoint, turn_reports) = turn_reports().await;
+    let fixture = Fixture::install(state, "boot", Some(endpoint));
     for profile in SharedCodexProfile::ALL {
         fs::create_dir_all(fixture.home(profile)).unwrap();
     }
@@ -414,35 +451,33 @@ async fn assert_codex_recovery_with_saved_queue(signed_in_at_boot: bool) {
         .unwrap()
         .join()
         .unwrap();
-    let home = fixture.home(SharedCodexProfile::Default);
     if !signed_in_at_boot {
-        assert_eq!(fixture.settled().await["status"]["phase"], "signedOut");
-        assert!(!home.join("fixture-turn-request").exists());
-        assert_eq!(
-            fixture.request(json!({"action":"login"})).await.0,
-            StatusCode::OK
-        );
+        fixture.settled_as("signedOut").await;
+        // The recovery turn is held: no server exists that could receive it.
+        for profile in SharedCodexProfile::ALL {
+            assert!(
+                fixture
+                    .state
+                    .running_shared_codex_runtime(profile)
+                    .is_none()
+            );
+        }
+        fixture.accepted("login").await;
     }
-    assert_eq!(fixture.settled().await["status"]["phase"], "signedIn");
+    fixture.settled_as("signedIn").await;
     assert!(fixture.state.codex_account.check_dispatch().is_ok());
 
-    let turn_request = tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            if let Ok(bytes) = fs::read(home.join("fixture-turn-request"))
-                && let Ok(request) = serde_json::from_slice::<Value>(&bytes)
-            {
-                break request;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+    let turn_request = tokio::time::timeout(crate::TEST_PHASE_DEADLOCK_GUARD, async {
+        let (report, _) = turn_reports.accept().await.unwrap();
+        let mut request = String::new();
+        tokio::io::AsyncBufReadExt::read_line(&mut tokio::io::BufReader::new(report), &mut request)
+            .await
+            .unwrap();
+        request
     })
     .await
     .expect("the normal boot worker should dispatch the recovery opening");
-    assert!(
-        turn_request
-            .to_string()
-            .contains("[TermAl restart recovery]")
-    );
+    assert!(turn_request.contains("[TermAl restart recovery]"));
     {
         let inner = fixture.state.inner.lock().unwrap();
         let queued = &inner.sessions[inner.find_session_index(&queued_session).unwrap()];
@@ -477,12 +512,8 @@ async fn assert_codex_recovery_with_saved_queue(signed_in_at_boot: bool) {
 #[tokio::test]
 async fn codex_account_mirror_requires_the_selected_account() {
     let fixture = Fixture::new("wrong-sibling");
-    assert_eq!(
-        fixture.request(json!({"action":"login"})).await.0,
-        StatusCode::OK
-    );
-    let settled = fixture.settled().await;
-    assert_eq!(settled["status"]["phase"], "unknown");
+    fixture.accepted("login").await;
+    let settled = fixture.settled_as("unknown").await;
     assert!(
         settled
             .to_string()
@@ -498,15 +529,14 @@ async fn codex_account_login_mirrors_profiles_and_logout_survives_restore() {
     let home = fixture.home(SharedCodexProfile::Default);
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("auth.json"), b"disposable legacy seed").unwrap();
-    let (status, body) = fixture.request(json!({"action":"login"})).await;
-    assert_eq!(status, StatusCode::OK);
+    let body = fixture.accepted("login").await;
     assert!(
         body["challenge"]["authorizationUrl"]
             .as_str()
             .unwrap()
             .contains(SECRET_SENTINEL)
     );
-    assert_eq!(fixture.settled().await["status"]["phase"], "signedIn");
+    fixture.settled_as("signedIn").await;
     assert!(!fixture.settled().await.to_string().contains(FIXTURE_USER));
     assert_eq!(
         operation::load_account_mode(&fixture.state).unwrap(),
@@ -527,8 +557,7 @@ async fn codex_account_login_mirrors_profiles_and_logout_survives_restore() {
             );
         }
     }
-    let (status, body) = fixture.request(json!({"action":"logout"})).await;
-    assert_eq!(status, StatusCode::OK);
+    let body = fixture.accepted("logout").await;
     assert_eq!(body["status"]["phase"], "signedOut");
     let default = fixture.home(SharedCodexProfile::Default);
     assert!(default.join("fixture-logout-observed").is_file());
@@ -548,7 +577,7 @@ async fn codex_account_login_mirrors_profiles_and_logout_survives_restore() {
     restarted.prepare_codex_account_restore();
     restarted.restore_codex_account();
     let restarted = Fixture { state: restarted };
-    assert_eq!(restarted.settled().await["status"]["phase"], "signedOut");
+    restarted.settled_as("signedOut").await;
     assert!(restarted.state.codex_account.check_dispatch().is_err());
     assert!(
         !restarted
@@ -561,8 +590,7 @@ async fn codex_account_login_mirrors_profiles_and_logout_survives_restore() {
 #[tokio::test]
 async fn codex_account_cancellation_fences_dispatch_and_does_not_enroll_late_completion() {
     let fixture = Fixture::new("cancel");
-    let (status, body) = fixture.request(json!({"action":"login"})).await;
-    assert_eq!(status, StatusCode::OK);
+    let body = fixture.accepted("login").await;
     assert!(fixture.state.codex_account.check_dispatch().is_err());
     assert!(
         fixture
@@ -579,7 +607,7 @@ async fn codex_account_cancellation_fences_dispatch_and_does_not_enroll_late_com
         .request(json!({"action":"cancel","attemptId":attempt_id}))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(fixture.settled().await["status"]["phase"], "needsLogin");
+    fixture.settled_as("needsLogin").await;
     assert_eq!(
         operation::load_account_mode(&fixture.state).unwrap(),
         AccountMode::Enrolling
@@ -603,8 +631,7 @@ async fn codex_account_cancellation_fences_dispatch_and_does_not_enroll_late_com
     restarted.prepare_codex_account_restore();
     restarted.restore_codex_account();
     let restarted = Fixture { state: restarted };
-    let status = restarted.settled().await;
-    assert_eq!(status["status"]["phase"], "needsLogin");
+    let status = restarted.settled_as("needsLogin").await;
     assert_eq!(status["status"]["canUseStandalone"], true);
     assert!(restarted.state.codex_account.check_dispatch().is_err());
     // The cancelled login still wrote its late grant into the default home.
@@ -618,11 +645,8 @@ async fn codex_account_cancellation_fences_dispatch_and_does_not_enroll_late_com
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("auth.json"), FIXTURE_GRANT).unwrap();
     }
-    assert_eq!(
-        restarted.request(json!({"action":"useStandalone"})).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(restarted.settled().await["status"]["phase"], "standalone");
+    restarted.accepted("useStandalone").await;
+    restarted.settled_as("standalone").await;
     // Standalone launches reseed from standalone Codex, which has no grant
     // here, so no unconfirmed TermAl sign-in remains for them to use.
     for profile in operation::profiles() {
@@ -674,12 +698,8 @@ async fn codex_account_failed_mirror_stays_fenced_and_restore_repairs_it() {
         .join("auth.json");
     // Force the file replacement to fail without touching any real store.
     fs::create_dir_all(&sibling_grant).unwrap();
-    assert_eq!(
-        fixture.request(json!({"action":"login"})).await.0,
-        StatusCode::OK
-    );
-    let failure = fixture.settled().await;
-    assert_eq!(failure["status"]["phase"], "unknown");
+    fixture.accepted("login").await;
+    let failure = fixture.settled_as("unknown").await;
     assert!(
         failure["status"]["message"]
             .as_str()
@@ -703,7 +723,7 @@ async fn codex_account_failed_mirror_stays_fenced_and_restore_repairs_it() {
     restarted.prepare_codex_account_restore();
     restarted.restore_codex_account();
     let restarted = Fixture { state: restarted };
-    assert_eq!(restarted.settled().await["status"]["phase"], "signedIn");
+    restarted.settled_as("signedIn").await;
     assert!(sibling_grant.is_file());
 }
 
@@ -756,11 +776,8 @@ async fn codex_account_idle_attachment_survives_and_successor_launches_use_manag
         });
         session_id
     };
-    assert_eq!(
-        fixture.request(json!({"action":"login"})).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(fixture.settled().await["status"]["phase"], "signedIn");
+    fixture.accepted("login").await;
+    fixture.settled_as("signedIn").await;
     {
         let inner = fixture.state.inner.lock().unwrap();
         let record = &inner.sessions[inner.find_session_index(&session_id).unwrap()];
@@ -803,22 +820,24 @@ async fn codex_account_idle_attachment_survives_and_successor_launches_use_manag
     for runtime in [&next, &owned.shared_session.as_ref().unwrap().runtime] {
         let read = fixture
             .state
-            .perform_codex_json_rpc_request_on_runtime(
+            .perform_codex_json_rpc_request_within(
                 runtime,
                 "account/read",
                 json!({"refreshToken":false}),
-                Duration::from_secs(5),
+                crate::TEST_PHASE_DEADLOCK_GUARD,
+                crate::TEST_PHASE_DEADLOCK_GUARD,
             )
             .unwrap();
         assert_eq!(read["account"]["type"], "chatgpt");
         assert_eq!(read["userId"], FIXTURE_USER);
         let config = fixture
             .state
-            .perform_codex_json_rpc_request_on_runtime(
+            .perform_codex_json_rpc_request_within(
                 runtime,
                 "config/read",
                 json!({"includeLayers":false}),
-                Duration::from_secs(5),
+                crate::TEST_PHASE_DEADLOCK_GUARD,
+                crate::TEST_PHASE_DEADLOCK_GUARD,
             )
             .unwrap();
         let config = &config["config"];
@@ -835,6 +854,7 @@ async fn codex_account_idle_attachment_survives_and_successor_launches_use_manag
             );
         }
     }
+    let mut published = fixture.state.subscribe_stream_events();
     let response = app_router(fixture.state.clone())
         .oneshot(
             Request::post(format!("/api/sessions/{session_id}/messages"))
@@ -851,22 +871,28 @@ async fn codex_account_idle_attachment_survives_and_successor_launches_use_manag
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            {
-                let inner = fixture.state.inner.lock().unwrap();
-                let record = &inner.sessions[inner.find_session_index(&session_id).unwrap()];
-                assert_eq!(record.external_session_id.as_deref(), Some(SAVED_THREAD));
-                if record.session.status == SessionStatus::Error {
-                    assert!(record.session.messages.iter().any(|message|
-                        matches!(message, Message::Text { text, .. } if text.contains("no rollout found"))
-                    ));
-                    break;
-                }
+    loop {
+        {
+            let inner = fixture.state.inner.lock().unwrap();
+            let record = &inner.sessions[inner.find_session_index(&session_id).unwrap()];
+            assert_eq!(record.external_session_id.as_deref(), Some(SAVED_THREAD));
+            if record.session.status == SessionStatus::Error {
+                assert!(record.session.messages.iter().any(|message|
+                    matches!(message, Message::Text { text, .. } if text.contains("no rollout found"))
+                ));
+                break;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-    }).await.expect("saved thread refusal should reach the session");
+        // The refusal is published like every session change, so each
+        // publication is the moment to look again.
+        let next = tokio::time::timeout(crate::TEST_PHASE_DEADLOCK_GUARD, published.recv())
+            .await
+            .expect("saved thread refusal should reach the session");
+        assert!(
+            !matches!(next, Err(tokio::sync::broadcast::error::RecvError::Closed)),
+            "state publication ended before the refusal reached the session"
+        );
+    }
     let owned_runtime_id = owned.runtime_id.clone();
     drop(owned);
     end_owned_codex_server(&fixture.state, &owned_runtime_id);
@@ -1010,11 +1036,8 @@ async fn a_lost_thread_restarts_only_when_saved_since_the_last_account_action() 
             .lost_codex_thread_may_restart(&before, "thread-before")
     );
 
-    assert_eq!(
-        fixture.request(json!({"action":"login"})).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(fixture.settled().await["status"]["phase"], "signedIn");
+    fixture.accepted("login").await;
+    fixture.settled_as("signedIn").await;
     assert!(
         !fixture
             .state
@@ -1048,7 +1071,7 @@ async fn a_lost_thread_restarts_only_when_saved_since_the_last_account_action() 
     restarted.prepare_codex_account_restore();
     restarted.restore_codex_account();
     let restarted = Fixture { state: restarted };
-    assert_eq!(restarted.settled().await["status"]["phase"], "signedIn");
+    restarted.settled_as("signedIn").await;
     assert!(
         restarted
             .state
@@ -1163,4 +1186,26 @@ fn a_saved_account_setting_loads_from_a_bare_mode_or_with_its_generation() {
     fs::write(&path, b"not a setting").unwrap();
     state.prepare_codex_account_restore();
     assert_eq!(state.codex_account.account_generation(), 10);
+}
+
+#[tokio::test]
+#[should_panic(expected = "an account wait ran out its deadlock guard")]
+async fn codex_account_wait_that_ran_out_fails_the_test_that_owns_it() {
+    let fixture = Fixture::new("complete");
+    fixture.state.codex_account.record_guard_ran_out();
+    // The account itself is in order: only the recorded wait fails the test.
+    fixture.settled().await;
+}
+
+#[test]
+fn codex_account_tells_a_refused_kill_that_ran_out_from_other_stop_failures() {
+    let ran_out: Result<()> = Err(std::io::Error::other("the kill was refused"))
+        .context(RefusedKillWaitRanOut)
+        .context("failed to terminate the process")
+        .context("failed to retire the runtime");
+    assert!(operation::stop_ran_out_guard(&ran_out));
+    assert!(!operation::stop_ran_out_guard(&Err(anyhow!(
+        "forced kill failure"
+    ))));
+    assert!(!operation::stop_ran_out_guard(&Ok(())));
 }

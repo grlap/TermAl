@@ -87,6 +87,15 @@ pub(crate) struct CodexAccountControl {
     admission: Mutex<AccountAdmission>,
     #[cfg(test)]
     standalone_home: Mutex<Option<PathBuf>>,
+    /// Signalled when a pending account view is replaced, so a test waits for
+    /// the action itself instead of polling.
+    #[cfg(test)]
+    settled: Condvar,
+    /// Set when an account wait ran out its limit. In a test build each of
+    /// those limits is the deadlock guard, so the test that owns this state
+    /// fails on it even when a later step recovers.
+    #[cfg(test)]
+    guard_ran_out: AtomicBool,
 }
 
 /// Counts preparation/spawn through publication to the shared slot or owned
@@ -171,6 +180,30 @@ impl CodexAccountControl {
             signal,
         });
         signals
+    }
+
+    /// Test-only: returns once no account action is pending. The limit only
+    /// diagnoses a deadlock.
+    #[cfg(test)]
+    fn wait_until_settled(&self) {
+        let admission = self.admission.lock().expect("Codex account mutex");
+        let (admission, wait) = self
+            .settled
+            .wait_timeout_while(admission, TEST_PHASE_DEADLOCK_GUARD, |admission| {
+                matches!(admission.view.phase, AccountPhase::Pending)
+            })
+            .expect("Codex account mutex");
+        let hung = wait.timed_out();
+        // Released first, so the failure does not poison the account gate.
+        drop(admission);
+        assert!(!hung, "the Codex account action is still pending");
+    }
+
+    /// Test-only: an account wait ran out its deadlock guard. Later success
+    /// must not hide it.
+    #[cfg(test)]
+    fn record_guard_ran_out(&self) {
+        self.guard_ran_out.store(true, Ordering::SeqCst);
     }
 
     pub(crate) fn account_generation(&self) -> u64 {
@@ -372,6 +405,8 @@ impl AppState {
             admission.view.phase = AccountPhase::Unknown;
             admission.view.message =
                 "TermAl could not start checking the saved Codex account. Open /login to recover.";
+            #[cfg(test)]
+            self.codex_account.settled.notify_all();
         }
     }
 }

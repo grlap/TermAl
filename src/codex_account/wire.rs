@@ -2,8 +2,26 @@ use super::operation::{BrowserChallenge, StartReply};
 use super::*;
 use tokio::sync::oneshot;
 
+/// How long Codex may take to answer an account request once it is written,
+/// how long the request may take in all from the moment it is queued (which
+/// includes a new server's start), and how long a browser sign-in may stay
+/// open.
+#[cfg(not(test))]
 const ACCOUNT_RPC_TIMEOUT: Duration = Duration::from_secs(12);
+#[cfg(not(test))]
+const ACCOUNT_RPC_TOTAL_TIMEOUT: Duration = Duration::from_secs(13);
+#[cfg(not(test))]
 const BROWSER_LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+// A test's app-server is the test binary started again, and a busy host can
+// hold that start or exit for longer than any budget. There every limit is
+// the one deadlock guard, counted from the moment the wait begins, as every
+// other fixture wait is. No test waits for one of them to expire.
+#[cfg(test)]
+const ACCOUNT_RPC_TIMEOUT: Duration = TEST_PHASE_DEADLOCK_GUARD;
+#[cfg(test)]
+const ACCOUNT_RPC_TOTAL_TIMEOUT: Duration = TEST_PHASE_DEADLOCK_GUARD;
+#[cfg(test)]
+const BROWSER_LOGIN_TIMEOUT: Duration = TEST_PHASE_DEADLOCK_GUARD;
 
 pub(crate) enum CodexAccountSignal {
     Cancel,
@@ -70,12 +88,24 @@ pub(super) fn account_rpc(
     params: Value,
 ) -> Result<Value, &'static str> {
     state
-        .perform_codex_json_rpc_request_on_runtime(server, method, params, ACCOUNT_RPC_TIMEOUT)
-        .map_err(|error| match error {
-            CodexResponseError::JsonRpc(_) => {
-                "Codex refused the account request. Check its sign-in policy and retry."
+        .perform_codex_json_rpc_request_within(
+            server,
+            method,
+            params,
+            ACCOUNT_RPC_TIMEOUT,
+            ACCOUNT_RPC_TOTAL_TIMEOUT,
+        )
+        .map_err(|error| {
+            #[cfg(test)]
+            if matches!(error, CodexResponseError::Timeout(_)) {
+                state.codex_account.record_guard_ran_out();
             }
-            _ => "Codex did not confirm the account request. Retry the account action.",
+            match error {
+                CodexResponseError::JsonRpc(_) => {
+                    "Codex refused the account request. Check its sign-in policy and retry."
+                }
+                _ => "Codex did not confirm the account request. Retry the account action.",
+            }
         })
 }
 
@@ -220,7 +250,14 @@ pub(super) fn run_browser_login(
                 );
                 return Ok(Completion::Cancelled);
             }
-            Ok(CodexAccountSignal::Exited) | Err(_) => return Ok(Completion::Unconfirmed),
+            Ok(CodexAccountSignal::Exited) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Ok(Completion::Unconfirmed);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                #[cfg(test)]
+                state.codex_account.record_guard_ran_out();
+                return Ok(Completion::Unconfirmed);
+            }
         }
     }
 }

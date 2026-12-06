@@ -4,6 +4,12 @@ use super::wire::{
 use super::*;
 use tokio::sync::oneshot;
 
+#[cfg(not(test))]
+const ACCOUNT_SERVER_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+// The deadlock guard in tests, for the reason given at `ACCOUNT_RPC_TIMEOUT`.
+#[cfg(test)]
+const ACCOUNT_SERVER_EXIT_TIMEOUT: Duration = TEST_PHASE_DEADLOCK_GUARD;
+
 const NEEDS_ENROLLMENT: &str =
     "This Codex sign-in may come from standalone Codex. Use TermAl /login once before /logout.";
 
@@ -112,6 +118,8 @@ fn reserve_operation(
                 .expect("Codex account mutex");
             admission.view = view;
             admission.operation = None;
+            #[cfg(test)]
+            state.codex_account.settled.notify_all();
             if CodexAccountControl::permit_turn(&admission).is_ok() {
                 std::mem::take(&mut admission.held_workflow)
             } else {
@@ -395,6 +403,10 @@ fn retire_session_servers(state: &AppState) -> Result<(), &'static str> {
     for &profile in profiles() {
         if let Some(server) = state.running_shared_codex_runtime(profile) {
             let retired = state.handle_shared_codex_runtime_exit(&server.runtime_id, None);
+            #[cfg(test)]
+            if stop_ran_out_guard(&retired) {
+                state.codex_account.record_guard_ran_out();
+            }
             reap_account_server(state, server)?;
             retired.map_err(|_| "TermAl could not retire its idle Codex session attachments.")?;
         }
@@ -407,11 +419,16 @@ fn retire_session_servers(state: &AppState) -> Result<(), &'static str> {
         .retiring_shared
         .clone();
     for (runtime_id, process) in retiring {
-        match wait_for_shared_child_exit_timeout(
+        let exit = wait_for_shared_child_exit_timeout(
             &process,
-            Duration::from_secs(5),
+            ACCOUNT_SERVER_EXIT_TIMEOUT,
             "retiring Codex runtime",
-        ) {
+        );
+        #[cfg(test)]
+        if matches!(exit, Ok(None)) {
+            state.codex_account.record_guard_ran_out();
+        }
+        match exit {
             Ok(Some(_)) => state.codex_account.finish_shared_exit(&runtime_id),
             _ => {
                 return Err(
@@ -453,13 +470,34 @@ fn with_account_server<T>(
     result
 }
 
+/// Test-only: whether stopping a process failed because the exit wait after a
+/// refused kill ran out, as opposed to any other failure.
+#[cfg(test)]
+pub(super) fn stop_ran_out_guard(stopped: &Result<()>) -> bool {
+    stopped
+        .as_ref()
+        .is_err_and(|error| error.downcast_ref::<RefusedKillWaitRanOut>().is_some())
+}
+
 fn reap_account_server(state: &AppState, server: SharedCodexRuntime) -> Result<(), &'static str> {
-    let _ = server.kill();
-    match wait_for_shared_child_exit_timeout(
+    // The wait below starts afresh, so in a test it cannot answer for a stop
+    // whose own wait already ran out.
+    let killed = server.kill();
+    #[cfg(test)]
+    if stop_ran_out_guard(&killed) {
+        state.codex_account.record_guard_ran_out();
+    }
+    let _ = killed;
+    let exit = wait_for_shared_child_exit_timeout(
         &server.process,
-        Duration::from_secs(5),
+        ACCOUNT_SERVER_EXIT_TIMEOUT,
         "Codex account runtime",
-    ) {
+    );
+    #[cfg(test)]
+    if matches!(exit, Ok(None)) {
+        state.codex_account.record_guard_ran_out();
+    }
+    match exit {
         Ok(Some(_)) => Ok(()),
         _ => {
             state
