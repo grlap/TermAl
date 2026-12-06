@@ -14,12 +14,19 @@
   "labels": [],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosed full-suite consent setup timeout in federation prompt-policy expiry test, pre-seeded validated SQLite connection in fixture writer, added test-only scripted federation durability clock injection for PolicyFixture while keeping production durability unchanged, landed on origin/master 27d96ff59f59d6e8a34437423809234bc00b1035, installed exact release binary (2026-12-06T00:44:44.2622494Z, 63704576 bytes, backup termal-pre-c7ca-27d96-20261206.exe), and passed independent acceptance evaluation ff6a0ae076454084b893d10ecef389c5 (2/2).",
+    "completed_at": "2026-12-06T00:57:39.884122200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

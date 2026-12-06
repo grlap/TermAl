@@ -1,0 +1,35 @@
+{
+  "id": "01a248ed-dc3f-7582-a5ae-612f5dc9cfc1",
+  "external_ref": null,
+  "title": "Remove the real-time limits and the 4,000-row scale case from three existing Rust tests",
+  "outcome": "Three tests on master (27d96ff59) break the test rule Greg approved on 2026-12-05 (no test expects completion within a time; the shared deadlock guard is the only time limit; no scale tests in the unit suite). Reported as Medium, pre-existing, by the Codex review of the instruction change (w-5009a350eddc round 2, delegation-7e8bc653-811c-45d5-a224-03c1d399e5e5, submissionAttempt 1). (1) src/tests/engram_declared_native.rs:84 - since 7ee0531d7 the shared snapshot is taken before the case loop with a real 40-second SOURCE_READ_TIMEOUT; declared_run_snapshot_with_owner rejects a snapshot once real time reaches the deadline (src/declared_run_source.rs:62, 92) and the test unwraps the result, so the binding test can fail on fixture speed alone. (2) src/tests/mailbox_relay_store.rs:977 - after 79129c563 the test no longer asserts elapsed time but still grows settled history from 200 to 4,000 rows and checks query work at both sizes: a scale test in the unit suite. (3) src/tests/federation_native_binding_proof/prompt_policy.rs:686 and src/tests/federation_entrypoints_writer_observer.rs:157 - wait_for_scripted_waiter and wait_until use a separate 30-second SCRIPTED_ENGRAM_DRIVER_WATCHDOG instead of TEST_PHASE_DEADLOCK_GUARD. May overlap with w-64467b2b4a04 (hand-written completion deadlines); check before starting.",
+  "acceptance": [
+    "The declared-native opening test takes its snapshot without a real-time deadline that can fail it; a hang is reported by the shared deadlock guard only",
+    "The mailbox relay settled-history test proves the query bound with the smallest history that crosses the boundary and no longer builds 4,000 rows",
+    "The scripted Engram waits in the prompt-policy and seeded-writer tests use the shared deadlock guard and no separate watchdog constant",
+    "Production timeouts and budgets keep their values"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "load-dependent",
+    "performance",
+    "review-followup",
+    "test-durations",
+    "test-rule",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

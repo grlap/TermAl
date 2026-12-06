@@ -1,0 +1,29 @@
+{
+  "id": "01a248cc-b236-7751-b9cf-2aedd0be5fd8",
+  "external_ref": null,
+  "title": "Decide whether non-Windows code should import std::process::Command directly instead of through host_command",
+  "outcome": "Unfixed Low from the review of the explicit-imports change (w-577339c018b9, candidate e96087d27; Codex delegation-27694261-4d8e-42e9-b9fb-c0c02718ea06, attempt 1, review-result-b50d5cc0fb23dacfda0a96f1dbb0678fbbf7beb32ce15d9f2d2797923427c23f). src/codex_keeper.rs:20 and src/codex_bin.rs:30 import `crate::host_command::Command`. On non-Windows targets that name is a re-export (`pub(crate) use std::process::Command;`, src/host_command.rs:3); on Windows it is the wrapper type that serialises the inheritable-handle window. The reviewer suggests importing `std::process::Command` directly in the Linux-only keeper and, under cfg(not(windows)), in codex_bin. Both reviewers confirm the types are the same as before the change. The author declined it in that change: host_command is the one module that decides which Command the crate launches processes with, the crate root itself imports it from there, and a cfg-split import in each consumer would repeat that platform choice in every file and let a consumer bypass the wrapper if it is later extended to other platforms. The decision to take here is whether to keep that single provider (close with no change) or to apply the reviewer's suggestion.",
+  "acceptance": [
+    "A recorded decision states whether consumers keep importing Command from host_command or import the standard type directly on non-Windows targets",
+    "If the imports change, every process launch on Windows still goes through the host_command wrapper and the binary and test targets compile on Windows and Linux"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
