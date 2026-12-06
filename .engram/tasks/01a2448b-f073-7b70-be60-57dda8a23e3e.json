@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Exposed per-turn Codex token usage diagnostics (GET /api/diagnostics/codex-token-usage) from latest thread/tokenUsage/updated last snapshots without double-counting and distinguishing omitted cached input (null) from provider-reported zero (0). Landed 69eb19a871963169d9a8a9c6ed773bc0d55651eb on origin/master, installed C:/github/Personal/TermAl/target/release/termal.exe (2026-12-05T22:18:11.7224316Z), verified on landed named root (89b59d4ff9b548e8a9c007257b91bc59), and passed independent acceptance evaluation (2/2).",
+    "completed_at": "2026-12-05T23:12:05.049095300Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

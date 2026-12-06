@@ -1,0 +1,32 @@
+{
+  "id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "external_ref": null,
+  "title": "Replace hand-written completion deadlines in Rust tests with the shared deadlock guard",
+  "outcome": "Greg's rule of 2026-12-05 (recorded on w-5009a350eddc): the shared deadlock guard is the only time limit a test may use; a short limit such as \"reply within 5 s\" is replaced by the guard. Review of b3d504ccd (w-706a1640beaf), Claude reviewer delegation-aa030443-c6c3-4786-b8ce-ed7d463c6b48 attempt 1, Low, pre-existing: src/tests/shared_codex.rs:4738-4755 and :4946-4960 poll `Instant::now() < deadline` against their own 10 s deadline. On 7ee0531d7 the same loop form appears in these test files: src/tests/bounded_read_cleanup.rs, bounded_read_process.rs, engram_control_transport.rs, engram_declared_native.rs, engram_source_roots.rs, engram_turn_checks.rs, federation_executor_delivery_settlement.rs, federation_executor_store.rs, home_fixture.rs, shared_codex.rs, terminal.rs, windows_launch.rs. An earlier scan of the same tree counted fixed-limit waits in tests: recv_timeout 306 uses in 106 files, tokio::time::timeout 254 in 76, thread::sleep 28 in 16, tokio::time::sleep 9 in 7; these are not yet sorted into guard-length and shorter limits. Also seen on w-706a1640beaf: shared_codex_patient_wait_outlasts_silence_budget_while_server_is_active drives a 10 ms stamping thread against a 100 ms silence budget and fails if the stamper is starved. Intended outcome: every test wait that can end a test early uses the shared guard (phase_sync::PollGuard, phase_sync::receive, or a published notification), and no test passes or fails by a limit of its own. May be delivered in several candidates by file family.",
+  "acceptance": [
+    "Each fixed-limit wait in the Rust test sources is recorded as guard-length already, converted to the shared guard, or driven by a controlled clock; none keeps a shorter limit of its own",
+    "No converted test gains a sleep, a retry or a raised production deadline, and every behaviour assertion is kept",
+    "Each candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

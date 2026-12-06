@@ -1,0 +1,31 @@
+{
+  "id": "01a248a2-d475-7210-b0c7-f435b58b27c6",
+  "external_ref": null,
+  "title": "Scope the Sessions project picker to the selected host",
+  "outcome": "In the Sessions view, selecting a host such as MacBookPro narrows the Project dropdown to projects available on that host using existing project and session data. Docked and standalone Sessions apply the same behavior.",
+  "acceptance": [
+    "A specific Host shows All projects and only the known projects configured for that host or represented by a visible root session on that host, using the existing host resolution rules. All hosts restores the complete Project option list.",
+    "A project excluded by the selected host does not keep the Sessions list empty through a hidden selection: use All projects as the effective Sessions filter until a compatible selection is made. Preserve valid host/project intersections, search, and existing independent panel scoping. Other project pickers and control sections retain their current behavior.",
+    "Automated UI coverage exercises local and remote hosts, a project present on more than one host, and an incompatible current selection, covering docked and standalone Sessions. Derive the options from existing UI state without new fetches or polling."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "cross-machine",
+    "greg-requested",
+    "sessions",
+    "ui"
+  ],
+  "assigned_to": "session-21463",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

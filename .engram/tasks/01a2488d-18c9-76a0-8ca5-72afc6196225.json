@@ -1,0 +1,34 @@
+{
+  "id": "01a2488d-18c9-76a0-8ca5-72afc6196225",
+  "external_ref": null,
+  "title": "Pilot: extract termal's data-type layer into its own crate and measure the build before and after",
+  "outcome": "First stage of the split Greg directed on 2026-12-05 (session-22633, \"bingo od tego bym zaczal … mysle, ze czas to w koncu naprawic\"). The text-based map puts a small data-type layer at the bottom of the graph: wire (4,087 lines, used by 299 modules, uses 31), wire_messages, federation_identity, federation_mailbox_protocol, output_encoding, and the 20 modules that do not depend on the big cycle. Work: (1) get the exact names this layer takes from the rest of the crate from the compiler, by removing its glob imports in a scratch build and reading the unresolved names; (2) cut or move those upward references; (3) make the package a workspace and move the layer into a member crate that termal re-exports, so the other 1,280 files keep compiling through their existing glob; (4) record cold, add-a-test and one-line-edit build times before and after on the same host. Known constraints to check first: inherent impls and foreign-trait impls for the moved types that live in other modules must move with them (orphan rules), crate-private items used from outside become public in the new crate, and the test launcher, gate and install steps must still build and test every crate. If the layer cannot be separated without changing behaviour, the result is the list of blocking references and the next-best candidate.",
+  "acceptance": [
+    "The exact list of names the data-type layer takes from the rest of termal, as reported by the compiler, is recorded",
+    "The layer builds as a separate workspace crate, termal depends on it, and no module outside it changes behaviour",
+    "The gate and the install steps build and test every crate of the workspace",
+    "Cold, add-a-test and one-line-edit build times before and after are recorded from the same host and commit pair",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "pilot",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

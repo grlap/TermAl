@@ -1,0 +1,31 @@
+{
+  "id": "01a24873-ab50-7813-a49c-c3e48650e708",
+  "external_ref": null,
+  "title": "State how the single-deadlock-guard test rule applies to UI async test utilities",
+  "outcome": "Review of the instruction change bd219553d (w-5009a350eddc), Claude reviewer delegation-5f9ccce5-3470-4063-a945-478859506baf attempt 1, Low at .claude/reviewers/testing.md:51: the rule names the Rust constant TEST_PHASE_DEADLOCK_GUARD as the only allowed time limit and bans a test that sets its own wait limit. The UI suite has no matching shared guard: ui/vite.config.ts sets testTimeout and hookTimeout to 0, React Testing Library waitFor/findBy* keep their default 1000 ms, and explicit per-call limits exist (ui/src/panels/AgentSessionPanelFooter.test.tsx:394-395, { timeout: 2000 }). The same lens still tells reviewers to flag waitFor without assertions inside, which treats waitFor as acceptable. Under the new wording reviewers will either flag every async query or skip them inconsistently, and under whole-suite load those short limits are the flake class the rule targets. Intended outcome: the coder checks and the testing reviewer lens say how the rule applies to UI async utilities (a UI-side shared long guard, for example a project-wide async-utility timeout, with explicit per-call overrides reportable), and the UI suite has that guard if one is chosen. Existing UI tests with explicit limits are converted in the same or a separate package.",
+  "acceptance": [
+    "The coder test checks and the testing reviewer lens state which UI wait limits are allowed and which a reviewer reports",
+    "If a UI-side shared guard is chosen, it is one project-wide setting and no UI test sets a shorter per-call limit",
+    "The change has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "instructions",
+    "review-follow-up",
+    "testing",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

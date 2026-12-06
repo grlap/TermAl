@@ -1,0 +1,30 @@
+{
+  "id": "01a24887-32a4-7822-903b-5a83d3d3103e",
+  "external_ref": null,
+  "title": "Prove event order in the registration history test by explicit ordering instead of comparing timestamps",
+  "outcome": "Review of b3d504ccd (w-706a1640beaf), Codex reviewer delegation-d38372b2-6e6e-4ba3-9b78-23e81ec640fe attempt 1 (resultId review-result-6fe0cfa6cec632ecd6aea2814d6bc0ba0c458f492b8263498687f8e9121739c6), Medium, stated by the reviewer as also present at the base 7ee0531d7 and on lines the candidate does not change: src/tests/test_run_registration_history.rs candidate_registration_is_independent_of_real_history_reads compares recorded times to prove order - the SQL COMMIT instant against the HTTP ACK instant (line 235), the recovery timestamp against the reload start on the system clock (lines 260-273), and phase trace monotonic microseconds roots_taken <= received <= reads_done (lines 327-334). None of them expects anything to finish within a time and none depends on machine load; the two monotonic comparisons cannot fail when the order is right, and the system-clock one can fail only if the clock is set backwards between the two readings. Under the wording \"a test never compares measured times\" they still read as violations. Intended outcome: the same three order facts are proven without reading a clock (event sequence numbers or explicit ordering for the first and third, a controlled clock for the recovery timestamp), or Greg rules that order checks on monotonic stamps are outside the rule and the instructions say so.",
+  "acceptance": [
+    "The three order facts (COMMIT before ACK, recovery mark at or after reload, roots_taken before received before reads_done) are still asserted",
+    "None of them is asserted by comparing clock readings, or the instructions state that order checks on monotonic stamps are allowed",
+    "The change has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "no-elapsed-time",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

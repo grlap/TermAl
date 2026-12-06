@@ -1,0 +1,32 @@
+{
+  "id": "01a24873-c3ba-7ab2-8ea3-3d3e23faff15",
+  "external_ref": null,
+  "title": "Tighten three wordings left by the no-elapsed-time test rule: unit-suite qualifier, printed durations, wall-clock lane tag",
+  "outcome": "Review of the instruction change bd219553d (w-5009a350eddc). (a) Codex reviewer delegation-d498bd15-35cf-41d3-a921-dfbf68beff75 attempt 1, Low at .agents/skills/team-roles/references/coder.md:14: the Coder summary says \"no elapsed-time expectations or stress tests\" and drops the unit-suite qualifier that team-roles/SKILL.md:54 carries; read literally it bans standalone stress diagnostics in any project using the portable skill. (b) Claude reviewer delegation-5f9ccce5-3470-4063-a945-478859506baf attempt 1, Note at .claude/reviewers/testing.md:54: the lens does not say that a printed, non-asserted duration is not reported, though termal-checks.md states timing is report-only. (c) Same reviewer, Note: docs/dev-team-pattern.md:95 item 7 (\"Wall-clock A/Bs adjudicate only large effects\") and docs/test.md:1725-1728 (heavy-lane \"wall-clock\" resource tag for real-time waits) can be read against the new rule. Intended outcome: each of the three places reads consistently with the approved rule.",
+  "acceptance": [
+    "The portable Coder reference states the stress-test ban with its unit-suite qualifier or points to the shared rule without restating it",
+    "The testing reviewer lens says a printed, non-asserted duration is not reported",
+    "docs/dev-team-pattern.md item 7 and the docs/test.md wall-clock lane tag are worded so they cannot be read as allowing elapsed-time proof in a test or an acceptance decision",
+    "The change has a clean independent review pair and passes the committed-input doc-link check"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "instructions",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

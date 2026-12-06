@@ -1,0 +1,35 @@
+{
+  "id": "01a24875-7073-7043-a698-706a1640beaf",
+  "external_ref": null,
+  "title": "Remove the remaining elapsed-time assertions from Rust tests (shared Codex patient waits, host-lifecycle shutdown, ignored 3,200-run latency test)",
+  "outcome": "Greg approved on 2026-12-05 (session-22633; rule recorded on w-5009a350eddc) that a test never expects something to finish within a time and never compares measured times, that the shared deadlock guard is the only time limit a test may use, and that the unit suite carries no stress, load or scale tests. A scan of 798 test files on 69eb19a87 found these remaining assertions on measured time outside deadlock guards: src/tests/shared_codex.rs:3226 and :3316 (took < 5 s, proving the 80 ms silence budget governed rather than the 30 s cap), :3287-3288 (took >= 200 ms and < 10 s for the hard cap); src/tests/host_lifecycle.rs:482 (elapsed < the 60 s heartbeat); src/tests/test_run_registration_history.rs:362-366 (POST plus GET <= 2 s, reached only by the ignored 3,200-run test candidate_registration_latency_with_3200_real_history_runs, which nothing in the repository references). src/delegation_mcp_tests.rs:4683 was checked and runs on a controlled clock, so it stays. Intended outcome: none of these tests reads a clock to judge the outcome; each keeps proving its behaviour through the outcome itself, with a wrong wait turned into a hang that the shared deadlock guard reports; the ignored scale-and-latency test is removed.",
+  "acceptance": [
+    "The four shared Codex patient-wait tests assert no measured time and wait for no real budget: which budget ended the wait is proven by the returned outcome and by the number of clock samples the wait took on scripted samples, and a wait that outlives its budget asks for a sample beyond the script and fails the test",
+    "The host-lifecycle shutdown test asserts no measured time: a shutdown that sits out the heartbeat interval is a hang the shared deadlock guard reports",
+    "The ignored 3,200-run registration latency test and its 2-second budget are removed, and the 320-run structural test asserts everything it asserted before",
+    "Production waits, budgets and constants keep their values",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "performance",
+    "test-durations",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

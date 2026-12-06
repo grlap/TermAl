@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Reused one eagerly validated read-only Git checkout across the 28-case declared-native opening regression in src/tests/engram_declared_native.rs while preserving independent AppState/SQLite state and assertions per case (84 -> 3 PinnedGitRead git.exe spawns; 0.89s vs 71.12s baseline); landed on origin/master as 7ee0531d7f111ff8847b1e86cdf485a1a4402783, installed exact release binary, and passed independent acceptance evaluation 3/3.",
+    "completed_at": "2026-12-05T23:51:58.600033700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
