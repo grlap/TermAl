@@ -35,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => { cleanup(); await flushUiWork(); });
+  vi.useRealTimers();
   HTMLElement.prototype.scrollTo = originalScrollTo;
   window.localStorage.clear();
   vi.restoreAllMocks();
@@ -53,6 +54,18 @@ async function choose(surface: HTMLElement, control: string, option: string) {
 }
 function rowNames(surface: HTMLElement) {
   return Array.from(surface.querySelectorAll(".session-row strong"), node => node.textContent);
+}
+async function optionLabels(surface: HTMLElement, control: string) {
+  await act(async () => {
+    fireEvent.click(within(surface).getByRole("combobox", { name: control }));
+  });
+  const labels = within(screen.getByRole("listbox")).getAllByRole("option")
+    .map(node => node.querySelector(".combo-option-label")?.textContent?.trim() ?? "");
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  return labels;
 }
 
 describe("session panel host filtering", () => {
@@ -269,5 +282,178 @@ describe("session panel host filtering", () => {
     fireEvent.change(within(surface).getByRole("searchbox", { name: "Search sessions" }), { target: { value: "Work 997" } });
     await settleAsyncUi();
     expect(rowNames(surface)).toEqual(["Work 997"]);
+  });
+
+  it.each(["docked", "standalone"])("scopes Project options to the selected host and falls back to All projects when excluded in the %s list", async kind => {
+    vi.useFakeTimers();
+    const state = makeStateResponse({
+      revision: 1,
+      orchestrators: [],
+      workspaces: [],
+      projects: [
+        { id: "p-local", name: "LocalOnly", rootPath: "/local-only" },
+        { id: "p-shared", name: "Shared", rootPath: "/shared" },
+        { id: "p-mac-idle", name: "MacConfigured", rootPath: "/mac-configured", remoteId: "Mac" },
+        { id: "p-mac-work", name: "MacWork", rootPath: "/mac-work", remoteId: "Mac" },
+      ],
+      preferences: { remotes: [remote("Mac"), remote("Offline", false)] },
+      sessions: [
+        makeSession("s-local", { name: "Local only session", projectId: "p-local" }),
+        makeSession("s-local-child", {
+          name: "Local child on Mac", projectId: "p-local", remoteId: "Mac", parentDelegationId: "delegation-1",
+        }),
+        makeSession("s-local-mirror", {
+          name: "Local mirror on Mac", projectId: "p-local", remoteId: "Mac", mirroredDelegationChild: true,
+        }),
+        makeSession("s-shared-local", { name: "Shared on Local", projectId: "p-shared" }),
+        makeSession("s-shared-mac", { name: "Shared on Mac", projectId: "p-shared", remoteId: "Mac" }),
+        makeSession("s-mac", { name: "Mac work", projectId: "p-mac-work" }),
+        makeSession("s-unknown", { name: "Unknown project on Mac", projectId: "missing-project", remoteId: "Mac" }),
+      ],
+    });
+    const fetchStateSpy = vi.spyOn(api, "fetchState").mockResolvedValue(state);
+    await renderApp();
+    await dispatchOpenedStateEvent(latestEventSource(), state);
+    await clickAndSettle(screen.getByRole("button", { name: "Sessions" }));
+    const docked = document.querySelector<HTMLElement>(".control-panel-section-sessions")!;
+    await choose(docked, "Project", "LocalOnly");
+    if (kind === "standalone") {
+      await choose(docked, "Host", "Local");
+      await clickAndSettle(screen.getByRole("button", { name: "Open tab" }));
+    }
+    const surfaces = document.querySelectorAll<HTMLElement>(".control-panel-section-sessions");
+    const surface = surfaces[surfaces.length - 1];
+    const list = within(surface);
+
+    expect(list.getByRole("combobox", { name: "Project" })).toHaveTextContent("LocalOnly");
+    expect(await optionLabels(surface, "Project")).toEqual([
+      "All projects", "LocalOnly", "Shared", "MacConfigured", "MacWork",
+    ]);
+    expect(rowNames(surface)).toEqual(["Local only session"]);
+
+    const fetchCountBeforeHostChange = fetchStateSpy.mock.calls.length;
+    const layoutCountBeforeHostChange = vi.mocked(api.fetchWorkspaceLayout).mock.calls.length;
+    const layoutsCountBeforeHostChange = vi.mocked(api.fetchWorkspaceLayouts).mock.calls.length;
+    await choose(surface, "Host", "Mac");
+    expect(list.getByRole("combobox", { name: "Project" })).toHaveTextContent("All projects");
+    expect(await optionLabels(surface, "Project")).toEqual([
+      "All projects", "Shared", "MacConfigured", "MacWork",
+    ]);
+    expect(rowNames(surface).sort()).toEqual(["Mac work", "Shared on Mac", "Unknown project on Mac"]);
+    expect(list.getByRole("button", { name: "No filter (3)" })).toBeVisible();
+
+    await act(async () => {
+      fireEvent.change(list.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "Shared" } });
+    });
+    expect(rowNames(surface)).toEqual(["Shared on Mac"]);
+    expect(list.getByText("1 matching session")).toBeVisible();
+    await act(async () => {
+      fireEvent.change(list.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "" } });
+    });
+    expect(rowNames(surface).sort()).toEqual(["Mac work", "Shared on Mac", "Unknown project on Mac"]);
+
+    await choose(surface, "Project", "MacWork");
+    expect(rowNames(surface)).toEqual(["Mac work"]);
+
+    await act(async () => {
+      fireEvent.change(list.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "Shared" } });
+    });
+    expect(rowNames(surface)).toEqual([]);
+    await choose(surface, "Host", "Local");
+    expect(list.getByRole("combobox", { name: "Project" })).toHaveTextContent("All projects");
+    expect(await optionLabels(surface, "Project")).toEqual(["All projects", "LocalOnly", "Shared"]);
+    expect(rowNames(surface)).toEqual(["Shared on Local"]);
+    expect(list.getByText("1 matching session")).toBeVisible();
+    await act(async () => {
+      fireEvent.change(list.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "" } });
+    });
+    expect(rowNames(surface).sort()).toEqual(["Local only session", "Shared on Local"]);
+
+    await choose(surface, "Project", "Shared");
+    expect(rowNames(surface)).toEqual(["Shared on Local"]);
+
+    await choose(surface, "Host", "Mac");
+    expect(list.getByRole("combobox", { name: "Project" })).toHaveTextContent("Shared");
+    expect(rowNames(surface)).toEqual(["Shared on Mac"]);
+
+    await choose(surface, "Host", "Offline");
+    expect(list.getByRole("combobox", { name: "Project" })).toHaveTextContent("All projects");
+    expect(await optionLabels(surface, "Project")).toEqual(["All projects"]);
+    expect(rowNames(surface)).toEqual([]);
+    expect(list.getByText("No sessions match this filter.")).toBeVisible();
+
+    await choose(surface, "Host", "All hosts");
+    expect(await optionLabels(surface, "Project")).toEqual([
+      "All projects", "LocalOnly", "Shared", "MacConfigured", "MacWork",
+    ]);
+    expect(list.getByRole("combobox", { name: "Project" })).toHaveTextContent("Shared");
+    expect(rowNames(surface).sort()).toEqual(["Shared on Local", "Shared on Mac"]);
+    expect(fetchStateSpy.mock.calls.length).toBe(fetchCountBeforeHostChange);
+    expect(vi.mocked(api.fetchWorkspaceLayout).mock.calls.length).toBe(layoutCountBeforeHostChange);
+    expect(vi.mocked(api.fetchWorkspaceLayouts).mock.calls.length).toBe(layoutsCountBeforeHostChange);
+
+    if (kind === "standalone") {
+      expect(within(docked).getByRole("combobox", { name: "Host" })).toHaveTextContent("Local");
+      expect(within(docked).getByRole("combobox", { name: "Project" })).toHaveTextContent("LocalOnly");
+      expect(rowNames(docked)).toEqual(["Local only session"]);
+    }
+  });
+
+  it("keeps Files, Git status, and Create Session project pickers unscoped by the Sessions host filter", async () => {
+    vi.useFakeTimers();
+    const state = makeStateResponse({
+      revision: 1,
+      orchestrators: [],
+      workspaces: [],
+      projects: [
+        { id: "p-local", name: "LocalOnly", rootPath: "/local-only" },
+        { id: "p-shared", name: "Shared", rootPath: "/shared" },
+        { id: "p-mac", name: "MacWork", rootPath: "/mac-work", remoteId: "Mac" },
+      ],
+      preferences: { remotes: [remote("Mac")] },
+      sessions: [
+        makeSession("s-local", { name: "Local only session", projectId: "p-local" }),
+        makeSession("s-shared-mac", { name: "Shared on Mac", projectId: "p-shared", remoteId: "Mac" }),
+        makeSession("s-mac", { name: "Mac work", projectId: "p-mac" }),
+      ],
+    });
+    vi.spyOn(api, "fetchState").mockResolvedValue(state);
+    vi.spyOn(api, "fetchDirectory").mockResolvedValue({ path: "/local-only", name: "local-only", entries: [] });
+    vi.spyOn(api, "fetchGitStatus").mockResolvedValue({
+      workdir: "/local-only", repoRoot: "/local-only", files: [], ahead: 0, behind: 0, isClean: true,
+    });
+    await renderApp();
+    await dispatchOpenedStateEvent(latestEventSource(), state);
+    await clickAndSettle(screen.getByRole("button", { name: "Sessions" }));
+    const sessionsPanel = document.querySelector<HTMLElement>(".control-panel-section-sessions")!;
+    await choose(sessionsPanel, "Project", "LocalOnly");
+    await choose(sessionsPanel, "Host", "Mac");
+
+    expect(within(sessionsPanel).getByRole("combobox", { name: "Project" })).toHaveTextContent("All projects");
+    expect(await optionLabels(sessionsPanel, "Project")).toEqual(["All projects", "Shared", "MacWork"]);
+    expect(rowNames(sessionsPanel).sort()).toEqual(["Mac work", "Shared on Mac"]);
+
+    await clickAndSettle(screen.getByRole("button", { name: "Files" }));
+    const filesPanel = document.querySelector<HTMLElement>(".control-panel-section-files")!;
+    expect(within(filesPanel).getByRole("combobox", { name: "Project" })).toHaveTextContent("LocalOnly");
+    expect(await optionLabels(filesPanel, "Project")).toEqual(["All projects", "LocalOnly", "Shared", "MacWork"]);
+
+    await clickAndSettle(screen.getByRole("button", { name: "Git status" }));
+    const gitPanel = document.querySelector<HTMLElement>(".control-panel-section-git")!;
+    expect(within(gitPanel).getByRole("combobox", { name: "Project" })).toHaveTextContent("LocalOnly");
+    expect(await optionLabels(gitPanel, "Project")).toEqual(["All projects", "LocalOnly", "Shared", "MacWork"]);
+
+    await clickAndSettle(screen.getByRole("button", { name: "Projects" }));
+    const projectsPanel = document.querySelector<HTMLElement>(".project-list")!;
+    expect(within(projectsPanel).getByText("LocalOnly")).toBeVisible();
+    expect(within(projectsPanel).getByText("Shared")).toBeVisible();
+    expect(within(projectsPanel).getByText("MacWork")).toBeVisible();
+
+    await clickAndSettle(screen.getByRole("button", { name: "Sessions" }));
+    await clickAndSettle(screen.getByRole("button", { name: "New" }));
+    const dialog = screen.getByRole("dialog");
+    expect(await optionLabels(dialog, "Project")).toEqual([
+      "Default workspace", "LocalOnly", "Shared", "MacWork",
+    ]);
   });
 });

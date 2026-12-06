@@ -1,4 +1,5 @@
 import {
+  useDeferredValue,
   useMemo,
   useRef,
   type Dispatch,
@@ -10,7 +11,14 @@ import {
 import { AgentIcon } from "./agent-icon";
 import { SidebarClockBar } from "./SidebarClockBar";
 import { SessionListWindow } from "./SessionListWindow";
-import { ALL_SESSION_HOSTS, filterSessionsByHost, sessionHostOptions } from "./session-host-filter";
+import { ALL_PROJECTS_FILTER_ID } from "./project-filters";
+import {
+  ALL_SESSION_HOSTS,
+  filterSessionProjectOptions,
+  filterSessionsByHost,
+  resolveEffectiveSessionProjectId,
+  sessionHostOptions,
+} from "./session-host-filter";
 import { SessionRowRemoteMarker, describeSessionRemote } from "./session-row-remote-marker";
 import {
   describeProjectScope,
@@ -22,7 +30,6 @@ import { OrchestratorRuntimeActionButton } from "./OrchestratorRuntimeActionButt
 import {
   type ControlSurfaceSessionListEntry,
   buildControlSurfaceSessionListEntries,
-  buildControlSurfaceSessionListState,
   createControlPanelSectionLauncherTab,
   formatSessionOrchestratorGroupName,
 } from "./control-surface-state";
@@ -68,6 +75,7 @@ import type {
 } from "./types";
 import {
   filterSessionListVisibleSessions,
+  filterSessionsByListFilter,
   countSessionsByFilter,
   countWorkingBreakdown,
   type SessionListFilter,
@@ -80,13 +88,18 @@ import {
   WorkingSessionsChipLabel,
 } from "./working-sessions-chip";
 import type { SessionWorkByOwner as RunningRunsByOwner } from "./test-run-overview";
-import type { SessionListSearchResult } from "./session-find";
+import {
+  buildSessionListSearchResultFromIndex,
+  buildSessionSearchIndex,
+  type SessionListSearchResult,
+} from "./session-find";
 import type {
   OrchestratorRuntimeAction,
   StandaloneControlSurfaceViewState,
 } from "./app-shell-internals";
 
 const NO_COLLAPSED_GROUPS: string[] = [];
+const EMPTY_SESSION_SEARCH_RESULTS = new Map<string, SessionListSearchResult>();
 
 type AppControlSurfaceProps = {
   paneId: string;
@@ -323,51 +336,176 @@ export function AppControlSurface({
       : sessionListHost;
     const hostOptions = useMemo(() => sessionHostOptions(remoteLookup), [remoteLookup]);
     const sessionScopeRef = useRef<HTMLDivElement>(null);
-    const sessionListVisibleSessionCount =
-      filterSessionListVisibleSessions(sessions).length;
-    const standaloneSessionListState = useMemo(() => isStandaloneSessionList
-      ? buildControlSurfaceSessionListState(
-          sessions,
-          controlSurfaceSelectedProject,
-          standaloneControlSurfaceViewState?.sessionListFilter ?? "all",
-          standaloneControlSurfaceViewState?.sessionListSearchQuery ?? "",
-          testRunsByOwner,
-        )
-      : null, [isStandaloneSessionList, sessions, controlSurfaceSelectedProject,
-        standaloneControlSurfaceViewState?.sessionListFilter,
-        standaloneControlSurfaceViewState?.sessionListSearchQuery, testRunsByOwner]);
-    const controlSurfaceSessionListFilter = standaloneSessionListState
+    const sessionListVisibleSessions = useMemo(
+      () => filterSessionListVisibleSessions(sessions),
+      [sessions],
+    );
+    const sessionListVisibleSessionCount = sessionListVisibleSessions.length;
+    const sessionProjectOptions = useMemo(
+      () =>
+        filterSessionProjectOptions(
+          controlPanelProjectOptions,
+          sessionHost,
+          projects,
+          sessionListVisibleSessions,
+          projectLookup,
+        ),
+      [
+        controlPanelProjectOptions,
+        sessionHost,
+        projects,
+        sessionListVisibleSessions,
+        projectLookup,
+      ],
+    );
+    const effectiveSessionProjectId = useMemo(
+      () =>
+        resolveEffectiveSessionProjectId(
+          controlSurfaceSelectedProjectId,
+          sessionProjectOptions,
+        ),
+      [controlSurfaceSelectedProjectId, sessionProjectOptions],
+    );
+    const effectiveSessionSelectedProject =
+      effectiveSessionProjectId === ALL_PROJECTS_FILTER_ID
+        ? null
+        : controlSurfaceSelectedProject;
+    const showsSessionList = fixedSection === null || fixedSection === "sessions";
+    const controlSurfaceSessionListFilter = isStandaloneSessionList
       ? (standaloneControlSurfaceViewState?.sessionListFilter ?? "all")
       : sessionListFilter;
-    const controlSurfaceSessionListSearchQuery = standaloneSessionListState
+    const controlSurfaceSessionListSearchQuery = isStandaloneSessionList
       ? (standaloneControlSurfaceViewState?.sessionListSearchQuery ?? "")
       : sessionListSearchQuery;
-    const hostScopedSessions = useMemo(() => filterSessionsByHost(
-      standaloneSessionListState?.projectScopedSessions ?? projectScopedSessions,
-      sessionHost, projectLookup,
-    ), [standaloneSessionListState?.projectScopedSessions, projectScopedSessions, sessionHost, projectLookup]);
-    const hostCounts = useMemo(() => sessionHost === ALL_SESSION_HOSTS ? null : ({
-      counts: countSessionsByFilter(hostScopedSessions, testRunsByOwner),
-      working: countWorkingBreakdown(hostScopedSessions, testRunsByOwner),
-    }), [sessionHost, hostScopedSessions, testRunsByOwner]);
-    const controlSurfaceSessionFilterCounts = hostCounts?.counts ?? (standaloneSessionListState
-      ? standaloneSessionListState.sessionFilterCounts
-      : sessionFilterCounts);
-    const controlSurfaceWorkingBreakdown = hostCounts?.working ?? (standaloneSessionListState
-      ? standaloneSessionListState.sessionWorkingBreakdown
-      : sessionWorkingBreakdown);
-    const controlSurfaceHasSessionListSearch = standaloneSessionListState
-      ? standaloneSessionListState.hasSessionListSearch
+    const useDerivedSessionListState =
+      showsSessionList &&
+      (isStandaloneSessionList ||
+        effectiveSessionSelectedProject !== controlSurfaceSelectedProject);
+    const derivedScopedSessions = useMemo(() => {
+      if (!useDerivedSessionListState) {
+        return null;
+      }
+      const projectScoped = effectiveSessionSelectedProject
+        ? sessionListVisibleSessions.filter(
+            (session) => session.projectId === effectiveSessionSelectedProject.id,
+          )
+        : sessionListVisibleSessions;
+      return filterSessionsByHost(projectScoped, sessionHost, projectLookup);
+    }, [
+      useDerivedSessionListState,
+      effectiveSessionSelectedProject,
+      sessionListVisibleSessions,
+      sessionHost,
+      projectLookup,
+    ]);
+    const hostScopedSessions = useMemo(
+      () =>
+        derivedScopedSessions ??
+        filterSessionsByHost(projectScopedSessions, sessionHost, projectLookup),
+      [derivedScopedSessions, projectScopedSessions, sessionHost, projectLookup],
+    );
+    const needsLocalCounts =
+      useDerivedSessionListState || sessionHost !== ALL_SESSION_HOSTS;
+    const localCounts = useMemo(
+      () =>
+        needsLocalCounts
+          ? {
+              counts: countSessionsByFilter(hostScopedSessions, testRunsByOwner),
+              working: countWorkingBreakdown(hostScopedSessions, testRunsByOwner),
+            }
+          : null,
+      [needsLocalCounts, hostScopedSessions, testRunsByOwner],
+    );
+    const controlSurfaceSessionFilterCounts =
+      localCounts?.counts ?? sessionFilterCounts;
+    const controlSurfaceWorkingBreakdown =
+      localCounts?.working ?? sessionWorkingBreakdown;
+    const derivedStatusFilteredSessions = useMemo(
+      () =>
+        derivedScopedSessions
+          ? filterSessionsByListFilter(
+              derivedScopedSessions,
+              controlSurfaceSessionListFilter,
+              testRunsByOwner,
+            )
+          : null,
+      [derivedScopedSessions, controlSurfaceSessionListFilter, testRunsByOwner],
+    );
+    const trimmedControlSurfaceSearchQuery = showsSessionList
+      ? controlSurfaceSessionListSearchQuery.trim()
+      : "";
+    const deferredDerivedSearchQuery = useDeferredValue(
+      trimmedControlSurfaceSearchQuery,
+    );
+    const effectiveDerivedSearchQuery =
+      !useDerivedSessionListState || trimmedControlSurfaceSearchQuery.length === 0
+        ? ""
+        : deferredDerivedSearchQuery;
+    const derivedHasSessionListSearch = effectiveDerivedSearchQuery.length > 0;
+    const derivedSessionListSearchIndex = useMemo(() => {
+      if (!derivedHasSessionListSearch || !derivedStatusFilteredSessions) {
+        return null;
+      }
+      return new Map(
+        derivedStatusFilteredSessions.map(
+          (session) => [session.id, buildSessionSearchIndex(session)] as const,
+        ),
+      );
+    }, [derivedHasSessionListSearch, derivedStatusFilteredSessions]);
+    const derivedSessionListSearchResults = useMemo(() => {
+      if (
+        !derivedHasSessionListSearch ||
+        !derivedSessionListSearchIndex ||
+        !derivedStatusFilteredSessions
+      ) {
+        return null;
+      }
+      return new Map(
+        derivedStatusFilteredSessions.flatMap((session) => {
+          const searchIndex = derivedSessionListSearchIndex.get(session.id);
+          if (!searchIndex) {
+            return [];
+          }
+          const result = buildSessionListSearchResultFromIndex(
+            searchIndex,
+            effectiveDerivedSearchQuery,
+          );
+          return result ? ([[session.id, result]] as const) : [];
+        }),
+      );
+    }, [
+      derivedHasSessionListSearch,
+      derivedSessionListSearchIndex,
+      derivedStatusFilteredSessions,
+      effectiveDerivedSearchQuery,
+    ]);
+    const derivedFilteredSessions = useMemo(() => {
+      if (!derivedStatusFilteredSessions) {
+        return null;
+      }
+      if (!derivedHasSessionListSearch || !derivedSessionListSearchResults) {
+        return derivedStatusFilteredSessions;
+      }
+      return derivedStatusFilteredSessions.filter((session) =>
+        derivedSessionListSearchResults.has(session.id),
+      );
+    }, [
+      derivedStatusFilteredSessions,
+      derivedHasSessionListSearch,
+      derivedSessionListSearchResults,
+    ]);
+    const controlSurfaceHasSessionListSearch = useDerivedSessionListState
+      ? derivedHasSessionListSearch
       : hasSessionListSearch;
-    const controlSurfaceSessionListSearchResults = standaloneSessionListState
-      ? standaloneSessionListState.sessionListSearchResults
+    const controlSurfaceSessionListSearchResults = useDerivedSessionListState
+      ? (derivedSessionListSearchResults ?? EMPTY_SESSION_SEARCH_RESULTS)
       : sessionListSearchResults;
-    const baseFilteredSessions = standaloneSessionListState
-      ? standaloneSessionListState.filteredSessions
-      : filteredSessions;
-    const controlSurfaceFilteredSessions = useMemo(() => filterSessionsByHost(
-      baseFilteredSessions, sessionHost, projectLookup,
-    ), [baseFilteredSessions, sessionHost, projectLookup]);
+    const controlSurfaceFilteredSessions = useMemo(
+      () =>
+        derivedFilteredSessions ??
+        filterSessionsByHost(filteredSessions, sessionHost, projectLookup),
+      [derivedFilteredSessions, filteredSessions, sessionHost, projectLookup],
+    );
     const controlSurfaceSearchDefiniteMatchCount = controlSurfaceHasSessionListSearch
       ? controlSurfaceFilteredSessions.filter(
           (session) =>
@@ -735,7 +873,11 @@ export function AppControlSurface({
       });
     }
 
-    function renderControlPanelProjectScope(menuAnchorRef?: RefObject<HTMLElement | null>) {
+    function renderControlPanelProjectScope(
+      menuAnchorRef?: RefObject<HTMLElement | null>,
+      options: readonly ComboboxOption[] = controlPanelProjectOptions,
+      value: string = controlSurfaceSelectedProjectId,
+    ) {
       return (
         <div className="control-panel-scope-control">
           <label
@@ -748,8 +890,8 @@ export function AppControlSurface({
             id={controlPanelProjectFilterId}
             className="control-panel-scope-combobox"
             menuAnchorRef={menuAnchorRef}
-            value={controlSurfaceSelectedProjectId}
-            options={controlPanelProjectOptions}
+            value={value}
+            options={options}
             onChange={handleControlSurfaceProjectScopeChange}
             aria-label="Project"
           />
@@ -1230,7 +1372,11 @@ export function AppControlSurface({
               <section className="session-list-shell" aria-label="Sessions">
                 <div className="session-list-tools">
                   <div className="session-list-scope-filters" ref={sessionScopeRef}>
-                  {renderControlPanelProjectScope(sessionScopeRef)}
+                  {renderControlPanelProjectScope(
+                    sessionScopeRef,
+                    sessionProjectOptions,
+                    effectiveSessionProjectId,
+                  )}
                   <div className="control-panel-scope-control">
                     <label className="control-panel-scope-label" htmlFor={`session-host-${surfaceId}`}>Host</label>
                     <ThemedCombobox
@@ -1307,11 +1453,11 @@ export function AppControlSurface({
                       {sessions.length === 0
                         ? "No sessions yet."
                         : controlSurfaceHasSessionListSearch
-                          ? controlSurfaceSelectedProject
-                            ? `No sessions match this search in ${controlSurfaceSelectedProject.name}.`
+                          ? effectiveSessionSelectedProject
+                            ? `No sessions match this search in ${effectiveSessionSelectedProject.name}.`
                             : "No sessions match this search."
-                          : controlSurfaceSelectedProject
-                            ? `No ${controlSurfaceSessionListFilter === "all" ? "" : `${controlSurfaceSessionListFilter} `}sessions in ${controlSurfaceSelectedProject.name}.`
+                          : effectiveSessionSelectedProject
+                            ? `No ${controlSurfaceSessionListFilter === "all" ? "" : `${controlSurfaceSessionListFilter} `}sessions in ${effectiveSessionSelectedProject.name}.`
                             : "No sessions match this filter."}
                     </div>
 
