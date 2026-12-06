@@ -1,0 +1,31 @@
+{
+  "id": "01a24c4a-473f-71d0-b72f-a0633b020d53",
+  "external_ref": null,
+  "title": "Automatically delete completed delegated child sessions after seven days",
+  "outcome": "Give delegated child sessions an automatic seven-day retention limit. The host deletes a completed, failed or canceled child when the most recent terminal attempt is at least seven days old, using a deterministic timestamp comparison and the existing removal lifecycle. Parent sessions and information already delivered to them remain available. Apply the same rule to existing expired children and to future delegations.",
+  "acceptance": [
+    "Host housekeeping deletes eligible terminal delegated child sessions once seven days have elapsed since the latest terminal attempt, including restored and already-expired records. A newer or reopened attempt is governed by its own terminal time, and active children and root sessions are outside this expiry.",
+    "Expiration is a deterministic age rule using durable host timestamps and does not inspect transcript contents, call an LLM, or require a per-session operator action. When a legacy record has no reliable timestamp, retain it until an authoritative age is available.",
+    "Deletion follows existing session removal and evidence-availability behavior. The parent and delivered summaries remain accessible. If an exact child original is lost through deletion, the parent sees incomplete output and an unavailable original; pending waits, restart recovery and repeated housekeeping remain consistent.",
+    "Controlled-clock behavioral tests cover the cutoff, restart/older backlog, a reopened child and preservation of parent output. The exact candidate passes independent review and the normal FULL gate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 1,
+  "labels": [
+    "delegation",
+    "retention",
+    "session-lifecycle"
+  ],
+  "assigned_to": "peer-actor-eec6ba544700c1a68818438e",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

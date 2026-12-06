@@ -5,7 +5,7 @@
   "outcome": "A delegation's compact result packet never reports fewer findings, or a lower severity, than the child's original result. Where the compact form cannot represent the original faithfully, it says so explicitly and points to the exact original result, instead of claiming \"no findings\".",
   "acceptance": [
     "The cause is diagnosed from the retained original and compact results of delegation-27839f52-f1ee-44fb-90f0-42364fb49a6e and recorded on this item before any code change.",
-    "For every result whose original contains findings, the compact packet reports each finding's severity and count, or explicitly marks itself as incomplete and directs the reader to the exact original result; it never reports \"no findings\" for such a result.",
+    "For every result whose original contains findings, the compact packet reports each finding's severity and count, or explicitly marks its findings as incomplete and directs the reader to the exact original result when it is retrievable. If the child session was deliberately deleted and the exact original is no longer retrievable, the packet explicitly says the original is unavailable and identifies any retained summary as incomplete. It never falsely reports \"no findings\" or presents a summary as the exact original.",
     "A deterministic regression test built from a provenance-preserved fixture of this case fails on master and passes with the fix; there are no timing or tautological tests.",
     "The independent review pair has no outstanding Medium-or-higher finding, and the full gate passes on the exact landed input."
   ],
