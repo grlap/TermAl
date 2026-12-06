@@ -3137,6 +3137,45 @@ fn test_pending_codex_response(
     )
 }
 
+// Budgets for the scripted tests of the liveness-scaled waiter below. The wait
+// is handed the time since it began and the server's stdout silence as
+// samples, so no test waits for a real deadline.
+const PATIENT_SILENCE_LIMIT: Duration = Duration::from_secs(180);
+const PATIENT_ACTIVE_CAP: Duration = Duration::from_secs(600);
+const JUST_SHORT: Duration = Duration::from_nanos(1);
+
+/// Runs the liveness-scaled wait on scripted samples: each is the time since
+/// the wait began and the server's stdout silence. `on_sample` runs as a
+/// sample is handed out, which is where a test delivers a late response.
+/// Returns the result and how many samples the wait took; a wait that asks
+/// for more samples than scripted fails the test.
+fn shared_codex_wait_on_samples(
+    pending_requests: &CodexPendingRequestMap,
+    pending: PendingCodexJsonRpcRequest,
+    method: &str,
+    samples: &[(Duration, Option<Duration>)],
+    mut on_sample: impl FnMut(),
+) -> (std::result::Result<Value, CodexResponseError>, usize) {
+    let mut taken = 0;
+    let result = wait_for_shared_codex_response_on_clock(
+        pending_requests,
+        pending,
+        method,
+        PATIENT_SILENCE_LIMIT,
+        PATIENT_ACTIVE_CAP,
+        Duration::ZERO,
+        || {
+            let sample = *samples
+                .get(taken)
+                .expect("the wait must end within the scripted samples");
+            taken += 1;
+            on_sample();
+            sample
+        },
+    );
+    (result, taken)
+}
+
 // Pins the extension rule of the liveness-scaled waiter: a response that
 // lands AFTER the silence budget still completes as long as the app-server
 // kept emitting stdout — under the old flat wait this exact timing failed the
@@ -3144,86 +3183,59 @@ fn test_pending_codex_response(
 // miniature.
 #[test]
 fn shared_codex_patient_wait_outlasts_silence_budget_while_server_is_active() {
-    let state = test_app_state();
-    let (runtime, _input_rx, _process) = test_shared_codex_runtime("shared-codex-patient-wait");
-    {
-        let mut shared_runtime = state
-            .shared_codex_runtime
-            .lock()
-            .expect("shared Codex runtime mutex poisoned");
-        *shared_runtime = Some(runtime.clone());
-    }
     let (pending_requests, pending, tx) = test_pending_codex_response("patient-wait");
 
-    // The app-server side: stdout stays chatty the whole time, and the
-    // response arrives well after the 100ms silence budget.
-    let stamper_activity = runtime.stdout_activity.clone();
-    let server = std::thread::spawn(move || {
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(10));
-            *stamper_activity
-                .lock()
-                .expect("shared Codex stdout activity mutex poisoned") = std::time::Instant::now();
-        }
-        let _ = tx.send(Ok(json!({"thread": {"id": "thread-patient"}})));
-    });
-
-    let result = wait_for_shared_codex_response_while_server_active(
+    // The sample is far past the silence budget with stdout still fresh, so
+    // the wait must go on; the response sent as that sample is taken is what
+    // the next poll finds.
+    let (result, samples_taken) = shared_codex_wait_on_samples(
         &pending_requests,
         pending,
         "thread/resume",
-        &state,
-        &runtime.runtime_id,
-        Duration::from_millis(100),
-        Duration::from_secs(5),
-        Duration::from_millis(20),
+        &[(PATIENT_ACTIVE_CAP - JUST_SHORT, Some(Duration::ZERO))],
+        || {
+            let _ = tx.send(Ok(json!({"thread": {"id": "thread-patient"}})));
+        },
     );
-    server.join().expect("server thread should finish");
 
     assert_eq!(
         result.expect("late response from an active server should succeed"),
         json!({"thread": {"id": "thread-patient"}})
     );
+    assert_eq!(samples_taken, 1);
 }
 
 // Pins that a server silent past the budget still fails on the old schedule:
 // the waiter must NOT extend for a server that stopped talking, or a wedged
-// process would hold sessions on "working" until the hard cap. The stamp is
-// only ever the construction-time one here, so silence and elapsed cross the
-// budget together.
+// process would hold sessions on "working" until the hard cap.
 #[test]
 fn shared_codex_patient_wait_gives_up_on_silent_server_at_silence_budget() {
-    let state = test_app_state();
-    let (runtime, _input_rx, _process) = test_shared_codex_runtime("shared-codex-silent-wait");
-    {
-        let mut shared_runtime = state
-            .shared_codex_runtime
-            .lock()
-            .expect("shared Codex runtime mutex poisoned");
-        *shared_runtime = Some(runtime.clone());
-    }
     let (pending_requests, pending, _tx) = test_pending_codex_response("silent-wait");
 
-    let started = std::time::Instant::now();
-    let result = wait_for_shared_codex_response_while_server_active(
+    // Stdout has been silent for the whole budget. The sample just short of
+    // the budget keeps waiting and the sample at it gives up, far below the
+    // active cap.
+    let silent = Some(PATIENT_SILENCE_LIMIT);
+    let (result, samples_taken) = shared_codex_wait_on_samples(
         &pending_requests,
         pending,
         "thread/resume",
-        &state,
-        &runtime.runtime_id,
-        Duration::from_millis(80),
-        Duration::from_secs(30),
-        Duration::from_millis(20),
+        &[
+            (PATIENT_SILENCE_LIMIT - JUST_SHORT, silent),
+            (PATIENT_SILENCE_LIMIT, silent),
+        ],
+        || {},
     );
-    let took = started.elapsed();
 
     assert!(matches!(
         result,
         Err(CodexResponseError::Timeout(detail))
             if detail.contains("timed out waiting for Codex app-server response to `thread/resume`")
     ));
-    // Far below the 30s active-cap: the silent budget governed the give-up.
-    assert!(took < Duration::from_secs(5), "took {took:?}");
+    assert_eq!(
+        samples_taken, 2,
+        "a silent server is failed at the silence budget and not before it"
+    );
     // The abandoned entry must not linger — a late response has nobody to
     // reach and unknown ids are dropped by the reader.
     assert!(
@@ -3250,42 +3262,37 @@ fn shared_codex_patient_wait_hits_hard_cap_despite_active_server() {
     }
     let (pending_requests, pending, _tx) = test_pending_codex_response("capped-wait");
 
-    let stamper_activity = runtime.stdout_activity.clone();
-    let stamper_done = Arc::new(Mutex::new(false));
-    let stamper_stop = stamper_done.clone();
-    let stamper = std::thread::spawn(move || {
-        while !*stamper_stop.lock().expect("stamper stop mutex poisoned") {
-            std::thread::sleep(Duration::from_millis(10));
-            *stamper_activity
-                .lock()
-                .expect("shared Codex stdout activity mutex poisoned") = std::time::Instant::now();
-        }
-    });
+    // The probe the production wait samples sees a registered runtime's
+    // stdout stamp.
+    assert!(
+        state
+            .shared_codex_stdout_silence_if_matches(&runtime.runtime_id)
+            .is_some()
+    );
 
-    let started = std::time::Instant::now();
-    let result = wait_for_shared_codex_response_while_server_active(
+    // Stdout stays fresh on every sample. The sample just short of the cap
+    // keeps waiting and the sample at the cap gives up.
+    let active = Some(Duration::ZERO);
+    let (result, samples_taken) = shared_codex_wait_on_samples(
         &pending_requests,
         pending,
         "turn/start",
-        &state,
-        &runtime.runtime_id,
-        Duration::from_secs(30),
-        Duration::from_millis(200),
-        Duration::from_millis(20),
+        &[
+            (PATIENT_ACTIVE_CAP - JUST_SHORT, active),
+            (PATIENT_ACTIVE_CAP, active),
+        ],
+        || {},
     );
-    let took = started.elapsed();
-    *stamper_done.lock().expect("stamper stop mutex poisoned") = true;
-    stamper.join().expect("stamper thread should finish");
 
     assert!(matches!(
         result,
         Err(CodexResponseError::Timeout(detail))
             if detail.contains("timed out waiting for Codex app-server response to `turn/start`")
     ));
-    // The cap is a floor on the give-up (an active server is never failed
-    // early) and the assertion ceiling is generous for scheduler noise.
-    assert!(took >= Duration::from_millis(200), "took {took:?}");
-    assert!(took < Duration::from_secs(10), "took {took:?}");
+    assert_eq!(
+        samples_taken, 2,
+        "an active server is failed at the cap and not before it"
+    );
 }
 
 // Pins the degraded path: when the shared slot no longer holds this runtime,
@@ -3299,21 +3306,28 @@ fn shared_codex_patient_wait_without_registered_runtime_uses_silence_budget() {
     // Deliberately NOT placed into `state.shared_codex_runtime`.
     let (pending_requests, pending, _tx) = test_pending_codex_response("unregistered-wait");
 
-    let started = std::time::Instant::now();
-    let result = wait_for_shared_codex_response_while_server_active(
+    // The probe the production wait samples reports no liveness for it.
+    assert_eq!(
+        state.shared_codex_stdout_silence_if_matches(&runtime.runtime_id),
+        None
+    );
+
+    let (result, samples_taken) = shared_codex_wait_on_samples(
         &pending_requests,
         pending,
         "thread/resume",
-        &state,
-        &runtime.runtime_id,
-        Duration::from_millis(80),
-        Duration::from_secs(30),
-        Duration::from_millis(20),
+        &[
+            (PATIENT_SILENCE_LIMIT - JUST_SHORT, None),
+            (PATIENT_SILENCE_LIMIT, None),
+        ],
+        || {},
     );
-    let took = started.elapsed();
 
     assert!(matches!(result, Err(CodexResponseError::Timeout(_))));
-    assert!(took < Duration::from_secs(5), "took {took:?}");
+    assert_eq!(
+        samples_taken, 2,
+        "a runtime that is gone is failed at the silence budget and not before it"
+    );
 }
 
 // Pins the busy-server side of the timeout split: when the app-server emitted

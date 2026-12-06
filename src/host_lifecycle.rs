@@ -627,6 +627,20 @@ impl HostLifecycle {
 
     /// Heartbeats each minute until a stop is requested, then records it.
     pub(crate) fn run(&self, state: &AppState, stop: &HostLifecycleStop) {
+        self.run_with_heartbeat(state, stop, HOST_LIFECYCLE_HEARTBEAT, || {});
+    }
+
+    /// `run` with the interval between heartbeats chosen by the caller.
+    /// `before_wait` is called each time the loop is about to wait, while it
+    /// still holds the stop flag: a stop requested after that call reaches a
+    /// thread that is already waiting.
+    pub(crate) fn run_with_heartbeat(
+        &self,
+        state: &AppState,
+        stop: &HostLifecycleStop,
+        heartbeat: Duration,
+        before_wait: impl Fn(),
+    ) {
         let mut requested = stop
             .requested
             .lock()
@@ -639,9 +653,10 @@ impl HostLifecycle {
                 self.record_shutdown(outcome);
                 return;
             }
+            before_wait();
             let (guard, wait) = stop
                 .wake
-                .wait_timeout(requested, HOST_LIFECYCLE_HEARTBEAT)
+                .wait_timeout(requested, heartbeat)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             requested = guard;
             if requested.is_some() || !wait.timed_out() {

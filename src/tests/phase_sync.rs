@@ -5,6 +5,11 @@ use super::*;
 
 pub(super) use crate::TEST_PHASE_DEADLOCK_GUARD as DEADLOCK_GUARD;
 
+/// A production wait that a test puts out of reach. Code that follows it does
+/// not return within the guard, so the guard reports it as a hang and no test
+/// has to measure how long the other path took.
+pub(super) const BEYOND_DEADLOCK_GUARD: Duration = DEADLOCK_GUARD.saturating_mul(60);
+
 /// Sets the flag a test holds a worker on and wakes the worker. A guard calls
 /// this while a failed test is unwinding, where a second panic would abort the
 /// whole test process and lose every other result of the run, so a poisoned gate

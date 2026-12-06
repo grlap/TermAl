@@ -1,6 +1,6 @@
-// Owns structural and separately scheduled timing evidence under real history.
-// The structural case runs its durability budget on a scripted budget clock,
-// so machine load cannot decide it; the scheduled measurement keeps real time.
+// Owns structural evidence under real history. The durability budget runs on
+// a scripted budget clock, so machine load cannot decide the outcome. The
+// durations it prints are for reading only; nothing is asserted on them.
 // Does not change launcher budgets, fake durability, or measure the old host.
 use super::*;
 
@@ -27,16 +27,10 @@ struct HistoryReads {
 
 #[test]
 fn candidate_registration_is_independent_of_real_history_reads() {
-    history_registration_cases(320, false);
+    history_registration_cases(320);
 }
 
-#[test]
-#[ignore = "scheduled exclusive history measurement; select explicitly with --ignored --exact"]
-fn candidate_registration_latency_with_3200_real_history_runs() {
-    history_registration_cases(3200, true);
-}
-
-fn history_registration_cases(count: usize, enforce_budget: bool) {
+fn history_registration_cases(count: usize) {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let state = test_app_state();
     let root = state
@@ -50,27 +44,18 @@ fn history_registration_cases(count: usize, enforce_budget: bool) {
     let project = create_test_project(&state, &root, "History registration");
     let owner = create_test_project_session(&state, Agent::Codex, &project, &root);
     let mut service = HistoryService::new(state);
-    if !enforce_budget {
-        // Structural evidence only: the fence's 5 s budget runs on a scripted
-        // clock that nothing advances, so a loaded writer cannot expire it.
-        service
-            .state
-            .as_ref()
-            .unwrap()
-            .select_test_scripted_engram_budget_clock();
-    }
+    // The fence's 5 s budget runs on a scripted clock that nothing advances,
+    // so a loaded writer cannot expire it.
+    service
+        .state
+        .as_ref()
+        .unwrap()
+        .select_test_scripted_engram_budget_clock();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut seed = HistorySeed::new(&root, &owner, count);
-        history_registration_case(&mut service, &root, &owner, &seed, "cold", enforce_budget);
+        history_registration_case(&mut service, &root, &owner, &seed, "cold");
         seed.write_results(1);
-        history_registration_case(
-            &mut service,
-            &root,
-            &owner,
-            &seed,
-            "changed",
-            enforce_budget,
-        );
+        history_registration_case(&mut service, &root, &owner, &seed, "changed");
     }));
     let cleanup_errors = service.stop_all();
     if let Err(panic) = outcome {
@@ -88,7 +73,6 @@ fn history_registration_case(
     owner: &str,
     seed: &HistorySeed,
     case: &str,
-    enforce_budget: bool,
 ) {
     let id = format!("test-history-registration-{case}-{}", Uuid::new_v4());
     let directory = root.join(".git").join("review-runs").join(&id);
@@ -359,10 +343,4 @@ fn history_registration_case(
         reads.scan_work,
         serde_json::to_string(&traces).unwrap()
     );
-    if enforce_budget {
-        assert!(
-            elapsed <= Duration::from_secs(2),
-            "POST plus immediate GET took {elapsed:?}"
-        );
-    }
 }

@@ -476,17 +476,74 @@ fn host_lifecycle_thread_records_the_shutdown_without_waiting_out_a_heartbeat() 
     let stop = Arc::new(HostLifecycleStop::default());
     let (running, thread_stop, thread_state) =
         (Arc::clone(&lifecycle), Arc::clone(&stop), state.clone());
-    let thread = std::thread::spawn(move || running.run(&thread_state, &thread_stop));
-    let started = std::time::Instant::now();
-    HostLifecycleRuntime { stop, thread }.finish(HostShutdownOutcome::Fatal);
-    assert!(
-        started.elapsed() < HOST_LIFECYCLE_HEARTBEAT,
-        "finish does not wait out a heartbeat interval"
+    // The heartbeat interval is out of reach, so a finish that sat out an
+    // interval would not return within the deadlock guard.
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        running.run_with_heartbeat(
+            &thread_state,
+            &thread_stop,
+            phase_sync::BEYOND_DEADLOCK_GUARD,
+            move || {
+                let _ = waiting_tx.send(());
+            },
+        )
+    });
+    // The thread holds the stop flag from this signal until its wait releases
+    // it, so the request below is the wake of a waiting thread and not the
+    // check it makes before waiting.
+    phase_sync::receive(&waiting_rx, "host lifecycle thread about to wait");
+    let (finished_tx, finished_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        HostLifecycleRuntime { stop, thread }.finish(HostShutdownOutcome::Fatal);
+        let _ = finished_tx.send(());
+    });
+    phase_sync::receive(
+        &finished_rx,
+        "host lifecycle finish without waiting out a heartbeat",
     );
     let next = HostLifecycle::open(directory, "after".into(), None);
     assert!(
         matches!(&next.previous, HostPreviousEnd::Shutdown { instance_id, outcome: HostShutdownOutcome::Fatal, panics: 0, .. }
         if instance_id == "finishing"),
+        "{:?}",
+        next.previous
+    );
+}
+
+#[test]
+fn host_lifecycle_thread_records_a_stop_requested_before_its_first_wait() {
+    let state = test_app_state();
+    let directory = journal_directory(&state, "stopped-early");
+    let lifecycle = Arc::new(HostLifecycle::open(
+        directory.clone(),
+        "stopped-early".into(),
+        None,
+    ));
+    let stop = Arc::new(HostLifecycleStop::default());
+    stop.request(HostShutdownOutcome::Graceful);
+    let (running, thread_stop, thread_state) =
+        (Arc::clone(&lifecycle), Arc::clone(&stop), state.clone());
+    // No wake follows the request, and the interval is out of reach: a loop
+    // that waited before checking would not return within the deadlock guard.
+    let (finished_tx, finished_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        running.run_with_heartbeat(
+            &thread_state,
+            &thread_stop,
+            phase_sync::BEYOND_DEADLOCK_GUARD,
+            || panic!("a stop requested before the first wait must not reach a wait"),
+        );
+        let _ = finished_tx.send(());
+    });
+    phase_sync::receive(
+        &finished_rx,
+        "host lifecycle thread stopped before its first wait",
+    );
+    let next = HostLifecycle::open(directory, "after".into(), None);
+    assert!(
+        matches!(&next.previous, HostPreviousEnd::Shutdown { instance_id, outcome: HostShutdownOutcome::Graceful, panics: 0, .. }
+        if instance_id == "stopped-early"),
         "{:?}",
         next.previous
     );

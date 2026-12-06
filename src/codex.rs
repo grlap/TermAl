@@ -1369,11 +1369,40 @@ pub(crate) fn wait_for_shared_codex_response_while_server_active(
     max_wait_while_active: Duration,
     poll_slice: Duration,
 ) -> std::result::Result<Value, CodexResponseError> {
+    let started = std::time::Instant::now();
+    wait_for_shared_codex_response_on_clock(
+        pending_requests,
+        pending_request,
+        method,
+        silence_limit,
+        max_wait_while_active,
+        poll_slice,
+        || {
+            (
+                started.elapsed(),
+                state.shared_codex_stdout_silence_if_matches(runtime_id),
+            )
+        },
+    )
+}
+
+/// The wait above on samples supplied by the caller. One sample is taken
+/// after each `poll_slice` that brought no response: the time since the wait
+/// began, and how long the server's stdout has been silent (`None` when the
+/// runtime is no longer registered).
+pub(crate) fn wait_for_shared_codex_response_on_clock(
+    pending_requests: &CodexPendingRequestMap,
+    pending_request: PendingCodexJsonRpcRequest,
+    method: &str,
+    silence_limit: Duration,
+    max_wait_while_active: Duration,
+    poll_slice: Duration,
+    mut sample: impl FnMut() -> (Duration, Option<Duration>),
+) -> std::result::Result<Value, CodexResponseError> {
     let PendingCodexJsonRpcRequest {
         request_id,
         response_rx,
     } = pending_request;
-    let started = std::time::Instant::now();
 
     loop {
         match response_rx.recv_timeout(poll_slice) {
@@ -1390,10 +1419,8 @@ pub(crate) fn wait_for_shared_codex_response_while_server_active(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
 
-        let elapsed = started.elapsed();
-        let server_recently_active = state
-            .shared_codex_stdout_silence_if_matches(runtime_id)
-            .is_some_and(|silence| silence < silence_limit);
+        let (elapsed, stdout_silence) = sample();
+        let server_recently_active = stdout_silence.is_some_and(|silence| silence < silence_limit);
         let deadline = if server_recently_active {
             max_wait_while_active
         } else {
