@@ -2322,7 +2322,7 @@ fn shared_codex_turn_started_event_cancels_the_real_waiter_watchdog() {
     )
     .expect("turn/start should be written");
     let (request_id, response_tx) = take_pending_codex_request(&pending_requests);
-    let waiter_done = register_codex_turn_start_waiter_done(&request_id);
+    let waiter_done = register_codex_reply_waiter_done(&request_id);
     response_tx
         .send(Ok(json!({ "turn": { "id": "turn-cancelled-watchdog" } })))
         .expect("turn/start response should send");
@@ -2453,7 +2453,7 @@ async fn idless_turn_started_before_response_reconciles_without_arming_watchdog(
     )
     .expect("turn/start should be written");
     let (request_id, response_tx) = take_pending_codex_request(&pending_requests);
-    let waiter_done = register_codex_turn_start_waiter_done(&request_id);
+    let waiter_done = register_codex_reply_waiter_done(&request_id);
 
     handle_shared_codex_app_server_message(
         &json!({
@@ -2627,7 +2627,7 @@ fn idless_turn_completed_before_response_finishes_the_armed_turn() {
     )
     .expect("turn/start should be written");
     let (request_id, response_tx) = take_pending_codex_request(&pending_requests);
-    let waiter_done = register_codex_turn_start_waiter_done(&request_id);
+    let waiter_done = register_codex_reply_waiter_done(&request_id);
 
     for message in [
         json!({
@@ -4675,6 +4675,18 @@ impl EngramBootstrapFixture {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+
+    /// The exit of the thread waiting for the newest `config/read` reply.
+    /// Register before answering that request.
+    fn config_read_waiter_done(&self) -> mpsc::Receiver<()> {
+        let messages = self.messages();
+        let read = messages
+            .iter()
+            .rev()
+            .find(|message| message["method"] == "config/read")
+            .expect("a config/read should have been written");
+        register_codex_reply_waiter_done(read["id"].as_str().expect("config/read id"))
+    }
 }
 
 impl Drop for EngramBootstrapFixture {
@@ -4752,22 +4764,24 @@ fn engram_bootstrap_config_failure_is_visible_and_allows_retry() {
         // A short config deadline must not tear down a quiet shared server.
         *f.runtime.stdout_activity.lock().unwrap() =
             std::time::Instant::now() - Duration::from_secs(900);
+        let waiter_done = f.config_read_waiter_done();
         answer_engram_config_for_test(&f.pending, response);
-        let surfaced = phase_sync::PollGuard::new();
-        loop {
-            let snapshot = f.state.full_snapshot();
-            let session = snapshot
-                .sessions
-                .iter()
-                .find(|s| s.id == f.session_id)
-                .unwrap();
-            if session.status == SessionStatus::Error {
-                assert!(session.messages.iter().any(|m| matches!(m,
-                    Message::Text { text, .. } if text.contains("config/read"))));
-                break;
-            }
-            surfaced.wait("config failure should be surfaced");
-        }
+        // The reply waiter surfaces the failure itself, so its exit is the
+        // completion signal.
+        recv_within_guard(&waiter_done, "config/read reply waiter completion")
+            .expect("the config/read reply waiter should finish");
+        let snapshot = f.state.full_snapshot();
+        let session = snapshot
+            .sessions
+            .iter()
+            .find(|s| s.id == f.session_id)
+            .unwrap();
+        assert!(
+            session.status == SessionStatus::Error,
+            "config failure should be surfaced"
+        );
+        assert!(session.messages.iter().any(|m| matches!(m,
+            Message::Text { text, .. } if text.contains("config/read"))));
         assert!(
             f.runtime
                 .sessions
@@ -4956,19 +4970,22 @@ fn engram_bootstrap_closed_writer_channel_releases_setup() {
     // Dropping the command receiver must terminate the setup, not leave it parked.
     let (_, replacement_rx) = mpsc::channel();
     drop(std::mem::replace(&mut f.input_rx, replacement_rx));
+    let waiter_done = f.config_read_waiter_done();
     answer_engram_config_for_test(&f.pending, Ok(json!({"config": {}})));
-    let released = phase_sync::PollGuard::new();
-    loop {
-        let sessions = f.runtime.sessions.lock().unwrap();
-        let pending = sessions
+    // The reply waiter is what finds the channel closed and releases the
+    // setup, so its exit is the completion signal.
+    recv_within_guard(&waiter_done, "config/read reply waiter completion")
+        .expect("the config/read reply waiter should finish");
+    assert!(
+        f.runtime
+            .sessions
+            .lock()
+            .unwrap()
             .get(&f.session_id)
-            .and_then(|s| s.pending_thread_setup.as_ref());
-        if pending.is_none() {
-            break;
-        }
-        drop(sessions);
-        released.wait("closed writer should release the config setup");
-    }
+            .and_then(|s| s.pending_thread_setup.as_ref())
+            .is_none(),
+        "closed writer should release the config setup"
+    );
     assert!(f.pending.lock().unwrap().is_empty());
     assert_eq!(f.messages().len(), 1);
 }

@@ -10,6 +10,15 @@
 
 use super::*;
 pub(crate) const CODEX_ENGRAM_CONFIG_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the reply to the read is awaited.
+#[cfg(not(test))]
+const CONFIG_READ_REPLY_LIMIT: Option<Duration> = Some(CODEX_ENGRAM_CONFIG_READ_TIMEOUT);
+// A test answers the read itself, or injects the timeout as its reply, and a
+// busy host can hold the test's thread for longer than any budget. There the
+// wait follows the reply alone, and the only limit is the deadlock guard on
+// the test's own wait for this waiter to exit.
+#[cfg(test)]
+const CONFIG_READ_REPLY_LIMIT: Option<Duration> = None;
 
 pub(crate) const CODEX_ENGRAM_RECOVERY_BOOTSTRAP: &str = r#"<termal-engram-recovery>
 This project uses Engram. At thread start, and when prior conversation context has been replaced by a summary, recover current project context before substantive work.
@@ -82,6 +91,8 @@ pub(crate) fn start_shared_codex_engram_config_read(
     mut params: Value,
 ) -> Result<()> {
     let read_request_id = Uuid::new_v4().to_string();
+    #[cfg(test)]
+    let waiter_done = TestCodexReplyWaiterDone(read_request_id.clone());
     set_shared_codex_writer_context(
         writer_context,
         format!("jsonrpc_request method=config/read id={read_request_id} session={session_id}"),
@@ -101,11 +112,14 @@ pub(crate) fn start_shared_codex_engram_config_read(
     let request_id = setup_request_id.to_owned();
     let input_tx = input_tx.clone();
     std::thread::spawn(move || {
+        // Declared first, so it is dropped after everything below has run.
+        #[cfg(test)]
+        let _waiter_done = waiter_done;
         let result = wait_for_codex_json_rpc_response(
             &pending_requests,
             pending,
             "config/read",
-            Some(CODEX_ENGRAM_CONFIG_READ_TIMEOUT),
+            CONFIG_READ_REPLY_LIMIT,
         )
         .and_then(|response| compose_codex_engram_instructions(&mut params, &response));
         if !shared_codex_thread_setup_is_current(&sessions, &session_id, &request_id) {

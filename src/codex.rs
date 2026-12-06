@@ -2102,16 +2102,18 @@ pub(crate) fn finish_shared_codex_thread_setup(
 }
 
 #[cfg(test)]
-static TEST_CODEX_TURN_START_WAITER_DONE: LazyLock<Mutex<HashMap<String, mpsc::Sender<()>>>> =
+static TEST_CODEX_REPLY_WAITER_DONE: LazyLock<Mutex<HashMap<String, mpsc::Sender<()>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Test-only: held by the thread that waits for one request's reply. Its drop
+/// tells a registered test that the thread has done everything it will do.
 #[cfg(test)]
-struct TestCodexTurnStartWaiterDone(String);
+pub(crate) struct TestCodexReplyWaiterDone(pub(crate) String);
 
 #[cfg(test)]
-impl Drop for TestCodexTurnStartWaiterDone {
+impl Drop for TestCodexReplyWaiterDone {
     fn drop(&mut self) {
-        if let Some(tx) = TEST_CODEX_TURN_START_WAITER_DONE
+        if let Some(tx) = TEST_CODEX_REPLY_WAITER_DONE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.0)
@@ -2122,9 +2124,9 @@ impl Drop for TestCodexTurnStartWaiterDone {
 }
 
 #[cfg(test)]
-pub(crate) fn register_codex_turn_start_waiter_done(request_id: &str) -> mpsc::Receiver<()> {
+pub(crate) fn register_codex_reply_waiter_done(request_id: &str) -> mpsc::Receiver<()> {
     let (tx, rx) = mpsc::channel();
-    TEST_CODEX_TURN_START_WAITER_DONE
+    TEST_CODEX_REPLY_WAITER_DONE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(request_id.to_owned(), tx);
@@ -2575,7 +2577,7 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
     let launch_thread = thread_id.to_owned();
     std::thread::spawn(move || {
         #[cfg(test)]
-        let _waiter_done = TestCodexTurnStartWaiterDone(request_id.clone());
+        let _waiter_done = TestCodexReplyWaiterDone(request_id.clone());
         // Same liveness-scaled wait as thread setup: a busy server can ack
         // `turn/start` late without being dead, and the ack mattering less
         // than the events does not make a spurious runtime-wide failure okay.

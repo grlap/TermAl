@@ -604,7 +604,7 @@ async fn codex_token_usage_pairs_duration_after_idless_early_completion_before_s
     // whether it recorded telemetry, so a regression fails the HTTP assertion
     // instead of hanging).
     let rpc_id_str = rpc_id.as_str().expect("turn/start rpc id should be string");
-    let waiter_done = register_codex_turn_start_waiter_done(rpc_id_str);
+    let waiter_done = register_codex_reply_waiter_done(rpc_id_str);
     harness.deliver(json!({
         "id": rpc_id,
         "result": { "turn": { "id": "turn-native-late" } }
@@ -761,8 +761,8 @@ async fn codex_token_usage_provisional_id_never_misattributes_successor_duration
     assert_eq!(before_turns[0]["turnDurationMs"], Value::Null);
 
     // Deliver both exact `turn/start` replies and wait for both waiters to exit.
-    let done_a = register_codex_turn_start_waiter_done(rpc_a.as_str().unwrap());
-    let done_b = register_codex_turn_start_waiter_done(rpc_b.as_str().unwrap());
+    let done_a = register_codex_reply_waiter_done(rpc_a.as_str().unwrap());
+    let done_b = register_codex_reply_waiter_done(rpc_b.as_str().unwrap());
     harness.deliver(json!({ "id": rpc_a, "result": { "turn": { "id": "turn-a" } } }));
     harness.deliver(json!({ "id": rpc_b, "result": { "turn": { "id": "turn-b" } } }));
     recv_within_guard(&done_a, "Turn A reply waiter completion").unwrap();
