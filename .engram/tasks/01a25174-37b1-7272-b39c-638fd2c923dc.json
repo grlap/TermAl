@@ -1,0 +1,29 @@
+{
+  "id": "01a25174-37b1-7272-b39c-638fd2c923dc",
+  "external_ref": null,
+  "title": "Wrap long delegation result text inside its transcript card",
+  "outcome": "The expanded Parallel agents card contains each delegate result, including a compact source_id JSON string and long hashes, within the width of the transcript at normal and narrow panel sizes.",
+  "acceptance": [
+    "In a rendered expanded Parallel agents card with a long unbroken source_id and a completed delegate, the detail wraps inside the card without horizontal transcript overflow at normal and narrow panel widths.",
+    "The delegate title, status, existing result text and card controls remain visible and usable at the tested widths."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "delegation-results",
+    "greg-reported",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

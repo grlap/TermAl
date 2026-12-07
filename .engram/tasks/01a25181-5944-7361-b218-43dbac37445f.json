@@ -1,0 +1,28 @@
+{
+  "id": "01a25181-5944-7361-b218-43dbac37445f",
+  "external_ref": null,
+  "title": "Drop internal wbr tag assertions from parallel-agents-card component tests",
+  "outcome": "Remove internal <wbr> tag assertions from ParallelAgentsCard component tests while preserving observable text, search-highlight, and interaction coverage.",
+  "acceptance": [
+    "ui/src/parallel-agents-card.test.tsx retains observable textContent, status, search-highlight, and control-interaction assertions without asserting internal <wbr> tag presence.",
+    "Focused Vitest component tests for ui/src/parallel-agents-card.test.tsx pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "testing",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

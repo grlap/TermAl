@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/wire.rs (4,167 lines) is now src/wire/mod.rs (178 lines) plus nineteen private child modules by area, the largest 578 lines; items moved verbatim with their serde attributes, no item or field changed declared visibility (no pub(super) anywhere), and production code outside the module can name ten types fewer, as stated in criterion 2. The parent's header was rewritten after a round-1 Low (it now describes the module, lists the children and the sibling wire_*.rs files); 19 comment and document pointers in 12 files name the new files. Landed as f79779fced3fe03fa0d1f7f1243186714ae9c21e on origin/master after a clean round-2 review pair (Codex delegation-6efd7b68, Claude delegation-7ec8f909) and the Merger's FULL gate test-81f3400b-c31f-4b58-9010-113033bb59df; binary installed 2026-12-07T16:13:00Z, host not restarted. Independent acceptance evaluation bea59e378a0e4f36b65212869f258c9a: 3/3 pass. Two earlier evaluator attempts (delegation-d8c91d19, delegation-3be94934) also judged 3/3 pass but their submissions were refused with work_completion_refused (registered check's named root rebound) after the post-handoff re-naming of the owner's root; a focused run on the re-named root (test-5fcb1511-9b20-44dd-ab90-563fa4f53bd5, verification record ee31de73cac04c4c88f7bd5fed70805c) cleared it.",
+    "completed_at": "2026-12-07T16:27:38.563109600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

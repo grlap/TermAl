@@ -1,0 +1,31 @@
+{
+  "id": "01a25159-ce4b-7c62-a3df-da6610398bb3",
+  "external_ref": null,
+  "title": "Acceptance preflight cannot select committed input on a long-lived claim",
+  "outcome": "Investigate and fix the TermAl acceptance admission refusal seen after Engram R62 on a long-lived claim. Read only the registered evidence needed to select the committed input and preserve the newest applicable outcome and all existing store, claim, root and source requirements. A genuinely incomplete check must still refuse with actionable reason.",
+  "acceptance": [
+    "A deterministic test reproduces the long-claim refusal from relevant registered run metadata and verifies acceptance can select a qualifying settled committed-input record with older registrations beyond the existing per-request bound.",
+    "The intake continues to refuse when newer relevant evidence is missing, unfinished, unreadable or incoherent, or when store, claim, root, source or ordering requirements are not met. It cannot fall back to legacy from an incomplete check.",
+    "A refusal states the actual unresolved condition for the owner, including whether more candidate records need inspection, and identifies a supported recovery step without deleting historical evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "acceptance",
+    "committed-input",
+    "coordination",
+    "greg-reported"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

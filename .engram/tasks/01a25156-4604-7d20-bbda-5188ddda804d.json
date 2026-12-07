@@ -1,0 +1,32 @@
+{
+  "id": "01a25156-4604-7d20-bbda-5188ddda804d",
+  "external_ref": null,
+  "title": "Split src/engram_verification_record.rs (3,988 lines) into a parent module and child modules by area, changing no behaviour",
+  "outcome": "Greg, 2026-12-07 in session-22633: \"nastepna rzecz, ktora boli to rozmiary plikow, delegations.rs...\" and then \"ok, pracuj bez pytania\". After src/delegations.rs (w-9a81fc827379), src/mailboxes.rs (w-373f6d08b21c) and src/wire.rs (w-e3fa3176bd13), all landed, src/engram_verification_record.rs is the largest production file on master (3,988 lines at f79779fce): the sender of Engram's verification_record operation for a registered committed-input launcher run — the record body types, the classification of a run's stages into checks, building and freezing the body, the receipt and progress files beside the run, the view the test-run detail reads, preparing and sending a record, the tick with its cursor and backoff, and completing, acknowledging and settling a record on AppState. It becomes src/engram_verification_record/mod.rs plus child modules, one per area; its existing child (binding retry, today a sibling file reached through a path attribute) moves into the directory. Items move verbatim; the parent re-exports what production code in the rest of termal names today, so the crate root's glob keeps resolving; names that outside the module only tests use are re-exported under cfg(test). Visibility widens only where a sibling child now needs a formerly file-private item or field, and only to the module. Behaviour, record bytes and file names are unchanged.",
+  "acceptance": [
+    "The contents of src/engram_verification_record.rs live in src/engram_verification_record/mod.rs and child modules grouped by area, the former sibling file src/engram_verification_binding_retry.rs is the child binding_retry.rs in that directory, and no source file of that module is longer than 1,000 lines",
+    "Every moved item keeps its body, signature and attributes. Declared visibility changes only by widening sixteen formerly file-private items and methods to the module (pub(super)), because a sibling child module now uses them: ENGRAM_VERIFICATION_RECORD_MAX_COUNTS, engram_verification_record_mode, engram_verification_record_try_build_body, engram_verification_record_stage_argv, engram_verification_record_classify_stage, repair_settled_verification_mirrors, back_off, engram_verification_record_put_progress, engram_verification_record_frozen_text, engram_verification_record_body_text, note_engram_verification_record_look, engram_verification_record_prepare_noting, engram_verification_record_retire_legacy, engram_verification_record_send_reporting_dispatch, note_engram_verification_record_ack_locked, engram_verification_record_route_until. Production code outside the module names nothing it could not name before. It can name thirty-three pub(crate) names fewer, because no production code outside the module names them and the parent re-exports only what is named. The test tree still reaches thirty-one of them through cfg(test) re-exports; the other two, test_run_registration_live_or_retained and TestRunVerificationRead of view.rs, are named by nothing outside the module in either build and are re-exported in neither. The thirty-three: ENGRAM_VERIFICATION_RECORD_STATE_FILE, ENGRAM_VERIFICATION_RECORD_BACKOFF_START, ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX, engram_verification_record_key, EngramVerificationRecordRegistration, EngramVerificationRecordRun, EngramVerificationRecordPostRun, EngramVerificationRecordSourcePostRun, EngramVerificationRecordCommitPostRun, EngramVerificationBindingRefusal, EngramVerificationRecordFrozen, EngramVerificationRecordStep, EngramVerificationRecordSettlement, EngramVerificationRecordAssociation, EngramVerificationRecordLink, EngramVerificationRecordRoute, engram_verification_record_check_command, engram_verification_record_command_text, engram_verification_record_counts, EngramVerificationRecordBuildError, engram_verification_record_build_with_stage_policy, engram_verification_record_frame_bound, engram_verification_record_text, engram_verification_record_request, engram_verification_record_emitted_stages, test_run_registration_live_or_retained, TestRunVerificationRead, EngramVerificationRecordInputs, engram_verification_record_inputs, engram_verification_record_refusal_detail, engram_verification_record_basis, engram_verification_record_producers, EngramVerificationRecordBackoff",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "file-size",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
