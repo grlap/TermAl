@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The termal crate compiles without warnings: on the landed commit f1349145ffa4b1a2d20253467062ad79c03ed586 `cargo check --bin termal` and `cargo check --bin termal --profile test` print 0 warnings on Windows, on the Linux target and on macOS (before: 7/1, 10/6, 12/9). Thirteen files changed (+25/-7): test-only wrappers and single-platform items were put under the condition under which they are used, one import was split by platform, and the deprecated libc::mach_host_self call was replaced by a declared extern function; no `allow`/`expect` attribute added, no behaviour changed. Clean review pair, FULL gate test-4babd814-716c-4aee-af80-6bb92c96dba2 PASS on the exact landed input, binary installed 2026-12-07T04:05:52Z. Independent evaluation 51c52b2765f6414699e1a23b9fb739d1: 5 of 5 criteria pass.",
+    "completed_at": "2026-12-07T04:24:34.397789Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

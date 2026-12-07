@@ -1,0 +1,31 @@
+{
+  "id": "01a24f02-79b4-7c31-a52e-4ecc5ffa50e9",
+  "external_ref": null,
+  "title": "Mac-to-Central native mailbox send intermittently returns a 503 with an unknown append outcome",
+  "outcome": "Diagnose the R26 Mac-to-Central native relay response failure and remove any avoidable cause so a routine coordination send can finish without a manual retry. Genuine uncertainty remains accurately typed and recoverable using the same intent.",
+  "acceptance": [
+    "Correlate the R26 response window with existing native relay diagnostics, or document which observation is missing and identify the phase on a subsequent occurrence. Distinguish home admission, handler or transport failure, and a response lost after append.",
+    "Correct any confirmed avoidable relay failure, or record the precise remaining uncertainty and its evidence. An unchanged retry retains route, idempotency key and body and produces at most one durable append.",
+    "Cover the corrected behavior through the existing native relay path with deterministic checks, including the unchanged retry after an uncertain response."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "federation",
+    "native-mailbox",
+    "reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -4,8 +4,10 @@
   "title": "Host lifecycle journal hashes the running executable (host_binary_sha256 reads std::env::current_exe()), against the file-hashing ban",
   "outcome": "`fn host_binary_sha256()` in src/host_lifecycle.rs opens `std::env::current_exe()` and computes a SHA-256 over the whole executable when the host-lifecycle thread starts; the value is passed to `HostLifecycle::open` and recorded with the instance's boot. AGENTS.md hard ban (3) forbids hashing executables on disk (`std::env::current_exe()` is named there); `source_id` is the only identity. The host must stop reading and hashing its own executable; what the lifecycle journal records as the build's identity instead (an existing producer-reported identity, or nothing) follows the ban, and any exception is Greg's decision.",
   "acceptance": [
-    "No code path in src/ opens the running executable to compute a digest of it",
-    "The host-lifecycle boot record no longer carries a digest of the executable, or carries only an identity that exists without hashing a file on disk, as Greg decides"
+    "src/host_lifecycle.rs no longer opens the running executable and computes no digest of it",
+    "The host-lifecycle boot record carries no digest of the executable",
+    "A journal written by an earlier build, whose boot records carry the digest field, is still read and classified as before",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

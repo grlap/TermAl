@@ -1,0 +1,32 @@
+{
+  "id": "01a24ef7-5fcd-7af0-9c46-a7da9798597d",
+  "external_ref": null,
+  "title": "Federation hashes the running executable for its host profile (FederationProcessImage::observe reads std::env::current_exe()), against the file-hashing ban",
+  "outcome": "Greg, 2026-12-07 in session-22633, on being told that federation also computes a SHA-256 over termal.exe and, unlike the host-lifecycle journal, uses the value: \"federacja zapisz P0, pozniej.. na razie dziala\". His ruling on the journal site the same day gives the principle: \"prosze usun to, wlasnie po to jest ta regula aby nie liczyc hash, zwlaszcza z binarek\". State at origin/master f1349145ffa4b1a2d20253467062ad79c03ed586: src/federation_image_identity.rs — `capture_federation_process_image()` (called from src/main.rs:127 at start) opens `std::env::current_exe()` and `FederationProcessImage::observe()` (lines 136-173) computes a SHA-256 over the whole file, once per process. The value is used: src/federation_onboarding_probe.rs:112-122 puts it in the host's profile as `binary_sha256` (`binarySha256` on the wire), src/federation_registry.rs:138-141 requires a 64-character hex value in a peer's profile, and src/federation_image_identity.rs:87 compares `image.sha256 == profile.binary_sha256` to decide whether the running image matches the qualified profile. Introduced by 00a4ecea0 (2026-10-24, \"keep federation delivery available across build updates\"), before the ban of 2026-11-30. Outcome: federation no longer opens or hashes the executable; whatever its build-compatibility decision needs is an identity that exists without hashing a file on disk (source_id is the only identity the ban allows) or is dropped. This changes the profile hosts exchange, so it needs a design that keeps hosts on earlier builds working during the change. Scheduled for later by Greg's word; federation works as it is.",
+  "acceptance": [
+    "No code path in src/ opens the running executable to compute a digest of it",
+    "The host profile exchanged between federation peers carries no digest of an executable, or the field is accepted and ignored for peers on earlier builds",
+    "Federation delivery between a host on this build and a host on an earlier build keeps working, shown by the existing build-compatibility tests adapted to the new identity",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "federation",
+    "greg-directed",
+    "hashing-ban",
+    "pre-existing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

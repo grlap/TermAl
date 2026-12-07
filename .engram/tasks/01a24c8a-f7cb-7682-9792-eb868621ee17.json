@@ -23,12 +23,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Every production file of the termal crate states its dependencies with explicit `use` imports instead of the root glob (two landed candidates: 4a15c2df67b429cc36c3b120df56a815f1e9d760 with 496 files, then 7129b1ee4e66fd6947af4ff577263b5610e04684 with 13 files; `use` statements only). The compiler-checked import graph of the landed tree is recorded (note 9c80d7204f9a41cb83ab94263f16256e, files in .evidence/crate-split-22633/landed5): 448 top-level modules, 303,924 production lines, 67 families, 789 family edges, one strongly connected group of 60 families / 299,815 lines, 191 cycles of length 2 and 1,686 of length 3 with the item paths that cause them, and 79,091 lines (26.0%) inside `impl AppState` across 186 modules. Independent evaluation 2bd56b1c9f5e4b2e8319cf87b7e237da: 5 of 5 criteria pass.",
+    "completed_at": "2026-12-07T04:21:03.687680800Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
