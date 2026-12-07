@@ -1,0 +1,30 @@
+{
+  "id": "01a24ea6-9984-7d32-b2d6-f7b10c32aad9",
+  "external_ref": null,
+  "title": "Render backslash-delimited LaTeX as formulas in assistant messages",
+  "outcome": "Assistant messages render the LaTeX delimiters commonly emitted by assistants as inline and display math through the existing KaTeX renderer.",
+  "acceptance": [
+    "A completed assistant message renders \\[...\\] (including a multiline fraction) as display math and \\(...\\) as inline math alongside surrounding prose.",
+    "Existing dollar-delimited math and literal LaTeX examples in inline and fenced code retain their presentation.",
+    "Incomplete or malformed formulas preserve surrounding content and keep the existing math rendering budget and graceful fallback."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "greg-reported",
+    "markdown",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
