@@ -27,7 +27,7 @@ use crate::orchestrators::{
     CreateOrchestratorInstanceRequest, CreateOrchestratorInstanceResponse, OrchestratorTemplate,
     orchestrator_template_to_draft,
 };
-use crate::remote::{Method, RemoteProjectBinding, RemoteRequestLease};
+use crate::remote::{RemoteProjectBinding, RemoteRequestLease};
 use crate::remote_authority::{
     REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
     RemoteAuthorityResolution, RemoteProjectBindingResolution, remote_create_authority_error,
@@ -45,6 +45,7 @@ use crate::wire::{
     CreateSessionResponse, Project,
 };
 use anyhow::Result;
+use reqwest::Method;
 use serde_json::json;
 use std::collections::HashMap;
 

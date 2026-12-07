@@ -239,7 +239,7 @@ impl HostLogLimiter {
 #[cfg(test)]
 mod host_log_tests {
     use super::*;
-    use crate::FileChangeTrackingDiagnostic;
+    use crate::state::FileChangeTrackingDiagnostic;
 
     fn at(millis: i64) -> chrono::DateTime<chrono::Utc> {
         chrono::DateTime::parse_from_rfc3339("2026-11-03T03:52:00.000Z")

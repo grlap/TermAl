@@ -45,9 +45,7 @@ use crate::engram_source_observation_removal::{
     source_observation_removal_blocker, source_observation_removal_set,
 };
 use crate::kimi::KIMI_MODEL_REFRESH_TIMEOUT;
-use crate::remote::{
-    Method, REMOTE_REQUEST_TIMEOUT, REMOTE_SESSION_SETTINGS_TIMEOUT, RemoteRequestLease,
-};
+use crate::remote::{REMOTE_REQUEST_TIMEOUT, REMOTE_SESSION_SETTINGS_TIMEOUT, RemoteRequestLease};
 use crate::remote_ssh::encode_uri_component;
 use crate::remote_sync::{RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked};
 use crate::state::AppState;
@@ -59,6 +57,7 @@ use crate::wire::{
 };
 use crate::wire_messages::McpElicitationAction;
 use anyhow::Result;
+use reqwest::Method;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;

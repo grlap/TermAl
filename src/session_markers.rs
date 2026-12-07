@@ -8,7 +8,7 @@
 use crate::messages::global_message_index;
 use crate::paths::normalize_optional_identifier;
 use crate::persist::persisted_message_position;
-use crate::remote::{Method, RemoteRequestLease, RemoteSessionTarget};
+use crate::remote::{RemoteRequestLease, RemoteSessionTarget};
 use crate::remote_authority::remote_authority_apply_error;
 use crate::remote_ssh::encode_uri_component;
 use crate::state::{AppState, SessionRecord};
@@ -19,6 +19,7 @@ use crate::wire::{
     DeltaEvent, UpdateConversationMarkerRequest,
 };
 use anyhow::Result;
+use reqwest::Method;
 use uuid::Uuid;
 
 const CONVERSATION_MARKER_NAME_MAX_CHARS: usize = 120;

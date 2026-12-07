@@ -19,7 +19,7 @@
 
 use crate::output_encoding::output_limit_details;
 use crate::remote::{
-    BlockingHttpResponse, RemoteStreamingAuthority, RemoteStreamingResponse,
+    RemoteStreamingAuthority, RemoteStreamingResponse,
     TERMINAL_REMOTE_STREAM_READ_CANCEL_POLL_INTERVAL,
 };
 use crate::wire::{ApiError, ApiErrorKind};
@@ -31,6 +31,7 @@ use crate::wire_terminal::{
 };
 use anyhow::Result;
 use axum::http::StatusCode;
+use reqwest::blocking::Response as BlockingHttpResponse;
 use serde_json::Value;
 use std::io;
 use std::sync::Arc;

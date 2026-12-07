@@ -1406,6 +1406,7 @@ use engram_budget::*;
 mod engram_connection_reset;
 
 mod engram_host_adapter;
+#[cfg(test)]
 use engram_host_adapter::*;
 mod engram_store_transient;
 #[cfg(test)]
@@ -1723,6 +1724,7 @@ mod test_run_native_completion;
 #[cfg(test)]
 use test_run_native_completion::*;
 mod test_run_causal_completion;
+#[cfg(test)]
 use test_run_causal_completion::*;
 mod mailbox_test_request_pending;
 #[cfg(test)]
@@ -1768,6 +1770,7 @@ use test_run_history_store::{
     SkipContractGuardForTiming, TEST_HISTORY_INDEX_MAINTENANCE, contract_guard_skipped,
 };
 mod test_run_observations;
+#[cfg(test)]
 use test_run_observations::*;
 mod test_run_overview;
 #[cfg(test)]
@@ -1776,11 +1779,13 @@ mod test_run_transport_projection;
 #[cfg(test)]
 use test_run_transport_projection::*;
 mod test_run_evidence;
+#[cfg(test)]
 use test_run_evidence::*;
 mod test_run_artifacts;
 #[cfg(test)]
 use test_run_artifacts::*;
 mod test_run_compaction;
+#[cfg(test)]
 use test_run_compaction::*;
 mod test_runs_disk;
 #[cfg(test)]
@@ -1867,6 +1872,7 @@ mod persisted_state;
 #[cfg(test)]
 use persisted_state::*;
 mod persist;
+#[cfg(test)]
 use persist::*;
 mod persist_fence;
 #[cfg(test)]

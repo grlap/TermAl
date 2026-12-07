@@ -54,9 +54,9 @@
 use crate::ids::LocalProjectId;
 use crate::paths::normalize_optional_identifier;
 use crate::remote::{
-    DeserializeOwned, Method, REMOTE_REQUEST_TIMEOUT, REMOTE_STREAM_LIVE, REMOTE_STREAM_PENDING,
-    RemoteConnection, RemoteOrchestratorTarget, RemoteProjectBinding, RemoteRequestLease,
-    RemoteScope, RemoteSessionTarget, RemoteStreamingResponse,
+    REMOTE_REQUEST_TIMEOUT, REMOTE_STREAM_LIVE, REMOTE_STREAM_PENDING, RemoteConnection,
+    RemoteOrchestratorTarget, RemoteProjectBinding, RemoteRequestLease, RemoteScope,
+    RemoteSessionTarget, RemoteStreamingResponse,
 };
 use crate::remote_authority::{
     REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
@@ -86,7 +86,9 @@ use crate::wire::{
     SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
 };
 use anyhow::{Result, anyhow};
+use reqwest::Method;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;

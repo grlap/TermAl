@@ -38,8 +38,8 @@ use crate::persisted_state::PersistedSessionRecord;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_delivery::ProviderHandoffObservations;
 use crate::remote::{
-    BlockingHttpResponse, Method, REMOTE_STREAM_LIVE, REMOTE_STREAM_OUTPUT_LIMIT,
-    REMOTE_STREAM_PENDING, RemoteConnection, RemoteRegistry,
+    REMOTE_STREAM_LIVE, REMOTE_STREAM_OUTPUT_LIMIT, REMOTE_STREAM_PENDING, RemoteConnection,
+    RemoteRegistry,
 };
 use crate::session_body_sequence::{SessionBodySequence, normalize_body_sequence_pair};
 use crate::session_interaction::{clear_all_pending_requests, sync_codex_thread_state};
@@ -55,6 +55,8 @@ use crate::wire::{
     StateSessionSummary,
 };
 use anyhow::{Context, Result, anyhow};
+use reqwest::Method;
+use reqwest::blocking::Response as BlockingHttpResponse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
