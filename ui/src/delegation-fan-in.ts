@@ -11,7 +11,8 @@ export const DELEGATION_FAN_IN_AUTHOR_LABEL = "Fan-in";
 // children finish.
 //
 // Detected by the fan-in template's three structural anchors (see
-// `build_delegation_wait_resume_prompt` in `src/delegations.rs`), not by a title
+// `build_delegation_wait_resume_prompt` in
+// `src/delegations/fan_in_prompt.rs`), not by a title
 // prefix, so it keeps working if the title wording changes. The detection only
 // changes presentation: false positives alter attribution/collapse behavior, and
 // false negatives leave the ordinary user-message presentation in place.

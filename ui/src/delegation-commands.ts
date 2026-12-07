@@ -50,21 +50,22 @@ export const DEFAULT_DELEGATION_WAIT_TIMEOUT_MS = 5 * 60 * 1000;
 export const MIN_DELEGATION_WAIT_INTERVAL_MS = 500;
 export const MAX_DELEGATION_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
 export const MAX_DELEGATION_WAIT_IDS = 10;
-// Keep in sync with `MAX_DELEGATION_PROMPT_BYTES` in `src/delegations.rs`.
+// Keep in sync with `MAX_DELEGATION_PROMPT_BYTES` in
+// `src/delegations/mod.rs`.
 // If this changes, update the parity-pin test in `delegation-commands.test.ts`.
 export const MAX_DELEGATION_PROMPT_BYTES = 64 * 1024;
 // Child session names are exposed through redacted delegation summaries; cap
 // caller-supplied titles as metadata, not prompt-sized payloads. Keep in sync
-// with `MAX_DELEGATION_TITLE_CHARS` in `src/delegations.rs`.
+// with `MAX_DELEGATION_TITLE_CHARS` in `src/delegations/mod.rs`.
 export const MAX_DELEGATION_TITLE_CHARS = 200;
 // Explicit model names are metadata echoed in summaries and child cards, not
 // prompt payloads. Keep in sync with `MAX_DELEGATION_MODEL_CHARS` in
-// `src/delegations.rs`.
+// `src/delegations/mod.rs`.
 export const MAX_DELEGATION_MODEL_CHARS = 200;
 export const DELEGATION_COMPOSER_TITLE_MAX_CHARS = 80;
 // Keep in sync with `MAX_RUNNING_DELEGATIONS_PER_PARENT` in
-// `src/delegations.rs`. The backend remains authoritative when a parent already
-// has active delegations; this only caps one helper call.
+// `src/delegations/mod.rs`. The backend remains authoritative when a parent
+// already has active delegations; this only caps one helper call.
 export const MAX_REVIEWER_BATCH_SIZE = 4;
 const UNSAFE_TRANSPORT_ID_PATTERN = /[/?#\u0000-\u001f\u007f]/u;
 const DELEGATION_COMPOSER_FALLBACK_TITLE = "Delegated review";

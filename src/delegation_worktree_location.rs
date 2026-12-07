@@ -2,10 +2,11 @@
 // source repository, outside `.git`, in a directory Git ignores, by default
 // `<source repo>/.worktrees/d-<first twelve hex digits of the id>`, and short
 // enough for Git's administrative directory limit on Windows.
-// Does not own worktree creation or the dirty-state copy (delegations.rs),
-// worker base resolution (delegation_worker.rs), or removing a worktree once
-// its delegation has ended: ended worktrees stay where they are and the
-// spawning parent removes them. New module; the default location formerly
+// Does not own worktree creation or the dirty-state copy
+// (delegations/isolated_worktree.rs), worker base resolution
+// (delegation_worker.rs), or removing a worktree once its delegation has
+// ended: ended worktrees stay where they are and the spawning parent removes
+// them. New module; the default location formerly
 // lived under the TermAl data dir in delegations.rs.
 
 #[cfg(windows)]

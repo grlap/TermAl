@@ -12,8 +12,8 @@
 //
 // Does not own: the index (test_runs.rs, whose rescan thread refreshes waits
 // after each scan and exempts their runs from retention), delegation waits
-// (delegations.rs, not widened), the card (test_run_cards.rs), or the waiting
-// indicator (ui/).
+// (delegations/waits.rs, not widened), the card (test_run_cards.rs), or the
+// waiting indicator (ui/).
 //
 // New module, not split from another file.
 

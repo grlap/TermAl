@@ -9,7 +9,7 @@
 //
 // Does not own: Stop of a running session and its runtime interrupt
 // (`session_lifecycle.rs`), wait settling
-// (`delegations.rs`, `test_run_waits.rs`), or the explicit Resume
+// (`delegations/waits.rs`, `test_run_waits.rs`), or the explicit Resume
 // (`session_lifecycle.rs`). An Idle session with no pending wait is left to
 // the caller, which still refuses it as not running.
 //

@@ -782,7 +782,8 @@ describe("MessageCard", () => {
     expect(copy?.innerHTML).not.toContain("grants.<wbr>sql");
   });
 
-  // Mirrors `build_delegation_wait_resume_prompt` in `src/delegations.rs`.
+  // Mirrors `build_delegation_wait_resume_prompt` in
+  // `src/delegations/fan_in_prompt.rs`.
   const FAN_IN_TEXT = [
     "review-changes fan-in (round 5)",
     "",

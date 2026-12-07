@@ -2,8 +2,9 @@
 // refusal of a follow-up whose worktree is gone or is no longer the one that
 // delegation created. Does not own where a worktree may live
 // (delegation_worktree_location.rs), worktree creation or the dirty-state
-// copy (delegations.rs), or removing a worktree: TermAl removes none; a
-// worktree is removed by hand once its work is integrated or discarded.
+// copy (delegations/isolated_worktree.rs), or removing a worktree: TermAl
+// removes none; a worktree is removed by hand once its work is integrated or
+// discarded.
 // Carved out of unlanded work on inspecting and removing ended worktrees
 // automatically, which continues separately; only the owner record and the
 // follow-up refusal were kept.

@@ -15,7 +15,7 @@
 //
 // Does not own: the runtime slots and their lifecycle (shared_codex_mgr.rs),
 // spawning the process (codex.rs), or the sandbox mode a delegation child
-// is given (delegations.rs). New file.
+// is given (delegations/prompt.rs). New file.
 
 use crate::state::SessionRecord;
 use crate::wire::{CodexSandboxMode, SessionStatus};

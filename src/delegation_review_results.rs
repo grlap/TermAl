@@ -3,7 +3,7 @@ Structured delegated-review result protocol.
 
 This layer owns request validation, durable mailbox projection, recovery, and
 boot reconciliation. Generic mailbox transport remains in mailboxes.rs;
-delegation lifecycle terminalization remains in delegations.rs.
+delegation lifecycle terminalization remains in delegations/lifecycle.rs.
 */
 
 use crate::delegation_attempt_state::{

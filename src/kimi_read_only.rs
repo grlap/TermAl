@@ -8,8 +8,9 @@
 // Does not own: runtime fencing and sending the answer (acp.rs,
 // `handle_acp_message`), the read-only bash grammar (claude.rs,
 // `claude_bash_command_is_read_only`, reused unchanged), control-plane
-// authority (delegations.rs), tracker read policy (engram_mcp_config.rs), or
-// Kimi's effective-mode ACK (kimi.rs), always `default` for a read-only child.
+// authority (delegations/read_only_gate.rs), tracker read policy
+// (engram_mcp_config.rs), or Kimi's effective-mode ACK (kimi.rs), always
+// `default` for a read-only child.
 //
 // New module, not split from another file. Contract and evidence:
 // docs/features/kimi-cli-integration.md, "Read-only delegation children".
