@@ -4,7 +4,8 @@
 
 use std::{fs, io, path::Path as FsPath};
 
-use super::{file_metadata_is_reparse, normalize_path_best_effort};
+use super::normalize_path_best_effort;
+use crate::bounded_file_read::file_metadata_is_reparse;
 
 /// Opens the final entry itself. Callers check that its handle is a regular file.
 pub(crate) fn open_metadata_entry(path: &FsPath) -> io::Result<fs::File> {

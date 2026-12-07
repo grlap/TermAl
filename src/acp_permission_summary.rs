@@ -3,7 +3,8 @@
 // This projection only formats transcript text. The pending-request owner
 // keeps provider payloads and opaque decision IDs unchanged.
 
-use super::*;
+use crate::session_runtime::AcpAgent;
+use serde_json::Value;
 
 const MAX_ACP_APPROVAL_TITLE_CHARS: usize = 1_000;
 const MAX_ACP_APPROVAL_NAME_CHARS: usize = 200;

@@ -2,7 +2,27 @@
 // Does not own verdict execution, durable acknowledgement or card rendering.
 // Projects receipt truth alongside acceptance_settings.rs; never interprets child verdicts.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    MAX_ACCEPTANCE_BRIEF_LABEL_CHARS, acceptance_brief_text, acceptance_evaluation_outcome_line,
+};
+use crate::acceptance_evaluation_attempts::{
+    ACCEPTANCE_EARLIER_RETIRED_WRITE_NOTICE, acceptance_evaluation_current_write_retired,
+    acceptance_evaluation_has_retired_write, acceptance_evaluation_has_unknown_write,
+};
+use crate::acceptance_evidence_recovery::acceptance_evidence_unfinished;
+use crate::delegations::{
+    DelegationChildOutcome, DelegationLifecycleDelta, compact_delegation_public_summary,
+    delegation_child_result_for_status, delegation_running_detail_locked,
+    delegation_submission_recorded, parent_delegation_card_matches_locked,
+    update_parent_delegation_card_locked,
+};
+use crate::state::{AppState, StateInner};
+use crate::turns::stamp_now;
+use crate::wire::{
+    AcceptanceEvaluationSubmission, DelegationMode, DelegationRecord, DelegationResult,
+    DelegationStatus,
+};
+use crate::wire_messages::ParallelAgentStatus;
 
 const ACCEPTANCE_UNCONFIRMED_RESULT_SUMMARY: &str = "Evaluator finished with an unconfirmed submission outcome. Reconcile the retained tracker write; no evaluator verdict is confirmed.";
 pub(crate) const ACCEPTANCE_UNCONFIRMED_RESULT_FINDING: &str =

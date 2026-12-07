@@ -1,7 +1,19 @@
 // Terminal callbacks can dispatch a queued turn, whose reset detaches from the
 // same shared map. Carry owned work across an explicit map-guard release.
 
-use super::*;
+use crate::codex_reviewer_mcp_lifecycle::defer_codex_reviewer_mcp_finish;
+use crate::codex_turn_cleanup::schedule_shared_codex_completed_turn_cleanup;
+use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::queue_pause_reason::TurnFailureKind;
+use crate::runtime::{
+    SharedCodexCompletedTurnCleanup, SharedCodexSessionMap, SharedCodexSessionState,
+};
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::test_run_registration::TEST_RUN_REGISTRATION_DURABILITY_BUDGET;
+use anyhow::Result;
+use serde_json::Value;
+use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct SharedCodexTerminalIdentity {
     pub(crate) session_id: String,

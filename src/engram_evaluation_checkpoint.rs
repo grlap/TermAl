@@ -4,7 +4,22 @@
 // Preserve its original time and binding/root image; ordinary checkpoints
 // keep precedence and queued/uncertain observations remain immutable.
 
-use super::*;
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramExecutionSourceBasis};
+use crate::engram_named_root_binding::{
+    EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_roots::EngramBasisPlace;
+use crate::engram_unadmitted_capture::{
+    EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope, EngramRuntimeObservedTurn,
+    EngramRuntimeOpeningRoot, unadmitted_observation_timestamp,
+};
+use crate::engram_unadmitted_lifecycle::{
+    ordinary_runtime_observation_enabled, runtime_observation_opening_root,
+};
+use crate::state::{AppState, StateInner};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]

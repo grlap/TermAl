@@ -1,7 +1,15 @@
 // Restores previously authorized membership/placements after fresh pair proof.
 // Never enrolls, rotates keys, creates bindings, or authorizes an old channel.
 
-use super::*;
+use crate::federation_identity::{FederationMembershipState, FederationPeerSnapshot};
+use crate::federation_link::federation_stale_link;
+use crate::federation_onboarding_record::FederationQualifiedProbe;
+use crate::federation_placement::FederationPlacementState;
+use crate::federation_registry::{FederationPeerRecord, FederationState};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

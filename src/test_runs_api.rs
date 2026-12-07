@@ -6,7 +6,40 @@
 // index itself (`test_runs.rs`) or run waits (`test_run_waits.rs`), and never
 // starts, cancels or reruns a run.
 
-use super::*;
+use crate::api::{api_json_rejection, api_query_rejection, run_blocking_api};
+use crate::bounded_file_read::{file_metadata_is_link, read_bounded_file_versioned};
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_verification_record::{
+    test_run_verification_read, test_run_verification_record_for_detail,
+};
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::test_run_compaction::{
+    TestRunCompacted, test_run_compact_is_installed, test_run_compacted_summary,
+    test_run_history_from_projection, test_run_summary_ids,
+};
+use crate::test_run_exact_query::test_run_exact_query;
+use crate::test_run_native_completion::test_run_native_completion_refusal_for_detail;
+use crate::test_run_observations::{test_run_enrich_artifact_summary, test_run_summaries_locked};
+use crate::test_run_overview::test_run_needs_attention;
+use crate::test_run_registration::{TestRunRegistrationDiagnostics, test_run_diagnostic_id};
+use crate::test_run_waits::{CreateTestRunWaitRequest, TestRunWaitResponse};
+use crate::test_runs::{
+    TestRunDetail, TestRunDetailResponse, TestRunListResponse, TestRunLogTail, TestRunState,
+    TestRunSummary, TestRunUnknownReason,
+};
+use crate::test_runs_disk::{test_run_detail_with_writer_check, test_run_stage_log_tail};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::fs;
+use std::path::Path as FsPath;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

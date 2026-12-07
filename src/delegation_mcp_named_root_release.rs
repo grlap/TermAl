@@ -9,7 +9,10 @@
 // (delegation_mcp.rs, which calls both functions here).
 // New module.
 
-use super::*;
+use crate::delegation_mcp::{TermalDelegationMcpBridge, optional_string};
+use crate::delegation_mcp_timeouts::DelegationLongCall;
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 
 impl TermalDelegationMcpBridge {
     /// `termal_release_named_root`: releases this session's own retained

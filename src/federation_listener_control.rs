@@ -1,7 +1,16 @@
 // Owns bounded control/HTTP preface discrimination on the dedicated listener.
 // Does not mount local APIs or authenticate RPCs. Split from federation_listener_io.rs.
 
-use super::*;
+use crate::federation_crypto::FEDERATION_CONTROL_PREFACE;
+use crate::federation_link::FederationChannel;
+use crate::federation_listener_io::FederationSocketListener;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_runtime::federation_wait_stop;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::Router;
+use std::sync::Arc;
+use tokio::net::TcpListener;
 
 pub(crate) async fn federation_classify_preface(
     stream: &mut tokio::net::TcpStream,

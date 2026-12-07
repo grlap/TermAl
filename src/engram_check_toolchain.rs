@@ -6,7 +6,17 @@
 // (`engram_turn_checks.rs`). Split out of `engram_turn_checks.rs`.
 
 #[cfg(test)]
-use super::*;
+use crate::bounded_read_process::{BoundedReadCommand, run_bounded_read_command};
+#[cfg(test)]
+use crate::engram_check_paths::{
+    engram_canonical_path_key, engram_path_within, engram_worktree_root,
+};
+#[cfg(test)]
+use crate::engram_check_recognition::{EngramCheckCommand, engram_truncate_utf8};
+#[cfg(test)]
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(test)]
+use std::time::Duration;
 
 /// How long one toolchain command may take, within the checkpoint's shared
 /// budget, before the check goes without a toolchain label.

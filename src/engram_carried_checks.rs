@@ -3,7 +3,47 @@
 // transfers credit into a successor trace. Registered native verification has
 // its own exact registration, producer receipt and source checks.
 
-use super::*;
+use crate::claude::claude_bash_command_preserves_carried_checks;
+use crate::claude_outstanding_work::ClaudeHazardCause;
+use crate::engram_check_paths::{engram_network_path, engram_path_key};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_check_fingerprint, engram_program_name,
+    engram_shell_words, engram_truncate_utf8,
+};
+use crate::engram_claude_interference::engram_interference_tick;
+#[cfg(test)]
+use crate::engram_host_adapter::EngramControlWorkBinding;
+use crate::engram_host_adapter::sha256_hex;
+#[cfg(test)]
+use crate::engram_launcher_stages::{
+    engram_launcher_record_ran_no_stage, engram_launcher_test_stages,
+};
+use crate::engram_one_call::engram_one_call_prefix;
+use crate::engram_reported_ends::engram_reported_end_lost_to_restart_line;
+#[cfg(test)]
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_roots::engram_source_root_display;
+use crate::engram_turn_checks::{
+    EngramTurnCheck, engram_overlap_cause_suffix, engram_registered_run_advice,
+    engram_session_command_reads_only, engram_worktrees_may_hold,
+};
+use crate::engram_verification_bind::EngramBindTarget;
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_runs_disk::test_run_process_writer_may_be_alive;
+#[cfg(test)]
+use crate::test_runs_disk::{test_run_source_id, test_run_source_input_matches};
+use crate::wire::Agent;
+#[cfg(test)]
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(test)]
+use std::sync::Arc;
 
 /// At most this many carried checks per session; a new launch past it drops
 /// the oldest, whose holder is told.

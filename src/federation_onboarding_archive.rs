@@ -2,7 +2,14 @@
 // Does not stop children, infer their success or authorize old wake replay.
 // Split from federation_onboarding_store.rs for fenced recovery after epoch changes.
 
-use super::*;
+use crate::federation_onboarding_protocol::{
+    FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
+    FederationProbeWakeState,
+};
+use crate::federation_registry::FederationState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 pub(crate) const FEDERATION_RETIRED_PROBES_PER_PEER: usize = 16;
 

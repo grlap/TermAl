@@ -4,7 +4,32 @@
 // overview, permission-hardening and application persistence test suites.
 
 #[cfg(test)]
-use super::*;
+use super::{
+    SQLITE_METADATA_KEY, SQLITE_PROMPT_HISTORY_STORAGE_KEY, SQLITE_SCHEMA_VERSION,
+    ensure_sqlite_state_schema_for_load_path, ensure_sqlite_state_schema_for_path,
+    open_sqlite_state_connection_unconfigured,
+};
+#[cfg(test)]
+use crate::persist::{
+    ensure_sqlite_state_schema, ensure_sqlite_state_schema_for_load,
+    first_normalized_state_authority_table_with_rows, legacy_embedded_session_scan_count,
+    persisted_state_metadata_deserialize_count, reset_legacy_embedded_session_scan_count,
+    reset_persisted_state_metadata_deserialize_count, seed_current_state_auxiliary_tables,
+    seed_current_state_core_tables, seed_current_state_metadata,
+    seed_primary2_state_schema_for_test, sqlite_state_table_columns, sqlite_state_user_table_names,
+};
+#[cfg(test)]
+use crate::persisted_state::PersistedState;
+#[cfg(test)]
+use crate::response_board::RESPONSE_BOARD_DEFAULT_TAB_ID;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+#[cfg(test)]
+use anyhow::Result;
+#[cfg(test)]
+use std::collections::BTreeSet;
+#[cfg(test)]
+use std::fs;
 
 #[cfg(test)]
 mod sqlite_schema_tests {

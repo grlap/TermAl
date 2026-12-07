@@ -1,7 +1,13 @@
 // Non-blocking verification writers. These services never admit a turn,
 // retry a control operation, or hold ordinary dispatch and queue progression.
 
-use super::*;
+#[cfg(not(test))]
+use crate::engram_verification_record::{
+    ENGRAM_VERIFICATION_RECORD_TICK_BUDGET, EngramVerificationRecordCursor,
+};
+use crate::state::AppState;
+#[cfg(not(test))]
+use std::time::Duration;
 
 #[cfg(not(test))]
 const ENGRAM_VERIFICATION_TICK_INTERVAL: Duration = Duration::from_secs(2);

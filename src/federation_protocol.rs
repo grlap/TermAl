@@ -1,7 +1,12 @@
 // Owns federation wire envelopes and their asserted-identity comparisons.
 // Does not select peers or grant authority. Split from federation_link.rs.
 
-use super::*;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot,
+};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

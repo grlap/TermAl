@@ -4,7 +4,29 @@
 // Does not own credentials or the shared ACP lifecycle (acp.rs).
 // Added for Kimi Code 2.0.2's `kimi acp` interface; never invoke a shell shim.
 
-use super::*;
+use crate::acp::{
+    ACP_AUTH_TIMEOUT, ACP_INITIALIZE_TIMEOUT, ACP_SESSION_SETUP_TIMEOUT, send_acp_json_rpc_request,
+};
+use crate::acp_opencode_config::{
+    acp_model_options, acp_session_config_options, current_acp_config_option_value,
+    has_acp_config_option_list, matching_acp_config_option_value,
+};
+use crate::codex_bin::{display_path_for_user, home_dir};
+use crate::delegations::read_only_session_delegation_block_locked;
+use crate::host_command::Command;
+use crate::paths::normalize_user_facing_path;
+use crate::runtime::AcpPendingRequestMap;
+use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::state::AppState;
+use crate::wire::{
+    Agent, AgentReadiness, AgentReadinessStatus, KimiMode, SessionModelOption, SessionStatus,
+};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::path::{Path as FsPath, PathBuf};
+use std::time::Duration;
 
 pub(crate) const MAX_KIMI_THINKING_CHARS: usize = 128;
 pub(crate) const KIMI_MODEL_SET_TIMEOUT: Duration = Duration::from_secs(15);

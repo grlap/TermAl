@@ -43,7 +43,45 @@
 // `set_approval_decision_on_record` + the `set_*_request_state_on_record`
 // helpers; `src/tests/http_routes.rs` for end-to-end route coverage.
 
-use super::*;
+use crate::claude::CLAUDE_USER_DECLINED_QUESTION_MESSAGE;
+use crate::codex_app_requests::{
+    codex_mcp_request_is_tool_approval, codex_mcp_tool_approval_result,
+};
+use crate::codex_events::codex_approval_ownership_held;
+use crate::codex_validation::{
+    validate_codex_app_request_result, validate_codex_mcp_elicitation_submission,
+    validate_codex_user_input_answers,
+};
+use crate::delegation_mcp::delegation_control_plane_capability_for_codex_elicitation;
+use crate::delegations::{
+    delegation_control_plane_capability_allowed_locked, read_only_session_delegation_block_locked,
+};
+use crate::kimi_questions::kimi_question_answer;
+use crate::messages::{global_message_index, message_index_on_record, session_message_count};
+use crate::runtime::{
+    AcpPendingApproval, AcpRuntimeCommand, ClaudePendingApproval, ClaudePendingUserInput,
+    ClaudePermissionDecision, ClaudeRuntimeCommand, CodexApprovalKind, CodexJsonRpcResponseCommand,
+    CodexJsonRpcResponsePayload, CodexPendingApproval, CodexPendingUserInput, CodexRuntimeCommand,
+    json_rpc_result_response_message,
+};
+use crate::session_interaction::{
+    approval_preview_text, codex_app_request_preview_text, mcp_elicitation_request_preview_text,
+    set_approval_decision_on_record, set_codex_app_request_state_on_record,
+    set_mcp_elicitation_request_state_on_record, set_user_input_request_state_on_record,
+    sync_session_interaction_state, user_input_request_preview_text,
+};
+use crate::session_runtime::{
+    AcpRuntimeHandle, ClaudeRuntimeHandle, CodexRuntimeHandle, SessionRuntime,
+};
+use crate::state::{AppState, SessionRecord};
+use crate::wire::{
+    Agent, ApiError, ApprovalDecision, CodexApprovalPolicy, DeltaEvent, SessionStatus,
+    StateResponse,
+};
+use crate::wire_messages::{InteractionRequestState, McpElicitationAction, Message};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 /// Written onto the declined card alongside the semantic `Declined` state so
 /// the transcript clearly explains how a user Skip differs from an agent-side

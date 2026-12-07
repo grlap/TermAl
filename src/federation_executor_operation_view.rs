@@ -10,7 +10,14 @@
 // journal (federation_executor_journal.rs) or delivery (federation_executor_
 // delivery.rs). New file.
 
-use super::*;
+use crate::federation_executor_authority::federation_executor_target_locked;
+use crate::federation_executor_journal::{FederationExecutorOperation, federation_executor_read};
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
+use crate::state::AppState;
+use crate::wire::SessionStatus;
+use anyhow::Result;
+use serde::Serialize;
 
 /// A queued prompt's identifying metadata. Never the prompt text or body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

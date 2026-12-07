@@ -1,7 +1,31 @@
 // Original-request completion reads over the authenticated mailbox relay.
 // This owner never imports observer facts, probes artifacts, or grants credit.
 
-use super::*;
+use crate::federation_identity::FederationHostIdentity;
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::mailbox_relay_dispatch::mailbox_relay_peer_current_locked;
+use crate::mailbox_relay_protocol::{MailboxRelayPrincipal, mailbox_relay_uuid};
+use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_test_request::{
+    MailboxTestMode, MailboxTestPayload, validate_mailbox_test_payload,
+};
+use crate::mailboxes::mailbox_api_error;
+use crate::native_test_completion;
+use crate::persist::{
+    SQLITE_SCHEMA_VERSION, open_sqlite_state_read_connection, persisted_metadata_storage_version,
+    read_metadata_for_fence,
+};
+use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
+use crate::state::AppState;
+use crate::test_run_causal_request::{test_run_causal_request, test_run_retained_registration};
+use crate::test_run_compaction::TestRunCompacted;
+use crate::test_run_observations::TestRunCommandObservation;
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_run_typed_launch::typed_registration_matches_observation;
+use crate::wire::ApiError;
+use anyhow::Result;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 
 pub(crate) type TestRunCausalKey = (String, String, String);
 

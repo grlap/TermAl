@@ -24,7 +24,28 @@
 // outcome rule and near misses, which would otherwise have grown
 // `engram_check_recognition.rs`.
 
-use super::*;
+use crate::engram_carried_checks::engram_launcher_words;
+use crate::engram_check_paths::{
+    engram_exact_path_key, engram_has_unquoted_expression, engram_is_msys_drive_path,
+    engram_msys_drive_path, engram_network_path, engram_resolve_shell_move,
+    engram_worktree_root_path,
+};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command,
+    engram_check_line, engram_check_outcome, engram_is_result_line, engram_launcher_stage_line,
+    engram_plain_check_command, engram_truncate_utf8, engram_unwrap_shell_command,
+};
+use crate::engram_host_adapter::EngramExecutionOutcome;
+use crate::engram_launcher_stages::engram_launcher_verdict;
+use crate::engram_source_roots::{
+    EngramRemedyFacts, EngramUnconfirmedReason, engram_source_root_display,
+    engram_source_root_unconfirmed_line, engram_source_root_withheld_line,
+};
+#[cfg(test)]
+use crate::engram_turn_checks::EngramTurnCheckEnd;
+use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, EngramVerificationKind};
+use crate::wire::Agent;
+use std::path::{Path as FsPath, PathBuf};
 
 /// At most this many bytes of a test's own command are named in a remedy
 /// (`engram_one_call_template`); a longer one is named `<test>`, so an

@@ -2,7 +2,9 @@
 // runs off the state lock and cannot authorize delivery or create a control obligation.
 
 #[cfg(test)]
-use super::*;
+use crate::engram_host_adapter::EngramExecutionSourceBasis;
+#[cfg(test)]
+use crate::source_capture::SourceBasisRefusal;
 
 #[cfg(test)]
 pub(crate) type EngramSourceCapture =

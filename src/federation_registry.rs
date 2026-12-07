@@ -2,7 +2,23 @@
 // Does not own transport, credentials, onboarding probes or scheduling policy.
 // New foundation; durable writes reuse the existing state persist worker.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_entrypoints_protocol::FederationBindingInstallIntent;
+use crate::federation_identity::{
+    FederationHostIdentity, FederationMembershipState, FederationSshEndpoint,
+    validate_federation_reference,
+};
+use crate::federation_mailbox_protocol::FederationMailboxParticipant;
+use crate::federation_mailbox_references::FederationMailboxReference;
+use crate::federation_onboarding_store::FederationOnboardingData;
+use crate::federation_placement::FederationPlacement;
+use crate::federation_prompt_policy::FederationPromptPermissions;
+use crate::federation_requalification::FederationRequalification;
+use crate::wire::ApiError;
+use anyhow::{Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 // The federation data/behavior contract is independent of local SQLite layout
 // and of the mailbox subprotocol's separately versioned message schema.

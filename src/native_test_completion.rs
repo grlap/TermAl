@@ -1,7 +1,15 @@
 // Shared remote_verification_record v1 completion shape. Native custody and
 // authenticated delivery supply provenance; parsing never grants credit.
 // Destination qualification belongs to the Engram admission adapter.
-use super::*;
+use crate::engram_source_command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT};
+use crate::engram_source_id::EngramSourceId;
+use crate::federation_identity::validate_federation_reference;
+use crate::test_run_committed_input::test_run_commit_id_valid;
+use crate::test_runs_disk::TEST_RUN_TEXT_MAX_BYTES;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

@@ -1,4 +1,38 @@
-use super::*;
+use crate::acceptance_source::evaluation_closing_checkpoint;
+use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
+use crate::engram_carried_checks::EngramWriterAct;
+use crate::engram_check_recognition::EngramCheckCommand;
+use crate::engram_claude_interference::engram_reconcile_claude_consumer;
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_declared_tests::EngramDeclaredBinding;
+use crate::engram_host::EngramRecorderObservation;
+use crate::engram_host_adapter::{EngramExecutionOutcome, engram_project_for_session_locked};
+use crate::engram_named_root_binding::{
+    EngramRootCapture, engram_root_capture_locked, engram_turn_root_capture_locked,
+};
+use crate::engram_reported_ends::engram_carry_running_codex_checks;
+use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
+use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
+use crate::engram_source_roots::{
+    EngramTurnSourceRoot, engram_work_source_root_for_claim, settle_engram_named_predecessor_locked,
+};
+use crate::engram_turn_checks::{
+    engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_publish_check_notice,
+};
+use crate::engram_unadmitted_capture::{
+    EngramRuntimeClosingJob, EngramRuntimeClosingScope, EngramRuntimeObservedTurn,
+    EngramRuntimeOpeningRoot,
+};
+use crate::file_event_attribution::freeze_active_turn_file_change_scope;
+use crate::messages::{push_message_on_record, session_message_count};
+use crate::session_runtime::{RuntimeToken, SessionRuntime};
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run_observations::clear_finished_unclassified_test_commands_locked;
+use crate::turns::stamp_now;
+use crate::wire::{Author, SessionStatus};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use std::path::PathBuf;
 
 #[path = "engram_registered_check_notices.rs"]
 mod engram_registered_check_notices;

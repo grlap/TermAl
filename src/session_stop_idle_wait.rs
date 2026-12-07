@@ -15,7 +15,19 @@
 //
 // New module; not split from an existing file.
 
-use super::*;
+use crate::delegations::consume_delegation_waits_for_stopped_parent_locked;
+use crate::messages::{
+    SESSION_STOPPED_BY_USER_MESSAGE, message_created_delta_parts_for_indices,
+    push_message_on_record,
+};
+use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::state::{AppState, SessionRecord};
+use crate::test_run_waits::{
+    TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
+};
+use crate::turns::{make_preview, stamp_now};
+use crate::wire::{ApiError, Author, SessionStatus, StateResponse};
+use crate::wire_messages::Message;
 
 impl AppState {
     /// Stops an Idle session that waits for delegations or test runs.

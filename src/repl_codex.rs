@@ -17,7 +17,52 @@
 // Extracted from turns.rs into its own module so turns.rs
 // stays focused on the TurnRecorder abstraction + Claude turn handling.
 
-use super::*;
+use crate::codex_app_requests::{
+    codex_mcp_tool_approval_result, describe_codex_app_server_request,
+    describe_codex_mcp_elicitation_request, describe_codex_permission_request,
+    describe_codex_user_input_request, handle_codex_app_server_item_started,
+    parse_codex_approval_request, parse_codex_mcp_tool_approval,
+};
+use crate::codex_bin::{
+    describe_codex_app_server_web_search_command, summarize_codex_app_server_web_search_output,
+};
+use crate::codex_events::{shared_codex_event_matches_active_turn, shared_codex_event_turn_id};
+use crate::codex_notices::build_shared_codex_global_notice;
+use crate::codex_submissions::codex_approval_result;
+use crate::codex_text_stream::{
+    CompletedTextUpdate, append_codex_agent_message_delta, begin_codex_assistant_output,
+    buffer_codex_subagent_result, flush_pending_codex_subagent_results,
+    next_completed_codex_text_update,
+};
+use crate::codex_turn_cleanup::clear_codex_turn_state;
+use crate::codex_validation::{
+    validate_codex_mcp_elicitation_submission, validate_codex_user_input_answers,
+};
+use crate::engram_check_recognition::EngramCommandExit;
+use crate::recorders::TurnRecorder;
+use crate::runtime::{
+    CodexApprovalKind, CodexJsonRpcResponseCommand, CodexJsonRpcResponsePayload, CodexTurnState,
+    codex_json_rpc_response_message, codex_request_id_key, json_rpc_request_message,
+    summarize_codex_json_rpc_error, write_codex_json_rpc_message,
+};
+use crate::session_runtime::{kill_child_process, wait_for_shared_child_exit_timeout};
+use crate::turns::{log_unhandled_codex_event, short_file_name, summarize_error};
+use crate::wire::{
+    ApprovalDecision, ChangeType, CodexApprovalPolicy, CodexNoticeKind, CodexNoticeLevel,
+    CommandStatus,
+};
+use crate::wire_messages::{
+    McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
+    ParallelAgentProgress, UserInputQuestion,
+};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use shared_child::SharedChild;
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, BufReader, Write};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use uuid::Uuid;
 
 /// Tracks REPL Codex session state.
 #[derive(Default)]

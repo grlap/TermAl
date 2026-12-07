@@ -18,7 +18,26 @@
 // and must not land on a session whose Codex runtime has since been
 // replaced.
 
-use super::*;
+use crate::opencode::{
+    OPENCODE_CONFIG_AUTO, normalize_opencode_effort, normalize_opencode_mode,
+    normalize_opencode_model,
+};
+use crate::persisted_state::same_codex_notice_identity;
+use crate::runtime::{
+    AcpPromptCommand, OpenCodeConfigOptionUpdate, OpenCodeConfigSnapshot, OpenCodeConfigUpdate,
+    codex_model_option, codex_model_supports_fast, normalized_codex_reasoning_effort,
+};
+use crate::session_interaction::dedupe_agent_commands;
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, RuntimeMatchOutcome};
+use crate::turns::stamp_now;
+use crate::wire::{
+    Agent, AgentCommand, AgentCommandKind, Author, CODEX_NOTICE_CAP, CodexApprovalPolicy,
+    CodexNotice, CodexRateLimits, CodexReasoningEffort, CodexSandboxMode, CursorMode, DeltaEvent,
+    SessionModelOption,
+};
+use crate::wire_messages::Message;
+use anyhow::{Result, anyhow, bail};
 
 fn ensure_opencode_sync_deadline(execution_deadline: Option<std::time::Instant>) -> Result<()> {
     if execution_deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {

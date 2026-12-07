@@ -6,7 +6,14 @@
 // There is deliberately no eviction or pruning API. Lifecycle evidence APIs
 // remain reserved for a later caller, with item-scoped dead-code allowances.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_executor_reservations::FederationExecutorReservationCache;
+use crate::mailboxes::{
+    MailboxStore, MailboxStoreErrorKind, begin_mailbox_write, mailbox_store_error,
+};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const FEDERATION_EXECUTOR_MAX_COUNT: u64 = 65_536;
 #[cfg_attr(not(test), allow(dead_code))]

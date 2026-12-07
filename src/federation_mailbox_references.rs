@@ -1,7 +1,36 @@
 // Durable, explicitly federation-owned mailbox locators. These are not
 // SessionRecords and can never acquire a legacy remote executor configuration.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole,
+};
+use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
+use crate::federation_mailbox_bridge::mailbox_reference_handle;
+use crate::federation_mailbox_identity::federation_mailbox_central_locked;
+use crate::federation_mailbox_protocol::{
+    FederationMailboxBinding, federation_mailbox_root_locked,
+};
+use crate::federation_native_binding_proof::{
+    FederationNativeBindingProof, FederationNativeBindingRequest,
+};
+use crate::federation_placement::{
+    FederationPlacement, FederationPlacementState, federation_mailbox_placement_authority,
+};
+use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::federation_runtime::FederationPeerHandle;
+use crate::persist_federation_reference_publication::{
+    FederationReferencePublication, federation_reference_publication_busy,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
 
 // Failure-only test observations preserve details before API errors erase them.
 // Non-test expansion is exactly the original expression, including its error.

@@ -43,7 +43,52 @@
 // change. Orchestrator instances that reference the project also
 // have their `project_id` cleared for the same reason.
 
-use super::*;
+use crate::api::deliver_turn_dispatch;
+use crate::app_boot::{
+    process_pending_coordination_scope_deletions,
+    process_pending_response_board_project_detachments,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::{
+    ENGRAM_MAX_CALL_TIMEOUT_MS, EngramAuthorityStoreKey, EngramProjectSettings, EngramSessionState,
+    validate_engram_host_connection_paths, validate_engram_project_connection_paths,
+    validate_engram_project_enablement,
+};
+use crate::engram_readiness::{run_engram_readiness, validate_engram_readiness};
+use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, normalize_gemini_effort};
+use crate::kimi_approvals::normalize_default_kimi_effort;
+use crate::messages::{
+    build_message_positions, push_message_on_record, sync_retained_transcript_metadata,
+};
+use crate::opencode::normalize_opencode_model;
+use crate::paths::{
+    normalize_optional_identifier, normalize_user_facing_path, path_contains,
+    resolve_project_root_path, resolve_session_workdir,
+};
+use crate::response_board::convert_deleted_project_response_board_tab;
+use crate::session_interaction::record_has_archived_codex_thread;
+use crate::session_runtime::{SessionRuntime, shutdown_stopped_runtime};
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, SessionRecord, StateInner, normalize_remote_configs};
+use crate::turn_lifecycle::{
+    EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationOutcome,
+    EngramMcpRuntimeRevocationShutdown, EngramMcpRuntimeRevocationShutdownBatch,
+    claim_engram_mcp_runtime_revocations_locked, rollback_engram_mcp_runtime_revocations_locked,
+};
+use crate::turns::{
+    AppPreferences, EngramHostSettings, LOCAL_REMOTE_ID, RemoteTransport,
+    default_engram_binary_path, default_local_remote_id, default_model_preference, stamp_now,
+};
+use crate::wire::{
+    Agent, ApiError, Author, CreateProjectRequest, CreateProjectResponse, CreateSessionRequest,
+    CreateSessionResponse, DeltaEvent, Project, StateResponse, UpdateAppSettingsRequest,
+    UpdateEngramHostSettingsRequest, UpdateProjectEngramSettingsRequest,
+    VerifyProjectEngramSettingsResponse,
+};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path as FsPath, PathBuf};
 
 pub(crate) const MAX_DEFAULT_MODEL_CHARS: usize = 200;
 

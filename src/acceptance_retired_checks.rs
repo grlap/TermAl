@@ -2,7 +2,46 @@
 // receipts stay with the original run; a rejected check's disclosure is only
 // for the fresh request. Neither changes verification credit or root authority.
 
-use super::*;
+use crate::acceptance_committed_input::{
+    AcceptanceCommittedInputDecision, AcceptanceCommittedInputRefusal,
+    acceptance_committed_input_registration_unchanged, acceptance_published_registrations,
+};
+use crate::acceptance_evaluation::AcceptanceEvaluationTask;
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
+    acceptance_evaluation_transport_error,
+};
+use crate::acceptance_evidence_selection::{
+    AcceptanceEvidenceIdentity, acceptance_criterion_evidence_read_timeout,
+};
+use crate::acceptance_source::ACCEPTANCE_VERIFICATION_FRAME_MAX_BYTES;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
+    engram_runtime_actor_identity,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_roots::{
+    AcceptanceEvaluationSourceRoot, engram_work_source_root_for_claim,
+    engram_work_source_root_for_work,
+};
+use crate::engram_verification_record::{
+    ENGRAM_VERIFICATION_RECORD_BODY_FILE, TestRunVerificationAck,
+    engram_verification_record_digest_answers, engram_verification_record_parse,
+    engram_verification_record_receipt_check, engram_verification_rejected_by_producer,
+};
+use crate::persist_fence::PersistFenceTarget;
+use crate::state::{AppState, StateInner, StateMutex};
+use crate::test_run_compaction::{test_run_compact_is_installed, test_run_indexed_ids};
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_runs_disk::{TestRunJson, test_run_read_json};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
+use std::path::Path as FsPath;
+use std::time::Duration;
 
 pub(crate) const ACCEPTANCE_RETIRED_CHECK_DISCLOSURE_MAX: usize = 16 * 1024;
 

@@ -2,7 +2,42 @@
 // only a delegation id; verdicts, source bytes, actor and attempt key all come
 // from the durable submission. Uses the ordinary submission flight and writer.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION, AcceptanceEvaluationRunOutcome,
+    acceptance_evaluation_args_identity, acceptance_evaluation_receipt_extract,
+    bounded_acceptance_evaluation_receipt,
+};
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_ALREADY_RECORDED_ERROR, ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR,
+    AcceptanceEvaluationSubmissionInFlight, AcceptanceEvaluationSubmitAuthority,
+    AcceptanceEvaluationSubmitResponse, acceptance_evaluation_host_target_locked,
+    acquire_acceptance_evaluation_permit, run_acceptance_evaluation_submit,
+    validate_acceptance_evaluation_command_size,
+};
+use crate::acceptance_source::{acceptance_source_replay_file, run_acceptance_source_payload};
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::delegation_mcp::TermalDelegationMcpBridge;
+use crate::delegation_mcp_timeouts::DelegationLongCall;
+use crate::delegation_mcp_timeouts::{
+    termal_delegation_outcome_is_unknown, termal_delegation_unknown_outcome,
+};
+use crate::delegations::{delegation_is_terminal, find_parent_delegation_index_locked};
+use crate::engram_host_adapter::{EngramCliOutput, EngramConnectionConfig, EngramTransportError};
+use crate::engram_host_launch::engram_host_workdir;
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::turns::stamp_now;
+use crate::wire::{
+    AcceptanceEvaluationSubmission, ApiError, DelegationMode, DelegationWritePolicy,
+    DurabilityPendingOperation,
+};
+use crate::work_visualizer::validate_work_read_target;
+use anyhow::{Context, Result};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::Duration;
 
 pub(crate) const TERMAL_REPLAY_ACCEPTANCE_EVALUATION_TOOL_NAME: &str =
     "termal_replay_acceptance_evaluation";

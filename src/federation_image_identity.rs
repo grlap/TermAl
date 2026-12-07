@@ -2,7 +2,14 @@
 // Does not install/restart binaries or identify an image by a later pathname.
 // Split from federation_onboarding_probe.rs after the replacement-image regression.
 
-use super::*;
+use crate::federation_registry::FederationExecutionProfile;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(

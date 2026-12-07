@@ -38,7 +38,82 @@
 // `proxy_remote_cancel_queued_prompt`, `proxy_remote_stop_session` in
 // `src/remote.rs`) and never touches a local runtime.
 
-use super::*;
+use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
+use crate::codex_delegation_release::retain_followup_archive_compensation_locked;
+use crate::delegation_followup_admission::reconcile_removed_followup_prompt_locked;
+use crate::delegations::{
+    DelegationWaitRefresh, DetachedDelegationChildRuntime,
+    consume_delegation_waits_for_stopped_parent_locked,
+    detach_terminal_delegation_child_runtime_locked,
+    reconcile_delegations_for_removed_session_locked, refresh_delegation_waits_locked,
+    strip_parent_card_delta,
+};
+use crate::engram_control_mode::{ordinary_queue_position, session_resource_reset_in_progress};
+use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
+use crate::engram_source_observation_removal::{
+    SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED, SOURCE_OBSERVATION_DELETE_RETAINED,
+    retain_source_observation_removal_locked, runtime_observation_terminal_removal_notice,
+    source_observation_removal_blocker, source_observation_removal_set,
+    source_observation_terminal_removal_notice,
+};
+use crate::engram_source_roots::finish_engram_named_root_selection_locked;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};
+use crate::human_queue_choices::selected_ordinary_resume_matches;
+use crate::messages::{
+    SESSION_STOPPED_BY_USER_MESSAGE, SESSION_STOPPING_MESSAGE, cancel_pending_interaction_messages,
+    clear_active_turn_file_change_tracking, finish_active_turn_file_change_tracking,
+    message_created_delta_parts_for_indices, message_updated_delta_parts_for_indices,
+    push_active_turn_file_changes_on_record, push_message_on_record,
+};
+use crate::persist_fence::PersistSessionWriteStamp;
+use crate::prompt_delivery::{
+    PromotedPromptReceiptOwner, QUEUE_REMOVAL_UNSENT_REASON, ReceiptedResume,
+    discard_deferred_stop_callbacks, handing_off_head, keep_delivery_history_of_removed_row,
+    receipted_head_awaiting_write_ahead, receipted_resume_identity,
+    settle_removed_handing_off_head, settle_retired_runtime_attempt,
+};
+use crate::provider_capacity_retry::{
+    RuntimeRetrySlot, clear_provider_capacity_retry, provider_capacity_resume_owned,
+};
+use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::queued_prompt_durability::{
+    queued_head_durability_resume_refusal, queued_prompt_durability_resume_refusal,
+};
+use crate::session_interaction::{
+    QueuedPromptSource, clear_all_pending_requests, clear_queued_prompts_by_source,
+    clear_queued_prompts_by_source_except_delivery_owner, record_has_archived_codex_thread,
+    set_record_external_session_id, sync_pending_prompts,
+};
+use crate::session_runtime::{
+    KillableRuntime, RuntimeToken, SessionRuntime, shutdown_removed_runtime,
+    shutdown_stopped_runtime,
+};
+use crate::state::{
+    AppState, RuntimeStopOwnerKind, SESSION_NOT_RUNNING_CONFLICT_MESSAGE, SessionRecord,
+    StateInner, StopSessionOptions,
+};
+use crate::test_run_waits::{
+    TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
+};
+use crate::turn_dispatch::{QueuedResumeIntent, StartedQueuedTurn};
+use crate::turn_lifecycle::{
+    EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationShutdown,
+    EngramMcpRuntimeRevocationShutdownBatch,
+    take_pending_engram_mcp_revocation_after_stop_failure_locked,
+};
+use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_now};
+use crate::wire::{ApiError, Author, HumanPromptSelection, SessionStatus, StateResponse};
+use crate::wire_messages::Message;
+use anyhow::Result;
+#[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::Arc;
+#[cfg(test)]
+use std::time::Duration;
 
 /// The refusal of a planned Resume after an operator's Stop or Delete came
 /// since.

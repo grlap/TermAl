@@ -28,7 +28,56 @@
 // Protocol-level parsing of the messages coming *back* from Claude
 // lives in `claude.rs` (`handle_claude_message` and friends).
 
-use super::*;
+use crate::claude::ClaudeBashToolShell;
+use crate::claude_args::{claude_cli_mcp_config_args, claude_cli_persistent_args};
+use crate::claude_compact_hook::{
+    ClaudeCompactHook, ClaudeRoleHook, claude_compact_hook_for_runtime,
+    claude_hook_response_message, claude_hook_response_to_write, claude_initialize_hooks_with_role,
+    claude_role_hook_for_runtime, finish_claude_hook_write,
+};
+use crate::claude_frame_application::{
+    ClaudeFrameApplied, ClaudeReaderFrames, ClaudeRuntimeContext, apply_claude_frame,
+};
+use crate::claude_read_only_git::apply_read_only_git_environment;
+use crate::claude_turn_ownership::{
+    ClaudeRetryTicket, ClaudeTurnOwnership, claude_host_prompt_attempt_owner,
+    claude_host_prompt_owner, claude_prompt_content, lock_claude_turn_ownership,
+    new_claude_turn_ownership,
+};
+use crate::codex_home::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
+use crate::coordination_instructions::termal_root_mailbox_guidance;
+use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
+use crate::engram_mcp_config::apply_agent_process_env;
+use crate::host_command::Command;
+use crate::project_environment::AppliedProjectEnvironment;
+use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::recorders::{SessionRecorder, TurnRecorder};
+use crate::runtime::{
+    ClaudePermissionDecision, ClaudePromptCommand, ClaudeRuntimeCommand, session_stable_retry_delay,
+};
+#[cfg(all(windows, test))]
+use crate::runtime_process_tree::DedicatedWaiterTestCompletion;
+#[cfg(all(windows, test))]
+use crate::runtime_process_tree::TEST_DEDICATED_READER_FRAMES;
+use crate::runtime_process_tree::{
+    DedicatedRuntimeChild, dedicated_provider_command, spawn_dedicated_runtime,
+};
+#[cfg(windows)]
+use crate::runtime_process_tree::{RuntimeProcessTree, root_exit_provider_error};
+use crate::session_runtime::{ClaudeRuntimeHandle, RuntimeToken, kill_child_process};
+use crate::state::{AppState, normalize_local_user_facing_path};
+use crate::wire::{ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
+use shared_child::SharedChild;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const CLAUDE_TRANSIENT_API_RETRY_ATTEMPTS: u32 = 5;
 const CLAUDE_TRANSIENT_API_RETRY_BASE_DELAY: Duration = Duration::from_millis(200);

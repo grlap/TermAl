@@ -51,7 +51,48 @@
 // src/remote_terminal.rs (terminal stream forwarding); src/tests/remote.rs
 // (pin tests).
 
-use super::*;
+use crate::ids::LocalProjectId;
+use crate::paths::normalize_optional_identifier;
+use crate::remote::{
+    DeserializeOwned, Method, REMOTE_REQUEST_TIMEOUT, REMOTE_STREAM_LIVE, REMOTE_STREAM_PENDING,
+    RemoteConnection, RemoteOrchestratorTarget, RemoteProjectBinding, RemoteRequestLease,
+    RemoteScope, RemoteSessionTarget, RemoteStreamingResponse,
+};
+use crate::remote_authority::{
+    REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
+    RemoteAuthorityApplyError, remote_create_authority_error, same_remote_routing_config,
+};
+use crate::remote_create_proxies::RemoteCreateMissingProjectStatus;
+use crate::remote_ssh::{
+    apply_remote_scope_to_body, apply_remote_scope_to_query, encode_uri_component,
+    validate_remote_connection_config,
+};
+use crate::remote_sync::{
+    RemoteSnapshotApplyMode, apply_remote_session_to_record, apply_remote_state_if_newer_locked,
+    delta_event_revision, local_project_id_for_remote_project,
+    note_remote_applied_state_snapshot_revision, remote_delta_session_transcript_metadata,
+    remote_project_id_map,
+};
+use crate::session_body_sequence::normalize_body_sequence_pair;
+use crate::state::{
+    AppState, RemoteDeltaHydrationKey, RemoteDeltaReplayKey, RemoteDeltaReplayPayload,
+};
+use crate::state_accessors::{
+    SESSION_TAIL_HYDRATION_MAX_MESSAGES, is_recoverable_remote_tail_miss,
+};
+use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};
+use crate::wire::{
+    ApiError, CommandStatus, CreateProjectResponse, DeltaEvent, SessionHistoryResponse,
+    SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
+};
+use anyhow::{Result, anyhow};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RemoteDeltaHydrationExpectation {

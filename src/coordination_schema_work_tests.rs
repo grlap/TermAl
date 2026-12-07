@@ -3,6 +3,7 @@
 //! diagnostics only. Regression assertions measure unnecessary work and data.
 
 use super::*;
+use crate::coordination_board::CoordinationBoardStore;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 

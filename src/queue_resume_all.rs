@@ -8,8 +8,18 @@
 // explicit, non-dry-run request resumes anything.
 // New module; the per-session path it calls lives in session_lifecycle.rs.
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::output_encoding::Json;
+use crate::queue_pause_reason::QueuePauseReason;
 use crate::session_lifecycle::OperatorStopFence;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

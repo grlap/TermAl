@@ -1,7 +1,33 @@
 // Complete private verification metadata for the evaluator's source markers.
 // This read enumerates recorded facts; it grants no eligibility or credit.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    AcceptanceCriterionBinding, AcceptanceEvaluationEvidence, AcceptanceEvaluationTask,
+    AcceptanceEvidenceVerification, EngramAcceptanceRequirementForEvaluation,
+    acceptance_source_workspace, is_acceptance_tracker_word,
+};
+use crate::acceptance_evaluation_api::acceptance_evaluation_transport_error;
+use crate::acceptance_evidence_selection::{
+    AcceptanceBindingEvidenceBasis, AcceptanceBindingEvidenceVerification,
+    AcceptanceCriterionEvidence, AcceptanceEvidenceDiscovery,
+    MAX_ACCEPTANCE_BINDING_EVIDENCE_PAGES, acceptance_binding_read_unsupported,
+    acceptance_binding_source_revision, acceptance_canonical_index_unavailable,
+    acceptance_criterion_evidence_read_timeout,
+};
+use crate::acceptance_source::{
+    ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, acceptance_verification_basis_agrees,
+};
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramControlRequest, EngramTransportError, EngramTransportErrorKind,
+    is_engram_record_id, is_lowercase_sha256,
+};
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -5,7 +5,44 @@
 // authority, persistence, process transport or HTTP; those live in
 // acceptance_evaluation_api.rs.
 
-use super::*;
+use crate::acceptance_committed_input::AcceptanceCurrentClaim;
+use crate::acceptance_evaluation_api::TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME;
+use crate::acceptance_evaluation_attempts::{
+    ACCEPTANCE_EARLIER_RETIRED_WRITE_NOTICE, acceptance_evaluation_current_write_retired,
+    acceptance_evaluation_has_retired_write,
+};
+use crate::acceptance_evaluation_citation_retry::{
+    AcceptanceCitableAlternatives, acceptance_citable_alternatives,
+};
+use crate::acceptance_evidence_recovery::{
+    AcceptanceEvidenceRecoveryManifest, acceptance_evidence_unfinished,
+};
+use crate::acceptance_evidence_selection::{
+    AcceptanceCriterionEvidence, AcceptanceEvidenceIdentity, AcceptanceObligationAssessment,
+    AcceptanceSelectedEvidence, acceptance_brief_verbatim_body, acceptance_criterion_evidence_cuts,
+    acceptance_selected_proof_locators, render_acceptance_criterion_evidence,
+};
+use crate::acceptance_source::AcceptanceSourceBasis;
+use crate::delegations::{MAX_DELEGATION_CWD_CHARS, MAX_DELEGATION_PROMPT_BYTES, truncate_chars};
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramCliOutput, EngramConnectionConfig, EngramTransportError,
+    is_lowercase_hex, is_lowercase_sha256,
+};
+use crate::engram_named_root_binding::EngramWorkNamingToken;
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_roots::{
+    ACCEPTANCE_EVALUATION_AUTHORITY_IN_FLIGHT, ACCEPTANCE_EVALUATION_IN_FLIGHT_RETRIES,
+    AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot,
+};
+use crate::wire::{
+    AcceptanceEvaluationBlockingVerdict, AcceptanceEvaluationMode,
+    AcceptanceEvaluationReceiptExtract, AcceptanceEvaluationSubmission, Agent, ApiError,
+    DelegationAcceptanceEvaluation,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 pub(crate) const ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION: u32 = 1;
 pub(crate) const MAX_ACCEPTANCE_EVALUATION_WORK_REF_CHARS: usize = 128;

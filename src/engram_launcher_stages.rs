@@ -19,7 +19,12 @@
 // names in `engram_check_recognition.rs`, which held for TermAl's launcher
 // only.
 
-use super::*;
+use crate::engram_carried_checks::engram_read_launcher_record;
+use crate::engram_check_paths::engram_network_path;
+#[cfg(test)]
+use crate::engram_check_recognition::EngramCheckCommand;
+use serde_json::Value;
+use std::path::Path as FsPath;
 
 /// The test stages of a request record whose stages give no `kind`: TermAl's
 /// own launcher's names for them.

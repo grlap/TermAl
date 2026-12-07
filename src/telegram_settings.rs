@@ -31,7 +31,35 @@ through the filesystem, so read/merge paths must treat parse failures and
 unrelated-file fields carefully.
 */
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::codex_home::resolve_termal_data_dir;
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::telegram_clients::{TelegramApiClient, TelegramApiError};
+use crate::telegram_forwarding::clear_forward_next_assistant_message_session_id;
+use crate::telegram_runtime::{
+    TELEGRAM_DEFAULT_POLL_TIMEOUT_SECS, TelegramBotConfig, TelegramRelayStatusSnapshot,
+};
+use crate::telegram_state::{
+    TelegramBotState, clear_telegram_project_scoped_state, sanitize_telegram_log_detail,
+};
+use crate::wire::{
+    ApiError, TelegramStatusResponse, TelegramTestRequest, TelegramTestResponse, TelegramUiConfig,
+    UpdateTelegramConfigRequest,
+};
+use anyhow::Result;
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const TELEGRAM_BOT_TOKEN_MAX_CHARS: usize = 256;
 pub(crate) const TELEGRAM_TARGET_ID_MAX_BYTES: usize = 256;

@@ -1,6 +1,11 @@
 // Observable fixture projections and command registration only. Existing
 // route tests own networking, sampling, authentication and runtime lifecycle.
 use super::*;
+use crate::coordination_cli::{
+    CoordinationCliCommand, parse_coordination_cli_args_with_default_session_id,
+    render_coordination_cli_output, validate_coordination_cli_output,
+};
+use crate::delegation_mcp::{mcp_tools_list_result, tool_requires_root_session};
 
 fn identity(name: &str) -> Value {
     json!({"hostId":name,"hostGeneration":1})

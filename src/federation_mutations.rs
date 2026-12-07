@@ -1,7 +1,32 @@
 // Owns content-fenced persistence, configuration and explicit continuity reset. Does not own credentials, transport or runtime execution.
 // Split from federation_registry.rs while implementing the new domain foundation.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_entrypoints_protocol::{
+    FederationBindingsFence, FederationNativeBindingFence,
+};
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
+    FederationSettings,
+};
+use crate::federation_link::FederationLinkLease;
+#[cfg(test)]
+use crate::federation_mailbox_references::reference_publication_observe_error;
+use crate::federation_placement::FederationPlacementState;
+use crate::federation_registry::{
+    FederationQuarantineReason, FederationState, federation_next_generation,
+};
+use crate::persist_federation_image::federation_persist_image;
+use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::persisted_state::PersistedState;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, PersistRequest, StateInner, normalize_local_user_facing_path};
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde_json::Value;
+use std::fs;
+use std::time::Duration;
 
 /// Who is configuring federation: the local operator route, whose satellite
 /// changes must name the version they were read at, or a domain caller.

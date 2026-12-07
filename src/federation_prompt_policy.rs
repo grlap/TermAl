@@ -5,7 +5,25 @@
 // create no host, session, participant, placement, runnable work or runtime.
 // Mutation/persistence and currentness belong to the existing federation owner.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_identity::{
+    FederationHostIdentity, FederationMembershipState, FederationRole, FederationSessionIdentity,
+    validate_federation_reference,
+};
+use crate::federation_link::federation_stale_link;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mutations::FederationMutationContext;
+use crate::federation_prompt_policy_current::{
+    federation_prompt_creation_replay, federation_prompt_target_placement_locked,
+};
+use crate::federation_registry::federation_next_generation;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use uuid::Uuid;
 const FEDERATION_PROMPT_PERMISSION_LIMIT: usize = 1024;
 const FEDERATION_PROMPT_POLICY_BYTES: usize = 4 * 1024 * 1024;
 

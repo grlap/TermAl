@@ -1,7 +1,51 @@
 // Owns MAC-first request admission and authenticated responses/refusals.
 // Does not grant membership or select peers from payloads. Split from federation_listener.rs.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_control_settings::FederationControlSettings;
+use crate::federation_crypto::{
+    FEDERATION_FRAME_LIMIT, FEDERATION_MAC_HEADER, federation_auth_refused, federation_mac,
+    federation_verify_mac,
+};
+use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
+use crate::federation_executor_outcomes::FEDERATION_EXECUTOR_OUTCOME_ROUTE;
+use crate::federation_executor_protocol::FEDERATION_EXECUTOR_WAKE_ROUTE;
+use crate::federation_http_mac::{
+    federation_check_request_headers, federation_http_representation, federation_mac_header,
+    federation_parse_mac, federation_response_representation,
+};
+use crate::federation_identity::FederationRole;
+use crate::federation_link::{
+    FEDERATION_AUTHORITY_HEADER, FEDERATION_INCARNATION_HEADER, FederationLinkLease,
+};
+use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
+use crate::federation_mailbox_errors::federation_mailbox_unknown_response;
+use crate::federation_mailbox_protocol::{
+    FEDERATION_MAILBOX_REQUEST_BYTES, FEDERATION_MAILBOX_RESPONSE_BYTES, FederationMailboxRequest,
+};
+use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
+use crate::federation_prompt_policy_rpc::{
+    FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
+    federation_prompt_policy_unknown_outcome,
+};
+use crate::federation_protocol::FederationRequestAuthority;
+use crate::host_utilization;
+use crate::mailbox_relay_errors::{
+    MailboxRelayHomeRpcStage, MailboxRelayPhaseTrace, MailboxRelayWriterAdmissionRefusal,
+    mailbox_relay_diagnostic_metadata, mailbox_relay_refusal_body,
+    mailbox_relay_writer_admission_body,
+};
+use crate::mailbox_relay_protocol::MAILBOX_RELAY_RPC_ROUTE;
+use crate::output_encoding::{
+    MAX_ENCODED_OUTPUT_BYTES, bound_finite_http_response_with_limit, restore_output_failure,
+};
+use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use std::sync::Arc;
+use std::time::Duration;
 
 // One unchanged five-second request budget includes body admission,
 // authority, dispatch and bounded response collection. Mailbox handler expiry

@@ -8,7 +8,14 @@
 // spawning parent removes them. New module; the default location formerly
 // lived under the TermAl data dir in delegations.rs.
 
-use super::*;
+#[cfg(windows)]
+use crate::delegations::git_repo_output;
+use crate::delegations::truncate_chars;
+use crate::git::{extract_git_command_error, git_command};
+use crate::paths::normalize_path_best_effort;
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::path::{Path as FsPath, PathBuf};
 
 /// The Git-ignored directory, relative to a source repository's root, that
 /// holds its delegation worktrees by default.

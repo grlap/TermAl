@@ -9,7 +9,28 @@
 // Engram still decides when the evaluation is recorded. The read is a
 // prerequisite check only: a present sighting is not a verdict.
 
-use super::*;
+use crate::acceptance_evaluation::AcceptanceEvaluationTask;
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
+};
+use crate::engram_host_adapter::{
+    ENGRAM_DEFAULT_CALL_TIMEOUT_MS, EngramAuthorityStoreKey, EngramConnectionConfig,
+    EngramControlRequest, EngramProjectSettings, EngramSessionState,
+    engram_project_for_session_locked,
+};
+use crate::engram_named_root_binding::{EngramNamedRootEvent, EngramNamedRootKind};
+use crate::engram_source_id::engram_source_id_oid;
+use crate::engram_source_roots::{
+    AcceptanceEvaluationSourceRoot, ENGRAM_NAMED_ROOT_SIGHTING_PRECONDITION,
+    EngramSourceRootEvaluationNotice, engram_source_root_display,
+    engram_source_root_evaluation_notice_locked, engram_work_source_root_for_claim,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
 
 #[path = "acceptance_named_root_continuation.rs"]
 mod acceptance_named_root_continuation;

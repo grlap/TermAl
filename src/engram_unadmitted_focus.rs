@@ -3,7 +3,35 @@
 // report. Validate one prospective root off-thread; publish its cache only
 // while the same session is still between turns.
 
-use super::*;
+use super::runtime_observation_same_root;
+use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_host_adapter::{
+    EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding, parse_engram_result,
+};
+use crate::engram_named_root_binding::{
+    EngramNamedRootKind, EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture,
+    EngramSourceRootState, engram_named_at_matches, engram_root_capture_explained_locked,
+    engram_root_journal,
+};
+use crate::engram_named_root_release::mark_stale_other_claim_holders_unheld_locked;
+use crate::engram_root_authority::{
+    engram_authority_work_unresolved, engram_learn_canonical_history,
+    engram_proof_keeps_acknowledged_history, engram_same_recovery_run,
+};
+use crate::engram_source_roots::{
+    engram_named_selection_capture_pending, engram_turn_capture_pending,
+    engram_work_source_root_for_claim,
+};
+use crate::engram_unadmitted_capture::EngramRuntimeClosingJob;
+use crate::messages::push_message_on_record;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, Author, SessionStatus};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use std::path::Path as FsPath;
 
 // Focus chooses a future opening, not the owner of an already observed turn.
 // Continue only an exact, still-held claim and the named root confirmed at

@@ -7,7 +7,36 @@
 // work-session transport and project settings validation remain in
 // `engram_host_adapter.rs`.
 
-use super::*;
+use crate::delegation_mcp::{
+    TERMAL_AGENT_PROCESS_ENV_NAMES, TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES, TERMAL_SESSION_ROLE_ENV,
+    TermalDelegationMcpStdioConfig,
+};
+use crate::engram_host_adapter::{
+    ENGRAM_CALL_WARNING_AFTER, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramProcessTree,
+    EngramProjectSettings, engram_actor_context, engram_project_for_session_locked,
+    engram_runtime_actor_identity, engram_seat_id, join_engram_cli_output,
+    spawn_engram_cli_output_reader, wait_engram_cli_command,
+};
+use crate::engram_host_launch::engram_host_command;
+#[cfg(test)]
+use crate::engram_test_child_temp::engram_test_child_temp_env;
+use crate::host_command::Command;
+use crate::session_runtime::{RuntimeToken, SessionRuntime, kill_child_process};
+use crate::state::{AppState, EngramMcpInstalledDescriptor, SessionRecord, StateInner};
+use crate::terminal::configure_terminal_process_tree;
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{Agent, DelegationMode, DelegationStatus, DelegationWritePolicy, Project};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
+use shared_child::SharedChild;
+use std::collections::BTreeMap;
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+use std::time::Duration;
+use std::{fs, io};
 
 pub(crate) const ENGRAM_MCP_SERVER_NAME: &str = "engram";
 pub(crate) const ENGRAM_HOME_ENV: &str = "ENGRAM_HOME";

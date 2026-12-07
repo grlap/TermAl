@@ -2,7 +2,13 @@
 // one exact connection and live child generation; replacing either invalidates
 // it. Capability discovery never sends a write or grants turn authority.
 
-use super::*;
+use crate::engram_host_adapter::{
+    EngramConnectionConfig, EngramControlRequest, EngramTransportError,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 /// The capability name a connected Engram lists when it accepts the
 /// `verification_record` operation.

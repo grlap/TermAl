@@ -1,7 +1,15 @@
 // Hyper constructs IoSlice values before calling the socket writer. Split at
 // its body boundary, not inside AsyncWrite, where that construction is too late.
 
-use super::*;
+use crate::http_panic_context::HTTP_REQUEST_DIAGNOSTIC;
+use crate::http_panic_context::{
+    HttpPanicContext, begin_http_response_diagnostic, claim_http_write_diagnostic,
+};
+use crate::output_size::{
+    OutputByteCount, OutputProducer, OutputSizeObserved, OutputSizeStage, observe_output_size,
+};
+use anyhow::Result;
+use axum::response::Response;
 const HTTP_WRITE_CHUNK_BYTES: std::num::NonZeroUsize =
     std::num::NonZeroUsize::new(1024 * 1024 * 1024).unwrap();
 const NATIVE_WRITE_REPORT_BAND: u64 = 1024 * 1024 * 1024;

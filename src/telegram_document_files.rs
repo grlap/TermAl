@@ -16,7 +16,15 @@ the HTTP route, or the upload itself; those live in `telegram_documents.rs` and
 Provenance: new module; nothing was moved here from another file.
 */
 
-use super::*;
+use crate::paths::normalize_user_facing_path;
+use crate::telegram_document_handle::{
+    open_telegram_document, refuse_telegram_document_namespace, telegram_document_file_error,
+    telegram_document_is_reparse, validate_telegram_document_handle,
+};
+use crate::telegram_documents::TelegramDocumentError;
+use anyhow::Result;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 
 /// Upper bound for one Markdown document. Telegram bots may upload up to
 /// 50 MB; a Markdown note far above 1 MiB is almost certainly not a note.

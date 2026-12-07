@@ -2,7 +2,19 @@
 // Does not launch/stop runtimes, pick hosts, or grant test/gate permission.
 // New foundation invoked under the registry's serialized state mutation.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
+    FederationSessionIdentity, FederationSettings, validate_federation_reference,
+};
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox_participation::federation_participation_qualified;
+use crate::federation_registry::{FederationState, federation_next_generation};
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

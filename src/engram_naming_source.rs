@@ -2,7 +2,23 @@
 // Base-service authority; ordinary observation admission is not a prerequisite.
 // Acceptance's historical revision capture remains a separate consumer.
 
-use super::*;
+use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_host_adapter::{
+    EngramBindingTarget, EngramExecutionSourceBasis, engram_operation_timeout,
+};
+use crate::engram_host_launch::engram_host_workdir;
+use crate::engram_source_command::{
+    EngramSourcePhasePlan, engram_source_before_deadline, engram_source_now,
+};
+use crate::engram_source_owner::{engram_source_owner_observe_with, engram_source_owner_run};
+use crate::engram_source_roots::engram_source_root_common_dir;
+use crate::engram_turn_observations::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
+use crate::source_capture::bounded_source_capture;
+use crate::state::{AppState, StateInner};
+use anyhow::{Result, bail};
+use std::fs;
+use std::path::Path as FsPath;
+use std::time::Duration;
 
 fn engram_naming_root_current(root: &str, common_dir_key: &str) -> bool {
     let path = FsPath::new(root);

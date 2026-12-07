@@ -2,7 +2,13 @@
 // Does not migrate data or enroll participants. Split from mailboxes.rs and
 // federation_mailbox_bindings.rs to serialize the raw-to-qualified transition.
 
-use super::*;
+use crate::federation_mailbox_alias::FederationMailboxAlias;
+use crate::federation_mailbox_protocol::{FederationMailboxActor, federation_mailbox_root_locked};
+use crate::mailboxes::{MailboxStore, MailboxStoreErrorKind, mailbox_store_error};
+use crate::state::{AppState, StateInner, StateMutexGuard};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
 
 #[derive(Clone, Copy)]
 pub(crate) enum NativeMailboxNamespace {

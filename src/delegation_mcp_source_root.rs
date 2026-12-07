@@ -9,7 +9,10 @@
 // its size limit, so this tool adds only its dispatch and tool-list entries
 // there.
 
-use super::*;
+use crate::delegation_mcp::{TermalDelegationMcpBridge, optional_string};
+use crate::delegation_mcp_timeouts::DelegationLongCall;
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 
 impl TermalDelegationMcpBridge {
     /// `termal_name_source_root` (engram_source_roots.rs): names, or with no

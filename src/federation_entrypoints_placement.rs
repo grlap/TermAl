@@ -1,7 +1,28 @@
 // Central-only explicit placement establishment and recovery. A retained key
 // recovers its immutable install intent before considering a new PREPARE.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_entrypoints_protocol::{
+    FederationBindingCommand, FederationBindingInstallIntent, FederationBindingInstalled,
+    FederationBindingPreparation, FederationPlacementRequest, federation_entrypoint_peer,
+    federation_entrypoint_verified,
+};
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationMembershipState, validate_federation_reference,
+};
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_placement::{
+    FederationPlacementState, federation_mailbox_placement_authority,
+};
+use crate::federation_rpc::FederationRpcRoute;
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 pub(crate) async fn reserve_federation_mailbox_placement_route(
     AxumPath(id): AxumPath<String>,

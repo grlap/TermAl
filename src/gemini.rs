@@ -2,7 +2,34 @@
 // and launch arguments only. The shared ACP adapter owns the protocol.
 // Authentication and settings belong to the CLI; never inspect or rewrite them.
 
-use super::*;
+#[cfg(test)]
+use crate::acp::TEST_GEMINI_BEFORE_RESET_SAVE;
+use crate::acp::{
+    GeminiConfigNotSent, GeminiConfigRefreshDeferred, GeminiPromptDeferred, GeminiPromptDiscovery,
+    GeminiRefreshBudget, acp_json_rpc_response_error, send_acp_config_request,
+};
+use crate::acp_opencode_config::{
+    acp_model_options, acp_session_config_options, current_acp_config_option_value,
+    has_acp_config_option_list, matching_acp_config_option_value,
+};
+use crate::host_command::Command;
+use crate::persist::SQLITE_BUSY_TIMEOUT;
+use crate::runtime::{
+    AcpJsonRpcError, AcpPendingRequestMap, AcpResponseError, AcpRuntimeState, GeminiConfigReply,
+};
+use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::sse_broadcast::PersistDispatchOutcome;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::wire::{Agent, ApiError, GeminiApprovalMode, SessionModelOption, SessionStatus};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const GEMINI_PROVIDER_DEFAULT_EFFORT: &str = "auto";
 const MAX_GEMINI_EFFORT_CHARS: usize = 128;

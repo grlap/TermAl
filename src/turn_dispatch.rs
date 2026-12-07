@@ -39,7 +39,107 @@
 // A deferred Codex MCP config refresh uses that same next-turn detach path,
 // while leaving the current turn's live approval recovery available.
 
-use super::*;
+use crate::acceptance_evaluation_api::acceptance_evaluation_followup_admission_locked;
+use crate::acceptance_named_root_sighting::{
+    EngramNamedRootContinuationKind, NamedRootContinuationDrainContext,
+    NamedRootContinuationLockedGate, NamedRootContinuationOffLockStep,
+    engram_named_root_continuation_authority_unresolved_locked,
+    engram_named_root_continuation_matches_local_locked,
+    ensure_named_root_continuation_opening_binding_locked, record_settled_named_root_continuation,
+};
+use crate::acp::spawn_acp_runtime_with_environment;
+use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
+use crate::claude_compact_hook::ClaudeRoleHookDelivery;
+use crate::claude_spawn::spawn_claude_runtime_with_environment;
+use crate::codex::spawn_codex_runtime_owned_by;
+use crate::codex_rpc::CODEX_MODEL_DISCOVERY_TIMEOUT;
+use crate::coordination_instructions::{
+    InFlightSessionRoleNotice, PendingClaudeRoleHookTurn, format_session_role_notice,
+};
+use crate::delegation_followup_admission::{
+    QueuedFollowupStartFailure, annotate_queued_followup_start_failure,
+    reserved_followup_is_admissible_locked,
+};
+use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
+use crate::delegation_worker_handoff::worker_queued_followup_expanded_text;
+use crate::delegations::{
+    DELEGATION_NO_LONGER_STARTABLE_MESSAGE, delegated_child_dispatch_is_blocked_locked,
+    validate_delegation_followup_child_locked,
+};
+use crate::engram_control_mode::{
+    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
+    queue_has_orphaned_workflow, session_resource_reset_in_progress,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::EngramControlWorkBinding;
+use crate::engram_mcp_config::{
+    EngramMcpRuntimeConfig, claude_runtime_needs_launch, engram_context_fence,
+    engram_mcp_runtime_config_for_session_locked, is_local_root_claude_locked,
+    session_is_acceptance_evaluator_child_locked, session_is_read_only_delegation_child_locked,
+};
+use crate::engram_named_root_release::mark_stale_other_claim_holders_unheld_locked;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::engram_source_roots::{
+    engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
+};
+use crate::federation_executor_delivery::FederationExecutorLiveOwner;
+use crate::file_event_attribution::FileChangeTrackingLifetime;
+#[cfg(test)]
+use crate::human_prompts::run_test_human_drain_capture_hook;
+use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged};
+use crate::human_queue_choices::{HumanResumeOwner, ordinary_known_unpromoted_head};
+use crate::mailbox_continuation_coverage::note_mailbox_continuation_boundary;
+#[cfg(test)]
+use crate::mailbox_relay_dispatch::TEST_MAILBOX_RELAY_AFTER_SEND_REVALIDATION;
+use crate::mailbox_relay_dispatch::{
+    MailboxRelayDrainOwner, consume_mailbox_relay_hold, mailbox_relay_admission_held,
+};
+use crate::mailbox_relay_wakes::MailboxRelayWakeSegment;
+use crate::mailboxes::mailbox_api_error;
+use crate::messages::{
+    cached_message_index_on_record, global_message_index, push_message_on_record,
+    session_message_count,
+};
+use crate::orchestrator_transitions::{
+    build_orchestrator_destination_prompt, orchestrator_template_session_for_runtime_session,
+};
+use crate::owned_codex_server::CodexServerOwnership;
+use crate::project_environment::{
+    AppliedProjectEnvironment, ProjectEnvironment, project_environment_for_session_locked,
+};
+use crate::prompt_delivery::{
+    PromptDeliveryDisposition, ProviderHandoffPrompt, mark_prompt_delivery_promoted,
+};
+use crate::provider_capacity_retry::clear_provider_capacity_retry;
+use crate::queued_prompt_durability::{
+    queued_head_held_for_durability, queued_prompt_held_for_durability,
+};
+use crate::runtime::{
+    AcpPromptCommand, ClaudePromptCommand, CodexPromptCommand, CodexRuntimeCommand,
+    DispatchTurnResult, MailboxNotificationDelivery, PromptImageAttachment, TurnDispatch,
+    codex_fast_service_tier_value,
+};
+use crate::runtime_process_tree::RuntimeResetPreparation;
+use crate::session_interaction::{
+    QueuedPromptRecord, QueuedPromptSource, prioritize_user_queued_prompts,
+    queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
+};
+#[cfg(test)]
+use crate::session_runtime::TestAcpRuntimeOverride;
+use crate::session_runtime::{AcpAgent, AcpRuntimeHandle, RuntimeToken, SessionRuntime};
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turns::{
+    default_claude_approval_mode, default_claude_effort, parse_prompt_image_attachments,
+    prompt_preview_text, stamp_now,
+};
+use crate::wire::{
+    Agent, ApiError, Author, DelegationRecord, DeltaEvent, GeminiApprovalMode, SendMessageRequest,
+    SessionLiveActivity, SessionStatus,
+};
+use crate::wire_messages::{Message, MessageSource, PendingPrompt};
+use anyhow::{Context, Result, anyhow, bail};
+use std::sync::{Arc, mpsc};
+use uuid::Uuid;
 
 pub(crate) struct StartedTurn {
     pub(crate) dispatch: TurnDispatch,

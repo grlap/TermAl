@@ -17,7 +17,13 @@
 // stays focused on the core state model rather than protocol-specific
 // request-body validators.
 
-use super::*;
+use crate::wire::ApiError;
+use crate::wire_messages::{
+    McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
+    UserInputQuestion,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
 
 /// Validates Codex user input answers.
 pub(crate) fn validate_codex_user_input_answers(

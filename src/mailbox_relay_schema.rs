@@ -1,7 +1,17 @@
 // Additive coordination storage for native relay ownership, not message replicas.
 // Historical coordination schemas remain frozen; only this schema owns relay rows.
 
-use super::*;
+use crate::federation_identity::FederationPeerSnapshot;
+use crate::mailbox_relay_dispatch::validate_mailbox_relay_wake_peer;
+use crate::mailbox_relay_protocol::{
+    MailboxRelayConversation, MailboxRelayWake, mailbox_relay_uuid, valid_mailbox_relay_id,
+    valid_mailbox_relay_name,
+};
+use crate::mailbox_relay_store::HomeMailboxRelayWakeFormat;
+use crate::mailbox_relay_wakes::decode_stored_mailbox_relay_wake;
+use crate::mailboxes::{MAX_MAILBOX_METADATA_BYTES, MailboxAppendReceipt};
+use anyhow::{Context, Result, anyhow, bail};
+use uuid::Uuid;
 
 pub(crate) const MAILBOX_RELAY_SCHEMA_SQL: &str = "
     CREATE TABLE mailbox_relay_store (

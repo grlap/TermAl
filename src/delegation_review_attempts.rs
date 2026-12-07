@@ -1,7 +1,33 @@
 // Immutable terminal custody under the existing delegated-review mailbox owner.
 // Submission envelopes remain untouched. No primary history vector or new store.
 
-use super::*;
+use crate::delegation_review_custody::{
+    REVIEW_CUSTODY_SLOT_KIND, ReviewCustodySlot, ReviewPublicationProof, decode_review_slots,
+    decode_review_slots_with_chain, decode_review_value, encode_review_value, review_candidate_id,
+    review_capacity_error, review_publication_head, review_slot_rows_on,
+};
+use crate::delegation_review_results::{
+    delegation_review_result_idempotency_key, validated_review_submission_envelope,
+};
+use crate::delegations::{
+    delegation_child_authoritative_output, delegation_child_output_before_prompt,
+    delegation_is_terminal, delegation_result_for_policy, delegation_result_output_page,
+    find_parent_delegation_index_locked, validate_delegation_result_output_page,
+};
+use crate::federation_crypto::{federation_mac, federation_random};
+use crate::mailboxes::{
+    MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxIdempotencyRecord, MailboxStore,
+    begin_mailbox_write, mailbox_api_error,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::{
+    ApiError, DelegationMode, DelegationRecord, DelegationResult, DelegationResultOutputResponse,
+    DelegationResultResponse, DelegationResultSelection, DelegationStatus, DelegationWritePolicy,
+    RetainedReviewAttemptIdentity,
+};
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 pub(crate) const REVIEW_ATTEMPT_TOPIC: &str = "delegation-review-terminal/v1";
 pub(crate) const REVIEW_ATTEMPT_KEY_PREFIX: &str = "delegation-review-terminal-v1";
 pub(crate) const REVIEW_ATTEMPT_AUTH_KEY: &str = "delegation_review_terminal_auth_v1";

@@ -1,7 +1,32 @@
 // Explicit evaluator reuse: reserves the existing submission/follow-up boundary
 // before reads, then transfers a fully prepared target after its durable ACK.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    AcceptanceEvaluationTargetSeed, acceptance_evaluation_payload_digest,
+};
+#[cfg(test)]
+use crate::acceptance_evaluation_api::acceptance_test_before_attempt_install;
+use crate::acceptance_evaluation_api::{
+    AcceptanceEvaluationSubmissionInFlight, AcceptanceEvaluationSubmitAuthority,
+    RequestAcceptanceEvaluationRequest, acceptance_evaluation_host_target_locked,
+    acceptance_evaluation_target_admission_locked,
+};
+use crate::acceptance_evaluation_attempts::{
+    AcceptanceEvaluationPreparedBrief, AcceptanceEvaluationPreviousAttempt,
+    MAX_ACCEPTANCE_EVALUATOR_ATTEMPTS, acceptance_evaluation_attempt_prompt,
+    acceptance_evaluation_ordinal_key, next_acceptance_attempt_sequence,
+};
+use crate::acceptance_evidence_recovery::AcceptanceEvidenceRecovery;
+use crate::acceptance_retired_checks::AcceptanceRetiredCheckSnapshot;
+use crate::delegations::MAX_DELEGATION_PROMPT_BYTES;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::AppState;
+use crate::wire::{
+    AcceptanceEvaluationMode, AcceptanceEvaluationSubmission, ApiError, DelegationMode,
+    DelegationRecord, DelegationStatus, DelegationWritePolicy,
+};
+use anyhow::Result;
+use std::sync::{Arc, Mutex};
 pub(crate) struct AcceptanceEvaluationReuseReservation {
     pub(crate) previous: DelegationRecord,
     pub(crate) _guard: AcceptanceEvaluationSubmissionInFlight,

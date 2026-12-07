@@ -1,4 +1,77 @@
-use super::*;
+use crate::Mode;
+use crate::acceptance_evaluation::{
+    SubmitAcceptanceEvaluationRequest, compact_acceptance_evaluation_request_result,
+};
+use crate::acceptance_evaluation_api::{
+    TERMAL_EVALUATE_ACCEPTANCE_TOOL_NAME, TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_QUALIFIED_TOOL_NAME,
+    TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_DESCRIPTION,
+    TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME, acceptance_evaluation_request_tool_definition,
+    acceptance_evaluation_submit_tool_definition,
+};
+use crate::acceptance_evaluation_replay::acceptance_evaluation_replay_tool_definition;
+use crate::acceptance_evidence_recovery::{
+    ReadAcceptanceEvidenceRequest, TERMAL_READ_ACCEPTANCE_EVIDENCE_QUALIFIED_TOOL_NAME,
+    TERMAL_READ_ACCEPTANCE_EVIDENCE_TOOL_DESCRIPTION, TERMAL_READ_ACCEPTANCE_EVIDENCE_TOOL_NAME,
+    acceptance_evidence_read_tool_definition,
+};
+use crate::claude_read_only_git::merge_read_only_git_environment;
+use crate::coordination_board::{COORDINATION_BOARD_MAX_KEY_BYTES, CoordinationBoardSetReceipt};
+use crate::coordination_cli::coordination_cli_help;
+use crate::coordination_instructions::TERMAL_MAILBOX_GUIDANCE;
+use crate::delegation_mcp_durability_pending::{
+    TermalDurabilityPendingError, mcp_json_rpc_durability_pending_error,
+};
+use crate::delegation_mcp_named_root_release::named_root_release_tool_definition;
+use crate::delegation_mcp_source_root::source_root_tool_definition;
+use crate::delegation_mcp_timeouts::DelegationLongCall;
+use crate::delegation_mcp_timeouts::{
+    termal_delegation_mcp_codex_tool_timeout_secs, termal_delegation_outcome_is_unknown,
+    termal_delegation_turn_delivery_budget, termal_delegation_unknown_outcome,
+    termal_delegation_wait_poll_sleep,
+};
+use crate::delegation_mcp_unknown_outcome::{
+    mailbox_unknown_outcome_envelope, mcp_json_rpc_unknown_outcome_error,
+};
+use crate::delegation_review_results::DELEGATION_REVIEW_RESULT_SCHEMA_VERSION;
+use crate::engram_mcp_config::{
+    ENGRAM_AGENT_PROCESS_ENV_NAMES, ENGRAM_MCP_READ_TOOLS, ENGRAM_MCP_SERVER_NAME,
+    ENGRAM_REQUIRED_AGENT_PROCESS_ENV_NAMES, session_is_acceptance_evaluator_child_locked,
+    session_is_read_only_delegation_child_locked,
+};
+use crate::federation_mailbox_alias::FederationMailboxAlias;
+use crate::federation_mailbox_bridge::{
+    mailbox_peer_session_listing, mailbox_reference_handle,
+    resolve_domain_mailbox_reference_with_basis,
+};
+use crate::federation_mailbox_participation::federation_directory_alias_available;
+use crate::mailbox_test_request::{
+    MailboxTestRequest, mailbox_test_request_input_schema, validate_mailbox_test_request,
+};
+use crate::mailboxes::{MailboxAppendReceipt, MailboxReadResponse, MailboxSummary};
+use crate::output_encoding::OutputLimitResponse;
+use crate::project_environment::{
+    AppliedProjectEnvironment, project_environment_for_session_locked, project_environment_key,
+};
+use crate::queue_resume_all::RESUME_PAUSED_CALL_TIMEOUT;
+use crate::remote_ssh::encode_uri_component;
+use crate::runtime::session_stable_retry_delay;
+#[cfg(test)]
+use crate::runtime::session_stable_retry_jitter_percent;
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::test_run_remote_waits::remote_test_run_reference;
+use crate::wire::{Agent, CodexApprovalPolicy, DelegationWritePolicy};
+use crate::wire_messages::{McpElicitationRequestMode, McpElicitationRequestPayload};
+use anyhow::{Context, Result, anyhow, bail};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::Path as FsPath;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 pub(crate) const TERMAL_DELEGATION_MCP_SERVER_NAME: &str = "termal-delegation";
 pub(crate) const TERMAL_DELEGATION_MCP_COMPACT_TOOLS_FLAG: &str = "--compact-tools";

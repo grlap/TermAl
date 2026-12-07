@@ -5,7 +5,16 @@
 // done-summary hint. This file owns the DTOs plus the formatters that
 // build their text from a compact SessionRecord projection / GitStatusResponse.
 
-use super::*;
+use crate::messages::{SESSION_IN_MEMORY_MESSAGE_LIMIT, session_message_count};
+use crate::remote_ssh::encode_uri_component;
+use crate::state::SessionRecord;
+use crate::test_run_cards::test_run_card_preview_text;
+use crate::turns::{make_preview, prompt_preview_text};
+use crate::wire::{ApiError, ApprovalDecision, Author, CommandStatus, Project, SessionStatus};
+use crate::wire_git::GitStatusResponse;
+use crate::wire_messages::{InteractionRequestState, Message, parallel_agents_preview_text};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 /// Temporary operational kill switch. Digest requests previously amplified
 /// resource pressure into process-wide state-lock stalls, so both HTTP handlers

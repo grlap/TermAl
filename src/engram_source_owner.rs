@@ -1,5 +1,30 @@
 // The configured program supplies Engram's complete source_id for a requested root.
-use super::*;
+use crate::api::run_blocking_api;
+use crate::bounded_read_process::{
+    BoundedReadCommand, run_engram_bounded_read_command_with_stderr_limit,
+};
+use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
+use crate::engram_host_launch::{engram_host_workdir, resolve_engram_source_program};
+use crate::engram_source_command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourceObservation,
+    EngramSourcePhasePlan, engram_source_before_deadline, engram_source_command_args,
+    engram_source_issue_now, parse_engram_source_observation,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::output_encoding::Json;
+use crate::paths::normalize_user_facing_path;
+use crate::state::{AppState, StateInner};
+use crate::turns::{EngramHostSettings, LOCAL_REMOTE_ID};
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::{Context, Result, bail};
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, LazyLock};
 static ENGRAM_SOURCE_OWNER_PERMITS: LazyLock<Arc<tokio::sync::Semaphore>> =
     LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2)));
 

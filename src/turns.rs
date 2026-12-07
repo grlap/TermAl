@@ -10,7 +10,45 @@ The REPL path and the server path share the same recorder vocabulary so each
 agent integration only needs one normalization layer.
 */
 
-use super::*;
+use crate::MAX_IMAGE_ATTACHMENT_BYTES;
+use crate::codex_bin::codex_command;
+use crate::codex_home::prepare_termal_codex_home;
+use crate::codex_rpc::{
+    CODEX_MODEL_DISCOVERY_TIMEOUT, codex_initialize_params, read_codex_model_options,
+};
+use crate::federation_identity::FederationSettings;
+use crate::gemini::default_gemini_effort_preference;
+use crate::opencode::normalize_opencode_model;
+use crate::recorders::TurnRecorder;
+use crate::repl_codex::{
+    ReplCodexSessionState, pump_repl_codex_turn, remember_repl_codex_thread_id,
+    send_repl_codex_json_rpc_request, shutdown_repl_codex_process, spawn_repl_codex_stdout_reader,
+};
+use crate::runtime::{
+    PromptImageAttachment, TurnConfig, codex_fast_service_tier_value, codex_sandbox_policy_value,
+    json_rpc_notification_message, unresolved_codex_fast_error, write_codex_json_rpc_message,
+};
+use crate::session_crud::{MAX_DEFAULT_MODEL_CHARS, validate_claude_default_model_preference};
+use crate::session_runtime::AcpAgent;
+use crate::state::normalize_local_user_facing_path;
+use crate::wire::{
+    Agent, ApiError, ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy,
+    CodexReasoningEffort, CodexSandboxMode, CursorMode, GeminiApprovalMode, KimiApprovalMode,
+    OpenCodeApprovalMode, SendMessageAttachmentRequest, TelegramUiConfig,
+    telegram_ui_config_is_default,
+};
+use crate::wire_messages::MessageImageAttachment;
+use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine as _;
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use shared_child::SharedChild;
+use std::io::{BufRead, BufReader};
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Runs a blocking turn for the selected agent.
 pub(crate) fn run_turn_blocking(

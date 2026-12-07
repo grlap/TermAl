@@ -2,7 +2,21 @@
 // Does not expose control actions through L1 or activate satellites implicitly.
 // New O1 handlers composed into main.rs's existing local API router.
 
-use super::*;
+use crate::federation_onboarding_archive::retire_federation_probe;
+use crate::federation_onboarding_engram::FederationEngramProbeCommand;
+use crate::federation_onboarding_record::FederationOnboardingReport;
+use crate::federation_onboarding_verify::verify_federation_satellite;
+use crate::federation_registry::FederationPeerRecord;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_snapshots::federation_snapshot_locked;
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

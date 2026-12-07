@@ -2,7 +2,10 @@
 // Does not authenticate a caller or accept operator commands from a satellite.
 // New O1 protocol beside federation_protocol.rs; not an executor-proxy split.
 
-use super::*;
+use crate::federation_identity::{FederationHostIdentity, FederationPeerSnapshot};
+use crate::federation_image_identity::FederationImageObservation;
+use crate::federation_registry::FederationExecutionProfile;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

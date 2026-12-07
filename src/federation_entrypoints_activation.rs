@@ -1,7 +1,23 @@
 // Explicit central activation. An existing verified report is consumed as
 // evidence, while Greg's authorization remains the recorded process rule.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_entrypoints_protocol::{
+    federation_entrypoint_peer, federation_entrypoint_verified,
+};
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot,
+};
+use crate::federation_registry::federation_next_generation;
+use crate::output_encoding::Json;
+use crate::persist_federation_image::federation_persist_image;
+use crate::persisted_state::PersistedState;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
 
 pub(crate) async fn activate_federation_satellite_route(
     AxumPath(id): AxumPath<String>,

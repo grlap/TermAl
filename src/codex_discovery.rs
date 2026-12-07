@@ -13,7 +13,22 @@
 // Extracted from state.rs into its own module so state.rs
 // stays focused on the core state model.
 
-use super::*;
+use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
+use crate::messages::session_message_count;
+use crate::session_interaction::{set_record_codex_thread_state, set_record_external_session_id};
+use crate::shared_codex_profile::SharedCodexProfile;
+use crate::state::SessionRecord;
+use crate::state_inner::is_delegated_child_bootstrap_title;
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{
+    CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, CodexThreadState, Project,
+    SessionStatus,
+};
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 
 /// Represents discovered Codex thread.
 #[derive(Clone, Debug, PartialEq, Eq)]

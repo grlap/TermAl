@@ -2,7 +2,11 @@
 // Owns read models and strict required-field validation, not CLI execution,
 // host reader selection, work mutation, or HTML rendering.
 
-use super::*;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

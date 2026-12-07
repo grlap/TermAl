@@ -2,7 +2,9 @@
 // projections. Does not sample, infer link authority, persist, or recover peers.
 // New bridge adapter; runtime and projection owners remain unchanged.
 
-use super::*;
+use super::TermalDelegationMcpBridge;
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
 const AGENT_FEDERATION_SOURCE_BYTES: u64 = 18 * 1024 * 1024;
 const AGENT_FEDERATION_OUTPUT_BYTES: usize = 1024 * 1024;
 

@@ -6,7 +6,54 @@
 // Failed attempts retain the exact handles. Kill-on-close is a backstop, not
 // evidence; an unresolved launch continues to gate later dedicated launches.
 
-use super::*;
+#[cfg(windows)]
+use crate::engram_control_mode::ordinary_queue_position;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::host_command::Command;
+use crate::human_prompts::{
+    HumanPromptOwnerChanged, HumanResetTarget, require_human_runtime_reset_owner,
+};
+#[cfg(windows)]
+use crate::human_prompts::{capture_human_reset_resume, transfer_human_reset_resume};
+use crate::human_queue_choices::HumanResumeOwner;
+#[cfg(windows)]
+use crate::prompt_delivery::{discard_deferred_stop_callbacks, settle_retired_runtime_attempt};
+#[cfg(windows)]
+use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+#[cfg(all(windows, test))]
+use crate::runtime::AcpPendingRequestMap;
+#[cfg(windows)]
+use crate::session_interaction::clear_all_pending_requests;
+#[cfg(all(windows, test))]
+use crate::session_lifecycle::TestStopFenceGate;
+#[cfg(windows)]
+use crate::session_runtime::{RuntimeToken, kill_child_process};
+#[cfg(windows)]
+use crate::state::RuntimeStopOwnerKind;
+use crate::state::{AppState, SessionRecord, StateInner};
+#[cfg(windows)]
+use crate::terminal::{
+    TerminalProcessTree, configure_terminal_process_tree, create_terminal_job_object,
+    terminate_terminal_job,
+};
+use crate::turn_dispatch::{QueuedResumeIntent, ordinary_queue_dispatch_is_held};
+#[cfg(windows)]
+use crate::wire::{Agent, SessionStatus};
+use anyhow::{Context, Result, anyhow, bail};
+#[cfg(windows)]
+use serde_json::json;
+use shared_child::SharedChild;
+#[cfg(windows)]
+use std::io;
+use std::sync::Arc;
+#[cfg(all(windows, test))]
+use std::sync::mpsc::Sender;
+#[cfg(windows)]
+use std::sync::{Condvar, Mutex};
+#[cfg(windows)]
+use std::time::Duration;
+#[cfg(windows)]
+use uuid::Uuid;
 pub(crate) enum RuntimeResetPreparation {
     Ready,
     Held,

@@ -36,7 +36,26 @@
 // instance-level state machine that routes transitions into that
 // machinery.
 
-use super::*;
+use crate::api::deliver_turn_dispatch;
+use crate::orchestrator_transitions::{
+    acknowledge_pending_orchestrator_transition, build_orchestrator_destination_prompt,
+    mark_deadlocked_orchestrator_instances, next_pending_transition_action,
+};
+use crate::orchestrators::{
+    OrchestratorInstanceStatus, PendingTransitionAction, stamp_orchestrator_template_now,
+};
+use crate::session_interaction::{
+    QueuedPromptSource, clear_stopped_orchestrator_queued_prompts,
+    queue_orchestrator_prompt_on_record, record_has_archived_codex_thread,
+};
+use crate::session_runtime::SessionRuntime;
+use crate::state::{AppState, SESSION_NOT_RUNNING_CONFLICT_MESSAGE, StopSessionOptions};
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, SessionStatus, StateResponse};
+use crate::wire_messages::PendingPrompt;
+use anyhow::{Result, anyhow};
+use axum::http::StatusCode;
+use std::collections::{HashMap, HashSet};
 
 impl AppState {
     /// Pauses orchestrator instance.

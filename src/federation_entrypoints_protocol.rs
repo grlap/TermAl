@@ -1,7 +1,27 @@
 // Central placement and authenticated satellite binding command vocabulary.
 // The native token is a recreation fence, never an agent or proxy identity.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot, FederationRole,
+    FederationSettings, validate_federation_reference,
+};
+use crate::federation_mailbox_protocol::{FederationMailboxBinding, FederationMailboxParticipant};
+use crate::federation_placement::{FederationPlacement, FederationPlacementState};
+use crate::federation_registry::FederationState;
+use crate::federation_runtime::FederationPeerHandle;
+use crate::persist_federation_image::federation_committed_image_matches;
+use crate::persisted_state::PersistedSessionRecord;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, PersistRequest};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

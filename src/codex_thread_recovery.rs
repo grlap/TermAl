@@ -1,7 +1,26 @@
 // Owns fail-closed recovery from definitive thread-store resume failures.
 // Never edits rollout files or treats timeouts/transport loss as lost history.
 
-use super::*;
+use crate::codex::{
+    CodexThreadSetupRequest, SHARED_CODEX_THREAD_SETUP_TIMEOUT, SharedCodexStdinContextState,
+    handle_shared_codex_prompt_command_result,
+    handle_shared_codex_thread_setup_response_error_if_current,
+    start_shared_codex_thread_setup_request,
+};
+use crate::messages::push_session_markdown_note_on_record;
+use crate::runtime::{
+    CodexPendingRequestMap, CodexResponseError, CodexRuntimeCommand, SharedCodexSessionMap,
+    SharedCodexThreadMap,
+};
+use crate::session_interaction::set_record_external_session_id;
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::wire::SessionStatus;
+use anyhow::Result;
+use std::io::Write;
+use std::path::Path as FsPath;
+use std::sync::mpsc::Sender;
+use uuid::Uuid;
 
 pub(crate) fn is_lost_codex_rollout_error(error: &CodexResponseError) -> bool {
     let CodexResponseError::JsonRpc(detail) = error else {

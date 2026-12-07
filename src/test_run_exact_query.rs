@@ -2,7 +2,19 @@
 // Does not publish the index, scan history, or decide persistence durability.
 // Split from test_runs_api.rs so native filesystem checks stay off the state lock.
 
-use super::*;
+use crate::state::AppState;
+use crate::test_run_compaction::test_run_unavailable_artifact;
+use crate::test_run_observations::test_run_enrich_artifact_summary;
+use crate::test_run_registration::{
+    TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registered_fallback,
+    test_run_registration_view,
+};
+use crate::test_runs::{TestRunSummary, test_run_effective_project_id};
+use crate::test_runs_disk::TestRunDisk;
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::fs;
+use std::sync::Arc;
 pub(crate) struct TestRunExactQuery {
     pub(crate) run: TestRunSummary,
     pub(crate) disk: Option<Arc<TestRunDisk>>,

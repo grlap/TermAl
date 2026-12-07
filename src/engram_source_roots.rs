@@ -12,7 +12,71 @@
 // (`engram_held_claims.rs`) or the MCP tool definition (`delegation_mcp.rs`).
 // New file.
 
-use super::*;
+use crate::acceptance_named_root_sighting::{
+    EngramNamingWorkInFlightGuard, prune_invalid_named_root_continuations_for_work_locked,
+    record_engram_root_named_in_turn,
+};
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::capture_lifetime::CaptureLifetime;
+use crate::declared_run_observer::declared_run_opening_notice;
+use crate::delegations::MAX_DELEGATION_CWD_CHARS;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_carried_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
+use crate::engram_check_paths::{
+    EngramShellMove, engram_canonical_path_key, engram_exact_path_key, engram_msys_drive_path,
+    engram_network_path, engram_shell_move,
+};
+use crate::engram_host_adapter::{
+    ENGRAM_MAX_CALL_TIMEOUT_MS, ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT,
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramExecutionSourceBasis, EngramSessionState,
+    engram_project_for_session_locked,
+};
+use crate::engram_named_root_binding::{
+    EngramAcknowledgedRootBinding, EngramNamedRootEndReason, EngramNamedRootEvent,
+    EngramNamedRootKind, EngramNamedRootState, EngramRootIntentAssociation, EngramRootReadFence,
+    EngramRootRetirement, EngramWorkNamingChange, EngramWorkNamingToken, engram_named_at_matches,
+    engram_root_event_matches_state, engram_root_journal, engram_root_retirement_for_state,
+    engram_work_naming_change,
+};
+use crate::engram_named_root_reclamation::{
+    ENGRAM_ROOT_RECLAMATION_INTERVAL, engram_completed_own_root_clear_locked,
+    engram_named_root_capacity, engram_root_pass_attempt_text,
+};
+use crate::engram_named_root_release::{
+    engram_named_root_association, engram_named_root_own_session_authorized,
+    engram_named_root_reclamation_text, mark_stale_other_claim_holders_unheld_locked,
+};
+use crate::engram_one_call::{engram_one_call_offered_up_front, engram_one_call_reads};
+use crate::engram_retained_run_settlement::engram_retained_runs_notice_locked;
+use crate::engram_root_authority::{
+    EngramAuthorityPhase, EngramNamingReadContext, EngramRootEvidenceUncertainty,
+    EngramRootReconcileFailure, engram_authority_work_unresolved, engram_same_recovery_run,
+    retire_engram_retained_history_repair_lines_locked,
+};
+use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
+use crate::engram_source_command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_unadmitted_lifecycle::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
+use crate::output_encoding::Json;
+use crate::pinned_git_read::PinnedGitRead;
+use crate::runtime::TurnDispatch;
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::test_runs_disk::test_runs_git_common_dir;
+use crate::wire::{
+    ApiError, DelegationAcceptanceEvaluation, DurabilityPendingOperation, SessionStatus,
+};
+use anyhow::{Result, anyhow};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// At most this many named roots are kept host-wide. A full list refuses a
 /// new name rather than evict one: an evicted entry would silently send its

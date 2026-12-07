@@ -2,7 +2,32 @@
 // Local retirement ends retries while retaining the original unknown write;
 // it cannot manufacture a producer refusal or a submitted judgment.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION, SubmitAcceptanceEvaluationRequest,
+    SubmitAcceptanceEvaluationVerdict, acceptance_basis_word, acceptance_brief_text,
+    acceptance_verdict_word,
+};
+use crate::acceptance_evaluation_api::{
+    AcceptanceEvaluationSubmitAuthority, acceptance_evaluation_attempt_index_locked,
+};
+use crate::acceptance_evaluation_attempts::{
+    ACCEPTANCE_LOCAL_RETIREMENT_CODE, AcceptanceEvaluationAttemptHistory,
+    AcceptanceEvaluationDefinitiveRefusal, MAX_ACCEPTANCE_EVALUATOR_ATTEMPTS,
+};
+use crate::acceptance_evaluation_citation_retry::{
+    AcceptanceCitableAlternatives, AcceptanceEvaluationCitationRetry,
+    acceptance_citation_retry_allowed,
+};
+use crate::acceptance_evidence_selection::AcceptanceEvidenceIdentity;
+use crate::delegations::truncate_chars;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::AppState;
+use crate::wire::{
+    AcceptanceEvaluationOpenWrite, AcceptanceEvaluationSubmission, ApiError,
+    DelegationAcceptanceEvaluation,
+};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 const MAX_ACCEPTANCE_REFUSED_SUBMISSIONS: usize = MAX_ACCEPTANCE_EVALUATOR_ATTEMPTS as usize * 2;
 
 /// A bounded requester view, not an Engram evaluation or an admission receipt.

@@ -1,7 +1,41 @@
 // Private evaluation source admission and immutable subprocess handoff.
 // Identity remains the existing owner object; paths and summaries are not identities.
 
-use super::*;
+use crate::acceptance_committed_input::AcceptanceCommittedInputAdmission;
+use crate::acceptance_evaluation::{
+    AcceptanceEvaluationRunOutcome, acceptance_brief_text, acceptance_evaluation_payload_digest,
+    acceptance_source_workspace, classify_acceptance_evaluation_run,
+};
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_SOURCE_CAPTURE_LIMIT, validate_acceptance_evaluation_command_size,
+};
+use crate::engram_check_paths::{engram_exact_path_key, engram_worktree_root_path};
+use crate::engram_host_adapter::{
+    ENGRAM_CONTROL_MAX_FRAME_BYTES, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramCliOutput,
+    EngramConnectionConfig, EngramControlRequest, EngramTransportError,
+};
+use crate::engram_named_root_binding::EngramSourceRootState;
+use crate::engram_source_command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, EngramSourcePhasePlan, engram_source_now,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_roots::{EngramBasisPlace, engram_source_root_common_dir};
+use crate::engram_unadmitted_observation::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
+use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::source_capture::bounded_source_capture;
+use crate::state::AppState;
+use crate::wire::{AcceptanceEvaluationOpenWrite, ApiError, DelegationAcceptanceEvaluation};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 #[path = "engram_evaluation_checkpoint.rs"]
 mod engram_evaluation_checkpoint;

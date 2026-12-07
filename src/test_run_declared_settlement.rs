@@ -2,7 +2,17 @@
 // Artifact readers retain verdict ownership; waits only observe whether the
 // original producer has applied that verdict. No verification authority here.
 
-use super::*;
+use super::{TestRunCommandObservation, test_run_runtime_identity};
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_declared_tests::{
+    EngramDeclaredBinding, engram_declared_candidate, engram_declared_words,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram_trx_artifact::{engram_declared_outcome, engram_declared_result};
+use crate::state::{AppState, SessionRecord};
+use crate::test_runs_disk::{test_run_display_path, test_run_path_key};
 
 // A late event may name a previous turn. Reuse only an original binding still
 // retained for this exact observation; current declaration files cannot supply it.

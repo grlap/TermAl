@@ -2,7 +2,28 @@
 // Does not discover aliases or copy mailbox data. Split from
 // federation_mailbox_directory.rs while adding central mailbox participation.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole, FederationSessionIdentity,
+};
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox_identity::{
+    federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
+};
+use crate::federation_mailbox_namespace::refuse_standalone_mailbox_history;
+use crate::federation_mailbox_protocol::{
+    FederationMailboxBinding, FederationMailboxParticipant, federation_mailbox_display_name,
+    federation_mailbox_root_locked,
+};
+use crate::federation_registry::federation_next_generation;
+use crate::mailboxes::mailbox_api_error;
+use crate::persist_federation_image::federation_persist_image;
+use crate::persisted_state::PersistedState;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use uuid::Uuid;
 
 impl AppState {
     /// Local operator/API opt-in. No other session is enrolled by this action.

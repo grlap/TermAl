@@ -1,7 +1,31 @@
 // Owns one enrolled pair's listener/SSH lifetime and authenticated liveness.
 // Does not change enrollment or retry application operations. New, not a split.
 
-use super::*;
+use crate::disable_socket_inheritance;
+use crate::federation_basis::FederationTransportBasis;
+use crate::federation_bounds::FederationBackoff;
+use crate::federation_control_settings::FederationControlSettings;
+use crate::federation_credential_read::{
+    FederationCredentialRead, FederationCredentialResult, federation_validate_credential_basis,
+};
+use crate::federation_credentials::federation_credential_error;
+use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
+use crate::federation_link::{FederationChannel, federation_stale_link};
+use crate::federation_listener::{FederationAuthorityCheck, federation_router};
+use crate::federation_listener_control::serve_federation_control_listener;
+use crate::federation_monitor::{federation_central_monitor, federation_satellite_monitor};
+use crate::federation_onboarding_probe::FederationOnboardingIo;
+use crate::federation_onboarding_routes::FederationOnboardingHost;
+use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
+use crate::federation_runtime::{FederationPeerHandle, FederationPeerHandles};
+use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};
+use crate::remote_ssh::allocate_remote_forward_port;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
 
 pub(crate) async fn federation_serve_peer(
     app: &AppState,

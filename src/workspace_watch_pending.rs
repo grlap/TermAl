@@ -2,7 +2,17 @@
 // overflow widens a notification instead of discarding it. No filesystem I/O
 // or session lookup runs while this structure is locked.
 
-use super::*;
+use super::{
+    WorkspaceEventClass, merge_workspace_file_change_kind, workspace_file_change_kind,
+    workspace_file_event_classification,
+};
+use crate::api_sse::WorkspaceFileChangeKind;
+use crate::paths::normalize_user_facing_path;
+use notify::{Event as NotifyEvent, EventKind as NotifyEventKind};
+use std::collections::BTreeMap;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 pub(crate) const WORKSPACE_PENDING_NODES: usize = 4096;
 pub(crate) const WORKSPACE_PENDING_BYTES: usize = 256 * 1024;
 const WORKSPACE_PENDING_CHILDREN: usize = 64;

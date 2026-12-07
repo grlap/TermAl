@@ -38,7 +38,36 @@
 // crate, which is how `AppState`'s methods are spread over files. tests
 // pinning these behaviors live in `src/tests/codex_threads.rs`.
 
-use super::*;
+use crate::codex_delegation_release::{
+    CODEX_CHILD_ARCHIVE_RPC_TIMEOUT, CODEX_CHILD_UNARCHIVE_RPC_TIMEOUT,
+    CODEX_THREAD_RECONCILIATION_TIMEOUT, CodexDelegationRelease, CodexReleaseOutcome,
+    CodexRestoreOwner,
+};
+use crate::messages::{
+    codex_thread_messages_from_json, push_session_markdown_note_on_record,
+    replace_session_messages_on_record,
+};
+use crate::prompt_delivery::session_has_runnable_queued_prompt;
+use crate::runtime::{CodexResponseError, codex_fast_service_tier};
+use crate::session_interaction::{
+    record_has_archived_codex_thread, set_record_codex_thread_state, set_record_external_session_id,
+};
+use crate::shared_codex_profile::SharedCodexProfile;
+use crate::state::{
+    AppState, codex_approval_policy_from_json_value, codex_reasoning_effort_from_json_value,
+    codex_sandbox_mode_from_json_value, default_forked_codex_session_name,
+    resolve_forked_codex_workdir,
+};
+use crate::turns::make_preview;
+use crate::wire::{
+    Agent, ApiError, CodexThreadState, CreateSessionResponse, DeltaEvent, SessionStatus,
+    StateResponse,
+};
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
 
 impl AppState {
     /// Branches a new local session off an existing codex thread.

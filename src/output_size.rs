@@ -3,7 +3,10 @@
 // Producers only update fixed atomic slots; the existing lifecycle thread
 // drains them into its bounded journal, so delivery never waits for logging.
 
-use super::*;
+use anyhow::Result;
+use axum::response::Response;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const OUTPUT_SIZE_BANDS: [u64; 3] = [16 * 1024 * 1024, 64 * 1024 * 1024, 1024 * 1024 * 1024];
 

@@ -5,7 +5,77 @@
 // Git/artifact reads hold neither. S0 publishes only before prompt handoff,
 // R never moves, and END freezes artifact judgment before later tool events.
 
-use super::*;
+use crate::api::file_content_hash;
+use crate::claude_outstanding_work::{
+    ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance,
+};
+use crate::claude_runtime_turns::unmediated_claude_turn_hides_observations;
+use crate::declared_run_source::{
+    DeclaredRunFirstTool, DeclaredRunSnapshot, DeclaredRunSource, declared_run_snapshot_with_owner,
+    declared_run_source,
+};
+use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_check_recognition::{EngramCheckCommand, EngramCommandExit};
+use crate::engram_declared_tests::{
+    ENGRAM_DECLARATION_FILE, EngramDeclaredBinding, engram_declared_candidate,
+    engram_declared_words,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex,
+};
+use crate::engram_host_launch::{engram_host_workdir, resolve_engram_source_program};
+use crate::engram_named_root_binding::{EngramRootCapture, engram_turn_root_capture_locked};
+use crate::engram_root_authority::{
+    engram_authority_work_unresolved, engram_journal_names_work, engram_same_recovery_run,
+};
+use crate::engram_source_command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourcePhasePlan,
+    engram_source_before_deadline,
+};
+use crate::engram_source_id::{engram_source_id_change_detail, engram_source_id_differences};
+use crate::engram_source_owner::{
+    EngramSourceOwnerAuthority, EngramSourceOwnerPin, engram_source_owner_authority_locked,
+    engram_source_owner_observe_with, engram_source_owner_run,
+};
+use crate::engram_source_roots::engram_work_source_root_for_work;
+use crate::engram_turn_observations::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
+use crate::engram_verification_record::{
+    EngramVerificationRecordCheck, EngramVerificationRecordCheckOutcome,
+    engram_verification_record_declared_check, engram_verification_record_planned_argv,
+    engram_verification_record_write,
+};
+use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::pinned_git_read::{SOURCE_READ_TIMEOUT, SourceReadTimings};
+use crate::session_runtime::RuntimeToken;
+use crate::source_capture::bounded_source_capture;
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::test_run_named_root::{
+    TestRunNamedRoot, TestRunWorktreeKeys, test_run_named_root_fence,
+    test_run_registration_named_binding, test_run_worktree_keys,
+};
+use crate::test_run_observations::{TestRunCommandOrigin, test_run_runtime_identity};
+use crate::test_run_registration::{
+    RegisterTestRunRequest, TEST_RUN_REGISTRATION_DURABILITY_BUDGET,
+    TestRunRegistrationDiagnostics, test_run_registration_deadline, test_run_registration_identity,
+    test_run_timestamp,
+};
+use crate::test_run_registration_target::{
+    test_run_registration_relative_parent, test_run_registration_target,
+};
+use crate::test_runs_disk::{test_run_display_path, test_runs_git_common_dir};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{ApiError, SessionStatus};
+use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use std::{fs, io};
+use uuid::Uuid;
 
 #[path = "declared_run_task_end.rs"]
 mod declared_run_task_end;

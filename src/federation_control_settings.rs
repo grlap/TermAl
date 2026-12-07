@@ -1,7 +1,20 @@
 // Owns immutable control timing and test phase notifications per channel.
 // Does not own global Tokio time or persistence. Split from federation_runtime_io.rs.
 
-use super::*;
+use crate::federation_attestation_budget::{
+    FEDERATION_ATTEST_TIMEOUT, FEDERATION_LINK_STARTUP_TIMEOUT,
+};
+use crate::federation_control_clock::FederationControlClock;
+use crate::federation_crypto::FederationControlFrameFailure;
+#[cfg(test)]
+use crate::federation_http_authenticate::FederationDeadlineExpiry;
+use crate::federation_link::FederationChannel;
+use crate::federation_runtime_io::FederationRuntimeIo;
+use crate::federation_security_context::FederationSecurityContext;
+use crate::wire::ApiError;
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Clone)]
 pub(crate) struct FederationControlSettings {

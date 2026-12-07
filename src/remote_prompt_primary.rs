@@ -1,7 +1,19 @@
 // Exact direct-prompt association owned by the existing primary receipt.
 // No queue, lifecycle, retry loop or retirement authority is owned here.
 
-use super::*;
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::queued_prompt_durability::queued_prompt_durability_content;
+use crate::remote_prompt_authority;
+use crate::remote_prompt_journal::{
+    remote_prompt_invalid_record, remote_prompt_journal_conflict,
+    remote_prompt_operation_id_for_source, remote_prompt_queue_id,
+};
+use crate::remote_prompt_protocol;
+use crate::session_interaction::QueuedPromptSource;
+use crate::state::SessionRecord;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RemotePromptPrimaryAssociation {

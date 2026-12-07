@@ -10,7 +10,15 @@
 // `AppState::new` (`app_boot.rs`) directly, which loaded, recovered and queued
 // a persist of the store before a second process failed to bind its port.
 
-use super::*;
+use crate::app_boot::log_startup_phase;
+use crate::orchestrators::resolve_orchestrator_templates_path;
+use crate::persist::resolve_persistence_path;
+use crate::state::{AppState, normalize_local_user_facing_path};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::OnceLock;
+use std::{fs, io};
 
 /// File in the data directory whose exclusive OS lock marks a running server.
 pub(crate) const SERVER_INSTANCE_LOCK_FILE_NAME: &str = "termal-server.lock";

@@ -3,7 +3,12 @@
 // Bounded read-only projections of the existing executor/PromptDelivery owner.
 // Decoding these values supplies no permission, runtime event or state change.
 
-use super::*;
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 pub(crate) const REMOTE_PROMPT_STATUS_BYTES: usize = 16_384;
 
 #[cfg_attr(not(test), allow(dead_code))]

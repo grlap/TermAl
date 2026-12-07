@@ -5,7 +5,27 @@
 // use the ordinary local operator/OS trust boundary, not the own-caller agent
 // facade or the peer listener. References below are derived views, not records.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_identity::FederationRole;
+use crate::federation_mutations::FederationMutationContext;
+use crate::federation_prompt_policy::{
+    FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
+    FederationPromptScope, federation_prompt_uuid,
+};
+use crate::federation_prompt_policy_current::federation_prompt_dispatch_policy_locked;
+use crate::federation_prompt_policy_rpc::FEDERATION_PROMPT_POLICY_REQUEST_BYTES;
+use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

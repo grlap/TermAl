@@ -19,7 +19,22 @@
 // Extracted from state.rs so state.rs can stay focused on `StateInner`
 // + commit_locked() + SSE broadcasting.
 
-use super::*;
+use crate::MessageSequence;
+use crate::api_sse::{FileChangeSummaryEntry, WorkspaceFileChangeKind};
+use crate::diff_change_set_id;
+use crate::file_event_attribution::FileChangeTrackingLifetime;
+use crate::state::{ACTIVE_TURN_FILE_CHANGE_GRACE, AppState, SessionRecord, StateInner};
+use crate::turns::{
+    infer_command_output_language, shell_language, short_file_name, stamp_now, summarize_error,
+};
+use crate::wire::{
+    ApprovalDecision, Author, ChangeType, CommandStatus, DeltaEvent, SessionQueueDelta,
+    SessionStatus,
+};
+use crate::wire_messages::{InteractionRequestState, Message};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 // Stop writes this exact assistant transcript message; delegation result
 // synthesis treats the same text as a terminal sentinel rather than review

@@ -2,7 +2,22 @@
 // Read only known wire metadata; never clone, serialize or return requests,
 // receipts, identities, error text or connection details, and never open a store.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_host_adapter::{EngramControlWorkBinding, EngramTransportError};
+use crate::engram_named_root_binding::EngramNamedRootState;
+use crate::engram_source_roots::engram_named_predecessor_status;
+use crate::engram_unadmitted_delivery::{
+    EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
+    runtime_observation_row_contains, runtime_observation_session_row,
+};
+use crate::output_encoding::Json;
+use crate::state::{AppState, SessionRecord};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::{Path as AxumPath, State};
+use serde::Serialize;
+use serde_json::Value;
+use uuid::Uuid;
 
 #[derive(Default, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

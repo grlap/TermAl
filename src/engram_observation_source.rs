@@ -1,7 +1,29 @@
 // Complete owner identity for ordinary observations. Legacy text is retained
 // only for decoding saved requests/checkpoints; new captures never invent it.
 
-use super::*;
+use crate::capture_lifetime::without_capture_cancellation;
+use crate::engram_check_paths::{engram_exact_path_key, engram_worktree_root_path};
+use crate::engram_host_adapter::{EngramExecutionSourceBasis, engram_operation_timeout};
+use crate::engram_host_launch::engram_host_workdir;
+use crate::engram_source_command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourcePhasePlan,
+    engram_source_before_deadline, engram_source_now,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_observation_protocol::EngramMeasuredBaseline;
+use crate::engram_source_owner::{engram_source_owner_observe_with, engram_source_owner_run};
+use crate::engram_source_roots::{EngramBasisPlace, engram_source_root_common_dir};
+use crate::engram_unadmitted_capture::EngramRuntimeClosingScope;
+use crate::engram_unadmitted_observation::{
+    ENGRAM_OBSERVATION_MAX_SOURCE_BYTES, engram_observation_text,
+};
+#[cfg(test)]
+use crate::source_capture::SourceBasisRefusal;
+use crate::state::AppState;
+use anyhow::{Result, bail};
+use std::fs;
+use std::path::Path as FsPath;
+use std::time::Duration;
 pub(crate) enum EngramObservationSourceRefusal {
     #[cfg(test)]
     Legacy(SourceBasisRefusal),

@@ -15,7 +15,39 @@ Each adapter translates agent-native protocol events into recorder callbacks so
 the rest of the backend can work with one message model.
 */
 
-use super::*;
+use crate::acp::AcpConfigRefreshReply;
+use crate::claude_compact_hook::ClaudeHookResponse;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude_turn_ownership::ClaudeRetryTicket;
+use crate::codex::SharedCodexTurnStartedWatchdogConfig;
+use crate::codex_launcher_output::{CodexLaunchCalls, CodexLauncherOutput, CodexLauncherTurn};
+use crate::codex_reviewer_mcp::CodexReviewerMcpScope;
+use crate::codex_terminal_effects::SharedCodexTerminalIdentity;
+use crate::codex_terminal_ownership::DeferredCodexTerminal;
+use crate::codex_turn_cleanup::spawn_shared_codex_completed_turn_cleanup_worker;
+use crate::engram_source_roots::EngramOpeningPrompt;
+use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
+use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
+use crate::kimi_read_only::KimiReadOnlyObservations;
+use crate::prompt_delivery::CodexPromptReceipt;
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::turns::summarize_error;
+use crate::wire::{
+    Agent, ApiError, ApprovalDecision, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode,
+    CursorMode, GeminiApprovalMode, SessionModelOption, SessionModelServiceTier,
+};
+use crate::wire_messages::{
+    McpElicitationRequestPayload, MessageImageAttachment, UserInputQuestion,
+};
+use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 /// Deterministic, session-stable jitter percentage in `75..=125`.
 ///

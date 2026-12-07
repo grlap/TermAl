@@ -4,7 +4,35 @@
 // with receipt presentation; its existing owned-observer lifecycle is reused.
 // Presentation confirms receipt of the registered run's historical record.
 
-use super::*;
+use super::runtime_observation_check_owner;
+use crate::capture_lifetime::check_capture_cancellation;
+use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramBindingTarget, EngramControlWorkBinding,
+};
+use crate::engram_source_command::ENGRAM_SOURCE_COMMAND_BUDGET;
+use crate::engram_source_roots::{EngramTurnSourceRoot, EngramWorkSourceRoot};
+use crate::engram_unadmitted_lifecycle::{
+    RegisteredCheckNotice, read_received_registered_check_notices_until,
+    registered_settled_clean_input,
+};
+use crate::engram_verification_record::{
+    EngramVerificationRecordBody, EngramVerificationRecordReceipt,
+    EngramVerificationRecordRunOutcome, TestRunVerificationAck,
+    engram_verification_record_digest_answers, engram_verification_record_frozen,
+    engram_verification_record_is_host_body, engram_verification_record_receipt_check,
+};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, StateInner};
+use crate::test_run_exact_query::test_run_registered_disk_matches;
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_runs::TestRunState;
+use crate::test_runs_disk::{TestRunDisk, test_run_path_key};
+use anyhow::Result;
+#[cfg(test)]
+use std::collections::HashMap;
+use std::path::Path as FsPath;
+use std::time::Duration;
 pub(crate) const RECEIVED_NOTICE_CAPTURE_BUDGET: Duration = ENGRAM_SOURCE_COMMAND_BUDGET;
 /// A settled verification record's own host line. It is never merged into
 /// the check-credit line or cut with it, and never counts toward the

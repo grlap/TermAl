@@ -2,7 +2,20 @@
 // Does not own naming authority, lifecycle reads, publication or retry custody.
 // Retention was split out of engram_named_root_binding.rs.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_host_adapter::EngramAuthorityStoreKey;
+use crate::engram_named_root_binding::{
+    EngramNamedRootJournal, EngramNamedRootKind, engram_named_root_journal_limit,
+};
+use crate::engram_turn_checks::EngramBasisCapture;
+use crate::output_encoding::Json;
+use crate::state::{AppState, StateInner};
+use crate::wire::{AcceptanceEvaluationSubmission, ApiError, DelegationStatus};
+use anyhow::Result;
+use axum::extract::State;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum EngramRootJournalRetention {

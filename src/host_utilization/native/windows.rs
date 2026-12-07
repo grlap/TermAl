@@ -1,6 +1,11 @@
 // Windows whole-host PDH, performance memory, IP Helper and volume APIs.
 // All handles stay on the single sampler thread; no request invokes a probe.
-use super::*;
+use super::{NetworkCounter, Reading};
+use crate::host_utilization::{
+    MAX_INTERFACES, Memory, Metric, Reason, Status, Volume, millis, utc_now,
+};
+use anyhow::Result;
+use std::path::Path as FsPath;
 use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Storage::FileSystem::{

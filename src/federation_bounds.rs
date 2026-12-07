@@ -1,7 +1,12 @@
 // Owns per-peer RPC pressure and reconnect delay, not identity, SSH or routes.
 // New federation transport support; no source was split from another file.
 
-use super::*;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub(crate) struct FederationRpcBound {

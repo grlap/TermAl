@@ -2,7 +2,49 @@
 // Does not persist mailbox data on a satellite or automatically retry mutations.
 // New routing beside mailboxes.rs; the bridge/CLI still use their own host.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_delivery_routes::FederationDeliveryCapability;
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
+use crate::federation_mailbox_alias::FederationMailboxAliasBasis;
+use crate::federation_mailbox_bridge::mailbox_reference_handle;
+use crate::federation_mailbox_errors::{
+    federation_mailbox_error_response, federation_mailbox_upgrade_required,
+};
+use crate::federation_mailbox_identity::federation_mailbox_central_locked;
+use crate::federation_mailbox_namespace::require_domain_mailbox_target;
+use crate::federation_mailbox_participation::FederationMailboxDirectorySnapshot;
+use crate::federation_mailbox_protocol::{
+    FEDERATION_MAILBOX_REQUEST_BYTES, FEDERATION_MAILBOX_SCHEMA_VERSION,
+    FEDERATION_MAILBOX_WIRE_VERSION, FederationMailboxOperation, FederationMailboxParticipant,
+    FederationMailboxProtocol, FederationMailboxRequest, FederationMailboxResponse,
+    federation_mailbox_unavailable,
+};
+use crate::federation_mailbox_reads::{
+    FEDERATION_MAILBOX_FROZEN_KEYS, FEDERATION_MAILBOX_READ_TTL_MS, FederationMailboxClientRead,
+    FederationMailboxReadFlight, federation_mailbox_read_expired,
+};
+use crate::federation_mailbox_rpc::{
+    FEDERATION_MAILBOX_UNKNOWN_OUTCOME, federation_mailbox_unknown_outcome,
+};
+use crate::federation_rpc::FederationRpcRoute;
+use crate::mailboxes::{MailboxReadResponse, MailboxSummary};
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) async fn negotiate_federation_mailboxes(
     AxumPath(session): AxumPath<String>,

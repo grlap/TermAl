@@ -2,7 +2,45 @@
 // reads. Owns child/group and bounded pipe observation, not caller authority,
 // command construction or response parsing. Shared by pinned Git and other host-owned reads.
 
-use super::*;
+#[cfg(not(windows))]
+use crate::bounded_read_cleanup::{
+    UnixBoundedReadGroup, admit_bounded_read_group, finish_bounded_read_group,
+};
+#[cfg(not(windows))]
+use crate::bounded_read_retained::{
+    BoundedReadReapState, remove_reaped_bounded_read, retain_unresolved_bounded_read,
+};
+use crate::capture_lifetime::{
+    capture_deadline, check_capture_cancellation, current_capture_cancellation,
+    register_capture_child,
+};
+#[cfg(windows)]
+use crate::engram_host_adapter::ENGRAM_CALL_WARNING_AFTER;
+#[cfg(not(windows))]
+use crate::engram_host_adapter::engram_command;
+use crate::engram_host_adapter::warn_slow_engram_call;
+#[cfg(any(not(windows), test))]
+use crate::host_command;
+#[cfg(any(not(windows), test))]
+use crate::host_command::Command;
+#[cfg(not(windows))]
+use crate::terminal::terminal_process_group_id;
+#[cfg(any(not(windows), test))]
+use crate::terminal::{TerminalProcessTree, configure_terminal_process_tree};
+#[cfg(windows)]
+use crate::windows_launch;
+#[cfg(windows)]
+use anyhow::bail;
+use anyhow::{Context, Result};
+#[cfg(any(not(windows), test))]
+use shared_child::SharedChild;
+use std::io::{self, Write};
+#[cfg(not(windows))]
+use std::path::Path as FsPath;
+#[cfg(any(not(windows), test))]
+use std::process::Stdio;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 #[derive(Debug)]
 pub(crate) struct BoundedReadFailure {
     pub(crate) stage: &'static str,

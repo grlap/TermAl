@@ -1,7 +1,35 @@
 // Immutable enrollment evidence and current authority for metadata-only relay
 // wake promotion/provider admission. History access has a separate authority.
 
-use super::*;
+use crate::engram_control_mode::{
+    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
+};
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::federation_executor_authority::federation_satellite_central_current_locked;
+use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::federation_identity::{
+    FederationMembershipState, FederationPeerSnapshot, FederationRole,
+};
+use crate::federation_link::{FederationLinkLease, FederationLinkState, federation_stale_link};
+use crate::federation_mailbox_authority::FederationMailboxAdmission;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_snapshots::federation_snapshot_locked;
+use crate::mailbox_relay_protocol::{
+    MailboxRelayHome, MailboxRelayLocator, MailboxRelayWake, same_mailbox_relay_enrollment,
+};
+use crate::mailbox_relay_store::relay_store_error;
+use crate::mailbox_relay_wakes::MailboxRelayWakeSegment;
+use crate::mailboxes::{mailbox_api_error, mailbox_preview};
+use crate::prompt_delivery::receipted_prompt_intent;
+use crate::queued_prompt_durability::{
+    queued_head_held_for_durability, queued_prompt_held_for_durability,
+};
+use crate::runtime::MailboxNotificationDelivery;
+use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::sync::Arc;
 #[cfg(test)]
 std::thread_local! {
     static TEST_MAILBOX_RELAY_AFTER_EVALUATE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };

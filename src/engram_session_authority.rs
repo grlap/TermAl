@@ -15,7 +15,13 @@
 // comparison of a reader's connection, which still needs a full target. New
 // module, split from the builders' shared prefix in engram_host_adapter.rs.
 
-use super::*;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramProjectSettings,
+    engram_project_for_session_locked,
+};
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{DelegationRecord, Project};
 
 /// What a session's binding target is built from, once every predicate that
 /// decides whether it has one has passed.

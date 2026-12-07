@@ -28,7 +28,37 @@
 // Both discovery routes short-circuit to the matching `proxy_remote_*`
 // helper when the session is remote-backed.
 
-use super::*;
+use crate::MAX_FILE_CONTENT_BYTES;
+use crate::api::{
+    api_json_rejection, api_query_rejection, file_content_hash, file_metadata_mtime_ms,
+    run_blocking_api,
+};
+use crate::output_encoding::{
+    Json, ResponseMutationOutcome, json_output_response, output_budget_bytes,
+};
+use crate::paths::{
+    ScopedPathMode, resolve_project_scoped_requested_path,
+    verify_scoped_write_path_after_parent_creation,
+};
+use crate::state::AppState;
+use crate::turns::infer_language_from_path;
+use crate::wire::{
+    AgentCommand, AgentCommandKind, AgentCommandsResponse, ApiError, DelegationMode,
+    DelegationWritePolicy, DirectoryEntry, DirectoryResponse, FileQuery, FileResponse,
+    FileSystemEntryKind, InstructionSearchQuery, InstructionSearchResponse,
+    ResolveAgentCommandRequest, ResolveAgentCommandResponse, WriteFileRequest,
+};
+use crate::workspace_queries::{
+    AgentCommandDelegationMetadata, AgentCommandResolverMetadata, AgentCommandTitleStrategy,
+};
+use anyhow::Result;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::response::Response;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path as FsPath;
+use std::{fs, io};
 
 /// Reads file.
 pub(crate) async fn read_file(

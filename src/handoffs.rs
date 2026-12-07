@@ -13,7 +13,34 @@
 // offer lets that owner act. New module beside test_run_waits.rs and
 // queued_prompt_durability.rs.
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::{EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex};
+use crate::messages::cached_message_index_on_record;
+use crate::output_encoding::Json;
+use crate::persist::{
+    lock_sqlite_state_writer, open_sqlite_state_connection, open_sqlite_state_read_connection,
+    persisted_message_position, sqlite_state_write_lock,
+};
+use crate::queued_prompt_durability::{
+    queue_durable_orchestrator_prompt_on_record, queued_prompt_held_for_durability,
+};
+use crate::session_interaction::record_has_archived_codex_thread;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run_observations::{TestRunCommandObservation, test_run_observation_matches_run};
+use crate::test_runs::{TestRunState, TestRunSummary, TestRunUnknownReason};
+use crate::test_runs_disk::TestRunDisk;
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, SessionStatus};
+use crate::wire_messages::PendingPrompt;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::Path as FsPath;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// How often the watchdog looks at the ledger.
 #[cfg_attr(test, allow(dead_code))]

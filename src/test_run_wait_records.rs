@@ -13,7 +13,28 @@
 // New file, a child module of test_run_waits.rs beside
 // test_run_wait_observations.rs.
 
-use super::*;
+use super::{
+    TEST_RUN_WAIT_PROMPT_MAX_BYTES, TestRunWaitRecord, TestRunWaitRegistrationUnknownReason,
+    TestRunWaitRunLabel, TestRunWaitVerdict,
+};
+use crate::delegations::{
+    DELEGATION_WAIT_RESUME_TRUNCATED_MARKER, truncate_to_byte_limit_with_marker,
+};
+use crate::engram_verification_record::{
+    EngramVerificationRecordLook, EngramVerificationRecordPending, EngramVerificationRecordReceipt,
+    EngramVerificationRecordRunOutcome, EngramVerificationRecordVerification,
+    TestRunVerificationAck, engram_verification_record_registration_bound,
+    verification_binding_retry_detail,
+};
+use crate::state::StateInner;
+use crate::test_run_cards::{TestRunCardUnknownReason, test_run_card_cut};
+use crate::test_run_committed_input::TestRunCommittedInput;
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_runs::{TestRunState, TestRunSummary};
+use crate::test_runs_disk::{TestRunJson, test_run_read_json};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path as FsPath, PathBuf};
 
 /// Most record ids a prompt line names for one run.
 const TEST_RUN_WAIT_RECORD_IDS_MAX: usize = 8;

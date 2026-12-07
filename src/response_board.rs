@@ -7,7 +7,25 @@ message snapshots and an explicit staged/placed state; geometry never doubles
 as workflow state.
 */
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::output_encoding::Json;
+use crate::persist::{
+    lock_sqlite_state_writer, open_sqlite_state_connection, open_sqlite_state_read_connection,
+    sqlite_state_write_lock,
+};
+use crate::persisted_state::PersistedSessionRecord;
+use crate::state::AppState;
+use crate::wire::{Agent, ApiError};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path as FsPath;
+use uuid::Uuid;
 
 pub(crate) const RESPONSE_BOARD_DEFAULT_TAB_ID: &str = "response-board-default";
 pub(crate) const RESPONSE_BOARD_DEFAULT_TAB_NAME: &str = "Board";

@@ -19,7 +19,47 @@
 // Extracted from remote.rs into its own module so remote.rs
 // stays focused on SSH + HTTP transport and terminal stream forwarding.
 
-use super::*;
+use crate::MessageSequence;
+use crate::SessionSequence;
+use crate::claude_outstanding_work::ClaudeOutstandingWork;
+use crate::coordination_instructions::SessionRoleNoticeState;
+use crate::engram_host_adapter::EngramSessionState;
+use crate::federation_mailbox_protocol::new_federation_native_creation_id;
+use crate::ids::LocalProjectId;
+use crate::ids::LocalSessionId;
+use crate::ids::RemoteProjectId;
+use crate::ids::RemoteSessionId;
+use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::messages::{
+    build_message_positions, normalize_prompt_history, prompt_history_from_messages,
+};
+use crate::orchestrators::{OrchestratorInstance, OrchestratorSessionInstance, PendingTransition};
+use crate::persisted_state::PersistedSessionRecord;
+use crate::project_environment::AppliedProjectEnvironment;
+use crate::prompt_delivery::ProviderHandoffObservations;
+use crate::remote::{
+    BlockingHttpResponse, Method, REMOTE_STREAM_LIVE, REMOTE_STREAM_OUTPUT_LIMIT,
+    REMOTE_STREAM_PENDING, RemoteConnection, RemoteRegistry,
+};
+use crate::session_body_sequence::{SessionBodySequence, normalize_body_sequence_pair};
+use crate::session_interaction::{clear_all_pending_requests, sync_codex_thread_state};
+use crate::session_markers::normalize_conversation_marker_color;
+use crate::session_runtime::SessionRuntime;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turns::{
+    RemoteConfig, RemoteTransport, default_codex_approval_policy, default_codex_reasoning_effort,
+    default_codex_sandbox_mode,
+};
+use crate::wire::{
+    ApiError, ConversationMarker, DeltaEvent, RemoteTransportStatus, Session, StateResponse,
+    StateSessionSummary,
+};
+use anyhow::{Context, Result, anyhow};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::io::{BufRead, BufReader};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use uuid::Uuid;
 
 #[path = "remote_summary_compat.rs"]
 pub(crate) mod remote_summary_compat;

@@ -8,7 +8,14 @@
 // New file: the denial text it replaces was one generic sentence inline in
 // claude.rs, so this is new logic, not a code move.
 
-use super::*;
+use crate::claude::{
+    CLAUDE_OPTION_CHECKED_BASH_COMMANDS, CLAUDE_READ_ONLY_BASH_COMMANDS,
+    ClaudeToolPermissionRequest, claude_bash_command_has_background_separator,
+    claude_bash_segment_tokens, claude_bash_tokens_are_read_only, claude_cd_segment_targets_cwd,
+    claude_git_long_option_abbreviates, claude_git_tokens_are_read_only,
+    claude_segment_invokes_git,
+};
+use serde_json::Value;
 
 /// The refusal a read-only Claude child gets for a request the gate denied:
 /// the rule it broke and what it may do instead, so it can adapt in one step

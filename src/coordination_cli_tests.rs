@@ -10,8 +10,11 @@
  * `src/tests/mod.rs`.
  */
 
-use super::delegation_mcp_tests::spawn_test_mcp_http_server;
 use super::*;
+use crate::Mode;
+use crate::delegation_mcp::delegation_mcp_tests::spawn_test_mcp_http_server;
+use crate::mailbox_status_text::mailbox_send_receipt_note;
+use crate::test_temp_root::TestTempRoot;
 
 #[test]
 fn mailbox_relay_review_r2_cli_partial_lists_never_claim_empty_history() {

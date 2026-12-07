@@ -2,8 +2,18 @@
 // Does not wait, signal, retry, expose an API, or grant command admission.
 // Split from the cleanup boundary in bounded_read_cleanup.rs.
 
-#[cfg(any(unix, test))]
-use super::*;
+#[cfg(not(windows))]
+use crate::capture_lifetime::{CaptureCancellation, current_capture_cancellation};
+#[cfg(not(windows))]
+use shared_child::SharedChild;
+#[cfg(any(not(windows), test))]
+use std::collections::VecDeque;
+#[cfg(any(not(windows), test))]
+use std::io;
+#[cfg(any(not(windows), test))]
+use std::sync::Arc;
+#[cfg(not(windows))]
+use std::sync::{Mutex, OnceLock};
 
 #[cfg(any(unix, test))]
 pub(crate) trait BoundedReadRetainedIdentity {

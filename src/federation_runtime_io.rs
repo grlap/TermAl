@@ -1,7 +1,26 @@
 // Owns the OS boundary and timing used by the federation worker.
 // Does not select peers or grant authority. Split from federation_peer.rs.
 
-use super::*;
+use crate::federation_attestation_budget::{
+    FEDERATION_ATTEST_TIMEOUT, FEDERATION_LINK_STARTUP_TIMEOUT, federation_timeout_from_env,
+};
+use crate::federation_control_clock::FederationControlClock;
+use crate::federation_credentials::{
+    FederationTransportCredentials, resolve_federation_credentials,
+};
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
+use crate::federation_process::{FederationSshProcess, start_federation_ssh};
+use crate::federation_ssh_diagnostics::FederationSshDiagnostics;
+use crate::federation_ssh_settlement::FederationOsAccount;
+use crate::federation_worker_observation::FederationWorkerReporter;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::path::Path as FsPath;
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+use std::time::Duration;
 
 // The owned process lends exactly one control stream. A TCP forward's
 // liveness cannot substitute for this ownership boundary.

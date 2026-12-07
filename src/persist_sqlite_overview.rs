@@ -1,7 +1,8 @@
 // Compatibility repair for the retained, unused transcript-overview columns.
 // Schema inventory and defaults stay unchanged; existing values are never backfilled.
 
-use super::*;
+use anyhow::{Context, Result};
+use std::collections::HashSet;
 
 pub(super) fn ensure_sqlite_message_overview_columns(
     connection: &rusqlite::Connection,

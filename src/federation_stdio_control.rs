@@ -1,7 +1,11 @@
 // Owns bounded stdio-to-async buffering for the one owned SSH control stream.
 // Does not open a TCP port or carry keys in logs. New pipe bridge beside federation_process.rs.
 
-use super::*;
+use crate::federation_crypto::FEDERATION_FRAME_LIMIT;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_runtime_io::FederationControlIo;
+use crate::wire::ApiError;
+use anyhow::Result;
 
 pub(crate) fn federation_stdio_control(
     mut input: impl std::io::Write + Send + 'static,

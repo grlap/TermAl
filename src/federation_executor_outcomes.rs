@@ -10,7 +10,28 @@
 // ownership mirror (federation_executor_mirrors.rs) or the receiver's journal,
 // all of which are unchanged. New file.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_executor_journal::{FederationExecutorOperation, federation_executor_read};
+use crate::federation_executor_mirrors::FederationExecutorMirrorAuthority;
+use crate::federation_executor_operation_view::FederationExecutorOperationView;
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
+use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};
+use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
+use crate::federation_mailbox_identity::federation_mailbox_central_checked;
+use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::mailboxes::{MailboxStore, begin_mailbox_write, mailbox_api_error};
+use crate::output_encoding::Json;
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::state::AppState;
+use crate::wire::{ApiError, SessionStatus};
+use anyhow::{Result, anyhow};
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::routing::post;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
 pub(crate) const FEDERATION_EXECUTOR_OUTCOME_ROUTE: &str = "/federation/v1/executor/outcome";
 

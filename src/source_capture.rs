@@ -1,7 +1,12 @@
 // Shared ownership and capacity for read-only source capture workers.
 // Source identity itself is supplied by the configured Engram owner.
 
-use super::*;
+use crate::capture_lifetime::CaptureLifetime;
+use crate::engram_host_adapter::receive_engram_call;
+#[cfg(test)]
+use crate::engram_source_command::SourceTestClock;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// A definitive refusal retained by historical capture paths and Git reads.
 #[derive(Clone, Copy, Debug)]

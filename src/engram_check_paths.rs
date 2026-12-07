@@ -7,7 +7,20 @@
 // marking and the recorder hooks (`engram_turn_checks.rs`), or the toolchain
 // label (`engram_check_toolchain.rs`). Split out of `engram_turn_checks.rs`.
 
-use super::*;
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_line,
+    engram_program_name, engram_shell_words_as,
+};
+use crate::engram_source_roots::{EngramBasisPlace, EngramWorkSourceRoot};
+use crate::engram_write_places::{EngramLostMove, engram_command_position};
+use crate::session_runtime::RuntimeToken;
+use crate::state::SessionRecord;
+use crate::wire::Agent;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 /// `path` as paths of one file system compare in: forward slashes, no
 /// Windows verbatim prefix, no trailing separator, and case-folded where the

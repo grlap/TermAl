@@ -5,7 +5,18 @@ Owns the current telegram-bot.json runtime-only shape, persistence, corrupt-file
 and token redaction used by runtime/client error paths.
 */
 
-use super::*;
+use crate::orchestrators::is_false;
+use crate::telegram_forwarding::clear_forward_next_assistant_message_session_id;
+use crate::telegram_runtime::TelegramBotConfig;
+use crate::telegram_settings::{
+    harden_telegram_bot_file_permissions, telegram_settings_file_guard, write_telegram_bot_file,
+};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path as FsPath, PathBuf};
+use std::{fs, io};
+use uuid::Uuid;
 
 /// Tracks Telegram bot state.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

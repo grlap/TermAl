@@ -7,7 +7,17 @@
 // call it, or the routes (src/mailboxes.rs, src/mailbox_relay_routes.rs).
 // New module beside src/mailboxes.rs, written with this change.
 
-use super::*;
+use crate::mailbox_relay_progress::MailboxRelayProgress;
+use crate::mailbox_status_text::{
+    mailbox_current_status_summary, mailbox_current_status_unavailable_text,
+};
+use crate::mailboxes::MailboxMessage;
+use crate::queue_pause_reason::QueuePauseReason;
+use crate::wire::ApiError;
+use anyhow::{Context, Result};
+use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 
 /// What an exact read observed about one message at `observed_at`: its
 /// current wake state, whether its recipient has acknowledged it (the

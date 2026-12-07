@@ -36,7 +36,15 @@
 //   event dispatcher can silently drop them when a session has been
 //   torn down mid-flight.
 
-use super::*;
+use crate::codex_launcher_output::CodexLaunchCalls;
+use crate::codex_terminal_effects::SharedCodexTerminalIdentity;
+use crate::runtime::{
+    CodexTurnState, SHARED_CODEX_MAX_CONSECUTIVE_BAD_JSON_LINES, SessionRecorderState,
+    SharedCodexCompletedTurnCleanup, SharedCodexSessionMap, SharedCodexSessionState,
+    SharedCodexSessions, reset_recorder_state_fields,
+};
+use std::io::{self, BufRead};
+use std::sync::{Arc, mpsc};
 
 /// Resets the per-turn scratch state so nothing leaks into the next
 /// turn: current agent-message id, streamed text/item-id caches,

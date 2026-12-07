@@ -2,7 +2,28 @@
 // Does not execute peer commands, install tools or operate user sessions. New O1
 // probes reuse bounded_read_process.rs for finite child ownership and reaping.
 
-use super::*;
+use crate::bounded_read_process::run_bounded_read_command;
+use crate::federation_image_identity::{
+    FederationImageObservation, FederationProcessImage, capture_federation_process_image,
+};
+use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
+use crate::federation_onboarding_engram::{
+    FederationEngramProbeCommand, run_federation_engram_probe,
+};
+use crate::federation_onboarding_protocol::FederationPlatformProbe;
+use crate::federation_onboarding_record::FederationEngramOnboardingOutcome;
+use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationExecutionProfile};
+#[cfg(not(windows))]
+use crate::host_command::Command;
+#[cfg(windows)]
+use crate::windows_launch;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone)]
 pub(crate) struct FederationOnboardingIo {

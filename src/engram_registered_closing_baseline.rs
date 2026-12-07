@@ -1,7 +1,29 @@
 // Closing fallback from this turn's original registered owner checks. Reuses
 // terminal preparation; never captures source, sends evidence or waits for it.
 
-use super::*;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::EngramExecutionSourceBasis;
+use crate::engram_named_root_binding::{EngramNamedRootState, EngramSourceRootState};
+use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
+use crate::engram_unadmitted_capture::{EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope};
+use crate::engram_unadmitted_lifecycle::RegisteredCheckNotice;
+use crate::engram_verification_record::{
+    TestRunVerificationAck, engram_verification_record_body_digest,
+    engram_verification_record_build_body, engram_verification_record_frozen,
+    engram_verification_record_producer_refusal, engram_verification_record_row_matches,
+    engram_verification_record_unclassified_stages,
+};
+use crate::state::StateInner;
+use crate::test_run_committed_input::{TestRunCommittedInput, TestRunCommittedInputOutcome};
+use crate::test_run_observations::test_run_runtime_identity;
+use crate::test_run_registration::{TestRunRegistration, test_run_registration_identity};
+use crate::test_runs::TestRunState;
+use crate::test_runs_disk::{TestRunDisk, TestRunJson, test_run_read_json};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::Path as FsPath;
+use std::sync::Arc;
 
 // Off-lock only. Rebuild the ordinary native record from the same bytes the
 // terminal disk read identified, without freezing or sending another record.

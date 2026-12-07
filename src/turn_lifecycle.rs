@@ -43,7 +43,52 @@
 // `src/tests/session_stop.rs` + `src/tests/session_stop_runtime.rs`
 // (invariant pins for deferred replay + stop lifecycle).
 
-use super::*;
+use crate::acceptance_settings::evaluator_usage_limit_slot;
+use crate::api::handoff_prepared_turn_dispatch;
+use crate::codex_events::trace_shared_codex_event;
+use crate::delegations::{
+    DelegationWaitRefresh, consume_delegation_waits_for_stopped_parent_locked,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
+use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
+#[cfg(windows)]
+use crate::messages::session_message_count;
+use crate::messages::{
+    cancel_pending_interaction_messages, clear_active_turn_file_change_tracking,
+    finish_active_turn_file_change_tracking, message_created_delta_parts_for_indices,
+    message_updated_delta_parts_for_indices, push_active_turn_file_changes_on_record,
+    push_message_on_record,
+};
+use crate::orchestrator_transitions::schedule_orchestrator_transitions_for_completed_session;
+use crate::prompt_delivery::{
+    PromptDeliveryOutcome, apply_prompt_delivery_outcome, discard_deferred_stop_callbacks,
+    settle_retired_runtime_attempt,
+};
+use crate::queue_pause_reason::{
+    QueuePauseCause, QueuePauseReason, TurnFailureKind, queue_pause_summary,
+};
+use crate::runtime::{
+    AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
+    CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput,
+};
+use crate::session_interaction::{
+    QueuedPromptSource, approval_preview_text, clear_all_pending_requests,
+    clear_queued_prompts_by_source, set_approval_decision_on_record,
+    set_record_external_session_id, set_user_input_request_state_on_record,
+    sync_session_interaction_state, user_input_request_preview_text,
+};
+#[cfg(windows)]
+use crate::session_runtime::kill_child_process;
+use crate::session_runtime::{DeferredStopCallback, KillableRuntime, RuntimeToken, SessionRuntime};
+use crate::state::{AppState, RuntimeStopOwnerKind, SessionRecord, StateInner, StopSessionOptions};
+use crate::test_run_waits::{
+    TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
+};
+use crate::turns::{make_preview, stamp_now};
+use crate::wire::{ApprovalDecision, Author, SessionStatus};
+use crate::wire_messages::{InteractionRequestState, Message};
+use anyhow::{Result, anyhow};
 
 pub(crate) struct EngramMcpRuntimeRevocationTarget {
     pub(crate) session_id: String,

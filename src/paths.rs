@@ -6,7 +6,17 @@
 // Extracted from api.rs into its own module so the FS-path
 // plumbing is distinct from HTTP handler code.
 
-use super::*;
+#[cfg(target_os = "macos")]
+use crate::host_command::Command;
+use crate::state::AppState;
+use crate::turns::LOCAL_REMOTE_ID;
+#[cfg(windows)]
+use crate::windows_folder_picker;
+use crate::wire::{ApiError, Project};
+use anyhow::Result;
+use std::collections::HashSet;
+use std::path::{Path as FsPath, PathBuf};
+use std::{fs, io};
 
 /// Resolves requested path.
 pub(crate) fn resolve_requested_path(path: &str) -> Result<PathBuf, ApiError> {

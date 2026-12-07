@@ -12,7 +12,16 @@ The HTTP handler (`search_instructions`) and the request/response structs
 `pub(crate)` and imported at the crate root.
 */
 
-use super::*;
+use crate::paths::{normalize_path_best_effort, path_contains};
+use crate::wire::{
+    ApiError, InstructionDocumentInternal, InstructionDocumentKind, InstructionPathStep,
+    InstructionRelation, InstructionRootPath, InstructionSearchGraph, InstructionSearchMatch,
+    InstructionSearchResponse,
+};
+use anyhow::Result;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path as FsPath, PathBuf};
+use std::{fs, io};
 
 /// Searches instruction phrase.
 pub(crate) fn search_instruction_phrase(

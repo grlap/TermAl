@@ -5,7 +5,25 @@ Tracks assistant text cursors, chunk retry state, footer delivery, and selected
 session baselines for Telegram-originated prompts.
 */
 
-use super::*;
+use crate::telegram_clients::{
+    TelegramDigestMessageSender, TelegramMessageSender, TelegramPromptClient,
+    TelegramSessionFetchMessage, TelegramSessionReader, TelegramSessionStatus,
+    termal_error_is_session_not_found,
+};
+use crate::telegram_digest::{
+    edit_or_send_telegram_digest, find_latest_telegram_project_prompt_session,
+    find_telegram_project_prompt_session, find_telegram_project_session, remember_telegram_digest,
+    telegram_digest_hash,
+};
+use crate::telegram_messages::chunk_telegram_message_text;
+use crate::telegram_runtime::TelegramBotConfig;
+use crate::telegram_state::{
+    TelegramAssistantForwardingCursor, TelegramBotState, log_telegram_error,
+    resolve_telegram_active_project_id,
+};
+use anyhow::Result;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 pub(crate) const TELEGRAM_ASSISTANT_CHUNK_SEND_FAILURE_LIMIT: usize = 3;
 

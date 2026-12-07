@@ -4,7 +4,40 @@
 // starting an evaluator outside `termal_evaluate_acceptance` or bypassing
 // any Stop, pause, FIFO, claim, root or sighting check.
 
-use super::*;
+use crate::acceptance_evaluation::AcceptanceEvaluationTask;
+use crate::engram_control_mode::{
+    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
+    session_resource_reset_in_progress,
+};
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
+};
+use crate::engram_named_root_binding::{
+    EngramNamedRootState, engram_root_capture_explained_locked,
+};
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::engram_root_authority::engram_authority_work_unresolved_reason;
+use crate::engram_source_roots::{
+    AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
+    engram_source_root_display, engram_work_source_root_for_claim,
+};
+use crate::engram_unadmitted_lifecycle::ordinary_runtime_observation_enabled;
+use crate::messages::push_message_on_record;
+use crate::prompt_delivery::{
+    QUEUE_REMOVAL_UNSENT_REASON, handing_off_head, queue_receipted_orchestrator_prompt_on_record,
+    settle_removed_handing_off_head,
+};
+use crate::queued_prompt_durability::queued_prompt_held_for_durability;
+use crate::session_interaction::{
+    QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_pending_prompts,
+};
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turn_dispatch::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_dispatch_is_held};
+use crate::turns::stamp_now;
+use crate::wire::{Author, SessionStatus};
+use crate::wire_messages::{Message, PendingPrompt};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

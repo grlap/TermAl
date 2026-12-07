@@ -2,7 +2,15 @@
 // A pass only materializes proven associations; runtime hand-offs keep their
 // existing uncertainty and require separate positive settlement evidence.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_delivery_routes::retry_retained_federation_intent;
+use crate::federation_identity::FederationRole;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::mailboxes::mailbox_api_error;
+use crate::state::AppState;
+use axum::http::StatusCode;
+use std::time::Duration;
 
 #[derive(Default)]
 pub(crate) struct FederationExecutorRecovery {

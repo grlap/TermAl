@@ -2,7 +2,30 @@
 // and engram_host_adapter. Owns receipt admission and diagnostic routes, not
 // settings persistence, runtime revocation, or Engram store repair.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_host_adapter::{
+    ENGRAM_ENABLEMENT_DOCTOR_TIMEOUT, ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey,
+    EngramDoctorControl, EngramProjectSettings, run_engram_diagnostic_within,
+    validate_engram_project_connection_paths,
+};
+#[cfg(test)]
+use crate::engram_readiness_test_seam::staged_test_engram_readiness_output;
+use crate::engram_store_transient::ENGRAM_STORE_TRANSIENT_CODES;
+use crate::output_encoding::Json;
+use crate::paths::normalize_user_facing_path;
+use crate::state::AppState;
+use crate::turns::{EngramHostSettings, LOCAL_REMOTE_ID};
+use crate::wire::{ApiError, Project};
+use crate::work_visualizer::work_database_path;
+use anyhow::Result;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use std::{fs, io};
 
 /// The readiness process budget (Verify, enable on Save), and the one
 /// wall-clock budget all absence probes of a Save share. A slow healthy

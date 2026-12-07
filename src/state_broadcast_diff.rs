@@ -16,7 +16,27 @@
 // marked snapshot. A full snapshot of the same cut accompanies a diff only
 // while legacy connections exist; it carries no mark.
 
-use super::*;
+use crate::orchestrators::OrchestratorInstance;
+use crate::output_encoding::{encode_sse_json, observe_output_limit};
+#[cfg(test)]
+use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
+use crate::state::{
+    SseStreamEvent, StateBroadcastSenders, StateBroadcastWork, forward_state_broadcast_work,
+};
+use crate::state_broadcast_worker::ImmutableStateSnapshot;
+use crate::test_run_transport_projection::TestRunOverviewSnapshot;
+use crate::test_run_waits::TestRunWaitRecord;
+use crate::turns::AppPreferences;
+use crate::wire::{
+    AgentReadiness, CodexState, DelegationStateSummary, DelegationWaitRecord, DeltaEvent, Project,
+    RemoteTransportStatus, StateResponse, StateSessionSummary, WorkspaceLayoutSummary,
+    mirrored_delegation_child_ids, serialize_client_projects_with_engram_status,
+};
+use anyhow::Result;
+use serde::Serialize;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The last cut the broadcaster emitted. Holding the session Arcs keeps their
 /// identity comparable with later cuts: the projection cache mints a new Arc

@@ -25,7 +25,43 @@ in separate files. The crate still compiles as one `include!()`-assembled
 module, so no visibility changes are required.
 */
 
-use super::*;
+use crate::codex_home::resolve_termal_data_dir;
+use crate::cold_transcript::{DelegationLinkCut, sessions_with_live_test_run_cards};
+use crate::delegation_inventory::{
+    DelegationInventoryState, delegation_inventory_file_identity, delegation_inventory_fingerprint,
+    delegation_inventory_hash_row, verify_delegation_inventory_source,
+};
+use crate::federation_image_identity::FederationImageFileIdentity;
+use crate::persist_federation::{bind_loaded_federation, write_federation_host_generation};
+use crate::persist_federation_image::verify_federation_write;
+use crate::persist_fence::PersistSessionWriteStamp;
+use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
+use crate::persist_observer::{
+    persist_commit_transaction_observed, persist_observe_metadata_commit, persist_observe_payload,
+    persist_observe_phase, persist_observe_session_rejections,
+};
+#[cfg(test)]
+use crate::persist_observer::{persist_observe, persist_observed_us};
+use crate::persist_tick_timings::PersistTickTimings;
+use crate::persisted_state::{PersistedSessionRecord, PersistedState};
+use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
+#[cfg(all(not(windows), test))]
+use crate::test_temp_paths::{remove_test_directory, test_temp_dir};
+use crate::wire::DelegationRecord;
+use crate::wire_messages::Message;
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
+use sha2::Digest;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::time::Duration;
+use std::{fs, io};
+use uuid::Uuid;
 
 #[path = "persist_boot_timings.rs"]
 mod persist_boot_timings;

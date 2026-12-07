@@ -2,7 +2,16 @@
 // Does not append messages, authorize domain callers or deliver remote wakes.
 // Split from mailboxes.rs so central routing reuses the existing local behavior.
 
-use super::*;
+use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
+use crate::mailboxes::{
+    MailboxAppendInput, MailboxAppendReceipt, MailboxAppendResult, MailboxDispatchOutcomeRecord,
+    mailbox_notification_text,
+};
+use crate::runtime::DispatchTurnResult;
+use crate::state::AppState;
+use crate::wire::{ApiError, SendMessageRequest};
+use crate::wire_messages::MailboxMessageSource;
+use anyhow::Result;
 
 impl AppState {
     pub(crate) fn finish_mailbox_append_and_notify(

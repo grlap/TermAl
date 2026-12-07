@@ -1,7 +1,24 @@
 // Owns peer proof transcripts and mutual key confirmation on owned streams.
 // Does not authenticate HTTP or run SSH. New A1 handshake leaf.
 
-use super::*;
+#[cfg(test)]
+use crate::federation_attestation_budget::federation_attest_central_started;
+use crate::federation_attestation_budget::federation_attestation_error;
+use crate::federation_crypto::{
+    federation_auth_refused, federation_control_write_frame, federation_decode, federation_encode,
+    federation_mac, federation_random, federation_read_frame, federation_verify_mac,
+    federation_write_frame,
+};
+use crate::federation_link::FederationChannel;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_runtime_io::FederationControlIo;
+use crate::federation_security_context::FederationSecurityContext;
+use crate::federation_security_install::FederationControlGuard;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::sync::Arc;
+use uuid::Uuid;
 
 fn federation_transcript(
     channel: &FederationChannel,

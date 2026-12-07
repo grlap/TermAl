@@ -2,8 +2,20 @@
 // Does not own terminal commands, authority, or Windows Job Object cleanup.
 // Extracted from bounded_read_process.rs; the worker remains the sole waiter.
 
-#[cfg(any(unix, test))]
-use super::*;
+#[cfg(not(windows))]
+use crate::bounded_read_process::read_child_has_exited;
+#[cfg(not(windows))]
+use crate::bounded_read_retained::{BoundedReadReapState, retain_unresolved_bounded_read};
+#[cfg(any(not(windows), test))]
+use anyhow::{Result, anyhow};
+#[cfg(not(windows))]
+use shared_child::SharedChild;
+#[cfg(any(not(windows), test))]
+use std::io;
+#[cfg(not(windows))]
+use std::sync::Arc;
+#[cfg(not(windows))]
+use std::time::Duration;
 
 #[cfg(any(unix, test))]
 pub(crate) fn admit_bounded_read_group<T>(

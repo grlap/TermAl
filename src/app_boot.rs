@@ -40,7 +40,77 @@
 // function made the types + struct definitions hard to navigate
 // when editing; nothing else needs to live in this file.
 
-use super::*;
+use crate::acceptance_evaluation_api::ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY;
+use crate::capture_lifetime::CaptureLifetime;
+use crate::codex_discovery::{
+    DiscoveredCodexThreads, collect_codex_discovery_scopes, discover_codex_threads,
+};
+use crate::coordination_board::{
+    CoordinationBoardStore, CoordinationBoardStoreError, CoordinationBoardStoreErrorKind,
+};
+use crate::coordination_persist::{
+    bootstrap_coordination_database, resolve_coordination_persistence_path,
+};
+#[cfg(test)]
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramHostAdapter;
+#[cfg(test)]
+use crate::engram_host_adapter::TEST_ENGRAM_BOOT_BUDGET_CLOCK;
+#[cfg(test)]
+use crate::engram_host_adapter::TEST_ENGRAM_BOOT_TRANSPORT;
+use crate::engram_host_launch::engram_host_workdir;
+use crate::engram_unadmitted_worker::EngramRuntimeObservationLifetime;
+use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::federation_runtime::FederationPeerHandles;
+use crate::host_utilization;
+use crate::mailboxes::{MAILBOX_WRITER_ADMISSION_TIMEOUT, MailboxStore};
+use crate::owned_codex_server::OwnedCodexServerRegistry;
+use crate::persist::{
+    SqlitePersistConnectionCache, create_local_state_directory,
+    ensure_sqlite_state_schema_for_path, load_state_for_boot, metadata_unit_generation,
+    open_sqlite_state_connection_unconfigured,
+};
+use crate::persist_federation::prepare_federation_boot;
+use crate::persist_fence::{PersistFenceBatch, PersistFenceError, persist_delta_with_fences_timed};
+#[cfg(test)]
+use crate::persist_observer::PersistObservedTick;
+use crate::persist_observer::{
+    PersistObserver, persist_observe_delta, persist_observe_phase, persist_observed_us,
+};
+use crate::persist_tick_timings::PersistTickTimings;
+use crate::provider_capacity_retry::RuntimeRetrySlots;
+use crate::remote::RemoteRegistry;
+use crate::response_board::convert_deleted_project_response_board_tab;
+#[cfg(test)]
+use crate::state::PersistDelta;
+use crate::state::{
+    AppState, PersistRequest, RemoteDeltaReplayCache, StateBroadcastMailbox, StateBroadcastSenders,
+    StateInner, StateMutex, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT,
+    TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT, bootstrap_default_local_state,
+    fresh_agent_readiness_cache, normalize_local_user_facing_path,
+};
+use crate::state_broadcast_worker::StateBroadcastWorker;
+use crate::state_inner::{
+    collect_persist_delta_from_shared_state_with_prompt_history_carry,
+    record_persisted_gemini_conversations, retain_unpersisted_session_changes,
+    trim_cold_transcript_candidates_from_shared_state,
+    trim_persisted_session_tails_from_shared_state,
+};
+#[cfg(test)]
+use crate::state_lock_observer::StateLockObserver;
+use crate::telegram_runtime::TelegramRelayRuntime;
+use crate::test_run_phase_trace::TestRunPhaseTraces;
+#[cfg(test)]
+use crate::test_temp_root::test_boot_temp_root;
+use anyhow::{Context, Result, anyhow};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::time::Duration;
+use tokio::sync::broadcast;
+use uuid::Uuid;
 
 pub(crate) const PERSIST_RETRY_SEED_DELAY: Duration = Duration::from_millis(250);
 const PERSIST_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);

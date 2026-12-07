@@ -2,7 +2,39 @@
 // Does not access live stores or certify remote settlement and provider effects.
 
 #[cfg(test)]
-use super::*;
+use super::{
+    SQLITE_METADATA_KEY, SQLITE_METADATA_UNITS_VERSION, SQLITE_OBSERVATION_PREDECESSOR,
+    SQLITE_OBSERVATION_SCHEMA_VERSION, SQLITE_SCHEMA_VERSION, load_state, persist_state,
+};
+#[cfg(test)]
+use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramConnectionConfig};
+#[cfg(test)]
+use crate::engram_session_obligations::{
+    EngramSessionObligation, EngramSessionObligationBasis, EngramSessionObligationKind,
+    EngramSessionObligationLedger, EngramSessionObligationPhase, EngramUnsettledControlImage,
+};
+#[cfg(test)]
+use crate::persist::{
+    PersistMetadataCapture, TEST_BEFORE_OBLIGATION_MIGRATION_BEGIN, ensure_sqlite_state_schema,
+    ensure_sqlite_state_schema_for_load, metadata_unit_generation, metadata_units_to_value,
+    metadata_value_to_units, project_metadata_units, read_metadata_units_unchecked,
+    read_persisted_metadata_json, required_state_meta_value, sqlite_state_user_table_names,
+    validate_sqlite_state_schema_for_version, write_metadata_units,
+};
+#[cfg(test)]
+use crate::persisted_state::PersistedState;
+#[cfg(test)]
+use crate::state::StateInner;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+#[cfg(test)]
+use rusqlite::OptionalExtension;
+#[cfg(test)]
+use serde_json::{Value, json};
+#[cfg(test)]
+use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::Arc;
 #[cfg(test)]
 mod session_obligation_storage_tests {
     use super::*;

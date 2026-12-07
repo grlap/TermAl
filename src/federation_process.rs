@@ -1,7 +1,25 @@
 // Owns a single federation SSH child and reap-before-replace cleanup.
 // Does not start a remote TermAl server. New sibling to remote_ssh.rs.
 
-use super::*;
+use crate::federation_identity::{
+    FederationPeerSnapshot, FederationRole, validate_federation_reference,
+};
+use crate::federation_link::federation_stale_link;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_runtime_io::{FederationControlIo, FederationSshChild};
+use crate::federation_ssh::{FederationForwards, federation_ssh_command_args};
+use crate::federation_ssh_diagnostics::{
+    FederationSshDiagnostic, FederationSshDiagnostics, federation_read_ssh_diagnostics,
+};
+use crate::federation_stdio_control::federation_stdio_control;
+use crate::host_command::Command;
+use crate::remote_ssh::spawn_remote_ssh;
+use crate::turns::{RemoteConfig, RemoteTransport};
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use std::path::Path as FsPath;
+use std::process::{Child, Stdio};
+use std::sync::{Arc, Mutex};
 
 pub(crate) struct FederationSshProcess {
     pub(crate) child: Option<Child>,

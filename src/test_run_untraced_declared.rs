@@ -2,7 +2,16 @@
 // Reuses the original row's binding and the ordinary exit-aware judge;
 // owns no native reservation, registration or verification authority.
 
-use super::*;
+use super::test_run_runtime_identity;
+use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
+use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_declared_tests::{engram_declared_candidate, engram_declared_words};
+use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram_trx_artifact::{
+    EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
+};
+use crate::state::AppState;
+use crate::test_runs_disk::test_run_path_key;
 
 impl AppState {
     pub(crate) fn end_untraced_declared_observation(

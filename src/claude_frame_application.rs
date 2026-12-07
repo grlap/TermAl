@@ -25,7 +25,43 @@
 // function, and no second decision tree for control traffic runs beside the
 // plan.
 
-use super::*;
+use crate::claude::{
+    ClaudeBashToolShell, ClaudeHostAdmission, ClaudeTurnState, classify_claude_control_request,
+    finish_claude_assistant_text_stream,
+};
+use crate::claude_args::{claude_agent_commands, claude_model_options};
+use crate::claude_compact_hook::{
+    ClaudeCompactHook, ClaudeHookCallbackApplied, ClaudeRoleHook, answer_claude_hook_callback,
+    cancel_claude_hook_callback,
+};
+use crate::claude_frame_router::{
+    ClaudeControlOrigin, ClaudeControlStep, ClaudeFramePlan, ClaudeFrameRouter, ClaudeFrameScope,
+    ClaudeParserStep, ClaudeReplayStep, ClaudeRetryPlan, apply_claude_parser_step,
+};
+use crate::claude_outstanding_work::{
+    ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance, claude_frame_work,
+};
+use crate::claude_spawn::{
+    CLAUDE_TRANSIENT_API_RETRY_ATTEMPTS, ClaudeReplayPrompt,
+    claude_event_marks_engram_context_nudge, claude_event_starts_compaction,
+    clear_claude_replay_prompt_if_matches, dispatch_claude_retry_if_current,
+};
+use crate::claude_turn_ownership::{
+    ClaudeResultOwner, ClaudeTurnOwnership, lock_claude_turn_ownership,
+};
+use crate::prompt_delivery::claude_lifecycle_receipt_uuid;
+use crate::queue_pause_reason::TurnFailureKind;
+use crate::recorders::{SessionRecorder, TurnRecorder};
+use crate::runtime::{ClaudeControlRequestAction, ClaudePermissionDecision, ClaudeRuntimeCommand};
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::turns::summarize_error;
+use crate::wire::SessionModelOption;
+use anyhow::{Result, anyhow};
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 /// At most this many control requests' origins are kept per runtime, oldest
 /// dropped first.

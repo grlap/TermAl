@@ -3,7 +3,36 @@
 // Does not own connection lifetimes, path locks, transaction orchestration,
 // physical message layout conversion, overview backfill or transcript reads.
 
-use super::*;
+use super::{
+    SQLITE_CHECKPOINT_RESULT_PREDECESSOR, SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR,
+    SQLITE_DIRECT_PROMPT_DELIVERY_PREDECESSOR, SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR,
+    SQLITE_DIRECT_PROMPT_PREDECESSOR, SQLITE_METADATA_KEY,
+    SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR, SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR,
+    SQLITE_PROMPT_HISTORY_STORAGE_KEY, SQLITE_PROMPT_HISTORY_STORAGE_VERSION,
+    SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
+    SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR, configure_sqlite_state_connection,
+};
+use crate::engram_session_obligations::EngramSessionObligationLedger;
+use crate::persist::{
+    SQLITE_METADATA_UNITS_SCHEMA, ensure_sqlite_message_overview_columns,
+    ensure_sqlite_message_rowid_storage, is_sqlite_obligation_predecessor,
+    metadata_unit_generation, prepare_sqlite_obligation_reader_floor, project_metadata_units,
+    read_persisted_metadata_json, validate_sqlite_checkpoint_mirrors, write_metadata_units,
+};
+#[cfg(test)]
+use crate::persist::{metadata_units_to_value, metadata_value_to_units};
+use crate::persist_federation::{
+    ensure_federation_host_identity, seed_federation_host_identity,
+    validate_optional_federation_host_identity,
+};
+use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
+use crate::persisted_state::PersistedState;
+use crate::response_board::ensure_sqlite_response_board_schema;
+use crate::state::StateInner;
+use anyhow::{Context, Result, anyhow};
+use rusqlite::OptionalExtension;
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 pub(crate) fn sqlite_state_user_table_names(
     connection: &rusqlite::Connection,

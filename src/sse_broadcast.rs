@@ -66,7 +66,30 @@
 // broadcaster thread) we fall back to synchronous serialize + broadcast so tests
 // can still assert SSE behaviour.
 
-use super::*;
+use crate::api_sse::{
+    WorkspaceFileChangeEvent, WorkspaceFilesChangedEvent, workspace_files_covering_invalidation,
+};
+use crate::capture_lifetime::CaptureLifetime;
+use crate::engram_unadmitted_worker::EngramRuntimeObservationLifetime;
+use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::output_encoding::{encode_sse_json, observe_output_limit};
+use crate::persist::{
+    PersistSessionRejection, persist_created_session, persist_locked_state_to_sqlite_report,
+};
+use crate::state::{
+    AppState, PersistRequest, SessionRecord, SseStreamEvent, StateBroadcastWork, StateInner,
+    forward_state_broadcast_work,
+};
+use crate::test_run_transport_projection::{
+    TestRunActivitiesSnapshot, TestRunHistoryProjection, TestRunOverviewSnapshot,
+};
+use crate::wire::{DeltaEvent, StateResponse, StateSessionSummary};
+use crate::workspace_watch::bound_workspace_publication;
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use tokio::sync::broadcast;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PersistDispatch {

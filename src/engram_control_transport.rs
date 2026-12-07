@@ -9,7 +9,41 @@
 // `engram_host_adapter.rs` (the CLI reader/process-tree seam is tm-81vf).
 // Split out of `engram_host_adapter.rs` as a pure code move (tm-tg1g).
 
-use super::*;
+use crate::acceptance_source::{
+    ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, ACCEPTANCE_PRIVATE_RESPONSE_MAX_BYTES,
+    encode_engram_control_request, engram_control_response_frame_limit,
+};
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_control_stderr::{
+    EngramControlStderr, EngramControlStderrObservation, read_engram_control_stderr,
+};
+use crate::engram_held_claims::{
+    EngramBindingPreference, EngramHeldClaims, read_engram_held_claims_from_cli,
+    read_engram_work_binding_from_cli,
+};
+#[cfg(test)]
+use crate::engram_host_adapter::ENGRAM_CONTROL_SETTLE_TIMEOUT;
+use crate::engram_host_adapter::{
+    ENGRAM_CONTROL_MAX_FRAME_BYTES, EngramConnectionConfig, EngramControlRequest,
+    EngramControlResponse, EngramControlTransport, EngramControlWorkBinding, EngramProcessTree,
+    EngramTransportError, apply_engram_connection_environment, engram_decode_slice,
+    receive_engram_call,
+};
+use crate::engram_host_launch::engram_host_command;
+#[cfg(test)]
+use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
+use crate::session_runtime::kill_child_process;
+use crate::terminal::configure_terminal_process_tree;
+use anyhow::Result;
+use serde_json::Value;
+use shared_child::SharedChild;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 const ENGRAM_CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 

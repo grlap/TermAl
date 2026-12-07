@@ -5,7 +5,37 @@ This module keeps process lifecycle, UI-derived config, and
 in-process relay supervision out of the update handling module.
 */
 
-use super::*;
+use crate::codex_home::resolve_termal_data_dir;
+use crate::state::AppState;
+use crate::telegram::handle_telegram_update;
+use crate::telegram_clients::{
+    TelegramActionClient, TelegramCallbackResponder, TelegramPromptClient, TelegramUpdate,
+};
+#[cfg(not(test))]
+use crate::telegram_clients::{TelegramApiClient, TermalApiClient};
+use crate::telegram_forwarding::{sync_telegram_assistant_replies, sync_telegram_digest};
+use crate::telegram_state::{
+    TelegramBotState, effective_telegram_chat_id, log_telegram_error,
+    persist_telegram_update_cursor_after_update,
+};
+#[cfg(not(test))]
+use crate::telegram_state::{
+    load_telegram_bot_state, persist_dirty_telegram_state_after_poll_error,
+    persist_telegram_bot_state, resolve_telegram_active_project_id, sanitize_telegram_log_detail,
+};
+use crate::wire::{TelegramLifecycle, TelegramUiConfig};
+use anyhow::Result;
+#[cfg(not(test))]
+use anyhow::{Context, anyhow};
+#[cfg(not(test))]
+use serde_json::json;
+#[cfg(not(test))]
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(test))]
+use std::time::Duration;
 
 pub(crate) const TELEGRAM_API_BASE_URL: &str = "https://api.telegram.org";
 pub(crate) const TELEGRAM_DEFAULT_POLL_TIMEOUT_SECS: u64 = 5;

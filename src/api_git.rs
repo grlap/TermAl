@@ -19,7 +19,27 @@
 // `Query<FileQuery>`, `Json<...>`) are the only contract this file
 // exposes.
 
-use super::*;
+use crate::api::{api_query_rejection, run_blocking_api};
+use crate::git::{
+    build_git_commit_summary, collect_git_pathspecs, collect_git_stage_pathspecs,
+    extract_git_command_error, git_command, has_staged_git_changes, load_git_diff_for_request,
+    load_git_status_for_path, load_git_status_for_repo_root, normalize_git_repo_relative_path,
+    normalize_git_workdir_path, push_git_repo_for_root, resolve_git_repo_root,
+    revert_git_file_action, run_git_pathspec_command, sync_git_repo_for_root,
+};
+use crate::output_encoding::Json;
+use crate::paths::resolve_existing_requested_path;
+use crate::state::AppState;
+use crate::wire::{ApiError, FileQuery};
+use crate::wire_git::{
+    GitCommitRequest, GitCommitResponse, GitDiffRequest, GitDiffResponse, GitFileAction,
+    GitFileActionRequest, GitRepoActionRequest, GitRepoActionResponse, GitStatusResponse,
+};
+use anyhow::Result;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use serde_json::json;
+use std::path::Path as FsPath;
 
 /// Reads Git status.
 pub(crate) async fn read_git_status(

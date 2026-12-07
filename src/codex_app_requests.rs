@@ -31,7 +31,26 @@
 // `codex_text_stream.rs`. This file is just the dispatcher + the
 // per-kind describers.
 
-use super::*;
+use crate::codex_bin::{
+    describe_codex_app_server_web_search_command, summarize_codex_app_server_web_search_output,
+};
+use crate::codex_events::record_completed_codex_agent_message;
+use crate::codex_validation::validate_codex_mcp_elicitation_form_content;
+use crate::engram_host::EngramHost;
+use crate::recorders::{CodexTurnRecorder, TurnRecorder};
+use crate::runtime::{
+    CodexApprovalKind, CodexPendingAppRequest, CodexPendingApproval, CodexPendingMcpElicitation,
+    CodexPendingUserInput, CodexTurnState,
+};
+use crate::state::AppState;
+use crate::turns::short_file_name;
+use crate::wire::{ChangeType, CommandStatus};
+use crate::wire_messages::{
+    McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
+    UserInputQuestion,
+};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
 
 pub(crate) struct DescribedCodexApprovalRequest {
     pub(crate) title: &'static str,

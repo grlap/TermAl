@@ -1,7 +1,22 @@
 // Capacity recovery owns a bounded Resume budget, never a replayable prompt.
 // Driven after delegation inventory publication by the ordinary runtime tick.
 
-use super::*;
+use crate::api::TurnDispatchDeliveryOutcome;
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::turns::summarize_error;
+use crate::wire::{Agent, SessionStatus};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
 pub(crate) const PROVIDER_CAPACITY_DELAYS_SECONDS: [u64; 8] =
     [120, 300, 600, 600, 600, 600, 600, 600];
 

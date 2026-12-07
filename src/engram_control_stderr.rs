@@ -1,7 +1,8 @@
 // Private bounded control-child stderr capture. Only fixed classes and scalar
 // metadata escape; it owns no protocol, authority, retry or cleanup decision.
 
-use super::*;
+use crate::engram_host_adapter::EngramTransportError;
+use std::sync::{Arc, Mutex};
 const ENGRAM_CONTROL_STDERR_BYTES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

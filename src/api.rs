@@ -12,7 +12,88 @@ changes live in state.rs, runtime process logic lives in runtime.rs, and the
 turn normalization layer lives in turns.rs.
 */
 
-use super::*;
+use crate::acp::set_acp_turn_active;
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_named_root_binding::engram_turn_root_capture_explained_locked;
+use crate::engram_named_root_reclamation::acknowledge_engram_root_retirements_locked;
+use crate::engram_queued_admission::DeferredTurnHandoff;
+use crate::engram_readiness::{EngramReadinessLimiter, acquire_engram_readiness};
+use crate::engram_source_roots::{
+    acknowledge_engram_source_root_notices_locked, refresh_engram_source_root_notices_locked,
+    refresh_engram_source_root_prompt_locked,
+};
+use crate::engram_unadmitted_lifecycle::mark_runtime_observation_source_uncertain;
+use crate::federation_executor_authority::federation_executor_target_locked;
+use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
+use crate::git::{
+    load_git_status_for_repo_root, normalize_git_workdir_path, resolve_git_repo_root,
+};
+use crate::human_prompts::{explicit_human_request, human_prompt_handoff_allowed};
+use crate::mailboxes::mailbox_api_error;
+use crate::output_encoding::{
+    Json, ResponseMutationOutcome, encode_json_bounded, json_output_response, output_budget_bytes,
+    output_encoding_api_error_at,
+};
+use crate::output_size::OutputSizeRevision;
+use crate::paths::pick_project_root_path;
+use crate::prompt_delivery::{
+    PromptDeliveryDisposition, PromptDeliveryOutcome, observe_provider_handoff,
+};
+use crate::provider_capacity_retry::RuntimeRetrySlot;
+use crate::remote_ssh::{
+    remote_register_script, run_remote_ssh_script, upgrade_remote_ssh, validate_remote_id_value,
+};
+use crate::runtime::{
+    AcpRuntimeCommand, ClaudeRuntimeCommand, CodexRuntimeCommand, DispatchTurnResult,
+    MailboxNotificationDelivery, TurnDispatch,
+};
+use crate::session_interaction::sync_pending_prompts;
+use crate::session_runtime::{DeferredStopCallback, RuntimeToken};
+use crate::state::AppState;
+use crate::state_accessors::{
+    SESSION_HISTORY_PAGE_MAX_MESSAGES, SESSION_TAIL_DEFAULT_MESSAGES,
+    SESSION_TAIL_HYDRATION_MAX_MESSAGES,
+};
+use crate::test_run_typed_launch::TypedTestLaunchTurn;
+use crate::turn_dispatch::CodexServiceTierPreparation;
+use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};
+use crate::wire::{
+    Agent, ApiError, ApprovalDecision, ApprovalRequest, CodexAppRequestSubmissionRequest,
+    CodexMcpServersResponse, CodexThreadRollbackRequest, ConversationMarkerResponse,
+    ConversationMarkersResponse, CreateConversationMarkerRequest, CreateDelegationRequest,
+    CreateDelegationWaitRequest, CreateProjectRequest, CreateProjectResponse, CreateSessionRequest,
+    CreateSessionResponse, DelegationListResponse, DelegationResponse, DelegationResultOutputQuery,
+    DelegationResultOutputResponse, DelegationResultResponse, DelegationResultSelection,
+    DelegationStatus, DelegationStatusResponse, DelegationTurnDeliveryState,
+    DelegationWaitResponse, DeleteConversationMarkerResponse, ExplicitPromptOrigin,
+    FollowupDelegationRequest, HealthResponse, McpElicitationSubmissionRequest,
+    PatchWorkspaceLabelRequest, PickProjectRootResponse, Project, PutWorkspaceLayoutRequest,
+    RemoteActionResponse, RemoteRegisterRequest, ResumeQueueRequest, SendMessageRequest,
+    SendMessageRouteRequest, SessionStatus, StateResponse, UpdateAppSettingsRequest,
+    UpdateConversationMarkerRequest, UpdateEngramHostSettingsRequest,
+    UpdateProjectEngramSettingsRequest, UpdateSessionSettingsRequest, UserInputSubmissionRequest,
+    VerifyProjectEngramSettingsResponse, WorkspaceLayoutResponse, WorkspaceLayoutsResponse,
+};
+use crate::wire_git::GitStatusResponse;
+use crate::wire_project_digest::{
+    PROJECT_DIGESTS_ENABLED, ProjectActionId, ProjectApprovalTarget, ProjectDigestInputs,
+    ProjectDigestResponse, ProjectDigestSession, ProjectDigestSummary, active_project_status_text,
+    build_project_deep_link, find_latest_project_pending_approval,
+    find_latest_project_pending_nonapproval_interaction, latest_project_progress_summary,
+    normalize_project_text, project_digest_session_from_record, select_project_done_summary,
+};
+use anyhow::Result;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path as FsPath;
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
 
 /// Returns a stable content identity for source-editor conflict detection.
 pub(crate) fn file_content_hash(content: &[u8]) -> String {

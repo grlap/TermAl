@@ -6,7 +6,9 @@
 // New module; the pause writer it serves is SessionRecord::pause_auto_dispatch
 // in state.rs.
 
-use super::*;
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
 
 /// Why a session's queue is paused. Unknown values written by a newer build
 /// decode as `Unknown` rather than failing the whole record.

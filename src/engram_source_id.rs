@@ -3,7 +3,15 @@
 // Also presents diagnostic differences without changing source equality.
 // Git measurement, executable trust and consumer policy remain their owners.
 
-use super::*;
+use crate::engram_host_adapter::is_lowercase_hex;
+use crate::engram_source_command::{
+    engram_source_before_deadline, engram_source_required_nullable,
+};
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path as FsPath;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct EngramSourceId {

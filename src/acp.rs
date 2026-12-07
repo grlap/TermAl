@@ -69,7 +69,72 @@
 // and prose therefore never trigger automatic session/new or a capability
 // downgrade. See docs/features/current-agent-contracts.md for the evidence.
 
-use super::*;
+use crate::acp_opencode_config::{
+    acp_model_options, current_acp_config_option_value, handle_opencode_config_apply_command,
+    handle_opencode_config_reconcile_command, has_acp_config_option_list,
+    matching_acp_config_option_value, reconcile_opencode_config,
+    record_opencode_config_notification,
+};
+use crate::acp_permission_summary::summarize_acp_permission_request;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude_read_only_git::apply_read_only_git_environment;
+use crate::codex_home::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
+use crate::coordination_instructions::termal_root_mailbox_guidance;
+use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
+use crate::delegations::read_only_session_delegation_block_locked;
+use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_host::EngramHost;
+use crate::engram_mcp_config::apply_agent_process_env;
+use crate::gemini::{
+    GeminiDefaultReset, GeminiObservedModels, agy_auth_method, configure_gemini_acp_session,
+    gemini_reset_wire_value,
+};
+use crate::kimi::{configure_kimi_mode, discover_kimi_thinking_config};
+use crate::kimi_questions::{kimi_permission_is_question, kimi_permission_question};
+use crate::kimi_read_only::{
+    kimi_mode_gate_armed, kimi_mode_keeps_permission_gate, kimi_reported_mode,
+    set_kimi_mode_gate_armed,
+};
+use crate::messages::{message_created_delta_parts_for_indices, push_message_on_record};
+use crate::persist::SQLITE_BUSY_TIMEOUT;
+use crate::project_environment::AppliedProjectEnvironment;
+use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::recorders::{SessionRecorder, TurnRecorder};
+use crate::runtime::{
+    AcpCapabilities, AcpConfigRefreshError, AcpJsonRpcError, AcpLaunchOptions, AcpPendingApproval,
+    AcpPendingRequestMap, AcpPendingResponder, AcpPromptCommand, AcpResponseError,
+    AcpRuntimeCommand, AcpRuntimeState, AcpTurnLifecycle, AcpTurnState, GeminiConfigReply,
+    JSON_RPC_VERSION, PendingAcpJsonRpcRequest, json_rpc_error_response_message,
+    json_rpc_request_message, json_rpc_result_response_message,
+};
+#[cfg(all(windows, test))]
+use crate::runtime_process_tree::DedicatedWaiterTestCompletion;
+#[cfg(all(windows, test))]
+use crate::runtime_process_tree::TEST_DEDICATED_ACP_INITIALIZE_UNTIMED;
+#[cfg(all(windows, test))]
+use crate::runtime_process_tree::TEST_DEDICATED_ACP_PENDING;
+#[cfg(windows)]
+use crate::runtime_process_tree::root_exit_provider_error;
+use crate::runtime_process_tree::{
+    DedicatedRuntimeChild, dedicated_provider_command, spawn_dedicated_runtime,
+};
+use crate::session_runtime::{AcpAgent, AcpRuntimeHandle, RuntimeToken};
+use crate::state::{AppState, StateInner, normalize_local_user_facing_path};
+use crate::turns::{default_cursor_mode, make_preview, stamp_now, summarize_error};
+use crate::wire::{
+    Agent, Author, CommandStatus, CursorMode, GeminiApprovalMode, OpenCodeApprovalMode,
+    SessionStatus,
+};
+use crate::wire_messages::Message;
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::process::Stdio;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const ACP_CANCEL_GRACE: Duration = Duration::from_secs(2);
 pub(crate) const MAX_ACP_OPTION_LABEL_CHARS: usize = 200;

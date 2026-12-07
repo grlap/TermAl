@@ -1,6 +1,19 @@
 // Converts native cumulative counters into one bounded sample. No subprocesses,
 // runtime control or application-state access belong in a collector.
-use super::*;
+#[cfg(test)]
+use super::Status;
+use super::{
+    Cpu, Interface, MAX_CONFIGURATION_INPUTS, MAX_LABEL_BYTES, MAX_VOLUME_PATHS, MAX_VOLUMES,
+    Memory, Metric, Reason, STALE_AFTER, Snapshot, Volume, VolumeCollection, millis, utc_now,
+    valid_label,
+};
+use crate::federation_identity::FederationHostIdentity;
+use anyhow::Result;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(not(windows))]
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::time::Duration;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

@@ -3,7 +3,74 @@
 // spans; does not execute tests,
 // mint verification credit, settle tracker work, or authorize a restart.
 
-use super::*;
+use crate::acceptance_retired_checks::AcceptanceRetiredCheckReceipt;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::declared_run_observer::{DeclaredRunReservation, DeclaredRunTerminal};
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_declared_tests::EngramDeclaredBinding;
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding, sha256_hex,
+};
+use crate::engram_source_command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourcePhasePlan,
+};
+use crate::engram_source_owner::{
+    EngramSourceOwnerAuthority, EngramSourceOwnerPin, SourceOwnerMetadataWire,
+    engram_source_owner_authority_locked, engram_source_owner_registration_refusal,
+    engram_source_owner_run, test_run_request_source_owner,
+};
+use crate::engram_verification_record::{
+    TestRunVerificationAck, engram_verification_record_registration_bound,
+};
+use crate::federation_identity::FederationHostIdentity;
+use crate::mailbox_relay_protocol::mailbox_relay_uuid;
+use crate::mailbox_test_request::{TestRunCausalRequest, mailbox_test_message_selector_valid};
+use crate::output_encoding::Json;
+use crate::persist::open_sqlite_state_read_connection;
+use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, PersistRequest, StateInner, StateMutex, StateMutexGuard};
+use crate::state_lock_observer::{StateLockBlock, StateLockObserver, StateLockSpan};
+use crate::test_run_causal_request::{
+    TestRunCausalAdmission, test_run_causal_request, test_run_request_message_id,
+    test_run_retained_registration,
+};
+use crate::test_run_compaction::test_run_compact_is_installed;
+use crate::test_run_named_root::{
+    TestRunCurrentNamedBinding, TestRunNamedRoot, test_run_request_is_committed_input,
+    test_run_worktree_keys,
+};
+use crate::test_run_native_completion::{TestRunNativeCompletion, TestRunNativeCompletionRefusal};
+#[cfg(test)]
+use crate::test_run_observations::TEST_TEST_RUN_ASSOCIATION_VISITS;
+use crate::test_run_observations::{
+    TestRunCommandObservation, TestRunProjectionSource, test_run_final_unbound_valid,
+    test_run_projection_carried_matches,
+};
+use crate::test_run_phase_trace::TestRunPhaseTrace;
+use crate::test_run_registration_target::test_run_registration_target;
+use crate::test_run_typed_launch::{
+    current_typed_launch_turn, typed_registration_matches_observation,
+};
+use crate::test_runs::{TestRunPreset, TestRunState, TestRunSummary, TestRunUnknownReason};
+use crate::test_runs_disk::{
+    TEST_RUN_STAGES_MAX, TestRunDisk, TestRunJson, test_run_display_path, test_run_path_key,
+    test_run_read_json, test_run_truncate, test_run_valid_stage_name, test_runs_git_common_dir,
+};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{ApiError, DurabilityPendingOperation};
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::Path as FsPath;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 #[cfg(test)]
 thread_local! {

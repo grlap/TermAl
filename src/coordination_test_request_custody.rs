@@ -1,7 +1,15 @@
 // Add columns through the existing coordination migration transaction. The
 // historical table definitions remain frozen for schema admission and import.
 
-use super::*;
+use crate::coordination_persist::causal_pending_legacy_quarantine;
+#[cfg(test)]
+use crate::coordination_persist::remove_empty_test_request_settlement_columns_for_test;
+use crate::mailbox_test_request::{
+    MAILBOX_TEST_REQUEST_MAX_BYTES, MailboxTestPayload, validate_mailbox_test_payload,
+};
+use crate::mailbox_test_request_custody::MailboxTestSenderScope;
+use anyhow::{Result, anyhow, bail};
+use std::collections::BTreeSet;
 pub(crate) const MAILBOX_TEST_REQUEST_CUSTODY_SCHEMA_SQL: &str = "
     ALTER TABLE mailbox_messages ADD COLUMN test_request_json TEXT;
     ALTER TABLE mailbox_messages ADD COLUMN test_request_scope_json TEXT;

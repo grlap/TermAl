@@ -6,7 +6,11 @@
 // New module beside `delegation_mcp_durability_pending.rs`, whose structured
 // error shape it follows; `delegation_mcp.rs` is past its size limit.
 
-use super::*;
+use crate::delegation_mcp::{TermalDelegationApiError, mcp_json_rpc_result, mcp_tool_text_result};
+use crate::delegation_mcp_timeouts::{
+    TermalDelegationUnknownOutcome, host_reported_mailbox_unknown_outcome,
+};
+use serde_json::{Value, json};
 
 /// The structured envelope for an error in which the host itself reported a
 /// mailbox outcome unknown, or `None` for any other error. Only the host's

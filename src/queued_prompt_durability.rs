@@ -12,7 +12,25 @@
 // enqueued without a hold behave exactly as before. New module beside
 // session_interaction.rs and turn_dispatch.rs.
 
-use super::*;
+use crate::api::TurnDispatchDeliveryOutcome;
+#[cfg(test)]
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_control_mode::ordinary_queue_position;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::persist_fence::{PersistFence, PersistFenceResult, PersistFenceTarget};
+use crate::persisted_state::{PersistedSessionRecord, session_flag_is_false};
+use crate::runtime::PromptImageAttachment;
+use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::state::{AppState, PersistRequest, SessionRecord};
+use crate::turn_dispatch::StartedQueuedTurn;
+use crate::wire::ApiError;
+use crate::wire_messages::PendingPrompt;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+#[cfg(test)]
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// How long the writer has to prove a held entry durable. A fence that runs
 /// out leaves the entry held with that reason; nothing retries it by itself.

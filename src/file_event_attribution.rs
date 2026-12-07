@@ -5,7 +5,27 @@
 // No durable queue or filesystem authority is introduced. Publication anchors
 // live only as long as the turn or its captures.
 
-use super::*;
+use crate::api_sse::{FileChangeSummaryEntry, WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::engram_check_paths::{engram_path_key, engram_path_within};
+use crate::engram_host_adapter::EngramAuthorityStoreKey;
+use crate::engram_source_roots::EngramTurnSourceRoot;
+use crate::messages::{
+    file_change_summary_title, push_active_turn_file_changes_on_record, push_message_on_record,
+};
+use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, FileChangeTrackingDiagnostic, PersistRequest, SessionRecord};
+use crate::turns::{LOCAL_REMOTE_ID, stamp_now};
+use crate::wire::Author;
+use crate::wire_messages::Message;
+use crate::workspace_watch::{
+    WORKSPACE_PUBLICATION_ENTRIES, WORKSPACE_PUBLICATION_PATH_BYTES, bound_workspace_publication,
+    merge_workspace_file_change_kind, workspace_ignored_changes,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 pub(crate) struct FileChangeTrackingLifetime {
     pub(crate) incarnation: Uuid,

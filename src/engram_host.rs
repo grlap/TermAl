@@ -15,7 +15,35 @@
 //! `engram_one_call.rs`, which only the
 //! component and this facade name. Source roots, ordinary dispatch and
 //! project settings keep their own entry points.
-use super::*;
+use crate::claude_outstanding_work::{ClaudeHazardCause, EngramObservationProvenance};
+use crate::engram_carried_checks::{
+    EngramCarriedLaunchMarker, EngramLaunchDisposition, EngramWriterAct,
+    engram_carried_checks_association_reset_lines, engram_carried_lost_to_restart_line,
+    engram_check_is_launcher_full, engram_git_run_directory, engram_is_simple_full_launcher,
+    engram_launch_disposition, engram_launcher_words, engram_parse_time,
+};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_acp_command_exit, engram_check_command,
+    engram_check_fingerprint, engram_claude_command_exit, engram_codex_command_exit,
+    engram_normalized_check_fingerprint, engram_observed_focused_launch,
+};
+use crate::engram_claude_interference::{
+    engram_claude_current_restriction, engram_interference_tick, engram_reconcile_claude_work,
+    engram_reconcile_orphaned_claude_work,
+};
+use crate::engram_reported_ends::{
+    engram_close_reported_end_carries, engram_take_stranded_reported_ends,
+};
+use crate::engram_source_roots::apply_engram_named_root_selection_locked;
+use crate::engram_turn_checks::{
+    engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_note_turn_started,
+    engram_publish_check_notice, engram_session_worktree, engram_turn_named_root_key,
+};
+use crate::engram_unadmitted_lifecycle::start_ordinary_runtime_observation;
+use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::state::{AppState, SessionRecord, StateInner};
+use serde_json::Value;
+use std::path::{Path as FsPath, PathBuf};
 
 /// The Engram host component, as the rest of the host reaches it.
 pub(crate) struct EngramHost<'a> {

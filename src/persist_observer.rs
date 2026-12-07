@@ -4,7 +4,19 @@
 // transcript payloads enter this observer. Session-local write rejections have
 // one bounded diagnostic (session id and concrete error), never a history store.
 
-use super::*;
+use crate::output_encoding::Json;
+use crate::persist::{
+    METADATA_UNIT_FIELDS, PersistMetadataUnits, PersistSessionRejection, SerializedPersistedSession,
+};
+use crate::persist_tick_timings::PersistTickTimings;
+use crate::state::{AppState, PersistDelta, StateInner, StateMutex};
+use axum::extract::State;
+use serde::Serialize;
+use serde_json::{Value, json};
+#[cfg(test)]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const PERSIST_OBSERVER_RECENT_LIMIT: usize = 16;
 const PERSIST_OBSERVER_SLOWEST_LIMIT: usize = 8;

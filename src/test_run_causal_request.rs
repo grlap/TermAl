@@ -1,7 +1,28 @@
 // Resolves an explicit message selection through the existing mailbox reader.
 // The registration owner publishes custody and its ACK in its existing write.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_snapshots::federation_snapshot_locked;
+use crate::mailbox_relay_protocol::{
+    MailboxRelayLocator, MailboxRelayPrincipal, same_mailbox_relay_enrollment,
+};
+use crate::mailbox_test_request::{
+    MailboxTestInputUse, MailboxTestMode, TestRunCausalRequest,
+    mailbox_test_message_selector_valid, validate_mailbox_test_payload,
+};
+use crate::mailboxes::{MailboxMessage, mailbox_api_error};
+use crate::state::{AppState, StateInner};
+use crate::test_run_named_root::test_run_request_is_committed_input;
+use crate::test_run_registration::{
+    TestRunCausalBinding, TestRunRegistration, test_run_typed_launch_stamp,
+};
+use crate::test_run_typed_launch::{TypedLauncherEvidence, current_typed_launch_turn};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde_json::Value;
+use uuid::Uuid;
 
 pub(crate) enum TestRunCausalAdmission {
     Direct,

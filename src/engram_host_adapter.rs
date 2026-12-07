@@ -7,7 +7,101 @@
 // project settings routes, transcript mutation, or delegation lifecycle. Those
 // call this seam only after releasing the global state mutex.
 
-use super::*;
+use crate::acceptance_named_root_sighting::{
+    EngramNamedRootContinuation, EngramNamedRootSettledKey, EngramRootNamedInTurn,
+};
+use crate::acceptance_settings::AcceptanceEvaluatorDefaults;
+use crate::acceptance_source::EngramEvaluationCheckpoint;
+use crate::declared_run_observer::DeclaredRunTurn;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_capabilities::{
+    EngramConnectionCapabilities, EngramVerificationRecordSupport, engram_reply_supports_host_work,
+};
+use crate::engram_carried_checks::EngramCarriedCheck;
+#[cfg(test)]
+use crate::engram_causal_failure::EngramRemoteApplication;
+use crate::engram_causal_failure::{EngramCausalFailure, engram_causal_unpublished};
+use crate::engram_check_paths::EngramShellDirectory;
+use crate::engram_connection_reset::EngramProjectResetClaim;
+use crate::engram_control_transport::{
+    EngramControlProcessEvidence, ProcessEngramControlTransport,
+};
+#[cfg(test)]
+use crate::engram_doctor_deadline_test_seam::{
+    test_engram_doctor_deadline_state, test_engram_doctor_fixture_armed_deadline,
+    test_engram_doctor_fixture_startup_deadline,
+};
+use crate::engram_held_claims::{EngramBindingPreference, EngramHeldClaims};
+use crate::engram_host_launch::engram_host_command;
+#[cfg(test)]
+use crate::engram_host_launch::engram_host_workdir;
+#[cfg(windows)]
+use crate::engram_host_launch::{
+    engram_host_command_for_program, resolve_engram_host_program, validate_engram_host_launch_paths,
+};
+use crate::engram_mcp_config::{
+    ENGRAM_ACTOR_CONTEXT_ENV, ENGRAM_ACTOR_ID_ENV, ENGRAM_HOME_ENV, ENGRAM_SESSION_ID_ENV,
+};
+#[cfg(test)]
+use crate::engram_named_root_binding::count_engram_binding_target_build;
+use crate::engram_named_root_binding::{
+    EngramNamedRootEndReason, EngramNamedRootKind, EngramNamedRootState, EngramRootReadFence,
+    EngramSourceRootState,
+};
+#[cfg(test)]
+use crate::engram_named_root_test_transport::TestEngramNamedRoots;
+use crate::engram_readiness::{run_engram_readiness, validate_engram_readiness};
+#[cfg(test)]
+use crate::engram_readiness_test_seam::{
+    test_engram_diagnostic_launch_expired, wait_for_test_engram_expired_child,
+};
+use crate::engram_remote_verification;
+use crate::engram_reported_ends::EngramRunningCodexTest;
+#[cfg(test)]
+use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
+use crate::engram_session_authority::{
+    engram_child_session_authority_locked, engram_parent_session_authority_locked,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_observation_protocol::{
+    EngramInterTurnObservation, EngramObservationPolicyBasis, read_engram_observation_policy,
+};
+use crate::engram_source_roots::{
+    EngramControlSourceRootCard, EngramPendingNamingSelection, EngramSourceRootNotice,
+    EngramTurnSourceRoot,
+};
+#[cfg(test)]
+use crate::engram_test_child_temp::engram_test_child_temp_env;
+use crate::engram_turn_checks::{EngramTurnCheck, EngramUnendedClosure};
+use crate::engram_unadmitted_capture::{
+    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservedTurn,
+    EngramRuntimeOpeningRoot, RuntimeScopeMismatch,
+};
+use crate::engram_unadmitted_delivery::EngramRuntimeObservationReport;
+use crate::engram_verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
+use crate::host_command::Command;
+use crate::opencode::OPENCODE_CONFIG_AUTO;
+use crate::session_runtime::{RuntimeToken, kill_child_process};
+use crate::state::{AppState, SessionRecord, StateInner};
+#[cfg(not(windows))]
+use crate::terminal::terminal_process_group_absent_after_reap;
+use crate::terminal::{TerminalGroupSignal, TerminalProcessTree, configure_terminal_process_tree};
+use crate::wire::{Agent, ApiError, ClaudeEffortLevel, CodexReasoningEffort, Project, Session};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use shared_child::SharedChild;
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::fs;
+use std::io::Read;
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+use uuid::Uuid;
 
 #[cfg(test)]
 pub(crate) const ENGRAM_CONTROL_SCHEMA_VERSION: u16 = 1;

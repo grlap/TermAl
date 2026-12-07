@@ -16,7 +16,27 @@
 // work; Stopped is set under StateInner only after drain, before synchronous
 // fallback.
 
-use super::*;
+use crate::SessionSequence;
+use crate::messages::session_message_count;
+use crate::session_interaction::projected_pending_prompt_identities;
+use crate::state::{
+    AppState, SessionRecord, StateBroadcastMailbox, StateBroadcastWork, StateInner,
+};
+use crate::state_accessors::bounded_live_activity_summary;
+#[cfg(test)]
+use crate::state_accessors::observe_state_snapshot_projection_for_test;
+use crate::state_broadcast_diff::StateDiffProducer;
+use crate::test_run_transport_projection::TestRunHistoryProjection;
+use crate::wire::{
+    SessionStatus, StateResponse, StateSessionSummary, mirrored_delegation_child_ids,
+};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+#[cfg(test)]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::time::Duration;
 
 #[cfg(test)]
 thread_local! {

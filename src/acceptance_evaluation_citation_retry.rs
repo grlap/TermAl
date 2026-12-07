@@ -10,7 +10,13 @@
 // admits, which the tracker alone decides.
 // A new module beside acceptance_evaluation_refusal.rs, declared in main.rs.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    MAX_ACCEPTANCE_EVALUATION_VERDICTS, SubmitAcceptanceEvaluationRequest,
+    is_citable_acceptance_locator,
+};
+use crate::acceptance_evaluation_attempts::AcceptanceEvaluationAttemptHistory;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The refusal code Engram gives a citation it does not admit for a bound
 /// criterion, among other admission refusals; only on this code are

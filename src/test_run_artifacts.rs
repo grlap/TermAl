@@ -5,7 +5,30 @@
 // guess by PID/time/command similarity, scan processes, mint verification or
 // final host proof, or manufacture a launcher registration ACK.
 
-use super::*;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::engram_carried_checks::ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS;
+use crate::engram_check_paths::{engram_dart_worktree_matches, engram_network_path};
+use crate::engram_check_recognition::{engram_focused_launcher, engram_observed_focused_launch};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::sha256_hex;
+use crate::state::{AppState, StateInner};
+use crate::test_run_native_completion::{
+    TestRunNativeCompletionFact, TestRunNativeCompletionPhase, TestRunNativeCompletionRefusal,
+    TestRunNativeCompletionRefusalCode, test_run_native_completion_from_settlement,
+};
+use crate::test_run_observations::{
+    LauncherOutputOwner, TestRunCommandObservation, TestRunObservedArtifact,
+    test_run_observation_matches_run, test_run_runtime_identity,
+};
+use crate::test_runs::{TestRunPreset, TestRunState, TestRunUnknownReason};
+use crate::test_runs_disk::{
+    TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_path_key,
+};
+use anyhow::Result;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use uuid::Uuid;
 
 #[cfg(test)]
 thread_local! {

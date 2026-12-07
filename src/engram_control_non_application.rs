@@ -1,7 +1,7 @@
 // Invocation-local producer guarantees used by factual reporting.
 // These never settle an earlier attempt or authorize a resend.
 
-use super::*;
+use crate::engram_host_adapter::{EngramTransportError, EngramTransportErrorKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngramInvocationApplication {

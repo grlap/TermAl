@@ -2,6 +2,15 @@
 // Legacy byte fixtures describe the old public/persisted contract; no source,
 // instruction files, run artifacts or live store are read by these tests.
 use super::*;
+use crate::coordination_cli::{CoordinationCliCommand, validate_coordination_cli_output};
+use crate::federation_identity::FederationHostIdentity;
+use crate::mailbox_relay_protocol::{
+    MAILBOX_RELAY_VERSION, MailboxRelayAppend, MailboxRelayConversation, MailboxRelayHome,
+    MailboxRelayOperation, MailboxRelayRequest,
+};
+use crate::mailboxes::{MailboxMessage, MailboxReadResponse};
+use crate::test_run_compaction::TestRunCompacted;
+use crate::test_run_registration::{TestRunNativeOrigin, TestRunRegistration};
 
 fn legacy_origin_bytes() -> String {
     concat!(

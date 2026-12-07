@@ -2,7 +2,21 @@
 // Does not choose an authority or maintain a satellite replica. New adapters
 // reuse mailboxes.rs transactions, deduplication, issuance, and cursor CAS.
 
-use super::*;
+use crate::delegation_review_results::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
+use crate::federation_mailbox_authority::FederationMailboxAuthority;
+use crate::federation_mailbox_protocol::FederationMailboxParticipant;
+use crate::mailbox_current_status::attach_mailbox_message_current_status;
+use crate::mailboxes::{
+    MailboxMessage, MailboxStore, MailboxStoreErrorKind, MailboxSummary, begin_mailbox_write,
+    mailbox_message_from_row, mailbox_participant_key, mailbox_store_error,
+    mailbox_summaries_for_session_with_empty, require_mailbox_read_participant,
+    upsert_mailbox_participant,
+};
+use crate::turns::stamp_now;
+use anyhow::{Context, Result, anyhow};
+use rusqlite::OptionalExtension;
+use std::time::Duration;
+use uuid::Uuid;
 
 impl MailboxStore {
     pub(crate) fn domain_get_or_create(

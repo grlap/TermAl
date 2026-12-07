@@ -1,7 +1,14 @@
 // Metadata-only projections: SQL never selects payload, ACK text, queue IDs,
 // attempt IDs or processed evidence. Presence is computed inside SQLite.
 
-use super::*;
+use crate::federation_executor_protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
+use crate::federation_journal_cursor::{
+    FederationJournalAnchor, FederationJournalError, FederationJournalResult,
+    federation_journal_identity,
+};
+use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use serde_json::{Value, json};
 pub(crate) fn federation_journal_operation_rows(
     connection: &rusqlite::Connection,
     local_host: &str,

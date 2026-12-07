@@ -37,7 +37,71 @@
 // src/engram_capabilities.rs); the tick thread (src/engram_retry_schedule.rs);
 // any credit, acceptance or tracker decision, which stay Engram's.
 
-use super::*;
+use crate::acceptance_source::engram_control_request_frame_limit;
+use crate::api::file_content_hash;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::declared_run_observer::{DeclaredRunReservation, declared_run_result_state};
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_build_checks::engram_is_build_command;
+use crate::engram_capabilities::EngramVerificationRecordSupport;
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_is_test_command,
+    engram_program_name,
+};
+use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_words};
+use crate::engram_focused_node_checks::engram_is_direct_vitest_run;
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, EngramConnectionConfig, EngramControlRequest,
+    EngramControlWorkBinding, EngramEffect, EngramExecutionObservationInput,
+    EngramExecutionOutcome, EngramExecutionSourceBasis, EngramHostAdapter,
+    EngramTransportErrorKind, is_engram_record_id, parse_engram_result, sha256_hex,
+};
+use crate::engram_launcher_stages::engram_launcher_test_stages;
+use crate::engram_named_root_binding::EngramSourceRootState;
+use crate::engram_source_id::{
+    EngramSourceId, EngramSourceIdDifference, engram_source_id_change_detail,
+    engram_source_id_differences,
+};
+use crate::engram_trx_artifact::{
+    EngramTrxVerdict, engram_declared_artifact_result, engram_declared_refs,
+    engram_declared_summary,
+};
+use crate::engram_turn_checks::{
+    ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES, EngramVerificationKind,
+};
+use crate::engram_unadmitted_lifecycle::{RECEIVED_NOTICE_CAPTURE_BUDGET, ReceivedCheckNotice};
+use crate::engram_verification_unclassified::{
+    EngramLocalRefusalPresentation, unclassified_verification_detail,
+};
+use crate::persist::open_sqlite_history_snapshot_with_busy_timeout;
+use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::state::{AppState, PersistRequest, StateInner};
+use crate::test_run_committed_input::{TestRunCommittedInput, TestRunCommittedInputOutcome};
+use crate::test_run_compaction::test_run_compact_is_installed;
+use crate::test_run_evidence::TestRunEvidenceAssociation;
+use crate::test_run_named_root::test_run_request_is_committed_input;
+use crate::test_run_observations::{TestRunCommandObservation, test_run_runtime_identity};
+use crate::test_run_registration::{
+    TestRunCausalBinding, TestRunRegistration, test_run_registration_identity,
+    test_run_terminal_digest_matches,
+};
+use crate::test_runs::{TestRunStageState, TestRunState, TestRunSummary};
+use crate::test_runs_disk::{
+    TEST_RUN_JSON_MAX_BYTES, TestRunJson, test_run_argv, test_run_path_key, test_run_read_json,
+    test_run_results_are_terminal, test_run_source_endpoints, test_run_source_id,
+    test_run_stage_state, test_run_str, test_run_valid_stage_name,
+};
+use crate::wire::{ApiError, SessionStatus};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 #[path = "engram_verification_binding_retry.rs"]
 mod binding_retry;

@@ -1,7 +1,27 @@
 // One bounded central dispatch at a time. Lost responses retry the same
 // durable operation; transport reconnection never mints application identity.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_executor_activation::FederationExecutorActivationWork;
+#[cfg(test)]
+use crate::federation_executor_lifecycle::FederationExecutorLifecycleHook;
+use crate::federation_executor_mirrors::FederationExecutorMirrorAuthority;
+use crate::federation_executor_protocol::FederationExecutorWakeRequest;
+use crate::federation_executor_reservations::FEDERATION_EXECUTOR_RESERVATION_WINDOW;
+use crate::federation_executor_routes::FederationExecutorReceipt;
+use crate::federation_mailbox_identity::federation_mailbox_central_checked;
+use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::mailboxes::{MailboxStoreError, MailboxStoreErrorKind, mailbox_api_error};
+use crate::state::AppState;
+use crate::test_run_causal_completion_ready::CausalCompletionReadyQueue;
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 #[derive(Default)]
 pub(crate) struct FederationExecutorWakeSignal {
     pub(crate) stopping: AtomicBool,

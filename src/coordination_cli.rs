@@ -16,7 +16,24 @@
  * moved here from another file.
  */
 
-use super::*;
+use crate::coordination_instructions::{
+    TERMAL_MAILBOX_COVERAGE_GUIDANCE, TERMAL_MAILBOX_GUIDANCE, TERMAL_MAILBOX_WAKE_GUIDANCE,
+};
+use crate::delegation_mcp::{
+    CallerClassificationFailure, TERMAL_SESSION_ID_ENV, TermalDelegationMcpBridge,
+    default_termal_http_base_url, normalize_termal_http_base_url,
+};
+use crate::mailbox_test_request::{MailboxTestRequest, validate_mailbox_test_request};
+use crate::mailboxes::{
+    MAX_MAILBOX_BODY_BYTES, MailboxAppendReceipt, MailboxMessage, MailboxReadResponse,
+    MailboxSummary,
+};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
 const COORDINATION_CLI_USAGE: &str = "usage:
   termal federation status [--as-session <id>] [--json] [--base-url <url>]

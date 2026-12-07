@@ -2,7 +2,32 @@
 // never carries executor evidence. Settlement swaps its durable pending slot
 // for the mirror in one transaction; it never changes the append receipt.
 
-use super::*;
+#[cfg(test)]
+use crate::federation_executor_journal::federation_executor_test_cut;
+use crate::federation_executor_journal::{
+    FEDERATION_EXECUTOR_MAX_BYTES, FEDERATION_EXECUTOR_MAX_COUNT, FederationExecutorOperation,
+    federation_executor_admit, federation_executor_conflict, federation_executor_read,
+};
+use crate::federation_executor_outcomes::{
+    federation_executor_outcome_cause, seed_federation_executor_outcome,
+};
+use crate::federation_executor_protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
+use crate::federation_executor_reservations::FederationExecutorReservationCache;
+use crate::federation_executor_routes::FederationExecutorReceipt;
+use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
+use crate::federation_mailbox_authority::FederationMailboxAdmission;
+use crate::federation_mailbox_identity::{
+    federation_mailbox_central_checked, federation_mailbox_remote_in_domain,
+};
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_placement::federation_placement_authority;
+use crate::mailboxes::{
+    MailboxStore, MailboxStoreError, MailboxStoreErrorKind, begin_mailbox_write,
+    mailbox_store_error,
+};
+use crate::state::AppState;
+use anyhow::Result;
+use rusqlite::OptionalExtension;
 
 // Pure reservation arithmetic, also exercised by the interleaving witness.
 // Stop at the first non-fitting operation: later appends cannot steal slots

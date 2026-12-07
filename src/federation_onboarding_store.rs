@@ -2,7 +2,23 @@
 // Does not start processes, transport messages or activate peers. New O1 state
 // uses federation_mutations.rs and its existing writer/durability fence.
 
-use super::*;
+use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
+use crate::federation_link::federation_stale_link;
+use crate::federation_onboarding_archive::{
+    FederationRetiredProbe, observe_retired_federation_wake, retire_federation_probe,
+};
+use crate::federation_onboarding_engram::FederationEngramProbeCommand;
+use crate::federation_onboarding_protocol::{
+    FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
+    FederationProbeWakeState,
+};
+use crate::federation_onboarding_record::FederationOnboardingReport;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

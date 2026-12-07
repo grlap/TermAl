@@ -52,7 +52,44 @@
 // pin the wire shape; `src/tests/session_settings.rs` and
 // `src/tests/codex_threads.rs` cover the behaviour.
 
-use super::*;
+use crate::acp::{AcpConfigRefreshReply, GEMINI_MODEL_REFRESH_TIMEOUT, GeminiRefreshBudget};
+use crate::claude_args::claude_cli_model_arg;
+use crate::claude_spawn::spawn_claude_runtime_with_environment;
+use crate::codex::spawn_codex_runtime_owned_by;
+use crate::engram_host_adapter::{engram_actor_context, engram_seat_id};
+use crate::engram_mcp_config::{
+    engram_mcp_runtime_config_for_session_locked, session_is_acceptance_evaluator_child_locked,
+    session_is_read_only_delegation_child_locked,
+};
+use crate::gemini::{
+    GEMINI_PROVIDER_DEFAULT_EFFORT, gemini_reset_wire_value, normalize_gemini_effort,
+};
+use crate::kimi::KIMI_MODEL_REFRESH_TIMEOUT;
+use crate::opencode::{
+    OPENCODE_CONFIG_AUTO, normalize_opencode_effort, normalize_opencode_mode,
+    normalize_opencode_model,
+};
+use crate::owned_codex_server::CodexServerOwnership;
+use crate::project_environment::{
+    AppliedProjectEnvironment, project_environment_for_session_locked,
+};
+use crate::runtime::{
+    AcpConfigRefreshError, AcpPromptCommand, AcpRuntimeCommand, ClaudeRuntimeCommand,
+    CodexRuntimeCommand, OpenCodeConfigSelections, codex_model_option, codex_model_supports_fast,
+    format_codex_reasoning_efforts, json_rpc_request_message, matching_session_model_option_value,
+    normalized_codex_reasoning_effort,
+};
+use crate::session_runtime::{AcpRuntimeHandle, ClaudeRuntimeHandle, SessionRuntime};
+use crate::state::AppState;
+use crate::turns::{default_claude_approval_mode, default_claude_effort};
+use crate::wire::{
+    Agent, ApiError, CodexApprovalPolicy, SessionModelOption, SessionStatus, StateResponse,
+    UpdateSessionSettingsRequest,
+};
+use serde_json::{Value, json};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use uuid::Uuid;
 
 /// Maximum session role length, counted in UTF-16 code units to match the
 /// browser `<input maxLength={120}>` contract.

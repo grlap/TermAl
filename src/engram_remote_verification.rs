@@ -1,7 +1,20 @@
 // Wire adapter for Engram's execution-observability remote verification
 // contract. Native completion custody and delivery remain their existing
 // owners. This module neither qualifies evidence nor creates local credit.
-use super::*;
+use crate::acceptance_source::encode_engram_control_request;
+use crate::engram_host_adapter::{
+    EngramControlRequest, EngramControlWorkBinding, EngramTransportError, is_engram_record_id,
+};
+use crate::engram_verification_record::{
+    EngramVerificationRecordRoot, EngramVerificationRecordVerification,
+};
+use crate::mailbox_relay_protocol::mailbox_relay_uuid;
+use crate::mailbox_test_request::mailbox_test_hex_id;
+use crate::native_test_completion;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

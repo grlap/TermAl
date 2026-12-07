@@ -14,7 +14,44 @@ The current format adds the home wake wire-choice column. An older reader
 refuses that floor before reading or retrying the pinned wakes.
 */
 
-use super::*;
+use crate::federation_delivery_schema::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
+use crate::federation_executor_outcomes::FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL;
+use crate::federation_executor_schema::FEDERATION_EXECUTOR_SCHEMA_SQL;
+#[cfg(test)]
+use crate::host_command::Command;
+use crate::mailbox_relay_schema::{
+    MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL, MAILBOX_RELAY_SCHEMA_SQL,
+    MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL, initialize_mailbox_relay_schema,
+    validate_mailbox_relay_records,
+};
+#[cfg(all(not(windows), test))]
+use crate::persist::sqlite_sidecar_path;
+use crate::persist::{
+    configure_sqlite_state_connection, create_local_state_directory,
+    finish_sqlite_state_file_setup, lock_sqlite_state_writer,
+    open_sqlite_state_connection_unconfigured, reject_existing_sqlite_state_path_redirection,
+    sqlite_state_write_lock, test_request_custody_floor_fault, verify_persist_commit_integrity,
+};
+use crate::remote_prompt_journal::validate_remote_prompt_journals;
+use crate::remote_prompt_storage_schema::remote_prompt_storage_schema_sql;
+#[cfg(test)]
+use crate::test_temp_paths::test_temp_dir;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+#[cfg(test)]
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+#[cfg(test)]
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(test)]
+use std::process::{Child, Stdio};
+#[cfg(test)]
+use std::time::Duration;
+#[cfg(test)]
+use uuid::Uuid;
 
 pub(crate) fn resolve_coordination_persistence_path(persistence_path: &FsPath) -> PathBuf {
     persistence_path.with_file_name("coordination.sqlite")

@@ -1,7 +1,19 @@
 // Returns a carrier still owned by the caller to a dormant queue at host
 // shutdown. Durable unknown effect evidence never becomes replay permission.
 
-use super::*;
+use crate::federation_executor_journal::federation_executor_read;
+use crate::messages::{cached_message_index_on_record, global_message_index};
+use crate::prompt_delivery::{
+    PromptDeliveryDisposition, PromptRuntimeWrite, retire_queued_prompt, sync_prompt_delivery_view,
+};
+use crate::queued_prompt_durability::{
+    QueuedPromptDurabilityHold, queued_prompt_durability_content,
+};
+use crate::runtime::TurnDispatch;
+use crate::session_interaction::sync_pending_prompts;
+use crate::state::AppState;
+use crate::wire::SessionStatus;
+use uuid::Uuid;
 impl AppState {
     pub(crate) fn hold_unsent_dispatch_for_shutdown(&self, dispatch: &TurnDispatch) {
         let identity = dispatch.federation_handoff();

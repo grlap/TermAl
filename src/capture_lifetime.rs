@@ -1,7 +1,19 @@
 // Process-local ownership of read-only capture workers. Caller timeouts do not
 // retire workers: the host retains their handles and cancels them at shutdown.
 
-use super::*;
+use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+#[cfg(windows)]
+use crate::windows_launch;
+use anyhow::Result;
+#[cfg(not(windows))]
+use shared_child::SharedChild;
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::time::Duration;
 #[derive(Default)]
 pub(crate) struct CaptureLifetime {
     pub(crate) state: Mutex<CaptureLifetimeState>,

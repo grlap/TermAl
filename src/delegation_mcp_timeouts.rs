@@ -21,7 +21,36 @@
 // taking the wait it names; the rest is new, derived from the doubled
 // load-sensitive limits.
 
-use super::*;
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_PERSIST_ACK_TIMEOUT, acceptance_evaluation_evidence_budget,
+    acceptance_evaluation_request_overrun_budget, acceptance_evaluation_request_tracker_budget,
+    acceptance_evaluation_submit_budget,
+};
+use crate::codex_delegation_release::{
+    CODEX_CHILD_RELEASE_WAIT_TIMEOUT, CODEX_CHILD_RESULT_FENCE_TIMEOUT,
+    CODEX_CHILD_UNARCHIVE_REPLY_TIMEOUT, CODEX_THREAD_RECONCILIATION_REPLY_TIMEOUT,
+};
+use crate::delegation_mcp::{
+    TERMAL_DELEGATION_MCP_DEFAULT_WAIT_TIMEOUT_MS, TERMAL_DELEGATION_MCP_HTTP_TIMEOUT,
+    TermalDelegationApiError, TermalDelegationMcpBridge, TermalDelegationResponseError,
+    TermalDelegationTransportError,
+};
+use crate::delegation_mcp_durability_pending::durability_pending_for_request;
+use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
+use crate::engram_named_root_capacity::{
+    ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_FLIGHT_WAIT,
+};
+use crate::engram_named_root_release::{
+    ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET,
+};
+use crate::engram_source_roots::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
+use crate::federation_mailbox_rpc::FEDERATION_MAILBOX_UNKNOWN_OUTCOME;
+use crate::output_encoding::output_limit_details;
+use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde_json::Value;
+use std::time::Duration;
 
 /// The serial recovery waits a follow-up may make before its admission.
 pub(crate) fn termal_delegation_followup_recovery_allowance() -> Duration {

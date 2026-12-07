@@ -5,7 +5,10 @@
 // eviction and transcript replacement retain them, so the immutable server
 // instance id is their epoch. There is no in-process local record reload.
 
-use super::*;
+use crate::state::{SessionRecord, StateInner};
+use crate::wire::DeltaEvent;
+use anyhow::{Result, anyhow};
+use std::collections::HashSet;
 
 /// An incomplete certificate has legacy semantics, never a guessed epoch.
 pub(crate) fn normalize_body_sequence_pair(sequence: &mut Option<u64>, epoch: &mut Option<String>) {

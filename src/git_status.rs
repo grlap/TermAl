@@ -2,7 +2,20 @@
 // formerly in git.rs with NUL-delimited porcelain v2. Diff previews and
 // mutations stay in git.rs.
 
-use super::*;
+use super::{
+    git_command, git_mode_is_submodule, normalize_git_status_code, normalize_git_workdir_path,
+    resolve_git_repo_root,
+};
+use crate::host_command::Command;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+use crate::wire::ApiError;
+use crate::wire_git::{
+    GitStatusFile, GitStatusResponse, GitSubmoduleCheckout, GitSubmoduleFiles, GitSubmoduleStatus,
+};
+use anyhow::Result;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 
 const GIT_SUBMODULE_FILE_LIMIT: usize = 100;
 

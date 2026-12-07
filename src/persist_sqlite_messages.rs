@@ -2,7 +2,8 @@
 // belong in a rowid table: WITHOUT ROWID stores them in the primary-key B-tree,
 // where even a key comparison can allocate and read an entire overflow record.
 
-use super::*;
+use crate::persist::SerializedPersistedSession;
+use anyhow::{Context, Result, bail};
 
 pub(super) fn ensure_sqlite_message_rowid_storage(connection: &rusqlite::Connection) -> Result<()> {
     let without_rowid: bool = connection

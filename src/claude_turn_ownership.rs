@@ -41,7 +41,10 @@
 //   of such frames that no attempt or unowned turn took part in may still be
 //   taken up by a waiting prompt's own `started` or result, as mixed.
 
-use super::*;
+use crate::runtime::ClaudePromptCommand;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// A prompt TermAl wrote to the runtime whose own turn has not ended.
 #[derive(Clone, Debug, PartialEq, Eq)]

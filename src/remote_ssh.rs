@@ -36,7 +36,24 @@
 // this file was extracted from `src/remote.rs` and is a module of its own;
 // `use super::*;` gives it the crate root's types and imports.
 
-use super::*;
+use crate::host_command::Command;
+use crate::output_encoding::output_limit_details;
+use crate::remote::{
+    BlockingHttpClient, BlockingHttpResponse, DeserializeOwned, Instant,
+    MAX_REMOTE_ACTION_OUTPUT_BYTES, MAX_REMOTE_ACTION_OUTPUT_CHARS, MAX_REMOTE_ERROR_BODY_BYTES,
+    MAX_REMOTE_ERROR_BODY_CHARS, NEXT_REMOTE_FORWARD_PORT, REMOTE_ACTION_TIMEOUT,
+    REMOTE_FORWARD_PORT_END, REMOTE_FORWARD_PORT_START, REMOTE_HEALTH_POLL_INTERVAL,
+    REMOTE_HEALTH_TIMEOUT, REMOTE_SERVER_PORT, REMOTE_STARTUP_TIMEOUT, RemoteProcessHandle,
+    RemoteProcessMode, RemoteScope, local_ssh_start_error, thread,
+};
+use crate::turns::{DEFAULT_SSH_REMOTE_PORT, RemoteConfig, RemoteTransport};
+use crate::wire::{ApiError, ApiErrorKind, ErrorResponse, HealthResponse, RemoteActionResponse};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
+use std::io::{self, Read};
+use std::process::{Child, Stdio};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 #[cfg(not(test))]
 pub(crate) fn spawn_remote_ssh(command: &mut Command) -> io::Result<Child> {

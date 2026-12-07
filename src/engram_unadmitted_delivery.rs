@@ -5,7 +5,29 @@
 // readback, never a turn's critical path.
 // New module beside engram_unadmitted_capture.rs.
 
-use super::*;
+use crate::engram_control_non_application::EngramInvocationApplication;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlRequest,
+    EngramExecutionSourceBasis, EngramHostAdapter, EngramTransportError, EngramTransportErrorKind,
+    duration_millis,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_observation_protocol::{
+    EngramInterTurnOccurrence, EngramObservedSourceChange, EngramSourceObservationReceipt,
+};
+use crate::engram_store_transient::{engram_store_readiness_open_kind, engram_store_transient};
+use crate::engram_unadmitted_capture::{
+    EngramRuntimeClosingCapture, EngramRuntimeObservedTurn, prepare_runtime_observations,
+    unadmitted_observation_timestamp,
+};
+use crate::engram_unadmitted_observation::EngramObservedCheck;
+use crate::persist::open_sqlite_state_read_connection;
+use anyhow::Result;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::Path as FsPath;
+use std::time::Duration;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]

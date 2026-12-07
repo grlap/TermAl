@@ -2,7 +2,35 @@
 // Record ids are opaque. Both producer record-id formats are admitted without
 // treating either one as a source-content fingerprint.
 
-use super::*;
+#[cfg(test)]
+use crate::engram_capabilities::{EngramConnectionCapabilities, EngramVerificationRecordSupport};
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding, EngramDoctorControl,
+    EngramExecutionSourceBasis, EngramTransportError,
+};
+#[cfg(test)]
+use crate::engram_host_adapter::{
+    EngramControlErrorBody, EngramControlRequest, EngramTransportErrorKind,
+};
+use crate::engram_named_root_binding::{EngramNamedRootReadPosition, EngramSourceRootState};
+use crate::engram_observation_source::engram_observation_stored_identity_valid;
+#[cfg(test)]
+use crate::engram_observation_source::{
+    engram_observation_identity_valid, engram_observation_source_formats_match,
+};
+use crate::engram_readiness::{
+    EngramReadinessFailure, run_engram_readiness_within, validate_engram_diagnostic_identity,
+    validate_engram_readiness,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_unadmitted_observation::EngramObservedCheck;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
+use std::path::Path as FsPath;
+use std::time::Duration;
 pub(crate) fn engram_observation_object_id(value: &str) -> bool {
     matches!(value.len(), 32 | 64)
         && value

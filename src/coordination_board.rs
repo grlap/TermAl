@@ -9,7 +9,18 @@ checks live in the integration layer; this module owns validation, CAS,
 idempotency, persistence, history retention, and snapshot consistency.
 */
 
-use super::*;
+use crate::coordination_persist::ensure_sqlite_coordination_schema_for_path;
+use crate::persist::{
+    SQLITE_BUSY_TIMEOUT, SqliteStateWriterAdmission, SqliteStateWriterGuard,
+    lock_sqlite_state_writer_for, open_sqlite_state_connection, sqlite_state_write_lock,
+};
+use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path as FsPath;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const COORDINATION_BOARD_WRITER_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const COORDINATION_BOARD_MAX_KEY_BYTES: usize = 128;

@@ -12,7 +12,15 @@
 // Extracted from runtime.rs into its own module so runtime.rs
 // stays focused on actual runtime processes.
 
-use super::*;
+use crate::claude_spawn::resolve_claude_executable;
+use crate::codex_bin::{display_path_for_user, find_command_on_path, resolve_codex_executable};
+use crate::gemini::resolve_gemini_executable;
+use crate::kimi::{kimi_agent_readiness_with, resolve_kimi_executable};
+use crate::opencode::opencode_agent_readiness;
+use crate::paths::normalize_user_facing_path;
+use crate::state::AppState;
+use crate::wire::{Agent, AgentReadiness, AgentReadinessStatus};
+use std::path::PathBuf;
 
 /// Collects agent readiness.
 pub(crate) fn collect_agent_readiness(default_workdir: &str) -> Vec<AgentReadiness> {

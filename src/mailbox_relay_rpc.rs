@@ -1,7 +1,48 @@
 // Authenticated native mailbox operations; principal claims originate on their host.
 // Owns no provider/executor entry point and performs no network I/O under state/SQL locks.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_identity::{FederationHostIdentity, FederationRole};
+use crate::federation_link::{FederationLinkLease, FederationLinkState, federation_stale_link};
+use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
+use crate::federation_mailbox_identity::federation_mailbox_central_checked;
+use crate::federation_mailbox_participation::federation_participation_qualified;
+use crate::federation_mailbox_protocol::{
+    FEDERATION_MAILBOX_REQUEST_BYTES, federation_mailbox_display_name,
+    federation_mailbox_root_locked,
+};
+use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
+use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::federation_runtime::FederationPeerHandle;
+use crate::mailbox_relay_errors::{
+    MailboxRelayPhaseScope, MailboxRelayWriterAdmissionRefusal, mailbox_relay_phase,
+    native_mailbox_home_association_missing,
+};
+use crate::mailbox_relay_protocol::{
+    MAILBOX_RELAY_RPC_ROUTE, MAILBOX_RELAY_VERSION, MailboxRelayConversation,
+    MailboxRelayDescriptor, MailboxRelayHome, MailboxRelayOperation, MailboxRelayPrincipal,
+    MailboxRelayRequest, MailboxRelayResponse, MailboxRelaySummary, mailbox_relay_uuid,
+    valid_mailbox_relay_id,
+};
+use crate::mailbox_relay_routes::{
+    mailbox_relay_locator_lookup_error, unknown_native_mailbox_locator,
+};
+use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_relay_store::relay_store_error;
+use crate::mailboxes::{mailbox_api_error, mailbox_summaries_for_session_with_empty};
+use crate::output_encoding::Json;
+use crate::state::{AppState, StateInner};
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const NATIVE_MAILBOX_RELAY_LINK_CHANGED: &str = "native mailbox relay link changed";
 

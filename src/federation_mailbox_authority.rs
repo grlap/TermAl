@@ -2,7 +2,16 @@
 // Does not wait for storage admission or perform transport. New adapter between
 // mailboxes.rs transaction boundaries and M1/L1's exact authority witnesses.
 
-use super::*;
+use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
+use crate::federation_link::{FederationLinkLease, FederationLinkState};
+use crate::federation_mailbox_identity::{
+    federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
+    federation_mailbox_remote_in_domain,
+};
+use crate::federation_mailbox_protocol::{FederationMailboxBinding, FederationMailboxParticipant};
+use crate::mailboxes::{MailboxStoreErrorKind, mailbox_store_error};
+use crate::state::{AppState, StateInner, StateMutexGuard};
+use anyhow::Result;
 
 pub(crate) struct FederationMailboxAuthority {
     pub(crate) app: AppState,

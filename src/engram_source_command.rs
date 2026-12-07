@@ -2,7 +2,15 @@
 // Owns bounded envelope admission, not Git's committed-input predicate, source
 // authority, the content revision, or the run/review fingerprint algorithms.
 
-use super::*;
+use crate::capture_lifetime::check_capture_cancellation;
+use crate::engram_host_adapter::{ENGRAM_CALL_BUDGET_MS, is_lowercase_hex};
+use crate::engram_source_id::EngramSourceId;
+use crate::paths::normalize_user_facing_path;
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use std::fs;
+use std::path::Path as FsPath;
+use std::time::Duration;
 
 pub(crate) const ENGRAM_SOURCE_JSON_LIMIT: usize = 1024 * 1024;
 // The same scalar configures the launcher's source process and metadata GET.

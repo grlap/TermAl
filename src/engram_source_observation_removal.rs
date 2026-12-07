@@ -2,7 +2,18 @@
 // their exact terminal session-row image is durable. This never retries a
 // control request or prevents an ordinary turn from starting after Resume.
 
-use super::*;
+use crate::engram_host_adapter::{ENGRAM_MAX_CALL_TIMEOUT_MS, EngramTransportError};
+use crate::engram_root_authority::engram_authority_manual_writer_allowed;
+use crate::engram_unadmitted_delivery::EngramRuntimeObservationDelivery;
+use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::persisted_state::PersistedSessionRecord;
+use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 pub(crate) const SOURCE_OBSERVATION_DELETE_RETAINED: &str = "Session kept: observation reporting has not finished. Its captured facts remain retained; retry Delete after reporting completes.";
 pub(crate) const SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED: &str = "Session kept: an observed turn bound to claimed work is still active. Stop the turn, let reporting finish, then retry Delete.";

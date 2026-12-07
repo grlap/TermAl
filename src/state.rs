@@ -23,7 +23,156 @@ StateInner is the durable model plus counters and indexes protected by one
 mutex.
 */
 
-use super::*;
+use crate::SessionSequence;
+use crate::acceptance_evidence_recovery::AcceptanceEvidenceRecovery;
+use crate::acceptance_named_root_sighting::{
+    EngramNamedRootContinuation, EngramNamedRootSettledKey, EngramNamingInFlightEntry,
+};
+use crate::acceptance_retired_checks::AcceptanceRetiredCheckReceipt;
+use crate::agent_readiness::collect_agent_readiness;
+use crate::api_sse::WorkspaceFileChangeKind;
+use crate::app_boot::PersistSettlementLifetime;
+use crate::capture_lifetime::CaptureLifetime;
+use crate::claude_outstanding_work::{ClaudeOrphanedWork, ClaudeOutstandingWork};
+use crate::claude_runtime_turns::{UnassignedClaudeObservation, UnmediatedClaudeTurn};
+use crate::codex_account::CodexAccountControl;
+use crate::codex_delegation_release::{CodexDelegationRelease, CodexTerminalArchive};
+use crate::codex_token_usage::CodexTokenUsageDiagnostics;
+use crate::cold_transcript::ColdTranscriptState;
+use crate::coordination_board::CoordinationBoardStore;
+use crate::coordination_instructions::SessionRoleNoticeState;
+#[cfg(test)]
+use crate::declared_run_source::{DeclaredRunSnapshot, DeclaredRunSource};
+use crate::delegation_followup_admission::FollowupAdmissionReservation;
+use crate::delegation_inventory::DelegationInventoryState;
+use crate::delegation_review_attempts::ReviewPacketRetentionFailure;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_connection_reset::EngramProjectResetClaim;
+#[cfg(test)]
+use crate::engram_declared_tests::EngramDeclaredBinding;
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramControlWorkBinding, EngramHostAdapter,
+    EngramRetiredWorkAuthorityGrant, EngramSessionState,
+};
+use crate::engram_import_reconciliation::EngramImportReconciliationState;
+use crate::engram_named_root_binding::{
+    EngramNamedRootJournal, EngramNamedRootState, EngramWorkNamingHistory,
+};
+use crate::engram_named_root_reclamation::EngramRootReclamationSchedule;
+use crate::engram_named_root_release::EngramNamedRootReleaseAudit;
+use crate::engram_retained_run_settlement::EngramRetainedRunReads;
+use crate::engram_session_obligations::EngramSessionObligationLedger;
+#[cfg(test)]
+use crate::engram_source_owner::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
+#[cfg(test)]
+use crate::engram_source_roots::EngramBasisPlace;
+use crate::engram_source_roots::{EngramPendingNamingSelection, EngramWorkSourceRoot};
+use crate::engram_source_sightings::EngramSourceSightingOwner;
+#[cfg(test)]
+use crate::engram_turn_observations::EngramSourceCapture;
+use crate::engram_unadmitted_capture::EngramRuntimeObservedTurn;
+use crate::engram_unadmitted_worker::EngramRuntimeObservationLifetime;
+use crate::engram_verification_record::EngramVerificationRecordLook;
+use crate::federation_attestation_status::FederationAttestationObservation;
+use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
+use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::federation_mailbox_catalog::FederationCatalogChildren;
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_registry::FederationState;
+use crate::federation_runtime::FederationPeerHandles;
+use crate::file_event_attribution::FileChangeTrackingLifetime;
+use crate::gemini::GeminiConversationState;
+use crate::host_utilization;
+use crate::human_prompts::HumanPromptTurn;
+use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::mailboxes::MailboxStore;
+use crate::messages::{build_message_positions, sync_retained_transcript_metadata};
+use crate::orchestrators::OrchestratorInstance;
+use crate::output_encoding::{encode_sse_json, observe_output_limit};
+use crate::owned_codex_server::OwnedCodexServerRegistry;
+use crate::paths::{normalize_user_facing_path, path_contains, resolve_project_root_path_by_id};
+use crate::persist::{PersistMetadataWatermarks, PersistTracked};
+use crate::persist_fence::PersistFence;
+use crate::persist_observer::PersistObserver;
+use crate::persisted_state::{
+    PersistedSessionRecord, PersistedState, validate_remote_proxy_identity,
+};
+use crate::project_environment::AppliedProjectEnvironment;
+use crate::prompt_delivery::{PromptDelivery, ProviderHandoffObservations};
+use crate::provider_capacity_retry::{ProviderCapacityRetry, RuntimeRetrySlots};
+use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason, TurnFailureKind};
+use crate::queued_prompt_durability::QueuedPromptDurabilityHold;
+use crate::remote::RemoteRegistry;
+use crate::remote_ssh::{
+    normalized_remote_ssh_host, normalized_remote_ssh_user, validate_remote_id_value,
+};
+use crate::runtime::{
+    AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
+    CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput,
+    MailboxNotificationDelivery,
+};
+#[cfg(windows)]
+use crate::runtime_process_tree::RetainedDedicatedOwner;
+use crate::session_body_sequence::SessionBodySequence;
+use crate::session_interaction::{QueuedPromptRecord, sync_pending_prompts};
+use crate::session_restart_recovery::SessionRestartRecovery;
+#[cfg(test)]
+use crate::session_runtime::TestAcpRuntimeOverride;
+use crate::session_runtime::{
+    DeferredStopCallback, RuntimeToken, SessionRuntime, SharedCodexRuntime,
+};
+use crate::shared_codex_profile::SharedCodexProfile;
+#[cfg(test)]
+use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
+use crate::state_broadcast_diff::StateDiffCounters;
+use crate::state_broadcast_worker::{
+    ImmutableStateSnapshot, StateBroadcastWorker, StateProjectionCache,
+};
+#[cfg(test)]
+use crate::state_lock_observer::STATE_LOCK_PROCESS;
+use crate::state_lock_observer::{
+    StateLockObserver, StateLockSpan, next_state_lock_epoch, state_lock_point,
+    state_lock_value_epoch,
+};
+use crate::telegram_runtime::TelegramRelayRuntime;
+use crate::test_run_cards::TestRunCardRef;
+use crate::test_run_history_store::{
+    TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
+};
+use crate::test_run_observations::LauncherOutputOwner;
+use crate::test_run_phase_trace::TestRunPhaseTraces;
+use crate::test_run_remote_waits::RemoteTestRunFacts;
+#[cfg(test)]
+use crate::test_run_transport_projection::TestRunOverviewSnapshot;
+use crate::test_run_waits::TestRunWaitRecord;
+use crate::test_runs::TestRunIndex;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+use crate::turns::{
+    AppPreferences, DEFAULT_SSH_REMOTE_PORT, LOCAL_REMOTE_ID, RemoteConfig, RemoteTransport,
+    default_local_remote_id,
+};
+use crate::wire::{
+    Agent, AgentCommand, AgentReadiness, ApiError, CodexApprovalPolicy, CodexReasoningEffort,
+    CodexSandboxMode, CodexState, DelegationRecord, DelegationWaitRecord, DeltaEvent, Project,
+    Session, SessionLiveActivity, SessionStatus, StateResponse, WorkspaceLayoutDocument,
+    WorkspaceLayoutSummary, mirrored_delegation_child_ids,
+};
+use crate::wire_messages::PendingPrompt;
+use crate::workspace_watch::WorkspaceWatchLiveRoots;
+use anyhow::{Result, anyhow};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(not(test))]
+use std::sync::LazyLock;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Condvar, Mutex, RwLock, mpsc};
+use std::time::Duration;
+use tokio::sync::broadcast;
+use uuid::Uuid;
 
 /// Wake signal sent to the background persist thread.
 ///

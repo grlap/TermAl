@@ -12,7 +12,18 @@
 // Extracted from codex.rs so the event-handler block can stay separate
 // from the transport layer.
 
-use super::*;
+use crate::runtime::{
+    CodexJsonRpcResponseCommand, CodexJsonRpcResponsePayload, CodexPendingRequestMap,
+    CodexResponseError, CodexRuntimeCommand, PendingCodexJsonRpcRequest, codex_model_options,
+    json_rpc_request_message, write_codex_json_rpc_message,
+};
+use crate::wire::SessionModelOption;
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const CODEX_MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 

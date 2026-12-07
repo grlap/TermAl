@@ -3,7 +3,50 @@
 // preparation. Does not admit a turn, operate on grants or send a request.
 // New module beside engram_unadmitted_observation.rs.
 
-use super::*;
+use crate::engram_carried_checks::{EngramLaunchDisposition, engram_launch_disposition};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_check_command, engram_check_command_like,
+    engram_check_result_lines,
+};
+use crate::engram_declared_tests::EngramDeclaredBinding;
+use crate::engram_focused_node_checks::engram_is_focused_node_check;
+use crate::engram_host::{EngramHost, EngramRecorderObservation};
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig, EngramControlRequest,
+    EngramControlWorkBinding, EngramExecutionOutcome, EngramExecutionSourceBasis,
+    EngramTransportError, describe_engram_work_binding,
+};
+use crate::engram_named_root_binding::{
+    EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
+};
+use crate::engram_observation_source::{
+    engram_observation_same_source, engram_observation_source_formats_match,
+};
+use crate::engram_one_call::engram_check_command_outcome;
+use crate::engram_source_observation_protocol::{
+    EngramInterTurnOccurrence, EngramMeasuredBaseline, EngramMeasuredSighting,
+    EngramObservationInterval, EngramObservationPolicyBasis, EngramObservationRootBasis,
+    EngramObservedSourceChange, EngramObservedTurnOutcome, EngramSourceObservationReceipt,
+};
+use crate::engram_source_roots::{EngramTurnSourceRoot, engram_work_source_root_for_claim};
+use crate::engram_turn_checks::EngramVerificationKind;
+use crate::engram_unadmitted_delivery::{
+    EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
+};
+use crate::engram_unadmitted_observation::{
+    ENGRAM_OBSERVATION_MAX_CHECKS, EngramObservedCheck, EngramObservedCheckResult,
+    EngramUnadmittedObservationBasis, engram_observation_instant, engram_observed_check_request,
+    engram_source_sighting_request, engram_unadmitted_turn_request,
+};
+use crate::engram_unadmitted_worker::runtime_observation_retry_delay;
+use crate::source_capture::SourceBasisRefusal;
+use crate::state::{AppState, SessionRecord, StateInner};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use uuid::Uuid;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(crate) struct EngramRuntimeObservedCommand {

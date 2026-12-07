@@ -2,7 +2,27 @@
 // Does not persist history or decide ready-state delegation/root authority.
 // Split from boot loading so every consumer can distinguish unknown from empty.
 
-use super::*;
+use crate::cold_transcript::install_cold_session_window;
+use crate::delegations::running_read_only_delegation_index_entry;
+use crate::federation_image_identity::{
+    FederationImageFileIdentity, federation_image_file_identity,
+};
+use crate::federation_mailbox_catalog::FederationCatalogChildren;
+use crate::output_encoding::Json;
+use crate::persist::{
+    SQLITE_BUSY_TIMEOUT, load_delegation_records_with_fingerprint, sqlite_state_write_lock,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::{Context, Result};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use serde_json::json;
+use sha2::Digest;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path as FsPath;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) enum DelegationInventoryState {

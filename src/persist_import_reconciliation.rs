@@ -7,7 +7,29 @@
 // the coordination store, which it never touches. Open, load and ordinary
 // saves never activate it.
 
-use super::*;
+use crate::engram_import_reconciliation::{
+    EngramImportReconciliationJournal, EngramImportReconciliationRecord,
+    EngramImportReconciliationState,
+};
+use crate::persist::{
+    PersistMetadataUnits, PersistTracked, SQLITE_CHECKPOINT_RESULT_PREDECESSOR,
+    SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR,
+    SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR, SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR,
+    SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
+    advance_sqlite_reader_floor, lock_sqlite_state_writer, metadata_unit_generation,
+    metadata_value_to_units, persisted_metadata_storage_version, read_metadata_units_unchecked,
+    read_persisted_metadata_field, required_state_meta_value, sqlite_state_write_lock,
+    validate_current_sqlite_state_schema, validate_metadata_unit_inventory,
+    validate_metadata_unit_inventory_for_floor, validate_native_test_predecessor_inventory,
+};
+use crate::persist_observer::persist_observe_metadata_commit;
+use crate::state::StateInner;
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::Path as FsPath;
+use std::sync::Arc;
 
 /// The successor of the current MAIN reader floor: the predecessor's exact
 /// inventory plus the required import-reconciliation journal field.

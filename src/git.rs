@@ -9,7 +9,24 @@
 // Extracted from api.rs into its own module so HTTP handler
 // code and git-command plumbing live in separate files.
 
-use super::*;
+use crate::MAX_FILE_CONTENT_BYTES;
+use crate::api_sse::stable_text_hash;
+use crate::host_command::Command;
+#[cfg(test)]
+use crate::test_temp_paths::test_temp_dir;
+#[cfg(all(windows, test))]
+use crate::test_temp_root::TestTempRoot;
+use crate::turns::infer_language_from_path;
+use crate::wire::{ApiError, ApiErrorKind};
+use crate::wire_git::{
+    GitDiffChangeType, GitDiffDocumentContent, GitDiffDocumentSide, GitDiffDocumentSideSource,
+    GitDiffRequest, GitDiffResponse, GitDiffSection, GitRepoActionResponse, GitStatusResponse,
+};
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
 
 /// Loads Git diff for request.
 pub(crate) fn load_git_diff_for_request(

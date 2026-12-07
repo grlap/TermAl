@@ -3,7 +3,31 @@
 // task evaluations, enablement/doctor and agent MCP tools keep their owners.
 // New feature boundary alongside acceptance_evaluation_api.rs.
 
-use super::*;
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_POLICY_READ_TIMEOUT, run_acceptance_evaluation_read,
+};
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::{
+    EngramCliOutput, EngramConnectionConfig, EngramTransportError, engram_cli_command_never_ran,
+    is_engram_record_id, run_engram_cli_command,
+};
+use crate::output_encoding::Json;
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AgentReadinessCache, AppState};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{
+    AcceptanceEvaluationMode, Agent, AgentReadiness, AgentReadinessStatus, ApiError, SessionStatus,
+    StateResponse,
+};
+use crate::work_visualizer::{WorkReadTarget, validate_work_read_target};
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

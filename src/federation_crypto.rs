@@ -1,7 +1,11 @@
 // Owns canonical bounded TLV framing, OS randomness and RustCrypto operations.
 // Does not install contexts or authorize RPCs. New A1 protocol primitive leaf.
 
-use super::*;
+use crate::federation_link::FederationPairCapability;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::wire::ApiError;
+use anyhow::Result;
+use sha2::Sha256;
 
 pub(crate) const FEDERATION_CONTROL_PREFACE: &[u8] = b"TERMAL-CTRL/1\n";
 pub(crate) const FEDERATION_MAC_HEADER: &str = "x-termal-link-mac";

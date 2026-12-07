@@ -31,7 +31,42 @@
 // codex.rs, acp.rs), which report here. New module beside
 // queued_prompt_durability.rs.
 
-use super::*;
+use crate::acceptance_named_root_sighting::{
+    EngramNamedRootContinuationKind, engram_named_root_continuation_waiting,
+};
+use crate::api::{
+    HandoffPreparedTurnDispatchOutcome, TurnDispatchDeliveryOutcome, deliver_turn_dispatch,
+};
+use crate::claude_turn_ownership::claude_frame_is_top_level;
+use crate::engram_control_mode::ordinary_queue_position;
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::federation_executor_authority::federation_executor_target_locked;
+use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
+use crate::federation_executor_journal::FederationExecutorOperation;
+use crate::persist_fence::{
+    PersistFence, PersistFenceError, PersistFenceResult, PersistFenceTarget,
+};
+use crate::provider_capacity_retry::provider_capacity_resume_owned;
+use crate::queued_prompt_durability::{
+    RESUME_QUEUE_CHANGED_REFUSAL, queue_durable_orchestrator_prompt_on_record,
+};
+use crate::remote_prompt_primary::RemotePromptPrimaryAssociation;
+use crate::runtime::{DispatchTurnResult, PromptImageAttachment, TurnDispatch};
+use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session_runtime::{DeferredStopCallback, RuntimeToken};
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner, StateMutexGuard};
+use crate::turn_dispatch::ordinary_queue_dispatch_is_held;
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, SessionStatus};
+use crate::wire_messages::{MessageSource, PendingPrompt};
+use anyhow::{Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// How long the writer has to prove a write-ahead hand-off record durable.
 /// A fence that runs out returns the prompt to pending; nothing retries it by

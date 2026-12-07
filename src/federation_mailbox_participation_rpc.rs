@@ -1,7 +1,30 @@
 // Pair-authenticated bounded discovery and routing-only installation.
 // Each request owns at most one admission; no nested full-domain sweep.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_entrypoints_protocol::{
+    federation_binding_unknown_outcome, federation_entrypoint_peer,
+    federation_validate_binding_install,
+};
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
+use crate::federation_link::federation_stale_link;
+use crate::federation_listener::FederationAuthenticatedPeer;
+use crate::federation_mailbox_catalog::{
+    federation_catalog_root, federation_native_catalog_locked,
+};
+use crate::federation_mailbox_participation::{
+    FederationParticipationCatalog, FederationParticipationCommand, FederationParticipationQuery,
+    federation_participation_qualified,
+};
+use crate::federation_mailbox_protocol::{
+    FederationMailboxActor, federation_mailbox_display_name, federation_mailbox_root_locked,
+};
+use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::output_encoding::Json;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::Query;
+use serde_json::Value;
 
 pub(crate) async fn serve_federation_participation(
     axum::Extension(peer): axum::Extension<FederationAuthenticatedPeer>,

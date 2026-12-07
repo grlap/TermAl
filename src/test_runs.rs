@@ -8,7 +8,59 @@
 // (`test_runs_disk.rs`) or HTTP (`test_runs_api.rs`), and never starts,
 // cancels or settles a run.
 
-use super::*;
+use crate::declared_run_observer::DeclaredRunExecution;
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_verification_record::TestRunVerificationRecordView;
+use crate::federation_mailbox_bridge::mailbox_reference_handle;
+use crate::paths::normalize_user_facing_path;
+use crate::persist::{PersistMetadataStamp, PersistTracked};
+use crate::state::{AppState, StateInner};
+use crate::test_run_cards::{
+    TestRunCardFailureRead, TestRunFirstSight, test_run_card_failure, test_run_card_is_resident,
+};
+use crate::test_run_committed_input::TestRunCommittedInput;
+use crate::test_run_compaction::{
+    TestRunCompacted, TestRunCompactionPersistence, TestRunHistory,
+    test_run_compact_artifact_matches, test_run_compact_is_installed, test_run_compacted_summary,
+    test_run_minimal_summary,
+};
+#[cfg(test)]
+use crate::test_run_history_probe::TEST_HISTORY_SCAN_READY;
+use crate::test_run_native_completion::TestRunNativeCompletionRefusal;
+#[cfg(test)]
+use crate::test_run_observations::TEST_TEST_RUN_INDEX_FINDS;
+use crate::test_run_observations::{
+    TestRunCommandObservation, TestRunObservationCursors, TestRunObservationPersistence,
+    TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource,
+    TestRunUnclassifiedCommand, test_run_artifact_fallback, test_run_enrich_artifact_summary,
+    test_run_enrich_artifact_summary_from_observations, test_run_observation_summary,
+    test_run_project_entries, test_run_summaries_locked,
+};
+use crate::test_run_phase_trace::TestRunRescanTrace;
+use crate::test_run_registration::{
+    TestRunRegistrationView, test_run_matching_registration,
+    test_run_registration_view_from_observations,
+};
+use crate::test_run_typed_launch::TypedTestLaunchTurn;
+use crate::test_runs_api::serialize_test_run_detail_summary;
+#[cfg(test)]
+use crate::test_runs_disk::TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE;
+use crate::test_runs_disk::{
+    TEST_RUN_COLD_DIR_SWEEP_BATCH, TestRunDirCache, TestRunDirectoryScan, TestRunDisk,
+    TestRunFileStamp, TestRunLiveness, TestRunRead, test_run_dir_stamp, test_run_display_path,
+    test_run_file_stamp, test_run_path_key, test_run_process_writer_may_be_alive,
+    test_runs_directories_cached, test_runs_git_common_dir,
+};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{DeltaEvent, SessionStatus};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 #[cfg(test)]
 thread_local! {

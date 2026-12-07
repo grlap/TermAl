@@ -1,7 +1,12 @@
 // Owns federation-only SSH argv, not enrollment, process lifetimes or APIs.
 // New transport beside remote_ssh.rs; reuses its endpoint validation seam.
 
-use super::*;
+use crate::federation_identity::validate_federation_reference;
+use crate::remote_ssh::{remote_ssh_target, validate_remote_connection_config};
+use crate::turns::{RemoteConfig, RemoteTransport};
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::path::Path as FsPath;
 
 pub(crate) struct FederationForwards {
     pub(crate) local_forward_port: u16,

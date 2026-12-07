@@ -3,7 +3,38 @@
 // Authenticated permission/native observations inside the existing executor
 // service. This endpoint cannot create a session, binding or queued prompt.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_identity::{
+    FederationMembershipState, FederationRole, validate_federation_reference,
+};
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
+use crate::federation_prompt_policy::{
+    FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
+    FederationPromptPermissions, FederationPromptScope, federation_prompt_uuid,
+};
+use crate::federation_prompt_policy_current::{
+    federation_prompt_creation_replay, federation_prompt_link_scope,
+    federation_prompt_observation_now, federation_prompt_permission_current_locked,
+    federation_prompt_scope_current_locked,
+};
+use crate::federation_rpc::{
+    FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
+};
+use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 pub(crate) const FEDERATION_PROMPT_POLICY_ROUTE: &str = "/federation/v1/executor/prompt-policy";
 pub(crate) const FEDERATION_PROMPT_POLICY_REQUEST_BYTES: usize = 32_768;
 pub(crate) const FEDERATION_PROMPT_OBSERVATION_LIFETIME: Duration = Duration::from_secs(30);

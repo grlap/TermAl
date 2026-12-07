@@ -1,7 +1,17 @@
 // A history page combines a resident tail with a durable prefix. Pin the
 // SQLite view at the resident capture, so rollback cannot mix two transcripts.
 
-use super::*;
+use crate::MessageSequence;
+use crate::messages::{global_message_index, session_message_count};
+use crate::persist::{
+    load_persisted_message_range_with_connection, open_sqlite_history_snapshot_with_busy_timeout,
+    persisted_message_position_with_connection,
+};
+use crate::state::AppState;
+use crate::wire::{ApiError, SessionHistoryResponse};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use std::time::Duration;
 
 const SESSION_HISTORY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
 const SESSION_HISTORY_WARNING_AFTER: Duration = Duration::from_secs(10);

@@ -1,7 +1,13 @@
 // Owns current enrollment snapshots and exact authority validation. Does not own credentials, transport or runtime execution.
 // Split from federation_registry.rs while implementing the new domain foundation.
 
-use super::*;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_snapshot_locked(

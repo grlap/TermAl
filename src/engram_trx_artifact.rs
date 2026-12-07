@@ -11,7 +11,28 @@
 // outcome is withheld, reported or told (`engram_turn_checks.rs`). New
 // module beside `engram_declared_tests.rs`.
 
-use super::*;
+use crate::engram_check_paths::{engram_exact_path_key, engram_path_within};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_truncate_utf8,
+};
+use crate::engram_dart_artifact::{
+    EngramDeclaredArtifactFormat, engram_declared_counter_description,
+    engram_read_declared_artifact,
+};
+use crate::engram_declared_tests::{
+    EngramArtifactStart, EngramDeclaredBinding, engram_declaration_unchanged, engram_read_bounded,
+};
+use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES};
+#[cfg(test)]
+use crate::git::git_command;
+use crate::pinned_git_read::PinnedGitRead;
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+use anyhow::Result;
+use std::path::Path as FsPath;
+use std::time::Duration;
+use std::{fs, io};
 
 /// A larger artifact is UNKNOWN, at the start or at the end.
 pub(crate) const ENGRAM_ARTIFACT_MAX_BYTES: usize = 64 * 1024 * 1024;

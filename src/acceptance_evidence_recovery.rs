@@ -3,7 +3,49 @@
 // original attempt's cursors and actual-I/O quota; it is not tracker authority.
 // Lost runtime state closes recovery rather than minting another allowance.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    MAX_ACCEPTANCE_BRIEF_EVIDENCE_ENTRIES, acceptance_brief_text,
+    acceptance_evaluation_payload_digest, is_citable_acceptance_locator,
+};
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, AcceptanceEvaluationSubmissionInFlight,
+    AcceptanceEvaluationSubmitAuthority, acceptance_evaluation_claim_unconfirmed_locked,
+    acceptance_evaluation_evidence_budget, acceptance_evaluation_project_locked,
+    acceptance_evaluation_submit_authority_locked, acquire_acceptance_evaluation_permit,
+    run_acceptance_evaluation_read,
+};
+use crate::acceptance_evidence_selection::{
+    AcceptanceAgentEvidenceBasis, AcceptanceEvidenceIdentity, AcceptanceNotesWindow,
+    MAX_ACCEPTANCE_SELECTED_RECORDS, acceptance_compact_notes_carrier, acceptance_core_identity,
+    validate_acceptance_selected_record,
+};
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
+    EngramTransportErrorKind,
+};
+use crate::engram_named_root_binding::engram_work_naming_change;
+use crate::engram_source_roots::{
+    AcceptanceEvaluationSourceClaim, acceptance_evaluation_claim_named_since,
+    acceptance_evaluation_other_claim_named_since,
+};
+use crate::output_encoding::Json;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, StateInner};
+use crate::wire::{AcceptanceEvaluationSubmission, ApiError, DelegationAcceptanceEvaluation};
+use crate::work_visualizer::{
+    WorkReadTarget, validate_work_read_target_at, work_host_reader_configuration,
+};
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const TERMAL_READ_ACCEPTANCE_EVIDENCE_TOOL_NAME: &str =
     "termal_read_acceptance_evidence";

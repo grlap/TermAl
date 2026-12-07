@@ -2,7 +2,15 @@
 // Does not own schema changes, transport or an independent rollback witness.
 // Split from persist_federation.rs to keep stored values separate from defaults.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_identity::FederationSettings;
+use crate::federation_registry::FederationState;
+use crate::persist::read_persisted_metadata_fields;
+use crate::persist_federation::read_federation_host_identity;
+use crate::persisted_state::PersistedState;
+use anyhow::{Result, anyhow};
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
 
 pub(crate) fn federation_persist_image(metadata: &PersistedState) -> Value {
     json!({"domain": metadata.federation, "settings": metadata.preferences.federation})

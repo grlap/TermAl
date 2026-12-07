@@ -2,7 +2,26 @@
 // Storage waits run off the state lock; the final provider enqueue rechecks
 // native identity under the same lock that arbitrates Stop and runtime tokens.
 
-use super::*;
+use crate::federation_executor_authority::{
+    FederationExecutorAuthority, federation_executor_operation_retired,
+    federation_executor_target_locked,
+};
+use crate::federation_executor_journal::{
+    FederationExecutorEvidence, FederationExecutorOperation, FederationExecutorProcessedKind,
+    FederationExecutorRecord,
+};
+use crate::federation_executor_protocol::FederationExecutorWake;
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::mailboxes::{MailboxSummary, mailbox_api_error};
+use crate::persist_fence::PersistFenceTarget;
+use crate::prompt_delivery::{PromptDeliveryDisposition, sync_prompt_delivery_view};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, SessionRecord};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
 
 #[derive(Clone)]
 pub(crate) struct FederationExecutorHandoffIdentity {

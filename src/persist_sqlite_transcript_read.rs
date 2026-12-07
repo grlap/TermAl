@@ -3,7 +3,22 @@
 // Does not own connection/snapshot lifetimes, global metadata adoption,
 // delegation loading, schema maintenance or persistence transactions.
 
-use super::*;
+use super::{SQLITE_SESSION_TAIL_MESSAGES, open_sqlite_state_read_connection};
+use crate::MessageSequence;
+use crate::cold_transcript::{
+    DelegationLinkCut, persisted_session_transcript_starts_cold, start_persisted_session_cold,
+};
+use crate::messages::normalize_prompt_history;
+use crate::persist::{BootStateLoadPhase, BootStateLoadTimings};
+use crate::persisted_state::{
+    PersistedSessionRecord, normalize_persisted_session_prompt_history,
+    validate_persisted_session_fields, validate_remote_proxy_identity,
+};
+use crate::wire_messages::Message;
+use anyhow::{Context, Result, bail};
+use rusqlite::OptionalExtension;
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path as FsPath;
 
 #[cfg(test)]
 pub(crate) fn load_session_records_from_sqlite(

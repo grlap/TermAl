@@ -31,7 +31,53 @@
 // already received a resync so the fallback loop doesn't re-push
 // identical snapshots back to clients.
 
-use super::*;
+use crate::agent_readiness::collect_agent_readiness;
+#[cfg(test)]
+use crate::delegation_mcp::delegation_child_requires_structured_review_result;
+use crate::delegations::delegation_state_summary_from_record;
+#[cfg(test)]
+use crate::delegations::delegation_summary_from_record;
+use crate::engram_host_adapter::sha256_hex;
+#[cfg(test)]
+use crate::gemini::GeminiReasoning;
+use crate::messages::session_message_count;
+use crate::queue_pause_reason::QueuePauseReason;
+use crate::remote::RemoteConnection;
+use crate::session_body_sequence::normalize_body_sequence_pair;
+use crate::session_history::SessionHistorySelector;
+use crate::session_interaction::{projected_pending_prompt_identities, projected_pending_prompts};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, SessionRecord, StateInner, collect_workspace_layout_summaries};
+#[cfg(test)]
+use crate::state::{TestApiPhaseObservation, TestApiPhaseTimer};
+use crate::test_run_transport_projection::{
+    SessionTestRunActivitySnapshot, TestRunOverviewSnapshot,
+};
+#[cfg(test)]
+use crate::test_temp_root::TestTempRoot;
+use crate::turns::{RemoteConfig, default_claude_approval_mode};
+#[cfg(test)]
+use crate::turns::{
+    default_codex_approval_policy, default_codex_reasoning_effort, default_codex_sandbox_mode,
+    default_cursor_mode, stamp_now,
+};
+#[cfg(test)]
+use crate::wire::{
+    Agent, CommandStatus, CreateSessionRequest, CursorMode, DelegationAttemptState, DelegationMode,
+    DelegationRecord, DelegationStatus, DelegationWritePolicy, DeltaEvent, FullStateSnapshot,
+};
+use crate::wire::{
+    AgentReadiness, ApiError, ApiErrorKind, ClaudeApprovalMode, Session, SessionHistoryResponse,
+    SessionLiveActivity, SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
+    mirrored_delegation_child_ids,
+};
+#[cfg(test)]
+use crate::wire_messages::PendingPrompt;
+#[cfg(not(test))]
+use crate::workspace_watch::run_workspace_file_watcher;
+use anyhow::{Result, anyhow};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 #[cfg(test)]
 const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Option<Duration> = None;

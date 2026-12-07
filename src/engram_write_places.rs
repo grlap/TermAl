@@ -13,7 +13,15 @@
 // where a test is credited (a lost shell credits none), or overlap marking
 // itself (`engram_turn_checks.rs`). New module.
 
-use super::*;
+use crate::engram_check_paths::{
+    ENGRAM_LOST_PLACES_LIMIT, EngramShellCommands, EngramShellMove, engram_change_names_target,
+    engram_changes_directory, engram_command_directories, engram_directory_shortcut,
+    engram_literal_directory, engram_msys_drive_path, engram_resolve_shell_move,
+    engram_shell_commands, engram_word_changes_directory,
+};
+use crate::engram_check_recognition::engram_program_name;
+use crate::state::SessionRecord;
+use std::path::Path as FsPath;
 
 /// The directory changes a line names, as written (`engram_line_changes`),
 /// before TermAl resolves where they lead (`engram_resolve_lost_move`).

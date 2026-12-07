@@ -1,7 +1,53 @@
 // Owns bounded sender counters and MAC-verified machine-to-machine replies.
 // Does not settle application intents or retry with fresh keys. Split from federation_rpc.rs.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_control_clock::FederationControlClock;
+use crate::federation_crypto::{
+    FEDERATION_MAC_HEADER, federation_auth_refused, federation_mac, federation_verify_mac,
+};
+use crate::federation_entrypoints_protocol::federation_binding_rpc_error;
+use crate::federation_executor_outcomes::FEDERATION_EXECUTOR_OUTCOME_ROUTE;
+use crate::federation_executor_protocol::FEDERATION_EXECUTOR_WAKE_ROUTE;
+use crate::federation_http_mac::{
+    federation_http_representation, federation_mac_header, federation_parse_mac,
+    federation_response_representation,
+};
+use crate::federation_identity::FederationRole;
+use crate::federation_link::{
+    FEDERATION_AUTHORITY_HEADER, FEDERATION_INCARNATION_HEADER, FederationChannel,
+};
+use crate::federation_mailbox_errors::federation_mailbox_verified_error;
+use crate::federation_mailbox_participation::FederationParticipationCommand;
+use crate::federation_mailbox_protocol::{
+    FEDERATION_MAILBOX_REQUEST_BYTES, FederationMailboxOperation,
+};
+use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
+use crate::federation_prompt_policy_rpc::{
+    FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
+    federation_prompt_policy_unknown_outcome,
+};
+use crate::federation_protocol::FederationRequestAuthority;
+use crate::federation_rpc::{
+    FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
+};
+use crate::federation_security_context::{FederationSecurityContext, FederationSenderDeadline};
+use crate::host_utilization;
+use crate::mailbox_relay_errors::{
+    mailbox_relay_verified_refusal, mailbox_relay_verified_writer_admission,
+};
+use crate::mailbox_relay_protocol::{MAILBOX_RELAY_RPC_ROUTE, MailboxRelayOperation};
+use crate::mailbox_relay_routes::{
+    UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE, unknown_native_mailbox_locator,
+};
+use crate::wire::{ApiError, ApiErrorKind, ErrorResponse};
+use anyhow::Result;
+use axum::http::{HeaderValue, StatusCode};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 /// Keeps the local refusals before anything is sent, the post-reply
 /// authority failure and the request deadline apart from every other request

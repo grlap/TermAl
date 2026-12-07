@@ -6,7 +6,51 @@
 // Extracted from api.rs into its own module so the terminal
 // subsystem lives in one place.
 
-use super::*;
+use crate::api::run_blocking_api;
+#[cfg(not(windows))]
+use crate::host_command;
+use crate::host_command::Command;
+use crate::output_encoding::{
+    Json, MAX_ENCODED_OUTPUT_BYTES, OutputEncodingError, encode_sse_json,
+    encode_sse_json_with_limit,
+};
+use crate::paths::{
+    ScopedPathMode, normalize_user_facing_path, resolve_project_scoped_requested_path,
+};
+use crate::remote_terminal::forward_remote_terminal_stream_response;
+use crate::session_runtime::{kill_child_process, wait_for_shared_child_exit_timeout};
+use crate::state::{
+    AppState, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT, TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT,
+};
+#[cfg(test)]
+use crate::terminal_test_child_temp::terminal_test_child_temp_env;
+#[cfg(windows)]
+use crate::windows_launch;
+use crate::wire::{ApiError, ApiErrorKind};
+use crate::wire_terminal::{
+    REMOTE_TERMINAL_COMMAND_TIMEOUT, TERMINAL_COMMAND_CANCEL_POLL_INTERVAL,
+    TERMINAL_COMMAND_MAX_CHARS, TERMINAL_OUTPUT_MAX_BYTES, TERMINAL_OUTPUT_READER_JOIN_TIMEOUT,
+    TERMINAL_STREAM_EVENT_QUEUE_CAPACITY, TERMINAL_WORKDIR_MAX_CHARS, TerminalCommandRequest,
+    TerminalCommandResponse, TerminalCommandSseStream, TerminalCommandStreamEvent,
+    TerminalCommandStreamSender, TerminalOutputStream, TerminalOutputStreamPayload,
+    TerminalStreamCancelGuard,
+};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::{Result, anyhow};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use serde_json::json;
+use shared_child::SharedChild;
+use std::convert::Infallible;
+use std::io;
+use std::path::Path as FsPath;
+#[cfg(not(windows))]
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Runs a terminal command.
 pub(crate) async fn run_terminal_command(

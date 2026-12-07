@@ -2,7 +2,24 @@
 // owns validation and acknowledgement; dispatch owns the opening and commit.
 // Restore keeps its existing work-binding rule and restores no selection.
 
-use super::*;
+use super::engram_work_source_root_for_claim;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
+};
+use crate::engram_named_root_binding::EngramNamedRootState;
+use crate::engram_root_authority::engram_authority_work_unresolved;
+use crate::engram_unadmitted_capture::{EngramRuntimeClosingJob, EngramRuntimeClosingScope};
+use crate::engram_unadmitted_delivery::{
+    EngramRuntimeObservationReport, runtime_observation_row_contains,
+    runtime_observation_session_row,
+};
+use crate::messages::push_message_on_record;
+use crate::state::{AppState, SessionRecord, StateInner, StateMutexGuard};
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, Author};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use serde_json::{Value, json};
 
 #[derive(Clone)]
 pub(crate) struct EngramPendingNamingSelection {

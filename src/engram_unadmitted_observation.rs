@@ -16,7 +16,36 @@
 // created instead of growing it. The runtime observation worker builds and
 // delivers these requests independently of admission and grants.
 
-use super::*;
+#[cfg(test)]
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_host_adapter::{
+    EngramControlRequest, EngramControlWorkBinding, EngramExecutionSourceBasis,
+    EngramTransportError,
+};
+#[cfg(test)]
+use crate::engram_named_root_binding::EngramSourceRootState;
+use crate::engram_observation_source::{
+    engram_observation_identity_valid, engram_observation_same_source,
+    engram_observation_source_formats_match,
+};
+use crate::engram_source_command::ENGRAM_SOURCE_JSON_LIMIT;
+#[cfg(test)]
+use crate::engram_source_id::EngramSourceId;
+#[cfg(test)]
+use crate::engram_source_observation_protocol::EngramMeasuredBaseline;
+use crate::engram_source_observation_protocol::{
+    EngramInterTurnObservation, EngramInterTurnOccurrence, EngramMeasuredSighting,
+    EngramObservationAccounting, EngramObservationCausality, EngramObservationInterval,
+    EngramObservationPolicyBasis, EngramObservationRootBasis, EngramObservedSourceChange,
+    EngramSourceObservationReceipt, engram_observation_object_id,
+    validate_engram_measured_source_sighting,
+};
+use crate::engram_turn_checks::EngramVerificationKind;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
 pub(crate) const ENGRAM_OBSERVATION_MAX_CHECKS: usize = 16;
 const ENGRAM_OBSERVATION_MAX_LABEL_BYTES: usize = 128;

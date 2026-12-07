@@ -3,7 +3,31 @@
 // Does not own generic ACP transport, message handling, process lifecycle, or prompt dispatch.
 // Split from acp.rs to keep the OpenCode configuration protocol boundary cohesive.
 
-use super::*;
+use crate::acp::{
+    MAX_ACP_OPTION_DESCRIPTION_CHARS, MAX_ACP_OPTION_LABEL_CHARS, acp_error_is_transport_failure,
+    acp_json_rpc_response_error, send_acp_json_rpc_request,
+};
+use crate::opencode::{
+    MAX_OPENCODE_EFFORT_CHARS, MAX_OPENCODE_MODE_CHARS, MAX_OPENCODE_MODEL_CHARS,
+    OPENCODE_CONFIG_AUTO, normalize_opencode_effort, normalize_opencode_mode,
+    normalize_opencode_model,
+};
+use crate::runtime::{
+    AcpPendingRequestMap, AcpPromptCommand, AcpRuntimeState, OpenCodeConfigNotification,
+    OpenCodeConfigOptionUpdate, OpenCodeConfigSelections, OpenCodeConfigUpdate,
+    matching_session_model_option_value,
+};
+use crate::session_runtime::AcpAgent;
+use crate::state::AppState;
+use crate::turns::stamp_now;
+use crate::wire::{Author, SessionModelOption};
+use crate::wire_messages::Message;
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const MAX_OPENCODE_RECONCILE_FINGERPRINTS: usize = 8;
 pub(crate) const MAX_OPENCODE_CONFIG_NOTICE_DETAIL_CHARS: usize = 2_000;

@@ -13,7 +13,41 @@
 // (engram_root_authority.rs).
 // New module.
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::{ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey};
+use crate::engram_named_root_binding::{
+    EngramNamedRootReadResponse, EngramRootRetirement, engram_root_journal,
+};
+use crate::engram_named_root_reclamation::{
+    ENGRAM_ROOT_RECLAMATION_BUDGET, ENGRAM_ROOT_RECLAMATION_COOLDOWN, EngramRootReclamationFlight,
+    engram_root_reclamation_emit,
+};
+use crate::engram_named_root_release::{
+    ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET, EngramNamedRootReleaseAudit,
+    EngramNamedRootReleaseRequest, EngramNamedRootReleaseResponse, EngramNamedRootReleaseRoute,
+    engram_named_root_association, engram_named_root_audit_owned_by_session,
+    engram_named_root_claim_holder, engram_named_root_lifecycle_text,
+    engram_named_root_own_session_authorized, engram_named_root_record_release_locked,
+    engram_named_root_release_line, engram_named_root_release_record,
+    engram_named_root_release_text, engram_named_root_session_held_claim,
+};
+use crate::engram_retained_run_settlement::EngramNamedRootReadRefusal;
+use crate::engram_root_authority::engram_same_recovery_run;
+use crate::engram_session_authority::engram_session_reader_view_locked;
+use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::output_encoding::Json;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use crate::work_visualizer::{validate_work_read_target, work_host_reader};
+use crate::work_visualizer_process::run_work_read_command;
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::Path as FsPath;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// How long a lapsed claim keeps its root while its naming session is
 /// present: workers routinely let a claim lapse and recover it.

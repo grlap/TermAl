@@ -10,7 +10,100 @@ the ordinary AppState persist worker, so mailbox append/read/ack remains usable
 after that worker shuts down.
 */
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+#[cfg(test)]
+use crate::coordination_persist::ensure_sqlite_coordination_schema_for_path;
+use crate::delegation_review_results::{
+    DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, reserved_delegation_review_message,
+};
+use crate::engram_control_mode::dispatch_queue_position;
+use crate::engram_queued_admission::QueuedTurnOwner;
+#[cfg(test)]
+use crate::federation_delivery::federation_delivery_test_cut;
+use crate::federation_delivery::{
+    FederationDelivery, federation_delivery_check_central, federation_delivery_commit_central,
+    federation_delivery_conflict,
+};
+use crate::federation_delivery_routes::SendMailboxApiRequest;
+use crate::federation_executor_reservations::FederationExecutorReservationCache;
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox_bridge::mailbox_reference_handle;
+use crate::federation_mailbox_identity::federation_mailbox_participant_current_locked;
+use crate::federation_mailbox_local_history::{NativeMailboxRouteMiss, OriginalMailboxLookup};
+use crate::federation_mailbox_namespace::{
+    NativeMailboxNamespace, native_sender_has_domain_intent, native_sender_has_relay_intent,
+};
+use crate::federation_mailbox_protocol::{
+    FederationMailboxBinding, FederationMailboxOperation, federation_mailbox_root_locked,
+};
+use crate::federation_mailbox_reads::{FederationMailboxClientRead, FederationMailboxReadCache};
+use crate::federation_snapshots::federation_snapshot_locked;
+use crate::mailbox_acknowledged_wake::{
+    MailboxWakeBoundary, mailbox_continuation_notification_text,
+    rewrite_queued_wake_as_continuation,
+};
+use crate::mailbox_current_status::{
+    MailboxMessageCurrentStatus, attach_mailbox_message_current_status,
+    mailbox_current_status_unavailable,
+};
+use crate::mailbox_relay_dispatch::{
+    MailboxRelayDrainOwner, local_mailbox_head_for_relay, mailbox_fifo_authority_is_fenced,
+    mailbox_fifo_entry_is_runnable, mailbox_fifo_prefix, mailbox_fifo_protected_floor,
+    mailbox_relay_admission_held, mailbox_relay_peer_current_locked, relay_wake_covers_boundary,
+};
+use crate::mailbox_relay_errors::MailboxRelayHomeRpcFailures;
+use crate::mailbox_relay_protocol::{
+    MailboxRelayAppend, MailboxRelayLocator, MailboxRelayPrincipal, same_mailbox_relay_enrollment,
+};
+use crate::mailbox_relay_routes::{
+    MailboxRelayListing, MailboxRelayUnavailableDomain, MailboxUnavailablePriorDomain,
+};
+use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_relay_store::{
+    check_mailbox_relay_home, commit_mailbox_relay_append, relay_store_error,
+};
+use crate::mailbox_relay_wakes::{MailboxRelayHomeWakeRefusals, MailboxRelayWakeSegment};
+use crate::mailbox_status_text::{mailbox_send_receipt_note, mailbox_wake_state_sentence};
+use crate::mailbox_test_request::{MailboxTestPayload, validate_mailbox_test_payload};
+use crate::mailbox_test_request_custody::{
+    MailboxTestSendCustody, MailboxTestSenderScope, mailbox_test_payload_from_row,
+    mailbox_test_scope_from_row, validate_mailbox_test_sender_scope,
+};
+use crate::mailbox_test_request_pending::create_causal_pending;
+use crate::output_encoding::Json;
+#[cfg(test)]
+use crate::persist::open_sqlite_state_connection;
+use crate::persist::{
+    SqliteStateWriterAdmission, SqliteStateWriterGuard, lock_sqlite_state_writer,
+    lock_sqlite_state_writer_for, sqlite_state_write_lock,
+};
+use crate::queued_prompt_durability::{
+    queued_head_held_for_durability, queued_prompt_has_durability_hold,
+};
+use crate::runtime::MailboxNotificationDelivery;
+use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::state::AppState;
+use crate::turns::stamp_now;
+use crate::wire::{
+    Agent, ApiError, ApiErrorKind, SessionStatus, SubmitDelegationReviewResultRequest,
+};
+use crate::wire_messages::{MailboxMessageSource, MessageSource, PendingPrompt};
+#[cfg(test)]
+use anyhow::bail;
+use anyhow::{Context, Result, anyhow};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const MAX_MAILBOX_BODY_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_MAILBOX_METADATA_BYTES: usize = 4 * 1024;

@@ -19,7 +19,27 @@
 // remote host, so this backend forwards the query rather than
 // answering locally.
 
-use super::*;
+use crate::api_files::{read_agent_command_resolver_metadata, read_claude_agent_commands};
+use crate::delegations::validate_delegation_cwd_input;
+use crate::instructions::search_instruction_phrase;
+use crate::paths::{
+    normalize_optional_identifier, normalize_path_best_effort, path_contains,
+    resolve_session_workdir,
+};
+use crate::session_interaction::merge_agent_commands;
+use crate::state::{AppState, collect_workspace_layout_summaries};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{
+    Agent, AgentCommand, AgentCommandKind, AgentCommandResolveIntent, AgentCommandsResponse,
+    ApiError, DelegationMode, DelegationWritePolicy, InstructionSearchResponse,
+    PatchWorkspaceLabelRequest, Project, PutWorkspaceLayoutRequest, ResolveAgentCommandRequest,
+    ResolveAgentCommandResponse, ResolvedAgentCommandDelegationDefaults, Session,
+    WorkspaceLayoutDocument, WorkspaceLayoutResponse, WorkspaceLayoutsResponse,
+};
+use anyhow::Result;
+use axum::http::StatusCode;
+use chrono::Local;
+use std::path::Path as FsPath;
 
 impl AppState {
     /// Returns lightweight summaries of every saved workspace layout

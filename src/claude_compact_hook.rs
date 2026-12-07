@@ -30,7 +30,19 @@
 // answers within a budget well under that timeout: a slow context read ends in
 // an empty answer, and the next prompt carries the context instead.
 
-use super::*;
+use crate::claude_frame_application::ClaudeRuntimeContext;
+use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
+use crate::engram_host_adapter::ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
+use crate::engram_mcp_config::{EngramCompactHookTicket, engram_context_fence};
+use crate::runtime::ClaudeRuntimeCommand;
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::wire::ClaudeApprovalMode;
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
 
 /// How long the host takes at most to answer a compact callback: the context
 /// command's own timeout and four seconds more, counted from the callback's

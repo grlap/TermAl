@@ -34,7 +34,26 @@
 //   so the next turn starts a fresh runtime instead of inheriting a
 //   half-dead state machine.
 
-use super::*;
+use crate::codex_discovery::{
+    DiscoveredCodexThread, apply_discovered_codex_thread, codex_discovery_scope_contains,
+    discovered_codex_thread_refresh_needed,
+};
+use crate::delegations::{delegation_is_terminal, refresh_delegation_from_child_locked};
+use crate::messages::{
+    push_message_on_record, recover_interrupted_session_record, session_needs_interruption_recovery,
+};
+use crate::paths::normalize_optional_identifier;
+use crate::session_restart_recovery::{SessionRestartRecovery, restart_recovery_is_suppressed};
+use crate::state::{
+    StateInner, normalize_local_user_facing_path, normalize_workspace_layout_paths,
+};
+use crate::turns::{LOCAL_REMOTE_ID, default_local_remote_id, stamp_now};
+use crate::wire::{Agent, Author, DelegationMode, SessionStatus};
+use crate::wire_messages::Message;
+use anyhow::{Result, anyhow};
+use chrono::Local;
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path as FsPath;
 
 impl StateInner {
     /// Merges Codex threads discovered on disk into `self.sessions` as

@@ -2,7 +2,100 @@
 // runtime provenance. Generic observations remain uncredited; explicit native
 // registration owns verification evidence and its producer receipts.
 
-use super::*;
+use crate::capture_lifetime::CaptureLifetime;
+use crate::claude_outstanding_work::{
+    ClaudeHazardCause, ClaudeObservationDisposition, EngramObservationProvenance,
+    claude_exclude_observation, claude_observation_disposition,
+};
+use crate::engram_batch_binds::{engram_launch_batch_members, engram_launch_needs_held_read};
+#[cfg(test)]
+use crate::engram_build_checks::{EngramBuildDiagnostic, engram_build_toolchain_command};
+use crate::engram_carried_checks::{
+    ENGRAM_CHECK_CREDIT_LINE_MAX_BYTES, ENGRAM_CHECK_CREDIT_LINE_PREFIX,
+    ENGRAM_LAUNCH_DROP_ASSOCIATION, EngramLaunchDisposition, EngramWriterAct,
+    engram_carried_check_expired, engram_carry_check, engram_check_is_launcher_full,
+    engram_command_reads_only, engram_dropped_launch_line, engram_dropped_launch_may_have_run,
+    engram_fence_carried_checks, engram_fence_carried_checks_for_edit,
+    engram_fence_carried_for_other_session, engram_fence_carried_for_own_command,
+    engram_launch_disposition, engram_launcher_words, engram_note_observed_launch_location,
+    engram_note_unmatched_launch, engram_retire_changed_check,
+};
+use crate::engram_check_paths::{
+    EngramCheckTarget, EngramShellMove, engram_check_worktree_from, engram_command_directories,
+    engram_exact_path_key, engram_launcher_observation_worktree, engram_note_shell_move,
+    engram_path_key, engram_resolve_shell_move, engram_settle_shell_move, engram_shell_move,
+    engram_shell_position, engram_worktree_root, engram_worktree_root_path,
+};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command,
+    engram_check_command_in, engram_check_command_like, engram_check_fingerprint,
+    engram_observed_focused_launch, engram_unwrap_shell_command, engram_wrapper_sets_directory,
+};
+#[cfg(test)]
+use crate::engram_check_toolchain::{engram_cargo_toolchain_selector, engram_toolchain_label};
+use crate::engram_claude_interference::{
+    engram_claude_start_cause, engram_interference_tick, engram_reconcile_claude_consumer,
+    engram_reconcile_claude_work,
+};
+#[cfg(test)]
+use crate::engram_dart_artifact::EngramDeclaredArtifactFormat;
+use crate::engram_declared_diagnostics::engram_write_declared_diagnostic;
+use crate::engram_declared_tests::{
+    EngramDeclaredBinding, engram_declared_candidate, engram_declared_start, engram_declared_words,
+};
+use crate::engram_focused_node_checks::engram_unsupported_focused_line_in;
+use crate::engram_host::{EngramHost, EngramRecorderObservation};
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramExecutionOutcome, EngramExecutionSourceBasis,
+    EngramSessionState, sha256_hex,
+};
+use crate::engram_launcher_stages::engram_launcher_output_ran_no_stage;
+use crate::engram_named_root_binding::{EngramRootCapture, engram_turn_root_capture_locked};
+use crate::engram_one_call::{
+    EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
+    engram_uncredited_test_line,
+};
+use crate::engram_reported_ends::{
+    engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
+    engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
+};
+use crate::engram_source_command::ENGRAM_SOURCE_COMMAND_BUDGET;
+#[cfg(test)]
+use crate::engram_source_command::SourceTestClock;
+use crate::engram_source_roots::EngramBasisPlace;
+use crate::engram_trx_artifact::{
+    EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
+};
+use crate::engram_unadmitted_capture::runtime_observed_command_needs_completion;
+use crate::engram_unadmitted_lifecycle::{
+    EngramOtherRootNoticeRead, observe_runtime_unadmitted_captured_end,
+    observe_runtime_unadmitted_command, observe_runtime_unadmitted_declared_end,
+    observe_runtime_unadmitted_recognized_command, ordinary_runtime_observation_enabled,
+    runtime_observation_check_owner, runtime_unadmitted_trace,
+};
+use crate::engram_verification_record::{
+    TestRunVerificationAck, engram_verification_record_registration_bound,
+    engram_verification_record_unassociable_locked,
+};
+use crate::engram_write_places::{
+    EngramCommandPlaces, EngramLineChanges, EngramLostMove, engram_command_write_places,
+    engram_line_changes, engram_line_lost_move, engram_resolve_lost_move,
+};
+#[cfg(test)]
+use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run_observations::{
+    TestCommandOriginalStart, TestRunCommandOrigin,
+    clear_finished_unclassified_test_commands_locked, test_run_runtime_identity,
+};
+use crate::test_runs::TestRunState;
+use crate::test_runs_disk::test_run_display_path;
+use crate::turns::stamp_now;
+use crate::wire::{Agent, Author, DelegationWritePolicy, SessionStatus};
+use crate::wire_messages::Message;
+use serde::{Deserialize, Serialize};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 thread_local! {

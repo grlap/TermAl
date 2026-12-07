@@ -1,7 +1,29 @@
 // Bounded central discovery with per-peer availability and one admission per
 // request. Stable catalog pages skip already-current participants in batches.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_entrypoints_protocol::federation_entrypoint_peer;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
+};
+use crate::federation_link::federation_stale_link;
+use crate::federation_mailbox_catalog::{
+    FEDERATION_CATALOG_PAGE, federation_native_catalog_locked,
+};
+use crate::federation_mailbox_identity::{
+    federation_mailbox_central_locked, federation_mailbox_remote_in_domain,
+};
+use crate::federation_mailbox_participation::{
+    FederationDiscoveryCursor, FederationDiscoveryStep, FederationMailboxUnavailableHost,
+    FederationParticipationCatalog, FederationParticipationCommand,
+    federation_participation_qualified,
+};
+use crate::federation_rpc::FederationRpcRoute;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
 
 impl AppState {
     pub(crate) async fn automatic_discovery_step(

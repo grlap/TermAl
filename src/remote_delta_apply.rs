@@ -11,7 +11,25 @@
 // the authority and durability audit harder without crossing the Rust module
 // size threshold.
 
-use super::*;
+use crate::ids::LocalProjectId;
+use crate::messages::{
+    build_message_positions, global_message_index, insert_message_on_record,
+    message_index_on_record, session_message_count,
+};
+use crate::remote::{RemoteConnection, RemoteRequestLease};
+use crate::remote_authority::RemoteAuthorityApplyError;
+use crate::remote_sync::{
+    delta_event_revision, ensure_remote_proxy_session_summary_record,
+    local_project_id_for_remote_project, localize_remote_conversation_marker,
+    remote_project_id_map, sync_remote_orchestrators_inner,
+};
+use crate::state::{AppState, RemoteDeltaReplayKey, SessionRecord, StateInner};
+use crate::turns::{RemoteConfig, stamp_now};
+use crate::wire::{Author, DeltaEvent};
+use crate::wire_messages::Message;
+use anyhow::{Result, anyhow};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 impl AppState {
     /// Commits state localized from a remote response while preserving a

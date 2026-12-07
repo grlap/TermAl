@@ -18,7 +18,25 @@
 // Split from: new code, a child module of acceptance_evidence_selection.rs beside
 // the exact record reads it extends.
 
-use super::*;
+use super::{
+    acceptance_criterion_evidence_read_timeout, acceptance_selected_proof_locators,
+    render_acceptance_criterion_evidence,
+};
+use crate::acceptance_evaluation::{
+    AcceptanceBriefCuts, AcceptanceBriefPlan, AcceptanceEvaluationTask, AcceptanceEvaluatorBrief,
+    AcceptanceOmissionDetail, MAX_ACCEPTANCE_CONTINUATION_BYTES, acceptance_brief_carried_failure,
+    acceptance_brief_evidence_line, acceptance_same_session_verifications,
+    render_acceptance_evaluator_brief_with_index_detail,
+    render_same_session_acceptance_brief_with_index_detail,
+};
+use crate::engram_host_adapter::{
+    EngramConnectionConfig, EngramTransportError, EngramTransportErrorKind,
+};
+use anyhow::Result;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 /// At most this many pages of one record's assessment are read. The tracker
 /// gives 8 rows a page, so 32 pages read 256 rows.

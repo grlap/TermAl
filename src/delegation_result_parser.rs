@@ -10,7 +10,12 @@
 // silent; unknown attached severities remain visible, highest rank first.
 // Count-clause guards only add visibility; preamble recovery stays unchanged.
 
-use super::*;
+use crate::delegations::{
+    DELEGATION_RESULT_PACKET_SEARCH_BYTES, MAX_DELEGATION_RESULT_FINDINGS, ParsedDelegationResult,
+    compact_delegation_result_summary, non_empty_trimmed,
+};
+use crate::messages::SESSION_STOPPED_BY_USER_MESSAGE;
+use crate::wire::{DelegationFinding, DelegationStatus};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DelegationResultSection {

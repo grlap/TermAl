@@ -1,7 +1,24 @@
 // Pair-authenticated satellite commands. Only INSTALL mutates the native root;
 // PREPARE and the existing native-binding proof cannot create an association.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_entrypoints_protocol::{
+    FederationBindingCommand, FederationBindingInstalled, FederationBindingPreparation,
+    federation_binding_unknown_outcome, federation_validate_binding_install,
+};
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
+use crate::federation_link::federation_stale_link;
+use crate::federation_listener::FederationAuthenticatedPeer;
+use crate::federation_mailbox_namespace::refuse_standalone_mailbox_history;
+use crate::federation_mailbox_protocol::{
+    FederationMailboxOperation, FederationMailboxParticipant, federation_mailbox_root_locked,
+};
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::mailboxes::mailbox_api_error;
+use crate::output_encoding::Json;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde_json::Value;
 
 pub(crate) async fn serve_federation_binding_command(
     axum::Extension(peer): axum::Extension<FederationAuthenticatedPeer>,

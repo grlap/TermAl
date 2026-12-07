@@ -5,7 +5,7 @@
 // the only judges, and every variant names exactly one of their branches.
 // Sentences name a condition only: no path, store, id or secret.
 
-use super::*;
+use crate::engram_named_root_binding::{EngramNamedRootJournal, EngramRootRetirement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngramUnconfirmedRootReason {

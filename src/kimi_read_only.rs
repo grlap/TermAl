@@ -21,7 +21,33 @@
 // Kimi streams as the call's content text before the request. A subagent's
 // request has no stream in the parent session and is rejected.
 
-use super::*;
+use crate::acp::{find_acp_permission_option, is_acp_config_update_kind};
+use crate::acp_opencode_config::current_acp_config_option_value;
+use crate::acp_permission_summary::{MAX_ACP_APPROVAL_REFUSAL_CHARS, bounded_acp_approval_text};
+use crate::claude::claude_bash_command_is_read_only;
+use crate::delegation_mcp::{
+    DelegationControlPlaneCapability, TERMAL_SUBMIT_REVIEW_RESULT_QUALIFIED_TOOL_NAME,
+};
+use crate::delegation_review_results::DELEGATION_REVIEW_RESULT_SCHEMA_VERSION;
+use crate::delegations::{
+    delegation_control_plane_capability_allowed_locked, read_only_session_delegation_block_locked,
+};
+use crate::engram_mcp_config::{
+    engram_mcp_tool_call_only_reads, engram_mcp_tool_word,
+    read_only_child_tracker_reads_allowed_locked,
+};
+use crate::messages::{message_created_delta_parts_for_indices, push_message_on_record};
+use crate::runtime::{AcpRuntimeCommand, AcpRuntimeState, json_rpc_result_response_message};
+use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::state::AppState;
+use crate::turns::{make_preview, stamp_now};
+use crate::wire::{Author, SessionStatus};
+use crate::wire_messages::Message;
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 /// Largest number of tool calls whose observations the reader keeps at once.
 /// A call is forgotten when it finishes, so this bounds calls in flight; with

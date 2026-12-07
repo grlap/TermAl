@@ -12,7 +12,15 @@
 // is the RAII guard that signals the background executor to cancel
 // when the HTTP response is dropped mid-stream.
 
-use super::*;
+use crate::terminal::terminal_command_sse_event;
+use crate::wire::ApiErrorKind;
+use axum::response::sse::Event;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 pub(crate) const TERMINAL_COMMAND_MAX_CHARS: usize = 20_000;
 /// Upper bound on the `workdir` field of a terminal command request. Real

@@ -1,7 +1,33 @@
 // Owns automatic native-root discovery and mailbox-only binding admission.
 // Does not activate peers, reserve executor capacity, or move mailbox history.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_entrypoints_protocol::FederationBindingInstallIntent;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
+    FederationPeerSnapshot, FederationRole, FederationSettings,
+};
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_mailbox_alias::{FederationMailboxAlias, FederationMailboxAliasBasis};
+use crate::federation_mailbox_identity::federation_mailbox_remote_in_domain;
+use crate::federation_mailbox_protocol::{
+    FederationMailboxActor, FederationMailboxBinding, FederationMailboxOperation,
+    FederationMailboxParticipant, federation_mailbox_root_locked, federation_mailbox_unavailable,
+};
+use crate::federation_placement::{
+    FederationPlacementState, federation_mailbox_placement_authority,
+};
+use crate::federation_registry::FederationState;
+use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::federation_runtime::FederationPeerHandle;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub(crate) fn federation_participation_qualified(
     domain: &FederationState,

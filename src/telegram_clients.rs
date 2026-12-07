@@ -5,7 +5,22 @@ The relay only deserializes the fields it consumes from Telegram and TermAl
 responses, keeping transport details separate from update handling.
 */
 
-use super::*;
+#[cfg(not(test))]
+use crate::remote::Method;
+use crate::remote::{BlockingHttpClient, BlockingHttpResponse};
+use crate::remote_ssh::encode_uri_component;
+use crate::telegram_runtime::TELEGRAM_API_BASE_URL;
+#[cfg(not(test))]
+use crate::telegram_runtime::TELEGRAM_GET_UPDATES_LIMIT;
+#[cfg(not(test))]
+use crate::wire::StateResponse;
+use crate::wire_project_digest::ProjectDigestResponse;
+use anyhow::{Context, Result, anyhow, bail};
+use axum::http::StatusCode;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::time::Duration;
 
 #[derive(Debug)]
 pub(crate) struct TelegramApiError {

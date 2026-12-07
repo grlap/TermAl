@@ -1,7 +1,45 @@
 // Owns the joint obligation reader floor after the complete ordinary-handoff
 // contract. Does not rewrite session rows, infer grant state or settle duties.
 
-use super::*;
+use super::{
+    PersistCheckpointMirrorLedgerMismatch, SQLITE_CHECKPOINT_RESULT_PREDECESSOR,
+    SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_DELIVERY_PREDECESSOR,
+    SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_PREDECESSOR,
+    SQLITE_METADATA_UNITS_VERSION, SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR,
+    SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR, SQLITE_OBSERVATION_PREDECESSOR,
+    SQLITE_OBSERVATION_SCHEMA_VERSION, SQLITE_PROMPT_HISTORY_STORAGE_KEY,
+    SQLITE_PROMPT_HISTORY_STORAGE_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
+    SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
+};
+use crate::engram_containment_checkpoint::{
+    EngramCheckpointAttemptResult, EngramCheckpointOperation,
+};
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_session_obligations::{
+    ENGRAM_SESSION_OBLIGATION_MAX_BYTES, EngramSessionObligationLedger, EngramUnsettledControlImage,
+};
+use crate::persist::{
+    CURRENT_SQLITE_STATE_TABLE_COLUMNS, METADATA_UNIT_PREDECESSOR_FIELDS, PersistMetadataUnitCache,
+    PersistMetadataUnits, SQLITE_METADATA_UNITS_SCHEMA, SerializedPersistedSession,
+    advance_sqlite_native_test_completion_reader_floor, metadata_unit_generation,
+    metadata_units_to_value, metadata_value_to_units,
+    prepare_sqlite_native_test_completion_reader_floor, project_metadata_units,
+    read_metadata_units_unchecked, read_persisted_metadata_field, read_persisted_metadata_json,
+    reject_invalid_persisted_state_metadata_shape, reject_unsupported_state_schema,
+    reject_unversioned_native_test_custody, required_state_meta_value, sqlite_state_schema_header,
+    validate_current_sqlite_state_schema, validate_metadata_unit_inventory_for_floor,
+    validate_no_legacy_embedded_state, validate_sqlite_state_schema_for_version,
+    validate_sqlite_state_table_columns, write_metadata_units,
+};
+use crate::persist_federation::validate_optional_federation_host_identity;
+use crate::persist_observer::persist_observe_metadata_commit;
+use crate::persisted_state::PersistedState;
+use crate::state::StateInner;
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {

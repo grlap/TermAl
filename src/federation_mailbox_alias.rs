@@ -2,7 +2,17 @@
 // This projection grants no authority, persists nothing and does not replace
 // current participant/placement checks at append time. Standalone names differ.
 
-use super::*;
+use crate::delegation_mcp::required_path_identifier;
+use crate::federation_identity::{FederationMembershipState, federation_native_session_id_valid};
+use crate::federation_mailbox_bridge::mailbox_reference_handle;
+use crate::federation_mailbox_participation::FederationMailboxDirectorySnapshot;
+use crate::federation_mailbox_protocol::FederationMailboxParticipant;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::{Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -10,13 +10,38 @@ This layer keeps the browser on one local origin while proxying REST calls,
 bridging SSE streams, and rewriting local/remote identifiers.
 */
 
-use super::*;
+use crate::host_command::Command;
+use crate::orchestrators::CreateOrchestratorInstanceResponse;
+use crate::remote_authority::{
+    REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, ensure_remote_routing_config,
+    same_remote_routing_config,
+};
+use crate::remote_ssh::{
+    allocate_remote_forward_port, decode_remote_json, local_ssh_start_issue_message,
+    remote_connection_issue_message, remote_healthcheck, remote_ssh_command_args, spawn_remote_ssh,
+    validate_remote_connection_config, wait_for_remote_health,
+};
+use crate::remote_sync::{
+    RemoteOutputLimitTerminal, process_remote_event_stream, remote_summary_compat,
+};
+use crate::remote_terminal::remote_authority_io_error;
+use crate::state::AppState;
+use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig, RemoteTransport};
+use crate::wire::{ApiError, ApiErrorKind, CreateProjectResponse, StateResponse};
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub(crate) use reqwest::Method;
 pub(crate) use reqwest::blocking::{
     Client as BlockingHttpClient, Response as BlockingHttpResponse,
 };
 pub(crate) use serde::de::DeserializeOwned;
+#[cfg(test)]
 pub(crate) use std::io::Read as _;
 pub(crate) use std::thread;
 pub(crate) use std::time::Instant;

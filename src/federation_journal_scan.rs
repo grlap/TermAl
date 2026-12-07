@@ -1,7 +1,21 @@
 // Copies process-local observations before acquiring the SQLite read guard.
 // Neither projection nor classification advances the producer's scan cache.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_executor_mirrors::federation_executor_reserved_prefix;
+use crate::federation_executor_reservations::{
+    FEDERATION_EXECUTOR_RESERVATION_WINDOW, FederationExecutorReservationCache,
+    FederationExecutorReservationDomain, federation_executor_reservation_domain_locked,
+};
+use crate::federation_identity::{FederationHostIdentity, FederationRole};
+use crate::federation_journal_cursor::{
+    FederationJournalAnchor, FederationJournalError, FederationJournalResult,
+};
+use crate::federation_journal_rows::FederationJournalWakeRow;
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::state::AppState;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 pub(crate) struct FederationJournalSnapshot {
     pub(crate) basis: String,
     pub(crate) local: FederationHostIdentity,

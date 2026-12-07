@@ -1,7 +1,21 @@
 // Owns enrollment, connection and verification state transitions. Does not own credentials, transport or runtime execution.
 // Split from federation_registry.rs while implementing the new domain foundation.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
+    validate_federation_ssh_hostname,
+};
+use crate::federation_placement::FederationPlacementState;
+use crate::federation_registry::{
+    FederationLiveness, FederationPeerRecord, FederationState, FederationVerification,
+    FederationVerificationChecks, federation_next_generation,
+};
+use crate::federation_requalification::federation_requalification_capture;
+use crate::state::AppState;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use uuid::Uuid;
 
 // Staged domain APIs are consumed by the separately landed transport/operator slices.
 #[cfg_attr(not(test), allow(dead_code))]

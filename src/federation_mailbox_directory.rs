@@ -2,7 +2,20 @@
 // Does not adopt standalone sessions, authenticate transport, or store messages.
 // New directory over M1's durable federation state and session placement.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
+use crate::federation_mailbox_identity::{
+    federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
+    federation_mailbox_remote_in_domain,
+};
+use crate::federation_mailbox_protocol::{
+    FederationMailboxActor, FederationMailboxParticipant, federation_mailbox_display_name,
+    federation_mailbox_root_locked,
+};
+use crate::state::AppState;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::{Context, Result};
+use std::time::Duration;
 
 impl AppState {
     /// Native history keeps its original principal after binding. Only a

@@ -30,7 +30,19 @@
 // `engram_turn_checks.rs` and `engram_carried_checks.rs` each did at their own
 // entry points.
 
-use super::*;
+use crate::claude_outstanding_work::{
+    ClaudeHazardCause, ClaudeOutstandingWork, claude_mark_observation_mixed,
+};
+use crate::engram_carried_checks::engram_is_simple_full_launcher;
+use crate::engram_check_paths::engram_path_key;
+use crate::engram_check_recognition::EngramCheckCommand;
+use crate::engram_named_root_binding::EngramNamedRootState;
+use crate::engram_turn_checks::{
+    engram_session_may_write, engram_session_worktree, engram_worktrees_may_hold,
+};
+use crate::session_runtime::RuntimeToken;
+use crate::state::StateInner;
+use std::path::Path as FsPath;
 
 /// Orders hazard registrations against the ends of the records they may
 /// overlap. Process-wide and monotone (one SeqCst counter). It is advanced

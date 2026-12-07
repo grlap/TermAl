@@ -23,7 +23,43 @@
 // `note_engram_command_finished_with_capture` in engram_turn_checks.rs,
 // unchanged; the rest is new.
 
-use super::*;
+use crate::capture_lifetime::CaptureLifetime;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+#[cfg(test)]
+use crate::engram_build_checks::engram_pipe_rejection;
+use crate::engram_build_checks::{
+    EngramBuildDiagnostic, EngramBuildRejection, engram_build_completion,
+};
+use crate::engram_carried_checks::{
+    ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, engram_carry_refusal,
+    engram_launcher_words, engram_new_carried_check, engram_push_carried_check,
+};
+use crate::engram_check_paths::engram_path_key;
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_check_command_like, engram_check_fingerprint,
+    engram_check_result_lines, engram_check_showed_passing_tests,
+};
+use crate::engram_claude_interference::engram_interference_tick;
+use crate::engram_focused_node_checks::{
+    engram_focused_node_completion, engram_is_focused_node_check,
+};
+use crate::engram_host_adapter::EngramSessionState;
+#[cfg(test)]
+use crate::engram_launcher_stages::engram_focused_stage_line_missing;
+use crate::engram_launcher_stages::{
+    engram_launcher_output_ran_no_stage, engram_launcher_output_test_stages,
+};
+use crate::engram_named_root_binding::EngramRootCapture;
+use crate::engram_trx_artifact::engram_declared_result;
+use crate::engram_turn_checks::{
+    EngramBasisCapture, EngramCapture, EngramTurnCheck, EngramTurnCheckEnd, EngramVerificationKind,
+    engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,
+    engram_unrecorded_check_line,
+};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, SessionRecord};
+use crate::wire::Agent;
+use std::sync::Arc;
 
 /// What a command's reported end says about the check it may end, read off
 /// the state lock from its output, which can be long

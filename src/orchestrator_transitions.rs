@@ -37,7 +37,28 @@
 // Extracted from orchestrators.rs so that file can stay focused on
 // template CRUD + instance lifecycle (create/pause/resume/stop).
 
-use super::*;
+use crate::MessageSequence;
+use crate::engram_control_mode::dispatch_queue_position;
+use crate::messages::session_message_count;
+use crate::orchestrators::{
+    ConsolidatedPendingInspection, ConsolidatedPendingTransitions, OrchestratorInstance,
+    OrchestratorInstanceStatus, OrchestratorSessionInputMode, OrchestratorSessionTemplate,
+    OrchestratorTemplateTransition, OrchestratorTransitionResultMode,
+    OrchestratorTransitionTrigger, PendingTransition, PendingTransitionAction,
+    stamp_orchestrator_template_now,
+};
+use crate::session_interaction::clear_stopped_orchestrator_queued_prompts;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run_cards::test_run_card_preview_text;
+use crate::turns::{make_preview, prompt_preview_text};
+use crate::wire::{
+    Agent, Author, ClaudeApprovalMode, CodexApprovalPolicy, CommandStatus, CursorMode,
+    GeminiApprovalMode, KimiApprovalMode, OpenCodeApprovalMode, Session, SessionStatus,
+    StateSessionSummary,
+};
+use crate::wire_messages::{Message, parallel_agents_preview_text};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 /// Applies orchestrator template session settings.
 pub(crate) fn apply_orchestrator_template_session_settings(

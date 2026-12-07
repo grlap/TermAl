@@ -2,7 +2,19 @@
 // Does not resolve aliases, grant authority, or read mailbox content.
 // Fixed typed serialization distinguishes absent metadata from empty strings.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
+use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_placement::federation_placement_authority;
+use crate::mailboxes::{
+    MailboxAppendInput, MailboxStore, MailboxStoreErrorKind, begin_mailbox_write,
+    mailbox_api_error, mailbox_store_error, validate_mailbox_append_input,
+};
+use crate::state::StateInner;
+use crate::wire::ApiError;
+use anyhow::Result;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FederationDelivery {

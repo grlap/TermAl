@@ -27,7 +27,84 @@
 // Extracted from runtime.rs into its own module — the
 // single largest extraction of the refactor.
 
-use super::*;
+use crate::codex_account::CodexAccountWire;
+use crate::codex_approval_sandbox::codex_native_approval_policy;
+use crate::codex_bin::codex_command;
+use crate::codex_engram_bootstrap::{
+    handle_shared_codex_start_thread_after_config, start_shared_codex_engram_config_read,
+};
+use crate::codex_events::{handle_shared_codex_app_server_message, shared_codex_trace_enabled};
+#[cfg(test)]
+use crate::codex_home::prepare_codex_home_from;
+use crate::codex_home::{
+    CodexHomeAuth, format_runtime_stderr_prefix, prepare_codex_home, resolve_termal_codex_home,
+    runtime_stderr_timestamp, should_forward_runtime_stderr_line, validate_managed_codex_home_path,
+};
+use crate::codex_launcher_output::{confirm_codex_launch_calls, replay_codex_launch_frames};
+use crate::codex_reviewer_mcp::{
+    CODEX_REVIEWER_MCP_BUDGET, CodexReviewerMcpObservation, CodexReviewerMcpOutcome,
+    CodexReviewerMcpScope, codex_reviewer_mcp_current, codex_reviewer_mcp_params,
+    codex_reviewer_mcp_scope, codex_reviewer_mcp_scope_with_stop,
+    record_codex_reviewer_mcp_observation,
+};
+use crate::codex_reviewer_mcp_lifecycle::{
+    fail_codex_reviewer_mcp, spawn_codex_reviewer_mcp_observation,
+};
+use crate::codex_rpc::{
+    codex_initialize_params, fail_pending_codex_requests, fire_codex_model_list_page,
+    send_codex_json_rpc_request, shared_codex_runtime_command_error_detail,
+    start_codex_json_rpc_request, start_codex_json_rpc_request_with_id,
+    wait_for_codex_json_rpc_response,
+};
+use crate::codex_terminal_ownership::{
+    apply_owned_shared_codex_notification, hold_unresolved_codex_terminal,
+    take_proven_codex_terminal,
+};
+use crate::codex_thread_recovery::{
+    handle_shared_codex_lost_thread_recovery, is_lost_codex_rollout_error,
+};
+use crate::codex_turn_cleanup::{
+    clear_shared_codex_turn_session_state, read_capped_child_stdout_line,
+    shared_codex_app_server_error_is_stale_session, shared_codex_bad_json_streak_failure_detail,
+    truncate_child_stdout_log_line,
+};
+use crate::engram_mcp_config::apply_agent_process_env;
+use crate::host_command::Command;
+use crate::owned_codex_server::{
+    CodexServerOwnership, OwnedCodexServer, OwnedCodexServerLaunch, end_owned_codex_server,
+    is_unfinished_owned_codex_server, owned_codex_server_exited,
+};
+use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::runtime::{
+    CodexPendingRequestMap, CodexPromptCommand, CodexResponseError, CodexRuntimeCommand,
+    PendingCodexJsonRpcRequest, PendingCodexThreadSetup,
+    SHARED_CODEX_MAX_CONSECUTIVE_BAD_JSON_LINES, SHARED_CODEX_STDOUT_LINE_MAX_BYTES,
+    SHARED_CODEX_STDOUT_LOG_PREVIEW_MAX_CHARS, SharedCodexSessionMap, SharedCodexSessions,
+    SharedCodexThreadMap, codex_json_rpc_response_message, codex_sandbox_policy_value,
+    json_rpc_notification_message, write_codex_json_rpc_message,
+};
+use crate::runtime_process_tree::{DedicatedRuntimeChild, spawn_dedicated_runtime};
+use crate::session_runtime::{
+    CodexRuntimeHandle, RuntimeToken, SessionRuntime, SharedCodexRuntime, SharedCodexSessionHandle,
+    SharedCodexStdoutActivityState, kill_child_process,
+};
+use crate::shared_codex_profile::{SharedCodexProfile, shared_codex_read_only_sandbox_path};
+use crate::state::{AppState, RuntimeMatchOutcome};
+use crate::turns::codex_user_input_items;
+use crate::wire::{CodexApprovalPolicy, CodexSandboxMode, DelegationMode};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use shared_child::SharedChild;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+#[cfg(test)]
+use std::sync::LazyLock;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 
 /// Spawns Codex runtime on its profile's shared app-server. Only tests use
 /// this shorthand; production callers choose an ownership.

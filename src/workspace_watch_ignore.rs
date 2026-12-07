@@ -2,7 +2,17 @@
 // this module does not walk repositories or alter check-credit observations.
 // Queries are batched per workdir, off the watcher callback and StateInner.
 
-use super::*;
+use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::bounded_read_process::run_bounded_read_input;
+use crate::engram_check_paths::engram_path_key;
+use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};
+use crate::pinned_git_read::{PinnedGitRead, SOURCE_READ_TIMEOUT};
+use crate::state::AppState;
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::workspace_watch::WORKSPACE_PENDING_BYTES;
+use anyhow::{Context, Result};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path as FsPath, PathBuf};
 
 fn parse_check_ignore_matches(requests: &[Vec<u8>], output: &[u8]) -> Result<HashSet<Vec<u8>>> {
     if requests.is_empty() && output.is_empty() {

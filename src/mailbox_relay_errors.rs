@@ -4,7 +4,17 @@
 // Does not grant authority, settle application outcomes, retry or alter receipts.
 // New module following the separate domain-mailbox error boundary's pattern.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
+use crate::mailbox_relay_protocol::{
+    MAILBOX_RELAY_VERSION, MailboxRelayOperation, MailboxRelayRequest, mailbox_relay_uuid,
+};
+use crate::mailbox_relay_rpc::NATIVE_MAILBOX_RELAY_LINK_CHANGED;
+use crate::wire::{ApiError, ApiErrorKind};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 pub(crate) const MAILBOX_RELAY_ERROR_BYTES: usize = 512;
 pub(crate) const MAILBOX_RELAY_RAW_ERROR_BYTES: usize = 4096;

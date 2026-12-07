@@ -16,7 +16,36 @@
 // Extracted from state.rs into its own module so state.rs
 // can stay focused on the StateInner state model and its impls.
 
-use super::*;
+use crate::acp::{ACP_CANCEL_GRACE, wait_for_acp_turn_settle};
+use crate::codex_bin::find_command_on_path;
+use crate::codex_events::trace_shared_codex_event;
+use crate::engram_queued_admission::DeferredTurnHandoff;
+use crate::gemini::{gemini_acp_command, resolve_gemini_executable};
+use crate::host_command::Command;
+use crate::kimi::{kimi_acp_command, resolve_kimi_executable};
+use crate::opencode::{opencode_command, resolve_opencode_executable};
+use crate::owned_codex_server::OwnedCodexServer;
+use crate::runtime::{
+    AcpLaunchOptions, AcpRuntimeCommand, AcpTurnLifecycle, ClaudeRuntimeCommand,
+    CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexSessionState, SharedCodexThreadMap,
+};
+#[cfg(windows)]
+use crate::runtime_process_tree::RuntimeProcessTree;
+#[cfg(test)]
+use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
+use crate::shared_codex_profile::SharedCodexProfile;
+use crate::wire::{
+    Agent, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, CodexThreadState,
+    SessionModelOption,
+};
+#[cfg(windows)]
+use anyhow::bail;
+use anyhow::{Context, Result, anyhow};
+use shared_child::SharedChild;
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Represents Codex thread action context.
 pub(crate) struct CodexThreadActionContext {

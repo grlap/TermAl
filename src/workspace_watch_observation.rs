@@ -2,7 +2,21 @@
 // and active-turn file-change summaries. Workspace watcher events never veto
 // Engram source evidence or test verification credit.
 
-use super::*;
+use super::{
+    WorkspaceBatchMetadataCache, WorkspaceEventClass, collect_workspace_file_watch_scopes,
+    workspace_directory_metadata_hint_cached, workspace_file_changes_from_path,
+    workspace_file_event_classification,
+};
+#[cfg(test)]
+use super::{WorkspaceFileWatchScope, ingest_workspace_notify_event};
+use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::state::AppState;
+use crate::workspace_watch::WorkspaceDirtyFact;
+#[cfg(test)]
+use crate::workspace_watch::WorkspacePendingChanges;
+use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 impl AppState {
     pub(crate) fn process_workspace_dirty_batch(

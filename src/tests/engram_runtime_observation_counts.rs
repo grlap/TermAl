@@ -1,4 +1,24 @@
 use super::*;
+use crate::app_router;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlRequest,
+    EngramExecutionSourceBasis,
+};
+use crate::engram_source_observation_protocol::{
+    EngramMeasuredBaseline, EngramMeasuredSighting, EngramObservationInterval,
+    EngramObservationPolicyBasis, EngramObservationRootBasis, EngramObservationRootState,
+    EngramObservedSourceChange,
+};
+use crate::engram_turn_checks::EngramVerificationKind;
+use crate::engram_unadmitted_delivery::EngramRuntimeObservationEnvelope;
+use crate::engram_unadmitted_observation::{
+    EngramObservedCheck, EngramObservedCheckResult, EngramUnadmittedObservationBasis,
+    engram_observed_check_request, engram_source_sighting_request, engram_unadmitted_turn_request,
+};
+use crate::persist::{load_state, persist_state};
+use crate::wire::Agent;
+use axum::http::StatusCode;
+use serde_json::json;
 use tower::ServiceExt;
 
 #[tokio::test]

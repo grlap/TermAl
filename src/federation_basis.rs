@@ -2,7 +2,9 @@
 // Does not grant authority or own persistence/SSH. Split from federation_link.rs
 // and federation_runtime.rs so detached completions retain the same worker fence.
 
-use super::*;
+use crate::federation_identity::FederationPeerSnapshot;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 pub(crate) struct FederationTransportBasis {
     pub(crate) snapshot: RwLock<FederationPeerSnapshot>,

@@ -1,7 +1,37 @@
 // Public routine-mail routing into the authenticated, immutable native home.
 // Explicit native locators reuse this facade; it never invokes a provider or joins a domain.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_identity::{FederationHostIdentity, FederationPeerSnapshot, FederationRole};
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_mailbox_alias::FederationMailboxAlias;
+use crate::federation_mailbox_namespace::native_mailbox_local_target_error;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
+use crate::federation_runtime::FederationPeerHandle;
+use crate::mailbox_current_status::mailbox_current_status_unavailable;
+use crate::mailbox_relay_errors::native_mailbox_home_association_missing;
+use crate::mailbox_relay_protocol::{
+    MailboxRelayAppend, MailboxRelayConversation, MailboxRelayDescriptor, MailboxRelayHome,
+    MailboxRelayLocator, MailboxRelayOperation, MailboxRelayPrincipal, MailboxRelaySummary,
+    same_mailbox_relay_enrollment, valid_mailbox_relay_name,
+};
+use crate::mailbox_relay_rpc::{MailboxRelayAuthority, NATIVE_MAILBOX_RELAY_LINK_CHANGED};
+use crate::mailbox_relay_store::relay_store_error;
+use crate::mailbox_test_request_custody::MailboxTestSendCustody;
+use crate::mailboxes::{
+    AcknowledgeMailboxRequest, MailboxAppendReceipt, MailboxMessage, MailboxReadResponse,
+    MailboxSummary, ReadMailboxRequest, SendMailboxMessageRequest, mailbox_api_error,
+};
+use crate::state::AppState;
+use crate::turns::RemoteTransport;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]

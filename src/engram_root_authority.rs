@@ -2,7 +2,75 @@
 // work in one authority store. Protocol callers submit facts; captures and
 // evaluations consume only acknowledged authority. Uses the existing writer.
 
-use super::*;
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig,
+    EngramControlRequest, EngramControlWorkBinding, EngramProjectSettings, EngramTransportError,
+    parse_engram_result,
+};
+#[cfg(test)]
+use crate::engram_named_root_binding::TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ;
+use crate::engram_named_root_binding::{
+    EngramNamedRootJournal, EngramNamedRootKind, EngramNamedRootReadPosition,
+    EngramNamedRootReadResponse, EngramNamedRootReceipt, EngramNamedRootState,
+    EngramRootReconciliation, EngramRootRetirement, EngramWorkNamingHistory,
+    engram_named_at_matches, engram_root_journal,
+};
+use crate::engram_named_root_capacity::{
+    engram_named_root_read_refusal_closes_claim, engram_named_root_record_refused_claim_locked,
+    engram_named_root_session_present, engram_root_claim_retirement_reason,
+};
+use crate::engram_named_root_journal::engram_compact_root_journal;
+#[cfg(test)]
+use crate::engram_named_root_reclamation::engram_root_reclamation_planning_boundary;
+use crate::engram_named_root_reclamation::{
+    EngramReclamationSession, EngramRootReaderSnapshot, EngramRootReclamationRoute,
+    engram_named_root_current_binding, engram_named_root_current_owner,
+    engram_publish_root_retirements_locked, engram_retire_exact_root_locked,
+    engram_root_reclamation_emit, engram_root_reclamation_route_current,
+    engram_root_retirement_reason,
+};
+use crate::engram_named_root_release::engram_named_root_claim_holder;
+use crate::engram_retained_run_settlement::{
+    ENGRAM_STORE_INTEGRITY_ALARM, EngramNamedRootReadRefusal, EngramRetainedRunConsole,
+    engram_named_root_read_refusal, engram_recovery_run_held_locked,
+    engram_refused_run_journals_settle_locked, engram_run_retired,
+    engram_settle_refused_run_journals_locked, engram_settle_reopened_retired_journals_locked,
+    engram_transport_error_shows_store_damage,
+};
+use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
+use crate::engram_source_roots::{
+    EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
+    engram_work_source_root_for_work,
+};
+#[cfg(test)]
+use crate::persist::{
+    PersistMetadataSnapshotStale, SqlitePersistConnectionCache,
+    open_sqlite_state_connection_unconfigured, persist_delta_via_cache,
+};
+use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::persisted_state::PersistedState;
+use crate::session_runtime::RuntimeToken;
+use crate::state::{
+    AppState, PersistRequest, RuntimeStopOwnerKind, SessionRecord, StateInner, StateMutexGuard,
+};
+#[cfg(test)]
+use crate::state_inner::collect_persist_delta_from_shared_state;
+use crate::wire::ApiError;
+#[cfg(test)]
+use anyhow::Context;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::{BTreeSet, HashSet};
+#[cfg(test)]
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(test)]
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
 pub(crate) const ENGRAM_NAMING_HISTORY_EPOCH: u64 = 1;
 

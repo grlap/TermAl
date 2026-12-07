@@ -2,7 +2,20 @@
 // Does not own result handoff, integration, read-only policy or path containment.
 // Split from the delegation creation/settings path in delegations.rs.
 
-use super::*;
+use crate::delegations::{
+    IsolatedWorktreeCleanupGuard, PreparedIsolatedWorktree,
+    create_detached_git_worktree_with_common_dir,
+};
+use crate::git::git_command;
+use crate::paths::normalize_user_facing_path;
+use crate::state::SessionRecord;
+use crate::wire::{
+    Agent, ApiError, ClaudeApprovalMode, CodexApprovalPolicy, CodexSandboxMode, CursorMode,
+    DelegationMode, DelegationWritePolicy, GeminiApprovalMode, KimiApprovalMode, KimiMode,
+    OpenCodeApprovalMode,
+};
+use anyhow::Result;
+use std::path::Path as FsPath;
 
 pub(crate) fn validate_worker_write_policy(
     mode: DelegationMode,

@@ -1,6 +1,14 @@
 // Owns the bounded observational snapshot and freshness cache. Transport and
 // native probes remain in their existing federation and platform boundaries.
-use super::*;
+use crate::federation_identity::FederationHostIdentity;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 mod native;
 mod runtime;

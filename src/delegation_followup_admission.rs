@@ -7,7 +7,37 @@
 // codex_delegation_release.rs owns archive execution; runtime startup,
 // unarchive RPC execution, and ordinary turn lifecycle remain elsewhere.
 
-use super::*;
+use crate::codex_delegation_release::retain_followup_archive_compensation_locked;
+#[cfg(test)]
+use crate::delegation_review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT;
+#[cfg(test)]
+use crate::delegation_review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT_ADOPTION;
+use crate::delegation_review_attempts::{
+    ReviewAttemptSnapshot, review_attempt_corrupt, review_snapshot_matches_before_prompt,
+    review_snapshot_matches_inner,
+};
+use crate::delegation_worker_handoff::apply_worker_handoff_expanded_text;
+use crate::delegations::{
+    DelegationLifecycleDelta, DelegationWaitRefresh, DetachedDelegationChildRuntime,
+    FOLLOWUP_CANCELED_BEFORE_START_SUMMARY, delegation_is_terminal,
+    detach_terminal_delegation_child_runtime_locked, mark_delegation_canceled_with_options_locked,
+    mark_delegation_failed_locked, rearm_terminal_delegation_for_followup_locked,
+    refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
+    strip_parent_card_delta,
+};
+use crate::session_interaction::{
+    QueuedPromptSource, prioritize_user_queued_prompts, record_has_archived_codex_thread,
+    sync_pending_prompts,
+};
+use crate::state::{AppState, SessionRecord, StateInner};
+#[cfg(test)]
+use crate::wire::DelegationStatusResponse;
+use crate::wire::{
+    ApiError, Author, DelegationMode, DelegationRecord, DelegationStatus, SessionStatus,
+};
+use crate::wire_messages::Message;
+use anyhow::{Result, bail};
+use uuid::Uuid;
 
 pub(crate) struct FollowupAdmissionReservation {
     pub(crate) reservation_id: Uuid,

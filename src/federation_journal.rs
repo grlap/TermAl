@@ -1,7 +1,21 @@
 // Local operator diagnostics. Reads share one SQLite snapshot per page and
 // never initialize storage, refresh reservations or dispatch work.
 
-use super::*;
+use crate::federation_identity::FederationRole;
+use crate::federation_journal_cursor::{
+    FederationJournalCursor, FederationJournalError, FederationJournalQuery,
+    FederationJournalResult, FederationJournalStream, federation_journal_anchor,
+    federation_journal_validate_anchor,
+};
+use crate::federation_journal_rows::{
+    federation_journal_operation_rows, federation_journal_wake_rows,
+};
+use crate::federation_journal_scan::{federation_journal_basis, federation_journal_snapshot};
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use serde_json::{Value, json};
 pub(crate) async fn get_federation_journal(
     State(state): State<AppState>,
     query: std::result::Result<Query<FederationJournalQuery>, QueryRejection>,

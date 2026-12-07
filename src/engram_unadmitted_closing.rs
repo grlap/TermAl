@@ -3,7 +3,33 @@
 // turn-result lock. A focus switch preserves an exact still-held opening;
 // its prospective successor refresh follows installation of the old report.
 
-use super::*;
+use crate::engram_held_claims::{EngramBindingPreference, select_engram_held_binding};
+use crate::engram_host_adapter::{EngramControlRequest, EngramTransportError, parse_engram_result};
+use crate::engram_named_root_binding::{
+    EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
+    engram_named_at_matches,
+};
+use crate::engram_observation_source::EngramObservationSourceRefusal;
+use crate::engram_source_observation_protocol::{
+    EngramMeasuredSighting, EngramObservationRootBasis,
+};
+use crate::engram_source_roots::{
+    ENGRAM_ADOPTED_PREDECESSOR_REASON, EngramBasisPlace, EngramTurnSourceRoot,
+    engram_work_source_root_for_claim,
+};
+use crate::engram_unadmitted_capture::{
+    EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,
+    EngramRuntimeClosingScope, EngramRuntimeClosingSource, RuntimeScopeMismatch,
+    unadmitted_observation_timestamp,
+};
+use crate::engram_unadmitted_delivery::EngramRuntimeObservationReport;
+#[cfg(test)]
+use crate::source_capture::SourceBasisRefusal;
+use crate::state::AppState;
+use anyhow::Result;
+use serde_json::{Value, json};
+#[cfg(test)]
+use std::time::Duration;
 
 #[path = "engram_unadmitted_focus.rs"]
 mod engram_unadmitted_focus;

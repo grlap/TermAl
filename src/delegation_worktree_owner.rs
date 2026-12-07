@@ -8,7 +8,17 @@
 // automatically, which continues separately; only the owner record and the
 // follow-up refusal were kept.
 
-use super::*;
+use crate::bounded_file_read::file_metadata_is_reparse;
+use crate::delegation_worktree_location::DELEGATION_WORKTREE_DETAIL_MAX_CHARS;
+use crate::delegations::{
+    delegation_git_boundary, find_parent_delegation_index_locked, truncate_chars,
+};
+use crate::paths::normalize_path_best_effort;
+use crate::state::{AppState, StateInner};
+use crate::wire::{ApiError, DelegationRecord, DelegationWritePolicy};
+use anyhow::Result;
+use std::path::{Path as FsPath, PathBuf};
+use std::{fs, io};
 
 /// File in a linked worktree's Git administrative directory naming the
 /// delegation that created it. Git keeps it out of status and deletes it with

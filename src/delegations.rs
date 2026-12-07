@@ -5,7 +5,123 @@
 // and delegation SSE deltas. It does not remote-forward delegation creation or
 // implement shared-worktree policies. Workers use fresh committed-base worktrees.
 
-use super::*;
+use crate::acceptance_committed_input::AcceptanceRejectedCheckSelection;
+use crate::acceptance_evaluation::{
+    AcceptanceEvaluationTargetSeed, acceptance_evaluation_outcome_line,
+};
+#[cfg(test)]
+use crate::acceptance_evaluation_api::acceptance_test_before_attempt_install;
+use crate::acceptance_evaluation_api::{
+    AcceptanceEvaluationSubmitAuthority,
+    acceptance_evaluation_followup_admission_with_origin_locked,
+    acceptance_evaluation_spawn_admission_locked, acceptance_evaluation_submit_authority_locked,
+};
+use crate::acceptance_evaluation_attempts::{
+    AcceptanceEvaluationAttemptHistory, acceptance_evaluation_attempt_prompt,
+    acceptance_evaluation_ordinal_key, next_acceptance_attempt_sequence,
+};
+use crate::acceptance_evaluation_cards::{
+    acceptance_card_detail, acceptance_evaluator_terminal_outcome,
+    acceptance_evaluator_unavailable_result, delegation_result_card_detail,
+    refresh_recorded_acceptance_result_locked,
+};
+use crate::acceptance_evidence_recovery::AcceptanceEvidenceRecovery;
+use crate::acceptance_retired_checks::AcceptanceRetiredCheckSnapshot;
+use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
+use crate::codex_delegation_release::{
+    CodexDelegationRelease, CodexDelegationReleaseTicket, CodexTerminalArchive,
+    retain_followup_archive_compensation_locked,
+};
+use crate::codex_events::trace_shared_codex_event;
+use crate::delegation_attempt_state::{
+    DelegationAttemptChange, clear_delegation_attempt_presentation,
+    delegation_attempt_delta_locked, delegation_current_hold, delegation_hold_actions_label,
+    delegation_hold_is_live, delegation_hold_reason_label, delegation_wait_hold_section,
+    sync_delegation_attempt_state_locked,
+};
+use crate::delegation_followup_admission::{
+    DelegationFollowupAdmission, FollowupAdmissionReservation, codex_followup_may_restore_record,
+    delegation_followup_awaits_first_turn, delegation_last_user_prompt_id_locked,
+};
+use crate::delegation_mcp::DelegationControlPlaneCapability;
+use crate::delegation_result_parser::{
+    is_delegation_stop_marker, parse_delegation_result_packet,
+    synthesize_delegation_result_from_assistant_output,
+};
+use crate::delegation_review_attempts::MAX_RETAINED_REVIEW_ATTEMPTS;
+#[cfg(test)]
+use crate::delegation_review_attempts::TEST_REVIEW_BEFORE_FOLLOWUP_RESERVATION;
+use crate::delegation_review_results::{
+    post_submission_transport_error, terminalize_submitted_review_result_locked,
+};
+use crate::delegation_worker::{
+    configure_worker_prompt_settings, prepare_committed_worker_worktree_with_common_dir,
+    validate_worker_write_policy,
+};
+use crate::delegation_worker_handoff::{
+    record_worker_handoff, worker_current_attempt_start, worker_followup_request,
+    worker_handoff_prompt,
+};
+use crate::delegation_worktree_location::{
+    DELEGATION_WORKTREES_DIR, delegation_worktree_folder_name, ensure_isolated_worktree_ignored,
+    isolated_worktree_relative_path, refuse_worktree_beyond_git_path_limit_with_common_dir,
+};
+use crate::delegation_worktree_owner::{
+    confirm_followup_worktree_locked, record_delegation_worktree_owner,
+};
+use crate::engram_control_mode::ordinary_queue_position;
+use crate::engram_source_observation_removal::SOURCE_OBSERVATION_DELETE_RETAINED;
+use crate::git::{extract_git_command_error, git_command, resolve_git_repo_root_and_common_dir};
+use crate::messages::{
+    SESSION_IN_MEMORY_MESSAGE_LIMIT, cancel_pending_interaction_messages, global_message_index,
+    push_message_on_record, session_message_count,
+};
+use crate::opencode::normalize_opencode_model;
+use crate::paths::{
+    canonicalize_path_with_existing_ancestor, normalize_optional_identifier,
+    normalize_path_best_effort, normalize_user_facing_path, path_contains, resolve_requested_path,
+    resolve_session_workdir,
+};
+use crate::prompt_delivery::{
+    QUEUE_REMOVAL_UNSENT_REASON, discard_deferred_stop_callbacks, handing_off_head,
+    settle_removed_handing_off_head, settle_retired_runtime_attempt,
+};
+use crate::runtime::DispatchTurnResult;
+use crate::session_interaction::{
+    QueuedPromptRecord, clear_all_pending_requests, queue_orchestrator_prompt_on_record,
+    record_has_archived_codex_thread, sync_pending_prompts,
+};
+use crate::session_runtime::{
+    KillableRuntime, SessionRuntime, shutdown_removed_runtime,
+    shutdown_terminal_delegation_child_runtime,
+};
+use crate::state::{AppState, SessionRecord, StateInner, StopSessionOptions};
+use crate::turns::{LOCAL_REMOTE_ID, parse_prompt_image_attachments, stamp_now};
+use crate::wire::{
+    AcceptanceEvaluationMode, AcceptanceEvaluationSubmission, Agent, ApiError, Author,
+    ClaudeApprovalMode, CodexApprovalPolicy, CodexSandboxMode, CreateDelegationRequest,
+    CreateDelegationWaitRequest, CursorMode, DelegationAcceptanceEvaluation,
+    DelegationAttemptState, DelegationCommandResult, DelegationFinding, DelegationHold,
+    DelegationListResponse, DelegationMode, DelegationRecord, DelegationResponse, DelegationResult,
+    DelegationResultOutputResponse, DelegationResultResponse, DelegationResultSummary,
+    DelegationStateSummary, DelegationStatus, DelegationStatusResponse, DelegationSummary,
+    DelegationWaitConsumedReason, DelegationWaitMode, DelegationWaitRecord, DelegationWaitResponse,
+    DelegationWritePolicy, DeltaEvent, GeminiApprovalMode, KimiApprovalMode, KimiMode,
+    SendMessageRequest, Session, SessionStatus, public_delegation_status,
+};
+use crate::wire_messages::{
+    Message, ParallelAgentProgress, ParallelAgentSource, ParallelAgentStatus, PendingPrompt,
+    parallel_agents_preview_text,
+};
+use anyhow::{Result, anyhow};
+use axum::http::StatusCode;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path as FsPath, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 #[path = "delegation_git_boundary.rs"]
 pub(crate) mod delegation_git_boundary;

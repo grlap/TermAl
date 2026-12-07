@@ -2,7 +2,27 @@
 // Runtime, pause, durability and delivery receipts determine whether an attempt
 // is waiting; stored control history supplies no admission or retry authority.
 
-use super::*;
+use crate::api::TurnDispatchDeliveryOutcome;
+use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
+use crate::delegations::{
+    DelegationLifecycleDelta, DetachedDelegationChildRuntime,
+    delegation_record_for_client_in_state, delegation_running_detail_locked,
+    delegation_status_label, find_parent_delegation_index_locked,
+    parent_delegation_card_matches_locked, update_parent_delegation_card_locked,
+};
+use crate::engram_control_mode::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::queued_prompt_durability::queued_prompt_held_for_durability;
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turns::stamp_now;
+use crate::wire::{
+    ApiError, DelegationHold, DelegationHoldAction, DelegationHoldReason, DelegationRecord,
+    DelegationResponse, DelegationStatus, DelegationStatusResponse, DelegationTurnDelivery,
+    DelegationTurnDeliveryState, SessionStatus, public_delegation_status,
+};
+use crate::wire_messages::ParallelAgentStatus;
+use anyhow::Result;
 
 /// What a held child's queue head says about the delegation's attempt.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -2,7 +2,12 @@
 // Protocol: dart-lang/test, pkgs/test/doc/json_reporter.md. Unknown event types
 // or versions are UNKNOWN; additive fields on known events remain compatible.
 
-use super::*;
+use crate::engram_trx_artifact::{
+    ENGRAM_ARTIFACT_MAX_BYTES, EngramTrxCounters, EngramTrxReading, EngramTrxVerdict,
+    engram_read_trx,
+};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum EngramDeclaredArtifactFormat {

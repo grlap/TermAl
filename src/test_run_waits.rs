@@ -17,7 +17,48 @@
 //
 // New module, not split from another file.
 
-use super::*;
+use crate::api::deliver_turn_dispatch;
+use crate::delegations::{
+    DELEGATION_WAIT_RESUME_TRUNCATED_MARKER, DelegationWaitParentEligibility,
+    DelegationWaitQueueResult, MAX_DELEGATION_TITLE_CHARS,
+    delegation_wait_parent_eligibility_locked, non_empty_trimmed,
+    queue_delegation_wait_resume_locked, truncate_to_byte_limit_with_marker,
+};
+use crate::engram_verification_record::{
+    TestRunVerificationAck, engram_verification_record_registration_bound,
+    engram_verification_record_unassociable_locked,
+};
+use crate::paths::normalize_optional_identifier;
+use crate::state::{AppState, StateInner};
+use crate::test_run_cards::{
+    TestRunCardFailure, TestRunCardFailurePhase, TestRunCardFailureRead, TestRunCardUnknownReason,
+    test_run_card_cut, test_run_failure_read,
+};
+use crate::test_run_observations::test_run_observation_summary;
+use crate::test_run_registration::{TestRunRegistration, test_run_matching_registration};
+use crate::test_run_remote_waits::{
+    RemoteTestRunWaitLabel, remote_test_run_reference, remote_test_run_wait_label,
+    remote_test_run_wait_section, remote_test_run_wait_verdict,
+};
+use crate::test_runs::{
+    TestRunPreset, TestRunStageState, TestRunState, TestRunSummary, TestRunUnknownReason,
+    test_run_effective_project_id,
+};
+use crate::test_runs_disk::{
+    TestRunDisk, TestRunJson, TestRunRead, TestRunWaitEvidence, test_run_read_json,
+};
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, ApiErrorKind, DelegationWaitMode, DeltaEvent};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(not(test))]
+use std::sync::mpsc;
+#[cfg(not(test))]
+use std::time::Duration;
+use uuid::Uuid;
 
 /// Most runs one wait may name.
 const MAX_TEST_RUN_WAIT_RUNS: usize = 16;

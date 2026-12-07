@@ -23,7 +23,18 @@
 // the per-session `codex_thread_state` so the UI's thread indicator
 // updates in sync with the external id.
 
-use super::*;
+use crate::acp::{GeminiConfigRefreshDeferred, GeminiPromptDeferred, GeminiRefreshBudget};
+use crate::gemini::{GeminiConversationState, GeminiResetConfirmation, gemini_refresh_matches};
+use crate::persist::open_sqlite_state_read_connection;
+use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::session_interaction::{normalized_codex_thread_state, set_record_external_session_id};
+use crate::session_runtime::RuntimeToken;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, PersistRequest, RuntimeMatchOutcome, SessionRecord};
+use crate::wire::CodexThreadState;
+use anyhow::{Result, anyhow, bail};
+use std::time::Duration;
+use uuid::Uuid;
 
 /// A Codex session's newly saved thread records the account generation it was
 /// saved under; a resumed thread, saved again with the same id, keeps its own.

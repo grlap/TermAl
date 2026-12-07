@@ -2,7 +2,10 @@
 // real time; positive fixtures explicitly install one shared scripted clock.
 // SQLite, transport results and ownership checks remain independent of time.
 
-use super::*;
+use crate::state::{AppState, StateInner};
+#[cfg(test)]
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::Duration;
 #[derive(Clone, Default)]
 pub(crate) enum EngramBudgetClock {
     #[default]

@@ -6,6 +6,24 @@
 //! `#[path]` module rather than widening visibility for tests.
 
 use super::*;
+use crate::coordination_persist::remove_empty_test_request_custody_columns_for_test;
+use crate::coordination_persist::{
+    COORDINATION_SCHEMA_V1_SQL, MAILBOX_READ_PAGES_SCHEMA_SQL, coordination_schema_objects,
+    ensure_sqlite_coordination_schema, validate_coordination_schema_version,
+    validate_current_coordination_schema,
+};
+use crate::delegation_review_results::DELEGATION_REVIEW_RESULT_TOPIC;
+use crate::federation_delivery_schema::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
+use crate::federation_link::federation_stale_link;
+use crate::mailbox_relay_routes::{
+    NATIVE_MAILBOX_RELAY_PEER_UNAVAILABLE, mailbox_relay_current_status_unavailable,
+};
+use crate::mailbox_status_text::mailbox_current_status_unavailable_text;
+use crate::persist::{
+    sqlite_state_writer_issued_tickets, wait_for_sqlite_state_writer_issued_tickets,
+};
+use crate::test_temp_root::TestTempRoot;
+use std::sync::mpsc;
 
 #[path = "tests/mailbox_continuation_migration.rs"]
 mod continuation_migration;

@@ -1,6 +1,16 @@
 //! Exact landed executor-v4 integration into continuation-audit v5.
 //! Disposable SQLite fixtures; no live store, runtime dispatch or remote proof.
 use super::*;
+use crate::TEST_COORDINATION_BEFORE_UPGRADE;
+use crate::TEST_COORDINATION_UPGRADE_BEFORE_COMMIT;
+use crate::coordination_persist::remove_empty_test_request_custody_columns_for_test;
+use crate::coordination_persist::{
+    COORDINATION_SQLITE_SCHEMA_VERSION, MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL,
+    coordination_schema_objects, ensure_sqlite_coordination_schema,
+    validate_coordination_schema_version, validate_current_coordination_schema,
+};
+use crate::federation_executor_journal::{FederationExecutorOperation, federation_executor_read};
+use crate::test_temp_root::TestTempRoot;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 

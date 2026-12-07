@@ -3,7 +3,28 @@
 // inventory or measures local policy metadata separately from source_id.
 // Measurements run off StateInner locks within the caller's deadline.
 
-use super::*;
+use crate::engram_check_paths::{engram_canonical_path, engram_exact_path_key};
+use crate::engram_check_recognition::EngramCheckCommand;
+use crate::engram_declared_tests::{
+    ENGRAM_DECLARATION_FILE, EngramDeclaration, EngramDeclaredBinding,
+    engram_declaration_unchanged, engram_declared_candidate, engram_declared_words,
+    engram_load_declaration,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_source_command::EngramSourcePhasePlan;
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_owner::{
+    EngramSourceOwnerPin, SourceOwnerMetadataWire, engram_source_id_until,
+};
+use crate::engram_trx_artifact::engram_artifact_start_image;
+use crate::pinned_git_read::{PinnedGitRead, SourceReadTimings};
+use crate::test_run_registration::test_run_timestamp;
+use anyhow::{Context, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq)]
 pub(crate) struct DeclaredRunSource {

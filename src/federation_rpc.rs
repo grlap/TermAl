@@ -1,7 +1,27 @@
 // Owns bounded machine-to-machine federation HTTP, not routing or mailbox state.
 // New async transport beside remote.rs; it never forwards through a browser.
 
-use super::*;
+use crate::federation_entrypoints_protocol::FederationBindingCommand;
+use crate::federation_executor_outcomes::FederationExecutorOutcomeRequest;
+use crate::federation_executor_protocol::FederationExecutorWakeRequest;
+use crate::federation_link::{
+    FEDERATION_PROTOCOL_VERSION, FederationChannel, FederationLinkLease, federation_stale_link,
+};
+use crate::federation_listener::FederationAuthorityCheck;
+use crate::federation_mailbox_participation::FederationParticipationCommand;
+use crate::federation_mailbox_protocol::FederationMailboxRequest;
+use crate::federation_native_binding_proof::FederationNativeBindingRequest;
+use crate::federation_onboarding_protocol::FederationOnboardingRpc;
+use crate::federation_prompt_policy_rpc::FederationPromptPolicyRequest;
+use crate::federation_protocol::FederationHealth;
+use crate::mailbox_relay_protocol::MailboxRelayRequest;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::net::SocketAddr;
+#[cfg(test)]
+use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone)]
 pub(crate) struct FederationRpcClient {

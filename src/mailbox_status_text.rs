@@ -10,7 +10,7 @@
 // no wake, retry or delivery, and never asks for a resend or a poll.
 // New module beside src/mailboxes.rs, not split out of it.
 
-use super::*;
+use crate::mailbox_relay_progress::{MailboxRelayProgress, MailboxRelayTargetProgress};
 
 /// The optional next action every receipt line names, with the message's
 /// own returned id: a local id or a relay locator, never a rebuilt one.

@@ -38,7 +38,17 @@
 // app-server events in `src/codex_events.rs`, ACP session updates in
 // `src/acp.rs` — all reach these through the trait-backed recorders.
 
-use super::*;
+use crate::messages::{
+    cached_message_index_on_record, global_message_index, insert_message_on_record,
+    message_index_on_record, push_message_on_record, session_message_count,
+};
+#[cfg(test)]
+use crate::sse_broadcast::TEST_AFTER_TEXT_COMMIT;
+use crate::state::AppState;
+use crate::turns::{infer_command_output_language, make_preview, shell_language, stamp_now};
+use crate::wire::{Author, CommandStatus, DeltaEvent, SessionLiveActivity, SessionStatus};
+use crate::wire_messages::{Message, ParallelAgentProgress, parallel_agents_preview_text};
+use anyhow::{Result, anyhow};
 
 impl AppState {
     /// Appends a new `Message` variant to the session transcript. Allocates

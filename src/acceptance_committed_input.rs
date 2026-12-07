@@ -39,7 +39,57 @@
 // grants no verdict. New module, declared beside
 // src/acceptance_named_root_sighting.rs.
 
-use super::*;
+use crate::acceptance_evaluation::AcceptanceEvaluationTask;
+use crate::acceptance_evaluation_api::acceptance_evaluation_host_target_locked;
+use crate::acceptance_native_input::{
+    acceptance_native_local_changes, acceptance_registered_input_outcome,
+    acceptance_registered_input_start,
+};
+use crate::acceptance_retired_checks::{
+    AcceptanceRetiredCheckDisposition, AcceptanceRetiredCheckSnapshot,
+    acceptance_effective_retired_check_receipt,
+};
+use crate::engram_held_claims::EngramHeldClaim;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
+};
+use crate::engram_root_authority::engram_same_recovery_run;
+use crate::engram_source_command::{EngramSourcePhasePlan, EngramSourceStatus};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_source_owner::{
+    engram_source_observation_with, engram_source_owner_authority_locked, engram_source_owner_run,
+};
+use crate::engram_source_roots::{
+    AcceptanceEvaluationSourceRoot, EngramWorkSourceRoot, engram_work_source_root_for_claim,
+};
+use crate::engram_verification_record::{
+    EngramVerificationRecordBody, EngramVerificationRecordInput, EngramVerificationRecordProgress,
+    EngramVerificationRecordRunOutcome, TestRunVerificationAck,
+    engram_verification_record_digest_answers, engram_verification_record_frozen,
+    engram_verification_record_is_host_body, engram_verification_record_progress,
+    engram_verification_record_receipt_check,
+    engram_verification_record_registration_unclassified_stages,
+    engram_verification_record_results_are_terminal, engram_verification_rejected_by_producer,
+    verification_binding_retry_detail,
+};
+use crate::state::{AppState, StateInner};
+use crate::test_run_committed_input::{
+    TestRunCommittedInput, TestRunCommittedInputOutcome, test_run_commit_id_valid,
+};
+use crate::test_run_compaction::{
+    test_run_compact_is_installed, test_run_compact_is_installed_with, test_run_indexed_ids,
+};
+use crate::test_run_named_root::TestRunNamedRoot;
+use crate::test_run_registration::{TestRunRegistration, test_run_registration_identity};
+use crate::test_runs::TestRunState;
+use crate::test_runs_disk::{
+    TestRunJson, test_run_read_json, test_run_source_endpoints, test_run_terminal_state,
+};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::Path as FsPath;
 
 /// The most matching registrations, newest first, whose results one request
 /// reads for a start: the work's own claim narrows them to a handful, and the

@@ -3,7 +3,47 @@
 // identity; output never starts/ends a check or supplies verification credit.
 // All artifact/path validation stays in test_run_artifacts.rs.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::codex::shared_codex_session_thread_id;
+use crate::codex_events::shared_codex_event_turn_id;
+use crate::codex_terminal_ownership::{
+    CODEX_DEFERRED_TERMINAL_BYTES, CODEX_DEFERRED_TERMINAL_LIMIT,
+    apply_owned_shared_codex_notification,
+};
+use crate::engram_check_paths::{
+    engram_command_directories, engram_launcher_observation_worktree, engram_network_path,
+};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_observed_focused_launch, engram_truncate_utf8,
+};
+use crate::engram_declared_tests::engram_declared_start;
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_turn_checks::{
+    ENGRAM_TURN_CHECK_LIMIT, EngramTurnCheck, engram_command_started_at,
+};
+use crate::engram_unadmitted_lifecycle::runtime_observation_check_owner;
+use crate::messages::{insert_message_on_record, message_index_on_record};
+use crate::runtime::{CodexTurnState, SharedCodexSessionState, SharedCodexThreadMap};
+use crate::session_runtime::{RuntimeToken, SessionRuntime};
+use crate::state::{AppState, StateInner};
+use crate::test_run_artifacts::is_canonical_test_run_id;
+use crate::test_run_observations::{
+    LauncherOutputOwner, TestRunCommandOrigin, test_run_runtime_identity,
+};
+use crate::test_run_registration::TEST_RUN_REGISTRATION_DURABILITY_BUDGET;
+use crate::test_run_typed_launch::{current_typed_launch_turn, stale_typed_launch};
+use crate::test_runs_disk::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
+use crate::turns::{infer_command_output_language, shell_language, stamp_now};
+use crate::wire::{Agent, ApiError, Author, CommandStatus, SessionStatus};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 /// Per attachment and turn. The shell inherits its commandExecution id from
 /// Codex. Only a confirmed provider start makes that id usable at startup.

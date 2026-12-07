@@ -11,7 +11,28 @@
 // for both kinds of server. Ending signals only the process TermAl started;
 // on Linux the keeper signals only its own children.
 
-use super::*;
+use crate::host_command::Command;
+use crate::session_runtime::SharedCodexStdoutActivityState;
+#[cfg(not(target_os = "linux"))]
+use crate::session_runtime::kill_child_process;
+#[cfg(target_os = "linux")]
+use crate::session_runtime::wait_for_shared_child_exit_timeout;
+use crate::shared_codex_profile::SharedCodexProfile;
+use crate::state::{AppState, SessionRecord};
+#[cfg(target_os = "linux")]
+use anyhow::bail;
+use anyhow::{Context, Result};
+use shared_child::SharedChild;
+use std::collections::{HashMap, HashSet};
+#[cfg(all(unix, not(target_os = "linux")))]
+use std::io;
+use std::path::PathBuf;
+#[cfg(all(test, target_os = "linux"))]
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Whom an app-server serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

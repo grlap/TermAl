@@ -1,7 +1,16 @@
 // Process-local metadata only. Observes the existing authority decisions;
 // never persists, retries, changes admission or reads request payloads.
 
-use super::*;
+use crate::federation_link_diagnostics::{
+    FEDERATION_LINK_HISTORY_LIMIT, FederationLinkDiagnosticHistory,
+};
+use crate::state::StateInner;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+#[cfg(test)]
+use std::time::Duration;
 const FEDERATION_DURABILITY_HISTORY_LIMIT: usize = 64;
 
 #[derive(Clone, Serialize)]

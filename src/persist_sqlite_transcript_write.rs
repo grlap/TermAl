@@ -4,7 +4,14 @@
 // boundaries, writer admission, global metadata/delegations or the differential
 // message-row writer in persist_sqlite_messages.rs.
 
-use super::*;
+use super::PersistTranscriptBaseline;
+use crate::MessageSequence;
+use crate::persist::{PersistTranscriptIdentityConflict, write_serialized_persisted_messages};
+use crate::persisted_state::{PersistedSessionRecord, validate_remote_proxy_identity};
+use crate::wire_messages::Message;
+use anyhow::{Context, Result, bail};
+use serde::Serialize;
+use std::collections::{BTreeSet, HashSet};
 
 pub(crate) struct SerializedPersistedMessage {
     pub(crate) position: usize,

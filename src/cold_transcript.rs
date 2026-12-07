@@ -5,7 +5,22 @@
 // Does not own transcript storage, history paging or delegation lifecycle;
 // session_history.rs reads the window through its pinned snapshot.
 
-use super::*;
+use crate::MessageSequence;
+use crate::acceptance_evaluation_cards::acceptance_card_may_still_change;
+use crate::delegations::delegation_is_terminal;
+use crate::messages::{
+    SESSION_IN_MEMORY_MESSAGE_LIMIT, build_message_positions, detach_retained_session_messages,
+    session_message_count, session_needs_interruption_recovery,
+};
+use crate::persisted_state::PersistedSessionRecord;
+use crate::session_history::LocalSessionTailWindow;
+use crate::session_runtime::SessionRuntime;
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::test_run_cards::TestRunCardRef;
+use crate::wire::{ApiError, DelegationRecord, SessionStatus};
+use anyhow::{Context, Result};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 const TERMINAL_DELEGATION_STATUSES: [&str; 3] = ["completed", "failed", "canceled"];
 

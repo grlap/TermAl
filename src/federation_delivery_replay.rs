@@ -2,7 +2,25 @@
 // Does not authorize a new append from an old receipt or interpret lost links
 // as retirement. SQLite admission precedes the commit-adjacent state guard.
 
-use super::*;
+use crate::federation_delivery::{FederationDelivery, federation_delivery_conflict};
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
+use crate::federation_mailbox_authority::FederationMailboxAuthority;
+use crate::federation_mailbox_identity::resolve_federation_mailbox_participant_locked;
+use crate::federation_mailbox_operations::federation_mailbox_response;
+use crate::federation_mailbox_protocol::{
+    FederationMailboxBinding, FederationMailboxParticipant, FederationMailboxResponse,
+};
+use crate::federation_placement::FederationPlacementState;
+use crate::mailboxes::{
+    MailboxAppendReceipt, MailboxStore, MailboxStoreErrorKind, mailbox_api_error,
+    mailbox_message_for_idempotency_key, mailbox_processed_through, mailbox_store_error,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::{Result, anyhow};
+use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum FederationDeliveryTerminalState {

@@ -2,7 +2,9 @@
 // Owns protocol text and local-root eligibility, not mailbox operations or wakes.
 // docs/features/agent-mailboxes.md is the prose contract mirrored here.
 
-use super::*;
+use crate::claude_compact_hook::ClaudeRoleHookDelivery;
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
 pub(crate) const TERMAL_MAILBOX_GUIDANCE: &str = r#"TermAl root coordination; not for delegation children.
 Read: termal_read_mailbox; omit afterSequence, save receipt. Reading never acknowledges.
 Process bodies in order; reply: termal_send_to_session, stable idempotencyKey; retry identical intent/key.

@@ -9,7 +9,11 @@
 // `authenticate` method does not prove that a usable provider credential
 // exists.
 
-use super::*;
+use crate::codex_bin::find_command_on_path;
+use crate::host_command::Command;
+use crate::wire::{Agent, AgentReadiness, AgentReadinessStatus};
+use anyhow::{Result, bail};
+use std::path::{Path as FsPath, PathBuf};
 
 pub(crate) const OPENCODE_CONFIG_AUTO: &str = "auto";
 pub(crate) const MAX_OPENCODE_EFFORT_CHARS: usize = 128;

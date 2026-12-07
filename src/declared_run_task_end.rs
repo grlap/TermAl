@@ -2,7 +2,15 @@
 // Reuses the original observation's start binding and the existing artifact
 // reader. Owns no verification reservation, source capture or tracker credit.
 
-use super::*;
+use crate::claude_outstanding_work::{
+    ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance,
+};
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_trx_artifact::{EngramTrxVerdict, engram_declared_artifact_result};
+use crate::session_runtime::RuntimeToken;
+use crate::state::AppState;
+use crate::test_run_observations::test_run_runtime_identity;
+use crate::test_runs::TestRunState;
 
 impl AppState {
     pub(crate) fn end_observed_declared_task(

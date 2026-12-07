@@ -13,7 +13,38 @@
 // across agents (error summarization, preview text, command language
 // inference, prompt-image parsing, etc.).
 
-use super::*;
+use crate::claude_read_only_git::{
+    claude_git_cat_file_is_inspection, claude_git_for_each_ref_is_query,
+    claude_git_merge_base_is_query, claude_git_peel_revision_position,
+    claude_git_rev_list_formats_are_data,
+};
+use crate::claude_read_only_refusal::read_only_claude_denial;
+use crate::codex_text_stream::{CompletedTextUpdate, next_completed_codex_text_update};
+use crate::delegation_mcp::delegation_control_plane_capability_for_claude_tool_name;
+use crate::delegations::truncate_chars;
+use crate::engram_host::EngramHost;
+use crate::engram_mcp_config::{
+    engram_mcp_tool_call_only_reads, engram_mcp_tool_word,
+    read_only_child_tracker_reads_allowed_locked,
+};
+use crate::recorders::TurnRecorder;
+use crate::runtime::{
+    ClaudeControlRequestAction, ClaudePendingApproval, ClaudePendingUserInput,
+    ClaudePermissionDecision,
+};
+use crate::state::{AppState, normalize_local_user_facing_path};
+use crate::turns::{
+    fallback_file_diff, flatten_structured_patch, make_preview, short_file_name, summarize_error,
+};
+use crate::wire::{ChangeType, ClaudeApprovalMode, CommandStatus};
+use crate::wire_messages::{
+    ParallelAgentProgress, ParallelAgentSource, ParallelAgentStatus, UserInputQuestion,
+    UserInputQuestionOption,
+};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::path::Path as FsPath;
 
 /// Tracks Claude turn state.
 #[derive(Default)]

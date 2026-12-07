@@ -2,7 +2,46 @@
 // Does not route status/read/ACK to a cache or grant authority from an intent.
 // The native creation remains the local owner even while federation is held.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_delivery::{FederationDelivery, federation_delivery_conflict};
+use crate::federation_delivery_intents::{
+    FederationIntent, federation_delivery_local_refusal, federation_delivery_settlement_error,
+    federation_delivery_unsupported, federation_intent_for_owner, federation_intent_read,
+};
+use crate::federation_delivery_replay::{
+    FederationDeliveryOutcome, FederationDeliveryTerminal, FederationDeliveryTerminalState,
+};
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
+};
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox_alias::{
+    FederationMailboxAlias, FederationMailboxAliasBasis, federation_mailbox_alias_row,
+    select_federation_mailbox_alias,
+};
+use crate::federation_mailbox_authority::FederationMailboxAdmission;
+use crate::federation_mailbox_bridge::mailbox_reference_handle;
+use crate::federation_mailbox_identity::resolve_federation_mailbox_participant_locked;
+use crate::federation_mailbox_namespace::require_domain_mailbox_target;
+use crate::federation_mailbox_participation::federation_directory_alias_available;
+use crate::federation_mailbox_protocol::{
+    FEDERATION_MAILBOX_SCHEMA_VERSION, FEDERATION_MAILBOX_WIRE_VERSION, FederationMailboxBinding,
+    FederationMailboxOperation, FederationMailboxParticipant, FederationMailboxProtocol,
+    federation_mailbox_root_locked,
+};
+use crate::mailbox_test_request::{MailboxTestRequest, deserialize_mailbox_test_request};
+use crate::mailboxes::{
+    MailboxAppendReceipt, SendMailboxMessageRequest, begin_mailbox_write, mailbox_api_error,
+};
+use crate::output_encoding::Json;
+use crate::state::{AppState, StateInner, StateMutexGuard};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 #[derive(Clone)]
 pub(crate) struct FederationDeliveryCapability {
     pub(crate) central: FederationHostIdentity,

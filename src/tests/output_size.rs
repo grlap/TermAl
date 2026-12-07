@@ -1,9 +1,22 @@
 //! Observation must preserve frames, errors, metadata and lazy polling.
 use super::*;
+use crate::host_lifecycle::{HostLifecycle, HostLifecycleRecord, host_lifecycle_classify};
+use crate::http_panic_context::{HostPanicTrace, HttpPanicContext};
+use crate::output_encoding::Json;
+use crate::test_temp_root::{TestTempRoot, TestTempRootDirectoryScope};
+use axum::Router;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::IntoResponse;
+use axum::response::sse::{Event, Sse};
+use axum::routing::get;
 use http_body::{Body as _, Frame, SizeHint};
+use serde_json::json;
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::{fs, io};
+use tower_http::compression::CompressionLayer;
 
 struct Frames {
     frames: VecDeque<io::Result<Frame<axum::body::Bytes>>>,

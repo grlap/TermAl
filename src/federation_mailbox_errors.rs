@@ -1,7 +1,21 @@
 // Owns bounded authenticated mailbox error classification and correlation.
 // No remote prose acquires retry authority; transport verification comes first.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_mailbox_protocol::{FederationMailboxOperation, FederationMailboxRequest};
+use crate::federation_mailbox_reads::{
+    federation_mailbox_read_expired, federation_mailbox_read_not_found,
+};
+use crate::federation_mailbox_rpc::{
+    FEDERATION_MAILBOX_UNKNOWN_OUTCOME, federation_mailbox_rpc_error,
+    federation_mailbox_unknown_outcome,
+};
+use crate::mailboxes::mailbox_participant_retired_during_read;
+use crate::output_encoding::Json;
+use crate::wire::{ApiError, ApiErrorKind};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
 const FEDERATION_MAILBOX_ERROR_BYTES: usize = 4096;
 
 pub(crate) fn federation_mailbox_upgrade_required() -> ApiError {

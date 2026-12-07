@@ -6,7 +6,30 @@ boot reconciliation. Generic mailbox transport remains in mailboxes.rs;
 delegation lifecycle terminalization remains in delegations.rs.
 */
 
-use super::*;
+use crate::delegation_attempt_state::clear_delegation_attempt_presentation;
+use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
+use crate::delegations::{
+    DelegationChildOutcome, DelegationLifecycleDelta, DelegationWaitRefresh,
+    DetachedDelegationChildRuntime, MAX_DELEGATION_RESULT_FINDINGS,
+    compact_delegation_public_summary, delegation_child_outcome, delegation_is_terminal,
+    detach_terminal_delegation_child_runtime_locked, record_delegation_workspace_observations,
+    refresh_delegation_from_child_locked, refresh_delegation_waits_locked,
+    settle_terminal_delegation_child_locked, update_parent_delegation_card_locked,
+};
+use crate::mailboxes::{
+    MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxAppendReceipt, MailboxAppendResult,
+    MailboxDispatchOutcomeRecord, MailboxIdempotencyRecord, mailbox_api_error,
+};
+use crate::state::{AppState, StateInner};
+use crate::turns::stamp_now;
+use crate::wire::{
+    ApiError, DelegationCommandResult, DelegationFinding, DelegationMode, DelegationRecord,
+    DelegationResult, DelegationReviewMailboxResult, DelegationStatus, SessionStatus,
+    SubmitDelegationReviewResultRequest,
+};
+use crate::wire_messages::ParallelAgentStatus;
+use anyhow::Result;
+use axum::http::StatusCode;
 
 pub(crate) const DELEGATION_REVIEW_RESULT_TOPIC: &str = "delegation-review-result/v1";
 pub(crate) const DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN: &str = "delegation-review-*";

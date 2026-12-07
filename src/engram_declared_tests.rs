@@ -15,7 +15,28 @@
 // (`engram_turn_checks.rs`). New module: the declared route is kept apart
 // from the built-in recognition rather than growing it.
 
-use super::*;
+use crate::engram_check_paths::{
+    EngramCheckTarget, engram_canonical_path, engram_check_worktree_from, engram_exact_path_key,
+    engram_path_within, engram_worktree_root_path,
+};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramShellDialect, engram_check_command, engram_collapse_whitespace,
+    engram_program_name, engram_unwrap_shell_command,
+};
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_one_call::engram_one_call_prefix;
+use crate::engram_trx_artifact::engram_artifact_start_image;
+use crate::engram_turn_checks::EngramVerificationKind;
+use crate::project_environment::project_environment_name;
+#[cfg(test)]
+use crate::test_runs_disk::test_run_argv;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::{Path as FsPath, PathBuf};
+use std::{fs, io};
 
 /// The declaration's file name, at the root of the worktree a check runs in.
 pub(crate) const ENGRAM_DECLARATION_FILE: &str = "termal-tests.toml";

@@ -4,7 +4,29 @@
 // bound. Never owns integration enablement, doctor runs, binding creation,
 // tracker writes, SQLite access, or agent-turn scheduling.
 
-use super::*;
+use crate::api::{api_query_rejection, run_blocking_api};
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramConnectionConfig,
+    EngramProjectSettings,
+};
+use crate::output_encoding::Json;
+use crate::paths::normalize_user_facing_path;
+use crate::state::{AppState, StateInner};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{ApiError, Project};
+use crate::work_visualizer_process::{run_work_read_command, validate_work_read_binary};
+use crate::work_visualizer_types::{
+    WorkListQuery, WorkListResponse, WorkPage, WorkSourceStatus, normalize_engram_work_page,
+};
+use anyhow::Result;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use sha2::{Digest, Sha256};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use std::{fs, io};
 
 /// The seat kind the host itself occupies in Engram's `{developer}/{kind}`
 /// actor grammar. Reads never assign, claim or hand off, so this identity only

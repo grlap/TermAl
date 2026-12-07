@@ -26,7 +26,28 @@
 // the result's finalization) were inline in the stdout reader loop of
 // `claude_spawn.rs`.
 
-use super::*;
+use crate::claude::{
+    ClaudeTurnState, claude_system_event_is_effect_free, clear_claude_subagent_turn_state,
+    handle_claude_event, handle_claude_tool_result, register_claude_tool_use,
+    reset_claude_turn_state,
+};
+use crate::claude_compact_hook::claude_message_is_hook_callback;
+use crate::claude_frame_application::CLAUDE_CONTROL_ORIGIN_LIMIT;
+use crate::claude_outstanding_work::ClaudeWorkOrigin;
+use crate::claude_spawn::{
+    ClaudeReplayPrompt, ClaudeTransientApiResult, classify_claude_transient_api_result,
+    claude_replay_generation,
+};
+use crate::claude_turn_ownership::{
+    ClaudeFrameOwnership, ClaudeResultOwner, ClaudeRetryTicket, ClaudeTurnOwnership,
+    ClaudeTurnOwnershipState, claude_frame_is_top_level, claude_frame_is_turn_output,
+    lock_claude_turn_ownership,
+};
+use crate::recorders::TurnRecorder;
+use anyhow::Result;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::time::Duration;
 
 /// Where a frame sits in the runtime's conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,7 +1,15 @@
 // One-way coordination extension. Pending membership is written by the original
 // send transaction; only this upgrade discovers pre-extension in-flight sends.
 
-use super::*;
+use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_test_request_pending::{
+    CausalPendingReason, CausalPendingRow, CausalPendingState, next_causal_pending_order,
+};
+use crate::test_run_causal_completion_scan::{
+    CausalPendingRead, causal_test_completion_plan_from_row,
+};
+use anyhow::{Result, bail};
+use std::collections::BTreeSet;
 pub(crate) const MAILBOX_CAUSAL_PENDING_SCHEMA_SQL: &str = "
     ALTER TABLE mailbox_messages ADD COLUMN test_request_pending_json TEXT;
     ALTER TABLE mailbox_messages ADD COLUMN test_request_pending_order INTEGER;

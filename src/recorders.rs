@@ -43,7 +43,25 @@
 // `run_turn_blocking` / `run_codex_turn` / `run_acp_turn` dispatch and
 // shared helpers.
 
-use super::*;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::diff_change_set_id;
+use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_host::{EngramHost, EngramRecorderObservation};
+use crate::runtime::{
+    AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
+    CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput, SessionRecorderState,
+    reset_recorder_state_fields,
+};
+use crate::state::AppState;
+use crate::turns::{shell_language, stamp_now};
+use crate::wire::{ApprovalDecision, Author, ChangeType, CommandStatus};
+use crate::wire_messages::{
+    InteractionRequestState, McpElicitationRequestPayload, Message, ParallelAgentProgress,
+    UserInputQuestion,
+};
+use anyhow::{Context, Result, anyhow};
+use serde_json::Value;
+use std::io::{self, Write};
 
 /// Shared recorder surface that every agent runtime parser drives.
 /// Each method persists one event into the session transcript.

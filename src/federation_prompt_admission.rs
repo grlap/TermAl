@@ -4,7 +4,33 @@
 // executor admission path. No journal, queue, lifecycle or scheduler is owned
 // here. Each later effect must retain the existing owner guards and revalidate.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_identity::{
+    FederationHostIdentity, FederationRole, FederationSessionIdentity,
+};
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_prompt_policy::{
+    FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
+    FederationPromptPermissions, federation_prompt_uuid,
+};
+use crate::federation_prompt_policy_current::{
+    FederationPromptFreshness, federation_prompt_dispatch_policy_locked,
+    federation_prompt_identity_from_value, federation_prompt_link_scope,
+    federation_prompt_observation_now, federation_prompt_permission_current_locked,
+    federation_prompt_scope_current_locked, federation_prompt_scope_from_basis,
+};
+use crate::federation_prompt_policy_rpc::{FederationPromptPolicyOperation, federation_prompt_now};
+use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
+use crate::federation_runtime::FederationPeerHandle;
+use crate::remote_prompt_authority;
+use crate::remote_prompt_protocol;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::sync::Arc;
+use uuid::Uuid;
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn federation_prompt_native_value(

@@ -23,7 +23,30 @@
 // `lookup_remote_config`, `ensure_remote_project_binding`) lives in
 // `remote_routes.rs` and is shared with the proxy files below.
 
-use super::*;
+use crate::orchestrators::{
+    CreateOrchestratorInstanceRequest, CreateOrchestratorInstanceResponse, OrchestratorTemplate,
+    orchestrator_template_to_draft,
+};
+use crate::remote::{Method, RemoteProjectBinding, RemoteRequestLease};
+use crate::remote_authority::{
+    REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
+    RemoteAuthorityResolution, RemoteProjectBindingResolution, remote_create_authority_error,
+    resolve_remote_authority_locked, resolve_remote_project_binding_locked,
+};
+use crate::remote_sync::{
+    RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked,
+    ensure_remote_orchestrator_instance, ensure_remote_proxy_session_record,
+    note_remote_applied_state_snapshot_revision,
+};
+use crate::state::AppState;
+use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};
+use crate::wire::{
+    ApiError, CreateProjectRequest, CreateProjectResponse, CreateSessionRequest,
+    CreateSessionResponse, Project,
+};
+use anyhow::Result;
+use serde_json::json;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RemoteCreateMissingProjectStatus {

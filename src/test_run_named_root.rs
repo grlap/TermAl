@@ -17,7 +17,33 @@
 // src/test_run_observations.rs), which knows no worktree to compare. New
 // module, split beside src/test_run_registration.rs to keep it from growing.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
+    EngramControlWorkBinding,
+};
+use crate::engram_named_root_binding::{
+    EngramNamedRootState, EngramWorkNamingHistory, engram_named_at_matches,
+};
+use crate::engram_root_authority::{
+    EngramAuthorityProof, engram_same_recovery_run, engram_work_naming_proofs,
+};
+use crate::engram_source_roots::{EngramWorkSourceRoot, engram_source_root_common_dir};
+use crate::engram_store_transient::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
+use crate::state::{AppState, StateInner};
+use crate::test_run_registration::{
+    TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registration_remaining,
+};
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::path::Path as FsPath;
+use std::sync::Arc;
 
 /// The named root a registered run was pinned to: its `workspace_id` (the
 /// entry's canonical root) and the name's generation. The state is implied:

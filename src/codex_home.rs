@@ -23,7 +23,15 @@
 // to tag every line with `[YYYY-MM-DDTHH:MM:SS label]` so interleaved
 // subprocess output is navigable.
 
-use super::*;
+use crate::coordination_instructions::render_termal_host_guidance;
+#[cfg(test)]
+use crate::test_temp_paths::test_temp_dir;
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::Local;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path as FsPath, PathBuf};
+use uuid::Uuid;
 
 pub(crate) const TERMAL_CODEX_AGENTS_SECTION_START: &str =
     "<!-- BEGIN TERMAL MANAGED COORDINATION INSTRUCTIONS -->";

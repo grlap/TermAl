@@ -1,9 +1,24 @@
 //! Capture-only completion custody. Terminal launches retain their existing
 //! kill-on-close policy; owned captures require an actual job-zero certificate.
-use super::*;
+#[cfg(test)]
+use super::{LaunchSpec, prepare};
+use super::{PreparedLaunch, owned};
+use std::ffi::c_void;
+use std::io;
+use std::mem::size_of;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+#[cfg(test)]
+use std::ptr::null;
+use std::ptr::null_mut;
+use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::time::Duration;
 use std::time::Instant;
+use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
+use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::SystemServices::JOB_OBJECT_MSG_NEW_PROCESS;
+use windows_sys::Win32::System::Threading::*;
 
 pub(crate) struct CaptureJob {
     job: OwnedHandle,

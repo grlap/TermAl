@@ -3,7 +3,38 @@
 // canonical bound-criterion closure index. Does not judge freshness or grant
 // citation authority; Engram still decides whether a submitted record counts.
 
-use super::*;
+use crate::acceptance_evaluation::{
+    ACCEPTANCE_EVALUATION_REFUSAL_EXIT_CODE, AcceptanceBriefCuts, AcceptanceEvaluationEvidence,
+    AcceptanceEvaluationTask, AcceptanceEvidenceVerification, AcceptanceOmissionDetail,
+    EngramAcceptanceRequirementForEvaluation, EngramShowNoteForEvaluation,
+    acceptance_brief_evidence_line, acceptance_evaluation_error_envelope,
+    acceptance_evidence_verification, acceptance_source_workspace,
+    is_acceptance_evaluation_work_ref, is_acceptance_record_id,
+};
+use crate::acceptance_evaluation_api::{
+    ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
+    acceptance_evaluation_transport_error,
+};
+use crate::acceptance_source::{
+    ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, AcceptanceSourceBasis, AcceptanceVerificationApplicability,
+    AcceptanceVerificationSourceBasis, acceptance_attempt_source_label, acceptance_source_bytes,
+    acceptance_verification_basis_agrees, deserialize_acceptance_verification_applicability,
+};
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
+    EngramCliOutput, EngramConnectionConfig, EngramControlErrorBody, EngramControlRequest,
+    EngramTransportError, EngramTransportErrorKind, engram_decode_slice, engram_operation_timeout,
+    is_engram_record_id, is_lowercase_sha256,
+};
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
 
 // The whole obligation assessment of each indexed verification record.
 #[path = "acceptance_obligation_assessment.rs"]

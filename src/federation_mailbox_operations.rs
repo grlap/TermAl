@@ -2,7 +2,31 @@
 // Does not relay requests or drain the durable remote wake obligations. New
 // application layer over the qualified directory and existing mailbox store.
 
-use super::*;
+use crate::federation_delivery::{FederationDelivery, settle_routing_only_mailbox_delivery};
+use crate::federation_delivery_replay::{
+    FederationDeliveryTerminal, FederationDeliveryTerminalState,
+};
+use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox_alias::federation_mailbox_alias_basis_locked;
+use crate::federation_mailbox_authority::FederationMailboxAuthority;
+use crate::federation_mailbox_errors::federation_mailbox_upgrade_required;
+use crate::federation_mailbox_identity::{
+    current_federation_mailbox_participant_locked, federation_mailbox_central_locked,
+    federation_mailbox_participant_current_locked, resolve_federation_mailbox_participant_locked,
+};
+use crate::federation_mailbox_protocol::{
+    FEDERATION_MAILBOX_PAGE_LIMIT, FEDERATION_MAILBOX_SCHEMA_VERSION,
+    FEDERATION_MAILBOX_WIRE_VERSION, FEDERATION_REMOTE_WAKE_CAUSE, FederationMailboxOperation,
+    FederationMailboxParticipant, FederationMailboxRequest, FederationMailboxResponse,
+    federation_mailbox_protocol,
+};
+use crate::mailbox_status_text::mailbox_current_status_summary_with_cause;
+use crate::mailboxes::{MailboxAppendResult, MailboxMessage, mailbox_api_error};
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::Serialize;
 
 impl AppState {
     pub(crate) fn execute_federation_mailbox(

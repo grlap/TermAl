@@ -1,7 +1,21 @@
 //! Resend custody after a definitive binding refusal. Engram decides lineage;
 //! this host only checks that the original holder and workspace are available.
 
-use super::*;
+use super::{
+    ENGRAM_VERIFICATION_RECORD_TICK_BUDGET, EngramVerificationRecordFrozen,
+    EngramVerificationRecordLink, EngramVerificationRecordPending, EngramVerificationRecordRoute,
+    EngramVerificationRecordStep, TestRunVerificationAck,
+    engram_verification_record_send_reporting_dispatch,
+};
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::{
+    EngramConnectionConfig, EngramControlRequest, EngramTransportErrorKind, parse_engram_result,
+};
+use crate::engram_named_root_binding::{EngramNamedRootReadResponse, EngramNamedRootState};
+use crate::persist_fence::PersistFenceTarget;
+use crate::state::{AppState, StateInner};
+use crate::test_run_registration::TestRunRegistration;
+use anyhow::Result;
 
 impl AppState {
     pub(super) fn send_engram_verification_record_until(

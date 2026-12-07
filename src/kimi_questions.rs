@@ -3,7 +3,13 @@
 // Kimi's permission fallback is single-select; option IDs are opaque values,
 // and rejecting the request means the question was dismissed.
 
-use super::*;
+use crate::acp_permission_summary::truncate_acp_approval_detail;
+use crate::runtime::AcpPendingApproval;
+use crate::wire::ApiError;
+use crate::wire_messages::{UserInputQuestion, UserInputQuestionOption};
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) fn kimi_permission_is_question(params: &Value, options: &[Value]) -> bool {
     params.pointer("/toolCall/title").and_then(Value::as_str) == Some("AskUserQuestion")

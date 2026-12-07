@@ -1,5 +1,7 @@
 //! The bridge must carry a command's caller-supplied brief into the child request.
 use super::*;
+use crate::wire::{AgentCommand, AgentCommandKind};
+use crate::workspace_queries::resolve_agent_command_payload;
 
 fn spawn_preserves_brief(agent: &str) {
     let brief = "BASE aabb COMMIT ccdd TREE eeff manifest C:/fixture/input.json; inspect `git diff --no-index -- before after`";

@@ -1,6 +1,29 @@
 // Disposable MAIN-store migrations through the actual admission/writer owners.
 // No live store, provider execution, verification credit or older binary runs.
 use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_import_reconciliation::{
+    ENGRAM_IMPORT_RECONCILIATION_RECORD_VERSION, EngramImportFencePhase, EngramImportLocalFence,
+    EngramImportReconciliationRecord, EngramImportReconciliationScope,
+    EngramImportReconciliationState,
+};
+use crate::persist::{
+    PersistMetadataSnapshotStale, SQLITE_BUSY_TIMEOUT, SQLITE_CHECKPOINT_RESULT_PREDECESSOR,
+    SQLITE_METADATA_UNITS_VERSION, SQLITE_OBSERVATION_PREDECESSOR,
+    SQLITE_OBSERVATION_SCHEMA_VERSION, ensure_sqlite_state_schema,
+    prepare_existing_sqlite_state_reader_floor, project_metadata_units, write_metadata_units,
+};
+use crate::persist_import_reconciliation::{
+    EngramImportActivationCapability, activate_engram_import_reconciliation_sqlite,
+    engram_import_reconciliation_units, read_engram_import_reconciliation_state,
+};
+use crate::state::StateInner;
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_temp_root::TestTempRoot;
+use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use uuid::Uuid;
 
 #[path = "direct_prompt_reader_floor.rs"]
 mod direct_prompt;

@@ -18,7 +18,10 @@ them.
 Provenance: new module; nothing was moved here from another file.
 */
 
-use super::*;
+use crate::telegram_clients::{TelegramApiClient, decode_telegram_api_response};
+use anyhow::{Context, Result};
+use serde::Deserialize;
+use uuid::Uuid;
 
 /// One admitted Markdown document plus its optional plain-text caption.
 pub(crate) struct TelegramDocumentUpload<'a> {

@@ -2,7 +2,11 @@
 // Owns compact spawn metadata and own-message body omission. Does not change
 // HTTP responses, durable session/mailbox records, or receipt issuance/ack.
 
-use super::*;
+use super::is_terminal_delegation_status;
+use crate::delegations::truncate_chars;
+use crate::mailboxes::MailboxMessage;
+use anyhow::{Context, Result};
+use serde_json::Value;
 
 fn mcp_selected_fields(value: &Value, fields: &[&str]) -> Value {
     Value::Object(

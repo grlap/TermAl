@@ -1,7 +1,33 @@
 // Owns the local durable publication cut for prepared mailbox descriptors.
 // Reuses the host state database and writer admission; grants no remote use.
 
-use super::*;
+use crate::federation_link::federation_stale_link;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+#[cfg(test)]
+use crate::federation_mailbox_references::reference_publication_observe_error;
+use crate::federation_mailbox_references::{
+    FederationMailboxReference, FederationReferenceContext, federation_reference_settled_locked,
+};
+use crate::persist::{
+    ensure_sqlite_state_schema, finish_sqlite_state_file_setup, lock_sqlite_state_writer_for,
+    open_sqlite_state_connection_unconfigured, open_sqlite_state_read_connection,
+    reject_existing_sqlite_state_path_redirection, sqlite_state_write_lock,
+    verify_persist_commit_integrity,
+};
+use crate::persist_federation::read_federation_host_identity;
+use crate::persist_federation_image::{
+    read_federation_persist_image, verify_federation_image_marker,
+};
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 const FEDERATION_REFERENCE_PUBLICATION_PREFIX: &str = "federation_reference_publication_v1:";
 

@@ -1,7 +1,23 @@
 // Durable evaluator-attempt ownership. Reuses the existing request preparation
 // and submission fences; it does not infer tracker standing from host bindings.
 
-use super::*;
+use crate::acceptance_evaluation::{AcceptanceEvaluationTargetSeed, acceptance_brief_text};
+use crate::acceptance_evaluation_citation_retry::AcceptanceEvaluationCitationRetry;
+use crate::acceptance_evaluation_refusal::{
+    AcceptanceEvaluationRefusedSubmission, deserialize_acceptance_refused_submissions,
+};
+use crate::acceptance_evidence_recovery::AcceptanceUnfinishedEvidenceRead;
+use crate::acceptance_evidence_selection::AcceptanceEvidenceIdentity;
+use crate::acceptance_source::{
+    acceptance_attempt_source_label, deserialize_acceptance_optional_source_id,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::orchestrators::is_false;
+use crate::state::StateInner;
+use crate::wire::{
+    AcceptanceEvaluationOpenWrite, AcceptanceEvaluationSubmission, DelegationAcceptanceEvaluation,
+};
+use serde::{Deserialize, Serialize};
 pub(crate) const MAX_ACCEPTANCE_EVALUATOR_ATTEMPTS: u8 = 3;
 pub(crate) const ACCEPTANCE_LOCAL_RETIREMENT_CODE: &str = "legacy_source_input_retired";
 pub(crate) const ACCEPTANCE_EARLIER_RETIRED_WRITE_NOTICE: &str = "An earlier locally retired write outcome remains unknown: the tracker may hold its verdict; read the task before relying on this evaluation alone.";

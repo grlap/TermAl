@@ -2,7 +2,65 @@
 // receipt nonces and real runtime/reset/Stop ownership qualify a delivery.
 // Historical control records never authorize or delay an independent turn.
 
-use super::*;
+use crate::acceptance_evaluation_api::acceptance_evaluation_followup_admission_locked;
+use crate::api::deliver_turn_dispatch;
+use crate::delegation_followup_admission::reserved_followup_is_admissible_locked;
+use crate::delegation_worker_handoff::worker_queued_followup_expanded_text;
+use crate::delegations::{
+    DELEGATION_NO_LONGER_STARTABLE_MESSAGE, delegated_child_dispatch_is_blocked_locked,
+    validate_delegation_followup_child_locked,
+};
+use crate::engram_control_mode::{
+    ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,
+};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::engram_project_for_session_locked;
+use crate::engram_mcp_config::{
+    claude_runtime_needs_launch, engram_mcp_runtime_config_for_session_locked,
+    is_local_root_claude_locked, session_is_acceptance_evaluator_child_locked,
+    session_is_read_only_delegation_child_locked,
+};
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::engram_source_roots::{
+    engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
+};
+use crate::human_queue_choices::HumanResumeOwner;
+use crate::orchestrator_transitions::{
+    build_orchestrator_destination_prompt, orchestrator_template_session_for_runtime_session,
+};
+use crate::persist_fence::{
+    PersistFence, PersistFenceError, PersistFenceTarget, PersistSessionWriteStamp,
+};
+use crate::project_environment::project_environment_for_session_locked;
+use crate::prompt_delivery::{
+    PromptDeliveryDisposition, PromptDeliveryOutcome, PromptDeliveryResume,
+    mark_prompt_delivery_promoted, receipted_prompt_intent,
+};
+use crate::provider_capacity_retry::clear_provider_capacity_retry;
+use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::queued_prompt_durability::{
+    queued_head_held_for_durability, queued_prompt_held_for_durability,
+};
+use crate::runtime::{DispatchTurnResult, TurnDispatch};
+use crate::session_interaction::{
+    QueuedPromptRecord, QueuedPromptSource, prioritize_user_queued_prompts,
+    queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
+};
+use crate::state::{AppState, PersistRequest, QueuePromotionSnapshot, SessionRecord, StateInner};
+use crate::turn_dispatch::{
+    QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup,
+};
+use crate::turns::{parse_prompt_image_attachments, stamp_now};
+use crate::wire::{
+    Agent, ApiError, DelegationRecord, ExplicitPromptOrigin, SendMessageRequest,
+    SessionLiveActivity, SessionStatus,
+};
+use crate::wire_messages::PendingPrompt;
+use anyhow::{Result, anyhow, bail};
+#[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {

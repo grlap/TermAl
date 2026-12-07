@@ -1,7 +1,40 @@
 // Owns received-operation -> exact native queue association across two stores.
 // A durable inbox owns recovery even when queue persistence cannot yet settle.
 
-use super::*;
+use crate::api::deliver_turn_dispatch;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::federation_executor_authority::{
+    FederationExecutorAuthority, federation_executor_operation_retired,
+    federation_executor_target_locked,
+};
+use crate::federation_executor_drain::{
+    FederationExecutorLiveActivation, FederationExecutorWakeSignal,
+};
+#[cfg(test)]
+use crate::federation_executor_journal::federation_executor_test_cut;
+use crate::federation_executor_journal::{
+    FederationExecutorEvidence, FederationExecutorOperation, federation_executor_read,
+};
+use crate::federation_executor_protocol::FederationExecutorWake;
+use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::mailboxes::{mailbox_api_error, mailbox_notification_text};
+use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::prompt_delivery::{
+    PromptDeliveryDisposition, queue_receipted_orchestrator_prompt_on_record,
+};
+use crate::queued_prompt_durability::{
+    QUEUED_PROMPT_DURABILITY_BUDGET, queued_prompt_durability_content,
+    queued_prompt_durability_fence_content,
+};
+use crate::session_interaction::QueuedPromptSource;
+use crate::state::{AppState, PersistRequest, SessionRecord};
+use crate::turn_dispatch::QueuedDrainOwner;
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, ApiErrorKind};
+use crate::wire_messages::{MailboxMessageSource, MessageSource, PendingPrompt};
+use anyhow::Result;
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub(crate) struct FederationExecutorLiveOwner {

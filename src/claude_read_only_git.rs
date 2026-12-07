@@ -2,7 +2,12 @@
 // Owns argument roles and the read-only Git environment supplied at provider
 // execution boundaries. General permission dispatch remains in claude.rs.
 
-use super::*;
+use crate::claude::{claude_git_long_option_abbreviates, claude_git_subcommand_index};
+use crate::delegation_mcp::merge_owned_agent_shell_env_into_codex_config;
+use crate::host_command::Command;
+use anyhow::Result;
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(crate) fn claude_git_cat_file_is_inspection(args: &[&str]) -> bool {
     match args {

@@ -3,7 +3,39 @@
 // unadmitted_worker_running (runtime-only, defaults false on restore).
 // Neither field participates in an admission/recovery predicate.
 
-use super::*;
+use crate::acceptance_named_root_sighting::{
+    engram_has_ready_named_root_continuation_for_boot,
+    engram_has_settled_named_root_continuation_wait,
+};
+use crate::engram_claude_interference::engram_reconcile_claude_consumer;
+use crate::engram_host_adapter::{EngramTransportError, sha256_hex};
+use crate::engram_source_roots::{
+    ENGRAM_ADOPTED_PREDECESSOR_REASON, engram_work_source_root_for_claim,
+    settle_engram_named_predecessor_locked,
+};
+use crate::engram_unadmitted_capture::{
+    EngramRuntimeClosingJob, EngramRuntimeClosingOutcome, EngramRuntimeClosingScope,
+    engram_recorded_closing_baseline, unadmitted_observation_timestamp,
+};
+use crate::engram_unadmitted_closing::{
+    runtime_observation_focus_notice, runtime_observation_scope_changed,
+};
+use crate::engram_unadmitted_delivery::{
+    ENGRAM_IDEMPOTENCY_CONFLICT_CODE, EngramRuntimeObservationDelivery,
+    EngramRuntimeObservationReport, deliver_runtime_observation_attempt,
+    runtime_observation_report_is_durable, runtime_observation_session_entry_is_durable,
+};
+use crate::messages::{global_message_index, push_message_on_record, session_message_count};
+use crate::state::{AppState, SessionRecord};
+use crate::turn_dispatch::ordinary_queue_dispatch_is_held;
+use crate::turns::stamp_now;
+use crate::wire::{Author, DeltaEvent};
+use crate::wire_messages::Message;
+use anyhow::Result;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 enum EngramRuntimeObservationWork<C = EngramRuntimeClosingJob, D = EngramRuntimeObservationReport> {
     Capture(C),

@@ -1,7 +1,27 @@
 // Host capture for one typed send. Ordinary mail keeps its existing constructors
 // and path; custody is composed beside the send, then pinned in that same intent.
 
-use super::*;
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
+};
+use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_verification_record::{
+    EngramVerificationRecordRoot, EngramVerificationRecordRootState,
+};
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::mailbox_relay_protocol::MailboxRelayPrincipal;
+use crate::mailbox_test_request::{
+    MAILBOX_TEST_REQUEST_MAX_BYTES, MailboxTestAssociation, MailboxTestCapturedTarget,
+    MailboxTestPayload, MailboxTestRequest, validate_mailbox_test_payload,
+    validate_mailbox_test_payload_draft, validate_mailbox_test_request,
+};
+use crate::mailboxes::{MailboxStore, mailbox_api_error};
+use crate::state::{AppState, StateInner};
+use crate::test_run_named_root::test_run_held_claim_owns_name;
+use crate::wire::ApiError;
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Clone)]
 pub(crate) struct MailboxTestSendCustody {

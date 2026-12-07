@@ -9,7 +9,44 @@
 // or producer events: a release creates none.
 // New module.
 
-use super::*;
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::{
+    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
+};
+use crate::engram_named_root_binding::engram_root_journal;
+use crate::engram_named_root_capacity::{
+    ENGRAM_NAMED_ROOT_OWN_ROUTE, ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET,
+    engram_named_root_disposition_text, engram_named_root_release_missing_fields,
+    engram_named_root_run_retired,
+};
+use crate::engram_named_root_reclamation::{
+    EngramRootReclamationRoute, engram_named_root_current_owner, engram_named_root_retired_by,
+    engram_root_pass_attempt_text, engram_root_reclamation_emit,
+    engram_root_reclamation_idle_owner, engram_root_reclamation_reader_exists,
+};
+use crate::engram_root_authority::{
+    EngramAuthorityImage, EngramAuthorityPhase, EngramAuthorityTransition,
+    engram_authority_manual_writer_allowed,
+};
+use crate::engram_session_authority::engram_session_reader_view_locked;
+use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::output_encoding::Json;
+use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::persisted_state::PersistedState;
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::wire::{ApiError, DurabilityPendingOperation, SessionStatus};
+#[cfg(test)]
+use anyhow::Context;
+use anyhow::Result;
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path as FsPath;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// One retained named root as an operator sees it.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]

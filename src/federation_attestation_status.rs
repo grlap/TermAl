@@ -1,8 +1,15 @@
 // Owns redacted runtime attestation observations and owner-generation status.
 // Does not persist keys or change membership. New projection beside federation_views.rs.
 
-use super::*;
+use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
+use crate::federation_link::{FederationChannel, FederationLinkState};
+use crate::federation_registry::FederationPeerRecord;
+use crate::federation_security_context::FederationSecurityContext;
+use crate::federation_worker_observation::FederationWorkerObservation;
+use crate::state::AppState;
+use serde_json::{Value, json};
 use std::io::Write;
+use std::sync::atomic::Ordering;
 
 #[derive(Default)]
 pub(crate) struct FederationAttestationObservation {

@@ -1,6 +1,25 @@
 // Owns disposable MAIN/coordination reader-floor migration and rollback witnesses.
 // Does not activate permission, call peers or schedule work. New storage tests.
 use super::*;
+use crate::TEST_COORDINATION_UPGRADE_BEFORE_COMMIT;
+use crate::TEST_DIRECT_PROMPT_FLOOR_FAULT;
+use crate::coordination_persist::remove_empty_test_request_custody_columns_for_test;
+use crate::coordination_persist::{
+    COORDINATION_DIRECT_PROMPT_PREDECESSOR, ensure_sqlite_coordination_schema,
+    validate_coordination_schema_version, validate_current_coordination_schema,
+};
+use crate::engram_import_reconciliation::EngramImportReconciliationState;
+use crate::federation_prompt_policy::FederationPromptPermissions;
+use crate::mailbox_relay_store::HomeMailboxRelayWakeFormat;
+use crate::persist::load_session_records_from_sqlite_with_skipped;
+use crate::persist::{ensure_sqlite_state_schema, prepare_existing_sqlite_state_reader_floor};
+use crate::persist_import_reconciliation::{
+    engram_import_reconciliation_units, read_engram_import_reconciliation_state,
+};
+use crate::remote_prompt_storage_schema::remote_prompt_storage_schema_sql;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path as FsPath;
 
 #[test]
 fn direct_prompt_delivery_floor_keeps_unreadable_session_rows_quarantined() {

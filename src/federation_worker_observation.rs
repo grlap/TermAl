@@ -1,7 +1,15 @@
 // Owns the current worker's redacted progress in the existing attestation map.
 // Does not schedule retries, clear quarantine, persist state or grant authority.
 
-use super::*;
+use crate::federation_basis::FederationTransportBasis;
+use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_registry::FederationPeerRecord;
+use crate::federation_ssh_diagnostics::FederationSshDiagnostics;
+use crate::state::AppState;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 pub(crate) struct FederationWorkerObservation {
     pub(crate) worker_id: String,
     pub(crate) server_instance_id: String,

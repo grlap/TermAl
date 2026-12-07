@@ -35,7 +35,13 @@
 // CLI's message shape changes with CLI version and we want to
 // degrade gracefully when new / unknown fields appear.
 
-use super::*;
+use crate::claude_read_only_git::read_only_git_environment;
+use crate::session_interaction::dedupe_agent_commands;
+use crate::wire::{
+    AgentCommand, AgentCommandKind, ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption,
+};
+use serde_json::{Value, json};
+use std::path::Path as FsPath;
 
 /// Returns the Claude CLI model argument, or None to use Claude's own default selector.
 pub(crate) fn claude_cli_model_arg(model: &str) -> Option<&str> {

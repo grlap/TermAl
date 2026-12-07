@@ -21,7 +21,22 @@ Wire notes:
 - Read responses never contain tombstones; `value` is always present there.
 */
 
-use super::*;
+use crate::api::{api_json_rejection, api_query_rejection, run_blocking_api};
+use crate::coordination_board::{
+    COORDINATION_BOARD_MAX_AUTHOR_NAME_BYTES, CoordinationBoardGetResponse,
+    CoordinationBoardListPage, CoordinationBoardListRequest, CoordinationBoardSetInput,
+    CoordinationBoardSetReceipt, CoordinationBoardStoreError, CoordinationBoardStoreErrorKind,
+};
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::turns::default_local_remote_id;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

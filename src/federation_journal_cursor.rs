@@ -1,7 +1,15 @@
 // Bounded, stateless locators for operator journal pages. A cursor never grants
 // authority or retains a database snapshot between requests.
 
-use super::*;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_identity::FederationRole;
+use crate::output_encoding::Json;
+use axum::http::StatusCode;
+use axum::response::Response;
+use base64::Engine as _;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 const FEDERATION_JOURNAL_PAGE_LIMIT: usize = 100;
 const FEDERATION_JOURNAL_CURSOR_LIMIT: usize = 2048;
 

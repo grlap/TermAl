@@ -38,7 +38,30 @@
 //   proxies that don't mutate remote state (pure GETs, no
 //   sync_remote_state_for_target call).
 
-use super::*;
+use crate::acp::GEMINI_MODEL_REFRESH_TIMEOUT;
+use crate::delegations::{DelegationWaitRefresh, refresh_delegation_waits_locked};
+use crate::engram_source_observation_removal::{
+    SOURCE_OBSERVATION_DELETE_RETAINED, retain_source_observation_removal_locked,
+    source_observation_removal_blocker, source_observation_removal_set,
+};
+use crate::kimi::KIMI_MODEL_REFRESH_TIMEOUT;
+use crate::remote::{
+    Method, REMOTE_REQUEST_TIMEOUT, REMOTE_SESSION_SETTINGS_TIMEOUT, RemoteRequestLease,
+};
+use crate::remote_ssh::encode_uri_component;
+use crate::remote_sync::{RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked};
+use crate::state::AppState;
+use crate::wire::{
+    Agent, AgentCommandsResponse, ApiError, ApprovalDecision, CodexMcpServersResponse,
+    ExplicitPromptOrigin, InstructionSearchResponse, ResolveAgentCommandRequest,
+    ResolveAgentCommandResponse, ResumeQueueRequest, SendMessageRequest, StateResponse,
+    UpdateSessionSettingsRequest,
+};
+use crate::wire_messages::McpElicitationAction;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 pub(crate) fn remote_model_refresh_timeout(agent: Agent) -> Duration {
     if agent == Agent::Kimi {

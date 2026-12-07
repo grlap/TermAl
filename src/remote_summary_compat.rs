@@ -1,8 +1,9 @@
 // Remote-only decoding compatibility for summary fields retired by older peers.
 // The canonical wire types stay strict; no discarded value reaches apply logic.
-use crate::{
-    CreateOrchestratorInstanceResponse, CreateProjectResponse, DeltaEvent, OrchestratorInstance,
-    StateEventPayload, StateResponse, apply_mirrored_delegation_child_ids,
+use crate::api_sse::StateEventPayload;
+use crate::orchestrators::{CreateOrchestratorInstanceResponse, OrchestratorInstance};
+use crate::wire::{
+    CreateProjectResponse, DeltaEvent, StateResponse, apply_mirrored_delegation_child_ids,
 };
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::ser::SerializeMap;

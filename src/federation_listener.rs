@@ -1,7 +1,31 @@
 // Owns the per-pair loopback router and authenticated caller context.
 // Does not mount local APIs or grant mailbox/session authority. New, not a split.
 
-use super::*;
+use crate::federation_entrypoints_binding::serve_federation_binding_command;
+use crate::federation_executor_outcomes::federation_executor_outcome_routes;
+use crate::federation_executor_routes::federation_executor_routes;
+use crate::federation_http_authenticate::federation_authenticate_message;
+use crate::federation_link::{
+    FEDERATION_PROTOCOL_VERSION, FederationChannel, FederationLinkLease, federation_stale_link,
+};
+use crate::federation_mailbox_participation_rpc::serve_federation_participation;
+use crate::federation_mailbox_routes::federation_mailbox_routes;
+use crate::federation_native_binding_proof::serve_federation_native_binding;
+use crate::federation_onboarding_routes::federation_onboarding_routes;
+use crate::federation_protocol::FederationHealth;
+use crate::host_utilization;
+use crate::mailbox_relay_errors::MailboxRelayPhaseTrace;
+use crate::mailbox_relay_rpc::mailbox_relay_rpc_routes;
+use crate::output_encoding::{Json, output_limit_http_guard};
+use crate::output_size::output_size_http_observer;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use std::sync::Arc;
 
 pub(crate) type FederationAuthorityCheck = Arc<dyn Fn() -> Result<(), ApiError> + Send + Sync>;
 

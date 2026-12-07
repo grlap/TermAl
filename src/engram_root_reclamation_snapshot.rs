@@ -4,7 +4,21 @@
 // This is a candidate plan, not authority: the worker still revalidates each
 // exact root, journal and reader against current state before doing a read.
 
-use super::*;
+#[cfg(test)]
+use super::engram_root_reclamation_planning_boundary;
+use super::{
+    ENGRAM_ROOT_RECLAMATION_READ_LIMIT, EngramRootReclamationRoute, EngramRootReclamationTask,
+    engram_root_reclamation_deferred_first,
+};
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramControlWorkBinding};
+use crate::engram_named_root_release::EngramNamedRootReleaseRoute;
+use crate::engram_root_authority::engram_same_recovery_run;
+use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::state::StateInner;
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{AcceptanceEvaluationSubmission, DelegationStatus, SessionStatus};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub(crate) struct EngramRootReclamationSnapshot {
     pub(crate) roots: Vec<EngramWorkSourceRoot>,
     pub(crate) unpublished: Vec<EngramWorkSourceRoot>,

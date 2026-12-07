@@ -5,7 +5,46 @@ persist.rs. This is a new boundary, not a moved implementation. It does not own
 delegation admission, provider delivery, SQL schema, or HTTP response policy.
 */
 
-use super::*;
+use crate::acceptance_retired_checks::AcceptanceRetiredCheckReceipt;
+use crate::app_boot::PersistWorkerWaitOutcome;
+use crate::declared_run_observer::DeclaredRunReservation;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_named_root_release::{
+    EngramNamedRootReleaseAudit, engram_named_root_release_audit_recorded,
+    engram_named_root_release_in_metadata, engram_named_root_release_selection_cleared,
+};
+use crate::engram_root_authority::EngramAuthorityImage;
+use crate::engram_source_observation_removal::source_observation_removal_content;
+use crate::engram_source_sightings::EngramSourceSightingOwner;
+use crate::federation_entrypoints_protocol::FederationBindingsFence;
+use crate::federation_executor_journal::FederationExecutorOperation;
+use crate::gemini::GeminiConversationState;
+use crate::persist::{
+    PersistCheckpointMirrorLedgerMismatch, PersistTranscriptBaseline,
+    PersistTranscriptPredecessorChanged, SqlitePersistConnectionCache,
+    persist_delta_via_cache_timed, read_metadata_for_fence, read_persisted_metadata_object_entry,
+};
+use crate::persist_federation_image::federation_committed_image_matches;
+use crate::persist_observer::{persist_observe_phase, persist_observed_us};
+use crate::persist_tick_timings::PersistTickTimings;
+use crate::persisted_state::{PersistedSessionRecord, PersistedState};
+use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::queued_prompt_durability::queued_prompt_durability_persisted_content;
+use crate::remote_prompt_primary::RemotePromptPrimaryAssociation;
+use crate::state::{PersistDelta, PersistRequest, SessionRecord};
+use crate::test_run_compaction::TestRunCompacted;
+#[cfg(test)]
+use crate::test_run_history_probe::TEST_HISTORY_COMMITTED;
+use crate::test_run_observations::TestRunCommandObservation;
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_run_typed_launch::typed_registration_pair_is_durable;
+use crate::wire::{DelegationRecord, DelegationWaitRecord};
+use anyhow::{Context, Result};
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path as FsPath;
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 fn deferred_snapshot_if_autocommit(
     connection: &rusqlite::Connection,

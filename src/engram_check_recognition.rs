@@ -8,7 +8,23 @@
 // marking and turn report (`engram_turn_checks.rs`), or the toolchain label
 // (`engram_check_toolchain.rs`). Split out of `engram_turn_checks.rs`.
 
-use super::*;
+use crate::acp::acp_kimi_tool_output_text;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::engram_build_checks::engram_is_build_command;
+use crate::engram_check_paths::engram_network_path;
+use crate::engram_focused_node_checks::{engram_focused_node_words, engram_is_direct_vitest_run};
+use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+#[cfg(test)]
+use crate::engram_one_call::engram_check_exit_is_the_tests;
+use crate::engram_one_call::engram_one_call_prefix;
+#[cfg(test)]
+use crate::engram_turn_checks::ENGRAM_CHECK_SUMMARY_MAX_BYTES;
+use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, EngramVerificationKind};
+use crate::mailbox_test_request::mailbox_test_message_selector_valid;
+use crate::session_runtime::AcpAgent;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A command TermAl recognises as a test run.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]

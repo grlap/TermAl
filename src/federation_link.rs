@@ -1,7 +1,20 @@
 // Owns pair authentication and link-incarnation leases, not enrollment persistence.
 // New federation core alongside remote.rs; does not reuse executor-proxy authority.
 
-use super::*;
+#[cfg(test)]
+use crate::engram_budget::EngramBudgetClock;
+use crate::federation_basis::FederationTransportBasis;
+use crate::federation_bounds::FederationRpcBound;
+use crate::federation_control_settings::FederationControlSettings;
+use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_security_context::FederationSecurityContext;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 #[cfg(test)]
 pub(crate) const FEDERATION_CAPABILITY_HEADER: &str = "x-termal-pair-capability";

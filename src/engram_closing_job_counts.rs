@@ -2,7 +2,15 @@
 // Adopted days describe turn adoption, not terminal-failure or retry timestamps.
 // One pass borrows jobs under StateInner; no store access or job cloning occurs.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::engram_unadmitted_worker::ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS;
+use crate::output_encoding::Json;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::State;
+use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]

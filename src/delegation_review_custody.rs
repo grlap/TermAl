@@ -1,7 +1,25 @@
 // Bounded publication records owned by the existing review-result mailbox.
 // A candidate MAC proves authorship; only the publication proof grants custody.
 
-use super::*;
+#[cfg(test)]
+use crate::delegation_review_attempts::TEST_REVIEW_CUSTODY_AFTER_CONFIRM_COMMIT;
+#[cfg(test)]
+use crate::delegation_review_attempts::TEST_REVIEW_CUSTODY_AFTER_NEUTRALIZE_COMMIT;
+use crate::delegation_review_attempts::{
+    MAX_RETAINED_REVIEW_ATTEMPTS, REVIEW_ATTEMPT_KEY_PREFIX, REVIEW_ATTEMPT_TOPIC,
+    ReviewAttemptSnapshot, SignedReviewAttempt, review_attempt_corrupt, review_attempt_key,
+    review_attempt_mac, validate_review_snapshot,
+};
+use crate::federation_crypto::federation_verify_mac;
+use crate::mailboxes::{
+    MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxIdempotencyRecord, MailboxStore,
+    MailboxStoreErrorKind, begin_mailbox_write, mailbox_api_error,
+    mailbox_message_for_idempotency_key, mailbox_store_error,
+};
+use crate::wire::{ApiError, DelegationWritePolicy};
+use anyhow::{Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 pub(crate) const REVIEW_CUSTODY_SLOT_KIND: &str = "delegation-review-terminal-slot/v1";
 
 #[derive(Clone, Deserialize, Serialize)]

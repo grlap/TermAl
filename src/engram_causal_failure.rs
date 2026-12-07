@@ -2,7 +2,12 @@
 // Owns redaction and attribution, not retry policy or authority settlement.
 // Extracted alongside the failure boundaries in engram_host_adapter.rs.
 
-use super::*;
+use crate::engram_control_non_application::EngramInvocationApplication;
+use crate::engram_control_transport::EngramControlProcessEvidence;
+use crate::engram_host_adapter::{
+    EngramControlRequest, EngramTransportError, EngramTransportErrorKind,
+};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -1,7 +1,14 @@
 // Pinned, bounded Git reads for source admission, declared runs and ignore queries.
 // The transport, timing and diagnostics come from the former schema-1 checker.
 
-use super::*;
+use crate::bounded_read_process::{BoundedReadCommand, run_bounded_read_command};
+use crate::capture_lifetime::{capture_deadline, check_capture_cancellation};
+use crate::source_capture::SourceBasisRefusal;
+use anyhow::{Context, Result, anyhow, bail};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Shared deadline for pinned source reads. Git calls can take seconds under load.
 pub(crate) const SOURCE_READ_TIMEOUT: Duration = Duration::from_secs(40);

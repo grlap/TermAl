@@ -1,7 +1,28 @@
 // Home-owned relay membership, atomic append/wake, and metadata-only sender pins.
 // Does not choose a host, authorize a caller, mirror bodies, or send network traffic.
 
-use super::*;
+use crate::federation_delivery::federation_delivery_conflict;
+use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_mailbox_namespace::native_sender_has_domain_intent;
+use crate::mailbox_relay_dispatch::validate_mailbox_relay_wake_peer;
+use crate::mailbox_relay_protocol::{
+    MAILBOX_RELAY_VERSION, MailboxRelayAppend, MailboxRelayConversation, MailboxRelayPrincipal,
+    MailboxRelayWake, mailbox_relay_uuid, same_mailbox_relay_enrollment, valid_mailbox_relay_id,
+    valid_mailbox_relay_name,
+};
+use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_test_request_custody::{
+    MailboxTestSenderScope, mailbox_test_scope_from_row, validate_mailbox_test_sender_scope,
+};
+use crate::mailbox_test_request_pending::create_causal_pending;
+use crate::mailboxes::{
+    MailboxAppendReceipt, MailboxAppendResult, MailboxStore, MailboxStoreErrorKind,
+    begin_mailbox_write, mailbox_message_for_idempotency_key, mailbox_store_error,
+};
+use crate::turns::stamp_now;
+use anyhow::Result;
+use rusqlite::OptionalExtension;
+use std::time::Duration;
 
 pub(crate) const MAILBOX_RELAY_CONVERSATIONS_SQL: &str = "SELECT conversation_json FROM mailbox_relay_associations \
      UNION \

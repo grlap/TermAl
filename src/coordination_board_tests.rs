@@ -6,6 +6,13 @@
 //! pagination, bounded history, writer admission, and restart persistence.
 
 use super::*;
+use crate::mailboxes::{MailboxAppendInput, MailboxStore};
+use crate::persist::lock_sqlite_state_writer;
+use crate::test_temp_paths::{remove_test_directory, test_temp_dir};
+use serde_json::json;
+use std::fs;
+use std::path::PathBuf;
+use uuid::Uuid;
 
 struct CoordinationBoardTestRoot(PathBuf);
 

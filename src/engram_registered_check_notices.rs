@@ -2,7 +2,24 @@
 // the original tool's explicit artifact association; never verification authority.
 // All native path, artifact and process reads precede the terminal state lock.
 
-use super::*;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::sha256_hex;
+use crate::engram_reported_ends::engram_check_key_is_its_line;
+use crate::engram_turn_checks::EngramTurnCheck;
+use crate::engram_unadmitted_lifecycle::{
+    ReceivedCheckNotice, registered_closing_clean_input, registered_launcher_notice,
+};
+use crate::state::{AppState, StateInner};
+use crate::test_run_exact_query::test_run_registered_disk_matches;
+use crate::test_run_observations::{TestRunCommandObservation, test_run_runtime_identity};
+use crate::test_run_registration::{TestRunRegistration, test_run_terminal_digest_matches};
+use crate::test_runs::TestRunState;
+use crate::test_runs_disk::{
+    TestRunDisk, test_run_display_path, test_run_path_key, test_run_process_writer_may_be_alive,
+};
+use std::path::Path as FsPath;
 #[derive(Clone)]
 pub(crate) struct RegisteredCheckNotice {
     pub(crate) generation: u64,

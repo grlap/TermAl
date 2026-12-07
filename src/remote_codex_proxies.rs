@@ -21,7 +21,14 @@
 // The underlying thread actions themselves (what the remote does
 // when it receives these calls) are in `codex_thread_actions.rs`.
 
-use super::*;
+use crate::remote::{Method, RemoteRequestLease};
+use crate::remote_authority::remote_create_authority_error;
+use crate::remote_ssh::encode_uri_component;
+use crate::remote_sync::ensure_remote_proxy_session_record;
+use crate::state::AppState;
+use crate::wire::{ApiError, CreateSessionResponse, StateResponse};
+use anyhow::Result;
+use serde_json::json;
 
 impl AppState {
     /// Forks a remote Codex thread and persists a brand-new local proxy

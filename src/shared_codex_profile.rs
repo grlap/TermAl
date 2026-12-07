@@ -17,7 +17,11 @@
 // spawning the process (codex.rs), or the sandbox mode a delegation child
 // is given (delegations.rs). New file.
 
-use super::*;
+use crate::state::SessionRecord;
+use crate::wire::{CodexSandboxMode, SessionStatus};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path as FsPath;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

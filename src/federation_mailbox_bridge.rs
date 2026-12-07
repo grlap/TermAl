@@ -2,7 +2,23 @@
 // Does not cache directory content, authorize a caller, or serve offline reads.
 // Split from delegation_mcp.rs for the new central directory protocol.
 
-use super::*;
+use crate::delegation_mcp::{
+    TermalDelegationApiError, TermalDelegationMcpBridge, delegation_child_session_ids,
+    is_root_peer_session, required_path_identifier,
+};
+use crate::federation_identity::FederationHostIdentity;
+use crate::federation_mailbox_alias::{
+    FederationMailboxAlias, FederationMailboxAliasBasis, FederationMailboxAliasRow,
+    select_federation_mailbox_alias,
+};
+use crate::federation_mailbox_participation::{
+    FederationMailboxDirectorySnapshot, FederationMailboxUnavailableHost,
+};
+use crate::federation_mailbox_protocol::FederationMailboxParticipant;
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use uuid::Uuid;
 
 // ONE namespace boundary for every name -> principal resolver. Case and omitted
 // hyphens are folded only to recognize reserved spellings, never to authorize

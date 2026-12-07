@@ -6,7 +6,28 @@ This module owns the presentation layer for compact project digests
 and slash-command responses.
 */
 
-use super::*;
+use crate::api_sse::stable_text_hash;
+use crate::telegram_clients::{
+    TelegramDigestMessageSender, TelegramInlineKeyboardButton, TelegramInlineKeyboardMarkup,
+    TelegramMessageSender, TelegramPromptClient, TelegramSessionStatus, TelegramStateProject,
+    TelegramStateSession, TelegramStateSessionsResponse, TelegramTextFormat,
+};
+use crate::telegram_forwarding::{
+    apply_assistant_forwarding_plan, clear_forward_next_assistant_message_session_id,
+    prepare_assistant_forwarding_for_telegram_prompt,
+};
+use crate::telegram_messages::chunk_telegram_message_text;
+use crate::telegram_runtime::{
+    TELEGRAM_CALLBACK_DATA_MAX_BYTES, TELEGRAM_CALLBACK_ERROR_MAX_CHARS,
+    TELEGRAM_SAFE_USER_ERROR_DETAIL, TELEGRAM_USER_ERROR_MAX_CHARS, TelegramBotConfig,
+};
+use crate::telegram_state::{
+    TelegramBotState, clear_telegram_project_scoped_state, log_telegram_error,
+    resolve_telegram_active_project_id, telegram_active_project_id, telegram_project_is_subscribed,
+};
+use crate::wire_project_digest::{ProjectActionId, ProjectDigestResponse};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::json;
 
 const TELEGRAM_DIGEST_FIELD_MAX_CHARS: usize = 120;
 

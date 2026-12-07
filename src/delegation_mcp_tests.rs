@@ -10,8 +10,39 @@
  */
 
 use super::*;
+use crate::acceptance_evaluation_api::{
+    TERMAL_EVALUATE_ACCEPTANCE_TOOL_DESCRIPTION, acceptance_evaluation_request_tracker_budget,
+};
+use crate::codex_delegation_release::{
+    CODEX_CHILD_RELEASE_WAIT_TIMEOUT, CODEX_CHILD_RESULT_FENCE_TIMEOUT,
+    CODEX_CHILD_UNARCHIVE_REPLY_TIMEOUT, CODEX_THREAD_RECONCILIATION_REPLY_TIMEOUT,
+};
+use crate::delegation_mcp_timeouts::{
+    TermalDelegationUnknownOutcome, termal_delegation_default_wait_span,
+    termal_delegation_mcp_codex_tool_timeout,
+};
+use crate::delegations::delegation_state_summary_from_record;
+use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
+use crate::engram_source_command::{ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET};
+use crate::engram_source_roots::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
+use crate::federation_identity::FederationHostIdentity;
+use crate::mailbox_relay_protocol::{MailboxRelayHome, MailboxRelayLocator};
+use crate::mailboxes::mailbox_sqlite_write_error;
+#[cfg(target_os = "linux")]
+use crate::test_temp_root::TestTempRoot;
+use crate::wire::{
+    AgentCommand, AgentCommandKind, DelegationAttemptState, DelegationMode, DelegationRecord,
+    DelegationStatus,
+};
+use crate::workspace_queries::resolve_agent_command_payload;
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use uuid::Uuid;
 
 #[path = "delegation_spawn_brief_tests.rs"]
 mod spawn_brief;

@@ -14,7 +14,23 @@
 // Extracted from state.rs into its own module so state.rs
 // stays focused on the core state model.
 
-use super::*;
+use crate::api::file_metadata_mtime_ms;
+use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::paths::normalize_user_facing_path;
+use crate::state::AppState;
+use crate::turns::LOCAL_REMOTE_ID;
+#[cfg(not(test))]
+use notify::{Config as NotifyConfig, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event as NotifyEvent, EventKind as NotifyEventKind};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Mutex;
+#[cfg(not(test))]
+use std::sync::{Arc, mpsc};
+#[cfg(not(test))]
+use std::time::Duration;
 
 #[path = "workspace_watch_observation.rs"]
 mod workspace_watch_observation;

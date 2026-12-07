@@ -1,7 +1,17 @@
 // Passive historical metadata. Loading validates exact stored shapes and
 // identities, but never restores exclusion, replay, accounting or admission.
 
-use super::*;
+use crate::engram_containment_checkpoint::{
+    EngramCheckpointOperation, EngramExistingCheckpoint, historical_checkpoint_receipt_matches,
+    validate_existing_checkpoint_protection,
+};
+use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramConnectionConfig, sha256_hex};
+use anyhow::{Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::path::PathBuf;
 
 pub(crate) const ENGRAM_SESSION_OBLIGATION_LEDGER_VERSION: u32 = 1;
 pub(crate) const ENGRAM_SESSION_OBLIGATION_MAX_ENTRIES: usize = 65_536;

@@ -1,7 +1,14 @@
 // Bounded process-local copies of existing static link observations. Does not
 // change transport, authority, retry, or the latest attestation projection.
 
-use super::*;
+use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
+use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_link::FederationChannel;
+use crate::federation_security_context::FederationSecurityContext;
+use axum::http::StatusCode;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 pub(crate) const FEDERATION_LINK_HISTORY_LIMIT: usize = 64;
 
 #[derive(Serialize)]

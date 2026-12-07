@@ -3,7 +3,19 @@
 // Does not mint verification, infer credit from process exits or artifacts,
 // poll tracker work, or authorize restarting TermAl.
 
-use super::*;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionObservationInput,
+    EngramExecutionOutcome, EngramExecutionSourceBasis,
+};
+use crate::engram_named_root_binding::EngramNamedRootReadResponse;
+use crate::state::{AppState, StateInner};
+use crate::test_run_history_store::TestRunLifecycleKey;
+#[cfg(test)]
+use crate::test_run_observations::TEST_TEST_RUN_INDEXED_CANDIDATES;
+use crate::test_run_observations::{TestRunCommandObservation, TestRunProjectionSource};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

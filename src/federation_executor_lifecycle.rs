@@ -1,7 +1,12 @@
 // Owns the boot-local stopping fence and outstanding blocking receive work.
 // Dropping an HTTP waiter does not cancel a transaction or release its credit.
 
-use super::*;
+use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::mailboxes::{MailboxStoreErrorKind, mailbox_api_error, mailbox_store_error};
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 #[cfg(test)]
 pub(crate) type FederationExecutorLifecycleHook = Arc<dyn Fn(&'static str) + Send + Sync>;

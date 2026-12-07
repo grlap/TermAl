@@ -34,7 +34,45 @@
 // them callable from `#[cfg(test)]` code without a `#[cfg(test)]`
 // gate here lets the shared helper stay one definition.
 
-use super::*;
+use crate::MessageSequence;
+use crate::claude_outstanding_work::ClaudeOutstandingWork;
+use crate::codex_discovery::codex_discovery_scope_contains;
+use crate::coordination_instructions::SessionRoleNoticeState;
+use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::EngramSessionState;
+use crate::engram_named_root_binding::{EngramRootRetirement, engram_root_journal};
+use crate::engram_retained_run_settlement::engram_run_retired;
+use crate::engram_source_observation_removal::source_observation_removal_set;
+use crate::engram_source_roots::engram_end_orphaned_work_source_roots;
+use crate::federation_mailbox_protocol::new_federation_native_creation_id;
+use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
+use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::messages::detach_retained_session_messages;
+use crate::opencode::OPENCODE_CONFIG_AUTO;
+use crate::paths::{
+    dedupe_project_name, default_project_name, normalize_optional_identifier,
+    normalize_user_facing_path,
+};
+use crate::persist_observer::persist_collect_locked;
+use crate::persisted_state::{PersistedSessionRecord, PersistedState};
+use crate::project_environment::{AppliedProjectEnvironment, ProjectEnvironment};
+use crate::prompt_delivery::ProviderHandoffObservations;
+use crate::session_body_sequence::SessionBodySequence;
+use crate::session_runtime::SessionRuntime;
+use crate::state::{
+    PersistCandidateMaterialization, PersistDelegationCandidate, PersistDelta, PersistDeltaPlan,
+    PersistSessionCandidate, SessionRecord, StateInner, StateMutex,
+};
+use crate::turns::{
+    LOCAL_REMOTE_ID, RemoteConfig, default_cursor_mode, default_gemini_approval_mode,
+};
+use crate::wire::{Agent, Author, DelegationRecord, KimiMode, Project, Session, SessionStatus};
+use crate::wire_messages::Message;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::Path as FsPath;
+use std::sync::Arc;
+use uuid::Uuid;
 
 /// Returns the privacy-safe default label for a session id. Keeping this
 /// contract next to `create_session` lets startup import/migration paths reuse

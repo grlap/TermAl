@@ -2,7 +2,22 @@
 // This launch policy is runtime-private; durable intents keep their original
 // project/store/session authority and acquire the policy at the adapter boundary.
 
-use super::*;
+use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_host_adapter::EngramTransportError;
+#[cfg(not(windows))]
+use crate::engram_host_adapter::engram_command;
+use crate::engram_source_command::engram_source_before_deadline;
+use crate::engram_source_owner::engram_source_binary;
+use crate::host_command::Command;
+#[cfg(windows)]
+use crate::paths::normalize_user_facing_path;
+use crate::state::AppState;
+#[cfg(windows)]
+use crate::windows_launch;
+use anyhow::{Context, Result, bail};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 pub(crate) fn engram_host_workdir(persistence_path: &FsPath) -> std::io::Result<PathBuf> {
     let absolute = if persistence_path.is_absolute() {
         persistence_path.to_path_buf()

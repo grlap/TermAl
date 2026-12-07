@@ -1,7 +1,17 @@
 // Closed request and custody shapes beside existing mailbox/registration owners.
 // Decoding validates shape only; the host capture owner supplies authority.
 
-use super::*;
+use crate::engram_host_adapter::EngramControlWorkBinding;
+use crate::engram_verification_record::{
+    EngramVerificationRecordRoot, EngramVerificationRecordRootState,
+};
+use crate::mailbox_relay_protocol::{MailboxRelayPrincipal, mailbox_relay_uuid};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use uuid::Uuid;
 
 pub(crate) const MAILBOX_TEST_REQUEST_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const MAILBOX_TEST_REQUEST_MAX_TARGETS: usize = 16;

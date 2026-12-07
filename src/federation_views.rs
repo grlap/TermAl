@@ -1,7 +1,14 @@
 // Owns redacted registry and capacity projection. Does not own credentials, transport or runtime execution.
 // Split from federation_registry.rs while implementing the new domain foundation.
 
-use super::*;
+use crate::federation_attestation_status::FederationAttestationObservation;
+use crate::federation_identity::{FederationMembershipState, FederationRole};
+use crate::federation_mutations::federation_bound_session_count;
+use crate::federation_placement::FederationPlacementState;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde_json::{Value, json};
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl AppState {

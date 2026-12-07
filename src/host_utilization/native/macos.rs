@@ -1,6 +1,9 @@
 // macOS Mach/sysctl counters and statfs. File-backed and compressor pages
 // retain their native meanings; there is no invented MemAvailable equivalent.
-use super::*;
+use super::{CpuCounter, NetworkCounter, Reading, load_average};
+use crate::host_utilization::{MAX_INTERFACES, Memory, Metric, Reason, Volume, utc_now};
+use anyhow::Result;
+use std::path::Path as FsPath;
 pub(super) struct Platform {
     host: libc::mach_port_t,
 }

@@ -2,7 +2,23 @@
 // and feedback. Registered record policy, launcher validation and the
 // lifecycle's source/grant fences own admission; only Node TAP/spec is counted here.
 
-use super::*;
+use crate::engram_build_checks::{
+    EngramBuildDiagnostic, EngramBuildRejection, engram_pipe_rejection,
+    engram_validated_focused_stage_result,
+};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command_in,
+    engram_focused_launch_dialect, engram_focused_launch_env_prefix_len, engram_focused_launcher,
+    engram_focused_launcher_words, engram_has_unquoted_line_break, engram_is_test_command,
+    engram_program_name, engram_shell_word_spans_as, engram_unwrap_shell_command,
+};
+use crate::engram_one_call::engram_one_call_prefix;
+use crate::engram_turn_checks::{EngramTurnCheck, EngramVerificationKind};
+use crate::engram_verification_record::{
+    EngramVerificationRecordCheckKind, EngramVerificationRecordMode,
+    engram_verification_record_check_kind,
+};
+use serde_json::Value;
 
 fn engram_is_direct_vitest_script(script: &str) -> bool {
     let script = script.replace('\\', "/");

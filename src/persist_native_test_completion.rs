@@ -1,7 +1,32 @@
 // Extends the existing MAIN reader-floor owner. No live migration command,
 // new store, source measurement or verification authority is introduced.
 
-use super::*;
+use super::{
+    SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_DELIVERY_PREDECESSOR,
+    SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_PREDECESSOR, SQLITE_METADATA_KEY,
+    SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR, SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR,
+    SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
+    SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
+};
+use crate::engram_import_reconciliation::EngramImportReconciliationJournal;
+use crate::persist::{
+    PersistMetadataUnits, advance_sqlite_direct_prompt_reader_floor, advance_sqlite_reader_floor,
+    advance_sqlite_test_request_custody_reader_floor, metadata_unit_generation,
+    metadata_units_to_value, read_metadata_units, read_metadata_units_unchecked,
+    reject_unsupported_state_schema, reject_unversioned_direct_prompt_policy,
+    reject_unversioned_test_request_custody, required_state_meta_value,
+    validate_current_sqlite_state_schema, validate_metadata_unit_inventory_for_floor,
+    validate_no_legacy_embedded_state, validate_sqlite_obligation_metadata,
+    validate_sqlite_state_schema_for_version,
+};
+use crate::persist_import_reconciliation::{
+    ENGRAM_IMPORT_RECONCILIATION_FIELD, SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION,
+};
+use crate::persist_observer::persist_observe_metadata_commit;
+use crate::persisted_state::PersistedState;
+use anyhow::{Result, anyhow, bail};
+use rusqlite::OptionalExtension;
+use serde_json::Value;
 const NATIVE_TEST_FACTS_FIELD: &str = "remoteTestRunFacts";
 
 #[cfg(test)]

@@ -3,7 +3,21 @@
 // source_id results as launcher commit results. This consumer keeps acceptance's
 // clean-source policy; the producer may still record unchanged local changes.
 
-use super::*;
+use crate::acceptance_committed_input::{
+    AcceptanceCommittedInputRefusal, AcceptanceCommittedInputRunStart,
+    AcceptanceRegisteredInputOutcome, acceptance_committed_input_read_results,
+    acceptance_committed_input_run_outcome, acceptance_committed_input_run_start,
+};
+use crate::engram_source_id::EngramSourceId;
+use crate::engram_verification_record::{
+    EngramVerificationRecordRunOutcome, engram_verification_record_body,
+    engram_verification_record_results_are_terminal,
+};
+use crate::test_run_registration::TestRunRegistration;
+use crate::test_runs_disk::{TestRunJson, test_run_read_json};
+use anyhow::Result;
+use serde_json::Value;
+use std::path::Path as FsPath;
 
 pub(crate) fn acceptance_native_local_changes(
     registration: &TestRunRegistration,

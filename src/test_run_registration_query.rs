@@ -2,7 +2,13 @@
 // detail route. Selection and identity fences stay with the existing exact
 // query; this projection never truncates or changes durable run evidence.
 
-use super::*;
+use crate::test_runs::{TestRunDetailResponse, TestRunSummary};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Deserialize)]
 pub(crate) struct TestRunDetailQuery {

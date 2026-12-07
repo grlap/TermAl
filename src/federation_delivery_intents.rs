@@ -2,7 +2,23 @@
 // Does not serve mailbox content or infer canonical outcomes from absence.
 // Every mutation uses the shared coordination writer before taking state locks.
 
-use super::*;
+#[cfg(test)]
+use crate::federation_delivery::federation_delivery_test_cut;
+use crate::federation_delivery::{
+    FederationDelivery, FederationDeliveryIdentity, federation_delivery_conflict,
+};
+use crate::federation_delivery_replay::FederationDeliveryTerminalState;
+use crate::federation_mailbox_namespace::native_sender_has_relay_intent;
+use crate::mailboxes::{
+    MailboxAppendReceipt, MailboxStore, MailboxStoreErrorKind, begin_mailbox_write,
+    mailbox_api_error, mailbox_message_for_idempotency_key, mailbox_store_error,
+};
+use crate::turns::stamp_now;
+use crate::wire::ApiError;
+use anyhow::{Result, anyhow};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 const FEDERATION_INTENT_MAX_COUNT: u64 = 1000;
 const FEDERATION_INTENT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 

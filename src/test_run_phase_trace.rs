@@ -2,7 +2,23 @@
 // Does not decide admission, durability, index contents, or test credit.
 // Split from test_run_registration.rs's console-only diagnostics.
 
-use super::*;
+use crate::api::api_query_rejection;
+use crate::output_encoding::Json;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::AppState;
+use crate::state_lock_observer::StateLockBlock;
+#[cfg(test)]
+use crate::test_run_history_probe::test_history_registration_received;
+use crate::test_run_registration::test_run_diagnostic_id;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 pub(crate) const TEST_RUN_TRACE_CAPACITY: usize = 256;
 pub(crate) const TEST_RUN_TRACE_PHASES: usize = 32;
 pub(crate) const TEST_RUN_RECENT_RESCAN_LIMIT: usize = 20;

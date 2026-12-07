@@ -2,7 +2,13 @@
 // Naming, native verification and observations use the same claim identity;
 // this read changes no focus and authorizes no model turn.
 
-use super::*;
+use crate::engram_host_adapter::{
+    EngramConnectionConfig, EngramControlWorkBinding, EngramTransportError, engram_decode_value,
+    run_engram_json_command_with_lock_retry,
+};
+use serde::Deserialize;
+use std::path::Path as FsPath;
+use std::time::Duration;
 
 /// Names the caller in every failure message of a one-shot Engram CLI call.
 pub(crate) const ENGRAM_WORK_BINDING_READER_LABEL: &str = "work-binding reader";

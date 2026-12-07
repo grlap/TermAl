@@ -1,7 +1,28 @@
 // Owns bounded process-local frozen pages and exact-boundary receipt issuance.
 // A pending page grants no acknowledgement authority and survives no restart.
 
-use super::*;
+use crate::delegation_review_results::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
+use crate::engram_host_adapter::sha256_hex;
+use crate::federation_executor_reservations::{
+    FederationExecutorReservationCache, federation_executor_reservation_domain_locked,
+};
+use crate::federation_mailbox_authority::FederationMailboxAuthority;
+use crate::federation_mailbox_protocol::{FEDERATION_MAILBOX_PAGE_LIMIT, FederationMailboxBinding};
+use crate::mailboxes::{
+    MailboxReadResponse, MailboxStoreError, MailboxStoreErrorKind, begin_mailbox_write,
+    mailbox_api_error, mailbox_message_from_row, mailbox_participant_retired_during_read,
+    mailbox_processed_through, mailbox_store_error, require_mailbox_read_participant,
+};
+use crate::persist::{lock_sqlite_state_writer_for, open_sqlite_state_read_connection};
+use crate::state::AppState;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::{Result, anyhow, bail};
+use axum::http::StatusCode;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use uuid::Uuid;
 pub(crate) const FEDERATION_MAILBOX_FROZEN_KEYS: usize = 16;
 pub(crate) const FEDERATION_MAILBOX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const FEDERATION_MAILBOX_READ_TTL_MS: u64 = 10 * 60 * 1000;

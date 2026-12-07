@@ -1,7 +1,13 @@
 // Owns exact request/response representations and strict MAC-header parsing.
 // Does not dispatch handlers or mutate replay windows. New A1 HTTP primitive leaf.
 
-use super::*;
+use crate::federation_crypto::{FEDERATION_MAC_HEADER, federation_auth_refused, federation_encode};
+use crate::federation_security_context::FederationSecurityContext;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::{HeaderValue, StatusCode};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 const FEDERATION_REQUEST_FIELDS: &[&str] = &[
     "content-encoding",

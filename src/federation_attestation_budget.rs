@@ -1,7 +1,20 @@
 // Owns separate SSH startup, peer-proof and local-install classifications.
 // Does not change durability deadlines or heartbeat liveness. Split from federation_monitor.rs.
 
-use super::*;
+use crate::federation_attestation::federation_prove_central;
+use crate::federation_crypto::{
+    FEDERATION_CONTROL_PREFACE, federation_auth_refused, federation_read_frame,
+};
+use crate::federation_link::FederationChannel;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_runtime_io::FederationControlIo;
+use crate::federation_security_context::FederationSecurityContext;
+use crate::federation_security_install::FederationControlGuard;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub(crate) const FEDERATION_LINK_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 // The satellite durably installs before tag_s: allow its five-second fence

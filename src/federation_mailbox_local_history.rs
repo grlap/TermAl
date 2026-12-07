@@ -1,7 +1,20 @@
 // Selects original native mailbox ownership before domain/relay routing.
 // Does not retry refused domain operations against a different store or actor.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::mailbox_relay_protocol::mailbox_relay_uuid;
+use crate::mailbox_test_request::MailboxTestPayload;
+use crate::mailboxes::{
+    MailboxAppendReceipt, SendMailboxMessageRequest, mailbox_api_error, mailbox_id_echo,
+    mailbox_message_for_idempotency_key, mailbox_processed_through,
+};
+use crate::state::AppState;
+use crate::turns::stamp_now;
+use crate::wire::{ApiError, ApiErrorKind};
+use anyhow::{Result, anyhow};
+use axum::http::StatusCode;
+use serde::Serialize;
 
 pub(crate) const NATIVE_MAILBOX_ROUTE_MISS_LIMIT: usize = 64;
 

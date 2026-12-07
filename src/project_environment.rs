@@ -3,7 +3,44 @@
 // adapters apply one selection at start/resume. Declared checks retain only
 // missing names, never values, so settings changes cannot retarget a run.
 
-use super::*;
+#[cfg(test)]
+use crate::acp::spawn_acp_runtime_with_environment;
+use crate::api::run_blocking_api;
+#[cfg(test)]
+use crate::claude_spawn::spawn_claude_runtime_with_environment;
+#[cfg(test)]
+use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
+use crate::engram_check_paths::engram_worktree_root_path;
+use crate::engram_declared_tests::{
+    EngramDeclaration, EngramDeclaredBinding, engram_load_declaration,
+};
+#[cfg(test)]
+use crate::engram_mcp_config::EngramMcpRuntimeConfig;
+use crate::host_command::Command;
+use crate::output_encoding::Json;
+#[cfg(test)]
+use crate::runtime::PromptImageAttachment;
+#[cfg(test)]
+use crate::session_runtime::{AcpAgent, AcpRuntimeHandle, ClaudeRuntimeHandle};
+#[cfg(test)]
+use crate::state::SessionRecord;
+use crate::state::{AppState, StateInner};
+#[cfg(test)]
+use crate::turn_dispatch::StartedTurn;
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{ApiError, StateResponse};
+#[cfg(test)]
+use crate::wire::{ClaudeApprovalMode, ClaudeEffortLevel, GeminiApprovalMode, SessionModelOption};
+#[cfg(test)]
+use crate::wire_messages::MessageSource;
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path as FsPath, PathBuf};
+#[cfg(test)]
+use std::sync::mpsc::Sender;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(transparent)]

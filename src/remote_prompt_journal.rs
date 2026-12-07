@@ -5,7 +5,21 @@
 // These bounds exercise the unmounted foundation, not a production retention
 // policy. Production needs compact identity owned by the real delivery path.
 
-use super::*;
+#[cfg(test)]
+use crate::federation_executor_journal::federation_executor_test_cut;
+use crate::mailboxes::{
+    MailboxStore, MailboxStoreErrorKind, begin_mailbox_write, mailbox_store_error,
+};
+use crate::remote_prompt_authority;
+use crate::remote_prompt_projection::{
+    remote_prompt_projection_optional, remote_prompt_projection_uuid,
+};
+use crate::remote_prompt_protocol;
+use anyhow::Result;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 const REMOTE_PROMPT_FOUNDATION_SENDER_COUNT: u64 = 1000;
 const REMOTE_PROMPT_FOUNDATION_RECEIVER_COUNT: u64 = 65_536;
 const REMOTE_PROMPT_FOUNDATION_BYTES: u64 = 64 * 1024 * 1024;

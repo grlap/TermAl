@@ -2,7 +2,44 @@
 // Uses the existing authority owner and canonical reader; does not create
 // producer events, infer claim end from disk state, or adopt session focus.
 
-use super::*;
+use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
+};
+use crate::engram_named_root_binding::{
+    EngramNamedRootReadResponse, EngramNamedRootState, EngramRootRetirement,
+    engram_named_root_read_obsoletes, engram_root_journal,
+};
+use crate::engram_named_root_capacity::{
+    engram_named_root_retire_claim_journal_locked, engram_named_root_session_present,
+    engram_root_claim_retirement_reason,
+};
+use crate::engram_named_root_release::{
+    engram_named_root_claim_holder, engram_named_root_own_session_authorized,
+    engram_named_root_session_held_claim, engram_named_root_status_line,
+    engram_named_root_status_locked, engram_named_root_unacknowledged_releases,
+};
+#[cfg(test)]
+use crate::engram_retained_run_settlement::engram_run_retired;
+use crate::engram_root_authority::{
+    ENGRAM_AUTHORITY_IMAGE_SUPERSEDED_ERROR, engram_authority_work_unresolved,
+    engram_root_recovery_readers, engram_same_recovery_run,
+};
+use crate::engram_session_authority::engram_session_reader_view_locked;
+use crate::engram_source_roots::{
+    ENGRAM_WORK_SOURCE_ROOT_LIMIT, EngramSourceRootNotice, EngramSourceRootResponse,
+    EngramWorkSourceRoot,
+};
+use crate::state::{AppState, StateInner};
+#[cfg(test)]
+use crate::wire::{AcceptanceEvaluationSubmission, DelegationStatus};
+use crate::wire::{ApiError, SessionStatus};
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::Duration;
+use uuid::Uuid;
 
 /// How many roots one pass takes up. Each costs one read, and a root with
 /// something to settle a second, so a pass makes at most twice this many, and

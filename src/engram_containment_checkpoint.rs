@@ -1,7 +1,15 @@
 // Passive historical checkpoint records. These codecs validate stored identity
 // and mirror integrity; no transport, scheduling or admission owner uses them.
 
-use super::*;
+use crate::engram_host_adapter::EngramConnectionConfig;
+use crate::engram_session_obligations::{
+    ENGRAM_SESSION_OBLIGATION_MAX_ENTRIES, EngramSessionObligation, EngramSessionObligationBasis,
+    EngramSessionObligationKind, EngramSessionObligationPhase, historical_control_code,
+};
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

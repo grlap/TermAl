@@ -7,7 +7,124 @@
 // (acceptance_evaluation.rs), delegation lifecycle, or any tracker write other
 // than that evaluate call and explicit requester-attributed retired-check notes.
 
-use super::*;
+use crate::acceptance_committed_input::{
+    AcceptanceCommittedInputRefusal, AcceptanceCurrentClaim, acceptance_committed_judged_revision,
+    acceptance_committed_revision_commit,
+};
+use crate::acceptance_evaluation::{
+    ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION, AcceptanceEvaluationRunOutcome,
+    AcceptanceEvaluationTargetSeed, AcceptanceEvaluatorBrief, MAX_ACCEPTANCE_BRIEF_BYTES,
+    MAX_ACCEPTANCE_BRIEF_EVIDENCE_ENTRIES, MAX_ACCEPTANCE_BRIEF_LABEL_CHARS,
+    MAX_ACCEPTANCE_EVALUATION_EVIDENCE_PER_CRITERION, MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS,
+    MAX_ACCEPTANCE_EVALUATION_WORK_REF_CHARS, MAX_ACCEPTANCE_EVIDENCE_PAGES,
+    SubmitAcceptanceEvaluationRequest, acceptance_brief_cut_notice, acceptance_brief_omissions,
+    acceptance_brief_text, acceptance_evaluation_admitted_modes,
+    acceptance_evaluation_args_identity, acceptance_evaluation_cli_args,
+    acceptance_evaluation_payload_digest, acceptance_evaluation_receipt_extract,
+    acceptance_evaluation_verdict_args, acceptance_evaluator_command_form,
+    acceptance_evaluator_model_flag, acceptance_evidence_continuation,
+    acceptance_evidence_page_len, acceptance_same_session_cut_notice,
+    bounded_acceptance_evaluation_receipt, build_acceptance_evaluator_brief_for_agent,
+    build_same_session_acceptance_brief_with_plan, merge_acceptance_evidence_pages,
+    parse_acceptance_evaluation_task, select_acceptance_evaluation_mode,
+    validate_acceptance_evaluation_work_ref,
+};
+use crate::acceptance_evaluation_attempts::{
+    ACCEPTANCE_LOCAL_RETIREMENT_CODE, acceptance_evaluation_attempt_prompt,
+    acceptance_evaluation_has_unknown_write, acceptance_evaluation_ordinal_key,
+};
+use crate::acceptance_evaluation_citation_retry::acceptance_citation_retry_offer;
+use crate::acceptance_evidence_recovery::{
+    AcceptanceEvidenceRecoveryManifest, acceptance_evidence_unfinished,
+    acceptance_unfinished_evidence_notice_locked,
+};
+use crate::acceptance_evidence_selection::{
+    ACCEPTANCE_CRITERION_EVIDENCE_READ_BUDGET, AcceptanceCriterionEvidence,
+    AcceptanceCriterionEvidenceRequest, AcceptanceObligationAssessment,
+    MAX_ACCEPTANCE_SELECTED_RECORDS, acceptance_compact_notes_carrier, acceptance_core_identity,
+    acceptance_core_inspect_unsupported, acceptance_criterion_evidence_read_timeout,
+    acceptance_full_contract_identity, acceptance_independent_brief_with_obligations,
+    acceptance_initial_evidence_basis, acceptance_notes_window,
+    acceptance_obligation_assessment_notice, acceptance_same_session_brief_with_obligations,
+    carry_acceptance_evidence_selection, decode_acceptance_selected_cli_output,
+    is_acceptance_selected_note_read, read_acceptance_obligation_assessments,
+    read_acceptance_selected_evidence, validate_acceptance_criterion_evidence_request,
+    validate_acceptance_evidence_basis,
+};
+use crate::acceptance_retired_checks::{
+    AcceptanceRetiredCheckRequest, AcceptanceRetiredCheckSnapshot,
+    RecordedAcceptanceCheckDispositions, acceptance_brief_with_retired_context,
+    acceptance_retired_context_notices, validate_acceptance_check_requests,
+};
+use crate::acceptance_settings::read_acceptance_control_policy;
+use crate::acceptance_source::{
+    AcceptanceSharedSourceBasis, AcceptanceSourceBasis, acceptance_source_candidate,
+    acceptance_source_replay_file, run_acceptance_source_payload,
+};
+use crate::api::{api_json_rejection, run_blocking_api};
+use crate::delegations::{
+    delegation_is_terminal, detach_terminal_delegation_child_runtime_locked,
+    mark_delegation_canceled_locked, refresh_delegation_waits_locked, truncate_chars,
+};
+use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey,
+    EngramCliOutput, EngramConnectionConfig, EngramTransportError,
+    engram_project_for_session_locked, engram_runtime_actor_identity,
+    run_engram_cli_command_with_lock_retry, run_engram_json_command_with_lock_retry,
+};
+use crate::engram_host_launch::engram_host_workdir;
+use crate::engram_named_root_binding::{
+    EngramNamedRootKind, EngramRootCapture, EngramRootRetirement, EngramWorkNamingBound,
+    EngramWorkNamingChange, EngramWorkNamingToken, engram_root_capture_locked, engram_root_journal,
+    engram_work_authority_transition_in_flight, engram_work_naming_change,
+};
+use crate::engram_root_authority::{
+    ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityPhase, engram_authority_work_unresolved,
+};
+use crate::engram_source_command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET,
+};
+use crate::engram_source_roots::{
+    AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, EngramBasisPlace,
+    acceptance_evaluation_claim_named_since, acceptance_evaluation_in_flight_context_locked,
+    acceptance_evaluation_naming_refusal, acceptance_evaluation_other_claim_named_since,
+    acceptance_evaluation_root_change_locked, acceptance_evaluation_submission_root_refusal_locked,
+    acceptance_evaluation_token_in_flight_context_locked, engram_evaluation_source_root,
+    engram_source_root_display, engram_work_source_root_for_claim,
+    engram_work_source_root_for_work,
+};
+use crate::messages::session_message_count;
+use crate::orchestrators::is_false;
+use crate::output_encoding::Json;
+use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+#[cfg(test)]
+use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
+use crate::session_runtime::SessionRuntime;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, PersistRequest, StateInner};
+use crate::turns::stamp_now;
+use crate::wire::{
+    AcceptanceEvaluationMode, AcceptanceEvaluationOpenWrite, AcceptanceEvaluationSubmission, Agent,
+    ApiError, ApiErrorKind, CreateDelegationRequest, DelegationAcceptanceEvaluation,
+    DelegationMode, DelegationRecord, DelegationResponse, DelegationStatus, DelegationWritePolicy,
+    DurabilityPendingOperation, Project,
+};
+use crate::work_visualizer::{
+    WorkReadTarget, validate_work_read_target, validated_work_lookup_path, work_host_reader,
+};
+use anyhow::Result;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path as FsPath;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use uuid::Uuid;
 
 #[cfg(test)]
 thread_local! {

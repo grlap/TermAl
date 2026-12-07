@@ -7,7 +7,23 @@
 // or the recovery batch (engram_root_authority.rs) or the naming history itself
 // (engram_named_root_binding.rs). New module.
 
-use super::*;
+use crate::engram_host_adapter::{
+    EngramAuthorityStoreKey, EngramControlWorkBinding, EngramTransportError,
+    EngramTransportErrorKind, engram_project_for_session_locked,
+};
+use crate::engram_named_root_binding::{
+    EngramNamedRootEvent, EngramNamedRootJournal, EngramNamedRootState, EngramRootReconciliation,
+    EngramRootRetirement, EngramWorkNamingHistory,
+};
+use crate::engram_named_root_reclamation::EngramRootReaderSnapshot;
+use crate::engram_root_authority::{
+    EngramAuthorityPhase, engram_retain_recovery_run, engram_root_recovery_readers,
+    engram_same_recovery_run,
+};
+use crate::state::{AppState, StateInner};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 /// The Engram error code of a refused named-root read.
 const ENGRAM_NAMED_ROOT_READ_REFUSED_CODE: &str = "named_root_read_refused";

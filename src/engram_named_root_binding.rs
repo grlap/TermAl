@@ -2,7 +2,37 @@
 // receipts, authoritative lifecycle reconciliation and capture provenance.
 // Path validation and the agent's naming request live in engram_source_roots.rs.
 
-use super::*;
+use crate::engram_budget::EngramBudgetClock;
+use crate::engram_causal_failure::EngramControlProcessObservation;
+use crate::engram_host_adapter::{
+    ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig,
+    EngramControlRequest, EngramControlWorkBinding, EngramExecutionSourceBasis,
+    EngramTransportError, engram_project_for_session_locked, parse_engram_result,
+};
+use crate::engram_named_root_journal::{
+    engram_compact_root_journal, engram_compact_root_journal_with_census,
+};
+use crate::engram_named_root_reclamation::EngramNamedRootRetirementNotice;
+use crate::engram_retained_run_settlement::EngramRetiredRecoveryRun;
+use crate::engram_root_authority::{
+    ENGRAM_NAMING_HISTORY_EPOCH, EngramAcknowledgedRootGuard, EngramAuthorityPhase,
+    EngramAuthorityProof, EngramAuthorityReadFailure, EngramAuthorityTransition,
+    EngramNamingFrontier, EngramRootEventReply, EngramRootEvidenceUncertainty,
+    EngramRootReconcileFailure, EngramRootReconcileOutcome, engram_authority_work_unresolved,
+    engram_authority_work_unresolved_reason, engram_journal_names_work, engram_same_recovery_run,
+};
+use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
+use crate::engram_session_authority::engram_session_reader_view_locked;
+use crate::engram_source_roots::{
+    EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
+    engram_work_source_root_for_work,
+};
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -1,7 +1,14 @@
 // Retains an exact outstanding SSH operation and any child needing another reap.
 // Supervisor ticks retry only returned cleanup; a running OS call is never duplicated.
 
-use super::*;
+use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_runtime::federation_wait_stop;
+use crate::federation_runtime_io::FederationSshChild;
+use crate::wire::ApiError;
+use anyhow::Result;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 #[derive(Default)]
 pub(crate) struct FederationOsAccount {
     pub(crate) unresolved: AtomicBool,

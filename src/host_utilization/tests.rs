@@ -1,6 +1,9 @@
 // Snapshot, freshness and read-only endpoint witnesses. Native collectors have
 // platform smoke coverage here and arithmetic/parser controls beside their owner.
 use super::*;
+use crate::state::AppState;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use tower::ServiceExt;
 
 fn identity() -> FederationHostIdentity {

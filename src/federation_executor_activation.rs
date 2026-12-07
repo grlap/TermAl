@@ -2,7 +2,23 @@
 // worker; the receive callback moves its existing admission credit, never
 // cloning it or waiting for session persistence/provider work.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_executor_authority::federation_executor_operation_retired;
+use crate::federation_executor_delivery::{
+    federation_executor_association_retired, federation_executor_hand_off_in_flight,
+};
+use crate::federation_executor_drain::FederationExecutorLiveActivation;
+use crate::federation_executor_journal::{
+    FederationExecutorOperation, FederationExecutorRecord, federation_executor_read,
+};
+use crate::federation_executor_lifecycle::FederationExecutorActivationClaim;
+use crate::federation_mailbox_authority::FederationMailboxAdmission;
+use crate::state::AppState;
+use crate::wire::ApiErrorKind;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 pub(crate) struct FederationExecutorReceiveGuard<'a> {
     pub(crate) authority: FederationMailboxAdmission<'a>,

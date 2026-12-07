@@ -35,7 +35,29 @@
 // Extracted from state.rs so state.rs can stay focused on `StateInner`
 // + commit_locked() + SSE broadcasting.
 
-use super::*;
+use crate::engram_control_mode::ordinary_queue_entry_is_runnable;
+use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::mailbox_continuation_coverage::note_mailbox_continuation_boundary;
+use crate::messages::message_index_on_record;
+use crate::persisted_state::session_flag_is_false;
+use crate::prompt_delivery::{
+    QUEUE_REMOVAL_UNSENT_REASON, handing_off_head, prune_prompt_deliveries,
+    settle_removed_handing_off_head,
+};
+use crate::queued_prompt_durability::{
+    prune_queued_prompt_durability_holds, queued_prompt_held_for_durability,
+    queued_prompt_kept_standalone,
+};
+use crate::runtime::PromptImageAttachment;
+use crate::state::SessionRecord;
+use crate::wire::{Agent, AgentCommand, ApprovalDecision, CodexThreadState, SessionStatus};
+use crate::wire_messages::{
+    InteractionRequestState, McpElicitationAction, Message, MessageSource, PendingPrompt,
+};
+use anyhow::{Result, anyhow};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
 
 /// Returns whether pending requests for test assertions.
 #[cfg(test)]

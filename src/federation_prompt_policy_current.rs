@@ -4,7 +4,27 @@
 // owner. Callers retain their existing link -> state/effect guards; these pure
 // checks neither acquire authority nor install bindings or schedule work.
 
-use super::*;
+use crate::api::run_blocking_api;
+use crate::federation_executor_authority::federation_satellite_central_current_locked;
+use crate::federation_identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
+    FederationPeerSnapshot, FederationRole, FederationSessionIdentity, FederationSettings,
+};
+use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mutations::FederationMutationContext;
+use crate::federation_placement::{FederationPlacementState, federation_placement_authority};
+use crate::federation_prompt_policy::{
+    FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
+    FederationPromptScope, federation_prompt_uuid,
+};
+use crate::federation_prompt_policy_rpc::FederationPromptPolicyReply;
+use crate::federation_registry::FederationState;
+use crate::remote_prompt_authority;
+use crate::state::{AppState, StateInner};
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
 
 // A creation-key replay is committed history, not fresh execution authority.
 // Its local issuer and immutable inputs must match even when consent, native

@@ -3,7 +3,57 @@
 // artifact validation, verification credit and tracker lifecycle stay with
 // their existing adapters. A native exit never constitutes verification.
 
-use super::*;
+use crate::claude_outstanding_work::{
+    ClaudeObservationDisposition, ClaudeWorkOrigin, EngramObservationProvenance,
+    claude_observation_disposition,
+};
+use crate::declared_run_observer::DeclaredRunReservation;
+use crate::engram_check_paths::{engram_check_worktree_from, engram_launcher_observation_worktree};
+use crate::engram_check_recognition::{
+    EngramCheckCommand, EngramCommandExit, engram_is_launch_only_focused_command,
+    engram_observed_focused_launch,
+};
+use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_start};
+use crate::engram_host::EngramHost;
+use crate::engram_host_adapter::{
+    EngramControlWorkBinding, engram_project_for_session_locked, sha256_hex,
+};
+use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_turn_checks::{
+    EngramVerificationKind, collect_unassociated_launch_notices_locked,
+};
+use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
+use crate::project_environment::AppliedProjectEnvironment;
+use crate::sse_broadcast::PersistDispatch;
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::test_run_artifacts::test_run_observation_launch_unconfirmed;
+use crate::test_run_compaction::{
+    TestRunCompacted, test_run_compact_is_installed, test_run_compact_is_installed_with,
+    test_run_compacted_summary, test_run_indexed_ids, test_run_unavailable_artifact,
+};
+use crate::test_run_evidence::{
+    TestRunEvidenceAssociation, test_run_evidence_impact, test_run_source_summary,
+};
+use crate::test_run_native_completion::TestRunNativeCompletionRefusal;
+use crate::test_run_registration::{
+    TestRunRegistrationView, test_run_registered_fallback_from_observations,
+    test_run_registration_view_from_observations, test_run_terminal_digest_matches,
+    test_run_timestamp,
+};
+#[cfg(test)]
+use crate::test_runs::TEST_RUN_PROJECTION_STARTED;
+use crate::test_runs::{
+    TestRunEntry, TestRunPreset, TestRunState, TestRunSummary, test_run_effective_project_id,
+};
+use crate::test_runs_api::InterruptTestRunMonitoringRequest;
+use crate::test_runs_disk::{TestRunDisk, test_run_display_path, test_run_path_key};
+use crate::wire::{ApiError, DeltaEvent};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path as FsPath;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[path = "test_run_projection.rs"]
 mod test_run_projection;

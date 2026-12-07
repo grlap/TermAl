@@ -20,7 +20,34 @@
 //
 // New file; nothing was split out of another.
 
-use super::*;
+use crate::claude_outstanding_work::claude_mark_observation_mixed;
+use crate::claude_turn_ownership::{
+    ClaudeFrameOwnership, ClaudeResultOwner, ClaudeTurnOwnership, ClaudeUnownedCause,
+    lock_claude_turn_ownership,
+};
+use crate::engram_host::{EngramHost, EngramRecorderObservation};
+use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
+use crate::engram_source_roots::{
+    apply_engram_named_root_selection_locked, finish_engram_named_root_selection_locked,
+};
+use crate::engram_unadmitted_capture::EngramRuntimeClosingScope;
+use crate::engram_unadmitted_lifecycle::{
+    adopt_runtime_observation, ordinary_runtime_observation_enabled,
+    runtime_observation_opening_root,
+};
+use crate::file_event_attribution::FileChangeTrackingLifetime;
+use crate::messages::{global_message_index, push_message_on_record, session_message_count};
+use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::session_runtime::RuntimeToken;
+use crate::state::{AppState, SessionRecord};
+use crate::turns::stamp_now;
+use crate::wire::{Author, DeltaEvent, SessionLiveActivity, SessionStatus};
+use crate::wire_messages::Message;
+use anyhow::{Result, anyhow};
+#[cfg(test)]
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// At most this many unassigned observations are kept per session, newest
 /// last.

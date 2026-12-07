@@ -48,7 +48,65 @@
 // `src/session_interaction.rs` define the record-mutation pattern the
 // recorders use.
 
-use super::*;
+use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::codex::{
+    find_shared_codex_session_id, find_shared_codex_session_id_by_turn_id,
+    shared_codex_session_thread_id,
+};
+use crate::codex_app_requests::{
+    codex_command_status, codex_mcp_tool_approval_result, handle_codex_app_server_item_completed,
+    handle_codex_app_server_request, observe_codex_native_item_start, parse_codex_approval_request,
+    parse_codex_mcp_tool_approval, record_codex_command_completed, record_codex_item_start,
+};
+use crate::codex_approval_sandbox::{CodexApprovalSandbox, note_codex_sandbox_refusal_locked};
+use crate::codex_launcher_output::{
+    CodexLauncherOutput, CodexLauncherTurn, confirm_codex_launch_calls,
+};
+use crate::codex_notices::{build_shared_codex_runtime_notice, handle_shared_codex_global_notice};
+use crate::codex_reviewer_mcp::codex_reviewer_mcp_reason;
+use crate::codex_rpc::reject_undeliverable_codex_server_request;
+use crate::codex_submissions::codex_approval_result;
+use crate::codex_terminal_effects::SharedCodexTerminalOutcome;
+use crate::codex_terminal_ownership::{
+    apply_owned_shared_codex_notification, codex_terminal_is_owned_or_deferred,
+    codex_turn_is_retired, shared_codex_error_is_retryable, take_proven_codex_terminal,
+};
+use crate::codex_text_stream::{
+    CompletedTextUpdate, begin_codex_assistant_output, buffer_codex_subagent_result,
+    flush_pending_codex_subagent_results, next_completed_codex_text_update,
+    record_codex_agent_message_delta, remember_codex_first_assistant_message_id,
+};
+use crate::codex_token_usage::record_shared_codex_token_usage;
+use crate::codex_turn_cleanup::{clear_codex_turn_state, clear_shared_codex_turn_recorder_state};
+use crate::codex_validation::validate_codex_mcp_elicitation_form_content;
+use crate::delegation_mcp::{
+    TERMAL_DELEGATION_MCP_SERVER_NAME, delegation_control_plane_capability_for_codex_elicitation,
+};
+use crate::delegations::read_only_session_delegation_block_locked;
+use crate::engram_check_recognition::{EngramCommandExit, engram_observed_focused_launch};
+use crate::engram_host::EngramHost;
+use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
+use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::provider_capacity_retry::is_typed_provider_capacity;
+use crate::recorders::{BorrowedSessionRecorder, TurnRecorder};
+use crate::runtime::{
+    CodexJsonRpcResponseCommand, CodexJsonRpcResponsePayload, CodexPendingRequestMap,
+    CodexResponseError, CodexRuntimeCommand, CodexTurnState, SharedCodexSessionMap,
+    SharedCodexSessionState, SharedCodexThreadMap, codex_request_id_key,
+    summarize_codex_json_rpc_error,
+};
+use crate::session_interaction::set_record_codex_thread_state;
+use crate::session_runtime::{RuntimeToken, SessionRuntime};
+use crate::state::{AppState, SessionRecord};
+use crate::turns::{codex_error_will_retry, log_unhandled_codex_event, stamp_now, summarize_error};
+use crate::wire::{
+    ApprovalDecision, Author, CodexApprovalPolicy, CodexRateLimits, CodexThreadState,
+    CommandStatus, SessionStatus,
+};
+use crate::wire_messages::{McpElicitationAction, McpElicitationRequestPayload, Message};
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+use std::sync::mpsc::{self, Sender};
 
 /// Entry point for every inbound shared-app-server line. Splits JSON-RPC
 /// responses (routed to the pending-request map) from method-bearing

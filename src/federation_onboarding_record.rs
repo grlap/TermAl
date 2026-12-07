@@ -2,7 +2,13 @@
 // Does not run probes, provision hosts or activate membership. New O1 module,
 // composed beside federation_registry.rs rather than split from another file.
 
-use super::*;
+use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
+use crate::federation_image_identity::FederationImageObservation;
+use crate::federation_onboarding_store::validate_federation_probe_id;
+use crate::federation_registry::FederationVerificationChecks;
+use crate::wire::ApiError;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

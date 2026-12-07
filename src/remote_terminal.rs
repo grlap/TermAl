@@ -17,7 +17,24 @@
 // Extracted from remote.rs into its own module so remote.rs
 // stays focused on SSH transport + connection lifecycle.
 
-use super::*;
+use crate::output_encoding::output_limit_details;
+use crate::remote::{
+    BlockingHttpResponse, RemoteStreamingAuthority, RemoteStreamingResponse,
+    TERMINAL_REMOTE_STREAM_READ_CANCEL_POLL_INTERVAL,
+};
+use crate::wire::{ApiError, ApiErrorKind};
+use crate::wire_terminal::{
+    TERMINAL_COMMAND_CANCEL_POLL_INTERVAL, TERMINAL_OUTPUT_MAX_BYTES,
+    TERMINAL_REMOTE_SSE_PENDING_MAX_BYTES, TerminalCommandResponse, TerminalCommandStreamEvent,
+    TerminalCommandStreamSender, TerminalOutputStream, TerminalOutputStreamPayload,
+    TerminalStreamErrorPayload,
+};
+use anyhow::Result;
+use axum::http::StatusCode;
+use serde_json::Value;
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Live-forwarding accounting for a remote terminal stream. Tracks per-stream
 /// byte budgets so the truncation semantics applied to intermediate `output`

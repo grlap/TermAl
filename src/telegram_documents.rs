@@ -22,7 +22,28 @@ passed through `sanitize_telegram_log_detail` before it is logged or returned.
 Provenance: new module; nothing was moved here from another file.
 */
 
-use super::*;
+use crate::output_encoding::Json;
+use crate::paths::normalize_user_facing_path;
+use crate::state::AppState;
+use crate::telegram_clients::{TelegramApiClient, TelegramApiError};
+use crate::telegram_document_files::{
+    AdmittedTelegramDocument, TELEGRAM_DOCUMENT_MAX_BYTES, admit_telegram_markdown_document,
+};
+use crate::telegram_document_upload::{TelegramDocumentSender, TelegramDocumentUpload};
+use crate::telegram_settings::telegram_settings_file_guard;
+use crate::telegram_state::sanitize_telegram_log_detail;
+use crate::turns::LOCAL_REMOTE_ID;
+use anyhow::Result;
+#[cfg(test)]
+use anyhow::bail;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::fs;
+use std::path::{Path as FsPath, PathBuf};
 
 /// Telegram's caption limit, counted in UTF-16 units as Telegram counts it.
 pub(crate) const TELEGRAM_DOCUMENT_CAPTION_MAX_UTF16_UNITS: usize = 1024;

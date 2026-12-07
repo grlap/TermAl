@@ -2,7 +2,14 @@
 // Does not collect Git output, grant commit authority or mint verification.
 // Split from delegation prompt and terminal-result construction in delegations.rs.
 
-use super::*;
+use crate::delegations::bound_delegation_workspace_observations;
+use crate::state::StateInner;
+use crate::wire::{
+    Author, DelegationCommandResult, DelegationMode, DelegationRecord, DelegationResult,
+    DelegationStatus, DelegationWritePolicy, SendMessageRequest, Session,
+};
+use crate::wire_messages::{Message, PendingPrompt};
+use std::collections::BTreeSet;
 
 pub(crate) fn worker_handoff_prompt(delegation: &DelegationRecord) -> String {
     let base = delegation.base_revision.as_deref().unwrap_or("unavailable");

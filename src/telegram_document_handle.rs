@@ -3,7 +3,11 @@
 // A checked pathname is never reopened for reading: path and regular-file
 // admission are checked on the handle that supplies every uploaded byte.
 
-use super::*;
+use crate::paths::normalize_user_facing_path;
+use crate::telegram_documents::TelegramDocumentError;
+use anyhow::Result;
+use std::path::{Path as FsPath, PathBuf};
+use std::{fs, io};
 
 pub(crate) fn telegram_document_file_error(
     path: &FsPath,

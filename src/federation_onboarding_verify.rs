@@ -2,7 +2,32 @@
 // Does not provision hosts or activate membership. New O1 orchestration uses
 // L1's typed authenticated RPC and M1's exact captured completion snapshot.
 
-use super::*;
+use crate::federation_identity::{FederationMembershipState, FederationRole};
+use crate::federation_image_identity::FederationImageObservation;
+use crate::federation_link::{
+    FEDERATION_PROTOCOL_VERSION, FederationLinkLease, federation_stale_link,
+};
+use crate::federation_onboarding_protocol::{
+    FederationOnboardingIdentity, FederationOnboardingRpc, FederationProbeRequest,
+    FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
+    FederationProbeWakeState, FederationReverseProbe,
+};
+use crate::federation_onboarding_record::{
+    FEDERATION_ONBOARDING_CHECKS, FederationEngramOnboardingOutcome, FederationOnboardingCheck,
+    FederationOnboardingOutcome, FederationOnboardingReport, FederationQualifiedProbe,
+};
+use crate::federation_onboarding_store::validate_federation_probe_id;
+use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationPeerRecord};
+use crate::federation_requalification::federation_requalification_finish;
+use crate::federation_rpc::{
+    FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
+};
+use crate::federation_snapshots::federation_snapshot_locked;
+use crate::state::AppState;
+use crate::wire::ApiError;
+use anyhow::Result;
+use axum::http::StatusCode;
+use uuid::Uuid;
 
 impl FederationOnboardingReport {
     pub(crate) fn observe(&mut self, check: FederationOnboardingCheck, passed: bool, reason: &str) {
