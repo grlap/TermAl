@@ -1,0 +1,31 @@
+{
+  "id": "01a24da2-9476-7631-9894-b8ffe9c8e570",
+  "external_ref": null,
+  "title": "Central session state exposes duplicate proxies for one remote Mac session",
+  "outcome": "A native remote session has one local proxy and one row in the Sessions picker on Central. Repeated updates, bounded-tail repair, full resync and restart preserve the identity of that proxy. Recovery for existing duplicates preserves the real remote session, its transcript, and valid references.",
+  "acceptance": [
+    "Establish the stable local-to-native identity for the reported duplicates and reproduce the actual failing synchronization or restoration path with deterministic evidence.",
+    "Repeated synchronization along the reproduced path leaves exactly one proxy and one visible row per remote identity, while independent sessions with identical display names remain individually selectable.",
+    "Recover the already duplicated projection through an owned supported path without deleting the native session, losing its transcript or redirecting valid session references."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "duplicate-proxies",
+    "federation",
+    "greg-reported",
+    "sessions"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,32 @@
+{
+  "id": "01a24dd0-55e5-7fe2-9dbd-3375008d5284",
+  "external_ref": null,
+  "title": "Recognize Engram FULL advisory JSON Clippy as native lint in TermAl",
+  "outcome": "The standard Engram FULL Clippy stage with JSON diagnostics and advisory lint settings is recognized as a Lint check by TermAl, preserving native verification for the run's other eligible checks. Classification uses the actual command and result while retaining existing launch, source and terminal evidence guards.",
+  "acceptance": [
+    "Reproduce the warning-mode Engram FULL Clippy rejection using its actual argv and a completed FULL run with other independently recognized stages.",
+    "The supported advisory JSON Clippy argv earns Lint classification while the older strict Clippy variant still works. The stage label alone and unsupported commands grant no credit.",
+    "An eligible FULL containing the supported stage preserves applicable Test and Build results. A failing or unrun stage cannot fabricate a passing record, and source and launch association safeguards still apply."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "clippy",
+    "cross-project",
+    "macos",
+    "test-runner",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

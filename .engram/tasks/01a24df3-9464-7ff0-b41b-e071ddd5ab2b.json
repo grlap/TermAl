@@ -1,0 +1,29 @@
+{
+  "id": "01a24df3-9464-7ff0-b41b-e071ddd5ab2b",
+  "external_ref": null,
+  "title": "Host lifecycle journal hashes the running executable (host_binary_sha256 reads std::env::current_exe()), against the file-hashing ban",
+  "outcome": "`fn host_binary_sha256()` in src/host_lifecycle.rs opens `std::env::current_exe()` and computes a SHA-256 over the whole executable when the host-lifecycle thread starts; the value is passed to `HostLifecycle::open` and recorded with the instance's boot. AGENTS.md hard ban (3) forbids hashing executables on disk (`std::env::current_exe()` is named there); `source_id` is the only identity. The host must stop reading and hashing its own executable; what the lifecycle journal records as the build's identity instead (an existing producer-reported identity, or nothing) follows the ban, and any exception is Greg's decision.",
+  "acceptance": [
+    "No code path in src/ opens the running executable to compute a digest of it",
+    "The host-lifecycle boot record no longer carries a digest of the executable, or carries only an identity that exists without hashing a file on disk, as Greg decides"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "hashing-ban",
+    "pre-existing",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

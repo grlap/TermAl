@@ -1,0 +1,28 @@
+{
+  "id": "01a24df3-c31a-74f3-acbe-9d1655b81a2a",
+  "external_ref": null,
+  "title": "Four module comments still describe the removed `use super::*;` / root-glob import scheme",
+  "outcome": "After the explicit-imports change, production modules name what they use and no longer read the crate root through `use super::*;`. Four comments still say otherwise and should describe the current scheme (or drop the sentence): src/remote_delta_apply.rs (header: 'reads the root's types through `use super::*;`'), src/remote_ssh.rs (header: '`use super::*;` gives it the crate root's types and imports'), src/instructions.rs (header: 'what other files use is `pub(crate)` and imported at the crate root'), src/main.rs (header: 'main.rs imports what they share with `use x::*;`, so shared backend types stay reachable by their bare names'; true only for the test tree now). Comment text only; no code change.",
+  "acceptance": [
+    "The four comments describe how the module's names are imported after the explicit-imports change, or no longer make a claim about it",
+    "The change touches comments only"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs-comment",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

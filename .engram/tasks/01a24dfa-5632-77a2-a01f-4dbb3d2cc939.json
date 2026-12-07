@@ -1,0 +1,29 @@
+{
+  "id": "01a24dfa-5632-77a2-a01f-4dbb3d2cc939",
+  "external_ref": null,
+  "title": "Remaining explicit imports that reach an item through a re-export: four test-hook imports through the crate root, external reqwest/serde/std names through crate::remote",
+  "outcome": "After the explicit-imports change two groups of explicit imports still name an intermediary instead of the owner. (1) Test tree: src/tests/direct_prompt_reader_floor.rs imports `crate::TEST_COORDINATION_UPGRADE_BEFORE_COMMIT` and `crate::TEST_DIRECT_PROMPT_FLOOR_FAULT`, and src/tests/mailbox_continuation_migration.rs imports `crate::TEST_COORDINATION_BEFORE_UPGRADE` and `crate::TEST_COORDINATION_UPGRADE_BEFORE_COMMIT`; they resolve only through the root's test-only globs of coordination_persist and persist, and should name crate::coordination_persist and crate::persist (the fault hook's file is included into persist). (2) Production: src/remote.rs re-exports reqwest::Method, the reqwest blocking Client/Response aliases, serde::de::DeserializeOwned, std::thread and std::time::Instant as pub(crate), and telegram_clients.rs, remote_codex_proxies.rs, remote_create_proxies.rs, remote_routes.rs, remote_session_proxies.rs, remote_ssh.rs, remote_sync.rs, remote_terminal.rs and session_markers.rs take those external names from crate::remote; each should import them from reqwest, serde or std, keeping the local aliases and cfg guards, after which the re-exports nobody uses can go. Optional in the same pass: merge same-module imports the generator left on separate lines (for example the four `use crate::ids::X;` lines in remote_sync.rs). `use` statements only; no behaviour change.",
+  "acceptance": [
+    "The four test-hook imports name crate::coordination_persist or crate::persist instead of the crate root",
+    "No module outside src/remote.rs and its own path-mounted children imports a reqwest, serde or std name through crate::remote",
+    "The change touches only `use` statements and their attributes, and both build modes compile with warnings unchanged"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "crate-split",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
