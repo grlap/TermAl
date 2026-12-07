@@ -1,0 +1,31 @@
+{
+  "id": "01a24f38-5a9c-74c2-b740-45b863c24256",
+  "external_ref": null,
+  "title": "Let a comment-only correction of a reviewed candidate land without a second full review pair",
+  "outcome": "Today every correction of a reviewed candidate is a new single-commit candidate with a fresh full review pair, whatever its size. When the correction changes only comments, the pair re-reads the whole diff for a delta that cannot change behaviour. The procedure should say what a correction needs when Git shows its delta from the reviewed candidate is comment-only, and that should cost less than a full pair over the whole diff. This changes review and landing rules, so it needs the concurrence of both coordinators and Greg's word before any wording lands.",
+  "acceptance": [
+    "The review procedure states what is required of a correction whose delta from an already reviewed candidate is comment-only, and that requirement is less than a full review pair re-reading the whole diff",
+    "Whether a delta is comment-only is established mechanically from Git and the language's comment syntax, not by a reviewer's or author's judgment",
+    "The wording has the recorded concurrence of both coordinators and Greg's recorded word, as a change to landing authority requires"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "greg-directed",
+    "landing-authority",
+    "review",
+    "workflow-improvement"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

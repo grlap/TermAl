@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The host-lifecycle journal no longer hashes the running executable. Removed `host_binary_sha256()` (which opened `std::env::current_exe()` and computed a SHA-256), the `binary_sha256` field of the boot record and the third parameter of `HostLifecycle::open`; a journal written by an earlier build, whose boot records carry `binarySha256`, is still read and classified (new test host_lifecycle_reads_an_earlier_boot_record_and_writes_none_of_its_binary_digest). Docs updated (docs/features/host-lifecycle-journal.md). Landed as 2336344b30e0fb260cb158920a017e0bc3906eb8 on origin/master (pushed 2026-12-07T06:17:02Z), Merger FULL test-169bc8ae-b98c-4ec6-b435-76658fee04fb PASS, exact build installed 2026-12-07T06:25:51Z. Review pair clean (0 findings). Independent acceptance evaluation delegation-4a87feb8-0eb7-4eaa-b04b-b25a036caf91: 4/4 pass; two earlier evaluator attempts judged 4/4 pass but their submissions were refused as \"named root rebound\" after the owner re-named the root on handback (known defect w-36d0e270de9d); recovered with focused committed-input run test-10311b1c-056d-4507-a16e-15ca0282017d (13 passed) in the current named root. The second hashing site (federation process image) is tracked separately as w-a7da9798597d.",
+    "completed_at": "2026-12-07T06:36:18.219593700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

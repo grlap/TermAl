@@ -1,0 +1,31 @@
+{
+  "id": "01a24f39-12d0-7902-9f08-aa943d38a0e2",
+  "external_ref": null,
+  "title": "Find which wakes and notifications do not lead to a turn, from the host's own delivery records",
+  "outcome": "Greg observes that communication sometimes fails and someone loses a notification. Several specific defects are already tracked, but nothing says how often a wake of each kind fails to produce a turn, so the defects cannot be ranked and it is unknown whether they cover what is seen. Use the host's retained delivery records to count wakes by kind and by what followed, map each failing class to its item, and say what is not yet covered.",
+  "acceptance": [
+    "A table recorded on the item counts, for a stated period on Central, the wakes of each kind (mailbox, delegation fan-in, test-run wait) by what followed: a turn started, no turn started although delivery was recorded, delivery not recorded",
+    "Each class where no turn followed is tied to an existing open item or to a new one filed with its evidence",
+    "A note states whether a session that asks a peer by mail for a wake, to obtain its own next turn, can be given that turn by the host instead, and names the item that would do it"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "greg-directed",
+    "mailbox",
+    "workflow-improvement"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

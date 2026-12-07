@@ -1,0 +1,31 @@
+{
+  "id": "01a24f38-6ec3-78c0-87ea-8fc5ae4db1b9",
+  "external_ref": null,
+  "title": "A passing launcher run started in the background as the host instructs is reported \"unassociated\" and earns no verification credit",
+  "outcome": "A Claude Coder session starts a committed-input focused run in its claim's named root exactly in the form the host's notice gives (`pushd \"DIR\" && node scripts/test-launcher.mjs focused --input commit -- ...`, one call, nothing chained). The run passes and request.sourceId == results.sourceIdBefore == results.sourceIdAfter, yet the host reports it \"unassociated (no host verification credit): no matching run directory was reported and none is still open for launcher or background task output in this worktree\". The only gating evidence left is then the Merger's FULL gate. The same command started in the foreground earned a settled verification record, so the start mode (the agent tool's background execution) is the suspected difference; an \\\"Evidence restricted ... background ... Claude work may still be running\\\" notice accompanied the background runs.",
+  "acceptance": [
+    "The cause is established from the host's records for the listed runs: what differs between the three unassociated runs and the settled one, recorded in a note",
+    "A run started in the background in the form the host instructs earns verification credit, or the host's instruction to the session says that a background start earns none and names the form that does",
+    "A behaviour test covers the background-started case with the outcome chosen above"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "check-credit",
+    "greg-directed",
+    "host-recording",
+    "workflow-improvement"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

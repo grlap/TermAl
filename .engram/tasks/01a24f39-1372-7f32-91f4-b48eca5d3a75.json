@@ -1,0 +1,29 @@
+{
+  "id": "01a24f39-1372-7f32-91f4-b48eca5d3a75",
+  "external_ref": null,
+  "title": "Measure how many review findings the parent rejects on inspection, and whether the reviewer guidance should change",
+  "outcome": "Later review rounds tend to return Low findings that the parent, on reading the cited lines, finds not to be defects; each still has to be checked and given a recorded disposition, and the two reviewers of a pair can disagree on the same lines. It is not known how common this is. Count findings by severity and disposition over recent review pairs and decide from the numbers whether the reviewer instructions should ask for a check before a finding of that kind is reported (for a \\\"stale reference\\\", whether the name still resolves to an existing file that fits the sentence).",
+  "acceptance": [
+    "A table recorded on the item gives, for the review pairs of a stated set of recently landed items, the findings by severity and by disposition (fixed, rejected on inspection, filed, informational)",
+    "A recommendation is recorded with its reason: change the reviewer guidance, naming the change, or leave it as it is"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 3,
+  "labels": [
+    "greg-directed",
+    "review",
+    "workflow-improvement"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
