@@ -1,0 +1,32 @@
+{
+  "id": "01a24e4b-49d4-7c82-9eda-85c5eaefa511",
+  "external_ref": null,
+  "title": "Remove the compiler warnings of the termal crate on Windows, Linux and macOS, in the binary and the test build",
+  "outcome": "Greg, 2026-12-07 in session-22633, on my report that a candidate compiles \"z ostrzeżeniami identycznymi jak baza\": \"a mozesz to tez naprawic, troche wstyd ..\". On origin/master 75e6df366 `cargo check --bin termal` prints 7 warnings on Windows and `cargo check --bin termal --profile test` prints 1; the Linux target prints 10 and 6 (retained diagnostics of 4a15c2df), macOS reported 12 and 9 (relay report for 4a15c2df, lists not retained). All known ones are dead-code warnings: thin wrappers that only tests call (list_federation_mailbox_participants, list_federation_mailbox_directory, federation_mailbox_alias_directory, engram_unsupported_focused_line, write_claude_initialize, start_next_queued_turn_inner_off_lock, latest_assistant_delegation_result), a test helper whose only caller is a Linux-only test (termal_agent_process_env), and items used on one platform only (HumanResetResume with its two functions, three test-tree items). Each is put under the condition under which it is actually used, or removed if nothing uses it; no `allow` attribute is added to silence a warning, and no behaviour changes.",
+  "acceptance": [
+    "`cargo check --bin termal` and `cargo check --bin termal --profile test` print no warning for the termal crate on Windows on the landed commit",
+    "The same two commands print no warning for the termal crate for the Linux target on the landed commit",
+    "The same two commands print no warning for the termal crate on macOS on the landed commit",
+    "The change adds no `allow` or `expect` lint attribute and removes or changes no behaviour: items are put under the condition under which they are used, or deleted when nothing uses them",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "build",
+    "cargo-check-clean",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
