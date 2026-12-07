@@ -5,7 +5,7 @@ persist.rs. This is a new boundary, not a moved implementation. It does not own
 delegation admission, provider delivery, SQL schema, or HTTP response policy.
 */
 
-use crate::acceptance_retired_checks::AcceptanceRetiredCheckReceipt;
+use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::app_boot::PersistWorkerWaitOutcome;
 use crate::declared_run_observer::DeclaredRunReservation;
 use crate::engram_budget::EngramBudgetClock;

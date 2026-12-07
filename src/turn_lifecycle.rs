@@ -43,7 +43,7 @@
 // `src/tests/session_stop.rs` + `src/tests/session_stop_runtime.rs`
 // (invariant pins for deferred replay + stop lifecycle).
 
-use crate::acceptance_settings::evaluator_usage_limit_slot;
+use crate::acceptance::evaluator_usage_limit_slot;
 use crate::api::handoff_prepared_turn_dispatch;
 use crate::codex_events::trace_shared_codex_event;
 use crate::delegations::{

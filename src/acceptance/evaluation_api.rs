@@ -4,14 +4,14 @@
 // (current-child authority, the persisted submission state, then `engram work
 // evaluate` under the evaluator's own identity, resent once when its outcome
 // is unknown). Does not own the brief or the submission shape
-// (acceptance_evaluation.rs), delegation lifecycle, or any tracker write other
+// (acceptance/evaluation.rs), delegation lifecycle, or any tracker write other
 // than that evaluate call and explicit requester-attributed retired-check notes.
 
-use crate::acceptance_committed_input::{
+use crate::acceptance::committed_input::{
     AcceptanceCommittedInputRefusal, AcceptanceCurrentClaim, acceptance_committed_judged_revision,
     acceptance_committed_revision_commit,
 };
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION, AcceptanceEvaluationRunOutcome,
     AcceptanceEvaluationTargetSeed, AcceptanceEvaluatorBrief, MAX_ACCEPTANCE_BRIEF_BYTES,
     MAX_ACCEPTANCE_BRIEF_EVIDENCE_ENTRIES, MAX_ACCEPTANCE_BRIEF_LABEL_CHARS,
@@ -29,16 +29,16 @@ use crate::acceptance_evaluation::{
     parse_acceptance_evaluation_task, select_acceptance_evaluation_mode,
     validate_acceptance_evaluation_work_ref,
 };
-use crate::acceptance_evaluation_attempts::{
+use crate::acceptance::evaluation_attempts::{
     ACCEPTANCE_LOCAL_RETIREMENT_CODE, acceptance_evaluation_attempt_prompt,
     acceptance_evaluation_has_unknown_write, acceptance_evaluation_ordinal_key,
 };
-use crate::acceptance_evaluation_citation_retry::acceptance_citation_retry_offer;
-use crate::acceptance_evidence_recovery::{
+use crate::acceptance::evaluation_citation_retry::acceptance_citation_retry_offer;
+use crate::acceptance::evidence_recovery::{
     AcceptanceEvidenceRecoveryManifest, acceptance_evidence_unfinished,
     acceptance_unfinished_evidence_notice_locked,
 };
-use crate::acceptance_evidence_selection::{
+use crate::acceptance::evidence_selection::{
     ACCEPTANCE_CRITERION_EVIDENCE_READ_BUDGET, AcceptanceCriterionEvidence,
     AcceptanceCriterionEvidenceRequest, AcceptanceObligationAssessment,
     MAX_ACCEPTANCE_SELECTED_RECORDS, acceptance_compact_notes_carrier, acceptance_core_identity,
@@ -51,13 +51,13 @@ use crate::acceptance_evidence_selection::{
     read_acceptance_selected_evidence, validate_acceptance_criterion_evidence_request,
     validate_acceptance_evidence_basis,
 };
-use crate::acceptance_retired_checks::{
+use crate::acceptance::retired_checks::{
     AcceptanceRetiredCheckRequest, AcceptanceRetiredCheckSnapshot,
     RecordedAcceptanceCheckDispositions, acceptance_brief_with_retired_context,
     acceptance_retired_context_notices, validate_acceptance_check_requests,
 };
-use crate::acceptance_settings::read_acceptance_control_policy;
-use crate::acceptance_source::{
+use crate::acceptance::settings::read_acceptance_control_policy;
+use crate::acceptance::source::{
     AcceptanceSharedSourceBasis, AcceptanceSourceBasis, acceptance_source_candidate,
     acceptance_source_replay_file, run_acceptance_source_payload,
 };
@@ -467,7 +467,7 @@ pub(crate) enum AcceptanceEvaluationRequestResponse {
         evidence_omissions: Value,
         criterion_evidence: Vec<AcceptanceCriterionEvidence>,
         /// The indexed verification records' obligation assessments, and
-        /// whether the brief carries each (`acceptance_obligation_assessment.rs`).
+        /// whether the brief carries each (`acceptance/evidence_selection/obligation_assessment.rs`).
         obligation_assessments: Vec<AcceptanceObligationAssessment>,
         reused: bool,
     },
@@ -2019,13 +2019,13 @@ impl AppState {
         // root is named here: Engram refuses to record an evaluation of a
         // named root it has not sighted at the task's evidence basis, and a
         // root bound on only one side is a conflict
-        // (`acceptance_named_root_sighting.rs`). A task whose claim has a
+        // (`acceptance/named_root_sighting.rs`). A task whose claim has a
         // registered committed-input run is in the committed flow instead,
         // whatever the launcher's committed-input default: admitted on
         // a clean root, its newest applicable terminal result passing eligibly
         // at HEAD and an acknowledged verification record, refused otherwise,
         // with an additional sighting check for an unheld retained-root requester
-        // (`acceptance_committed_input.rs`).
+        // (`acceptance/committed_input.rs`).
         if (!request.retired_check_dispositions.is_empty()
             || request.rejected_check_disposition.is_some())
             && recorded_dispositions.is_none()
@@ -2737,7 +2737,7 @@ impl AppState {
             return Ok(declared);
         };
         // Admitted on a committed-input run, the evaluation declared the
-        // admitted commit (`acceptance_committed_input.rs`): its named root is
+        // admitted commit (`acceptance/committed_input.rs`): its named root is
         // judged again by the committed-input rule, clean at exactly that
         // commit, never by a content revision. Off the lock, within the
         // budget.

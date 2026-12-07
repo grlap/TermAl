@@ -3033,7 +3033,7 @@ position and a cut. The tracker gives it oldest first, eight rows a page, on
 `show --note` and its `--after` continuations. Most rows are closed by some
 other record, so the few that matter are often on the last page. The host reads
 the assessment whole and gives the evaluator a compact summary instead
-(`src/acceptance_obligation_assessment.rs`).
+(`src/acceptance/evidence_selection/obligation_assessment.rs`).
 
 *Which records.* Every verification record the brief's criterion evidence index
 cites: the requester's selected records and the original obligation closures,

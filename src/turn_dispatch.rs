@@ -39,10 +39,10 @@
 // A deferred Codex MCP config refresh uses that same next-turn detach path,
 // while leaving the current turn's live approval recovery available.
 
-use crate::acceptance_evaluation_api::acceptance_evaluation_followup_admission_locked;
-use crate::acceptance_named_root_sighting::{
+use crate::acceptance::{
     EngramNamedRootContinuationKind, NamedRootContinuationDrainContext,
     NamedRootContinuationLockedGate, NamedRootContinuationOffLockStep,
+    acceptance_evaluation_followup_admission_locked,
     engram_named_root_continuation_authority_unresolved_locked,
     engram_named_root_continuation_matches_local_locked,
     ensure_named_root_continuation_opening_binding_locked, record_settled_named_root_continuation,

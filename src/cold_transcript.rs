@@ -6,7 +6,7 @@
 // session_history.rs reads the window through its pinned snapshot.
 
 use crate::MessageSequence;
-use crate::acceptance_evaluation_cards::acceptance_card_may_still_change;
+use crate::acceptance::acceptance_card_may_still_change;
 use crate::delegations::delegation_is_terminal;
 use crate::messages::{
     SESSION_IN_MEMORY_MESSAGE_LIMIT, build_message_positions, detach_retained_session_messages,
@@ -244,8 +244,8 @@ pub(crate) fn cold_trim_decision(
             }
             // Its card is rewritten in this window when a pending submission
             // settles, which pins the window and wakes the recheck when the pin
-            // drops (acceptance_evaluation_api.rs), or when the recorded result
-            // is refreshed, which queues it (acceptance_evaluation_cards.rs).
+            // drops (acceptance/evaluation_api.rs), or when the recorded result
+            // is refreshed, which queues it (acceptance/evaluation_cards.rs).
             card_pending |= acceptance_card_may_still_change(
                 delegation,
                 inner

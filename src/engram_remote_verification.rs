@@ -1,7 +1,7 @@
 // Wire adapter for Engram's execution-observability remote verification
 // contract. Native completion custody and delivery remain their existing
 // owners. This module neither qualifies evidence nor creates local credit.
-use crate::acceptance_source::encode_engram_control_request;
+use crate::acceptance::encode_engram_control_request;
 use crate::engram_host_adapter::{
     EngramControlRequest, EngramControlWorkBinding, EngramTransportError, is_engram_record_id,
 };

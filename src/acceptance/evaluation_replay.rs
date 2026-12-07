@@ -2,19 +2,19 @@
 // only a delegation id; verdicts, source bytes, actor and attempt key all come
 // from the durable submission. Uses the ordinary submission flight and writer.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION, AcceptanceEvaluationRunOutcome,
     acceptance_evaluation_args_identity, acceptance_evaluation_receipt_extract,
     bounded_acceptance_evaluation_receipt,
 };
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_ALREADY_RECORDED_ERROR, ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR,
     AcceptanceEvaluationSubmissionInFlight, AcceptanceEvaluationSubmitAuthority,
     AcceptanceEvaluationSubmitResponse, acceptance_evaluation_host_target_locked,
     acquire_acceptance_evaluation_permit, run_acceptance_evaluation_submit,
     validate_acceptance_evaluation_command_size,
 };
-use crate::acceptance_source::{acceptance_source_replay_file, run_acceptance_source_payload};
+use crate::acceptance::source::{acceptance_source_replay_file, run_acceptance_source_payload};
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::delegation_mcp::TermalDelegationMcpBridge;
 use crate::delegation_mcp_timeouts::DelegationLongCall;

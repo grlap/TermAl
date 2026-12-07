@@ -6,7 +6,7 @@
 // can retain two full SourceId endpoints even when no request fits a frame.
 // The encoded aggregate is still checked before every save and decode.
 
-use crate::acceptance_source::encode_engram_control_request;
+use crate::acceptance::encode_engram_control_request;
 use crate::engram_host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, EngramConnectionConfig, sha256_hex,
 };

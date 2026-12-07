@@ -1,5 +1,5 @@
 // Tests of the committed-input decision of an acceptance evaluation
-// (src/acceptance_committed_input.rs). A task whose claim has a registered
+// (src/acceptance/committed_input.rs). A task whose claim has a registered
 // committed-input run is in the committed flow, whatever the launcher's
 // committed-input default: a clean named root whose HEAD an eligible, passed run of the claim was
 // judged on, with that run's verification record acknowledged by Engram

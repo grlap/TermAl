@@ -31,9 +31,7 @@
 // codex.rs, acp.rs), which report here. New module beside
 // queued_prompt_durability.rs.
 
-use crate::acceptance_named_root_sighting::{
-    EngramNamedRootContinuationKind, engram_named_root_continuation_waiting,
-};
+use crate::acceptance::{EngramNamedRootContinuationKind, engram_named_root_continuation_waiting};
 use crate::api::{
     HandoffPreparedTurnDispatchOutcome, TurnDispatchDeliveryOutcome, deliver_turn_dispatch,
 };

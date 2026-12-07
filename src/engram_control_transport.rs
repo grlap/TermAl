@@ -9,7 +9,7 @@
 // `engram_host_adapter.rs` (the CLI reader/process-tree seam is tm-81vf).
 // Split out of `engram_host_adapter.rs` as a pure code move (tm-tg1g).
 
-use crate::acceptance_source::{
+use crate::acceptance::{
     ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, ACCEPTANCE_PRIVATE_RESPONSE_MAX_BYTES,
     encode_engram_control_request, engram_control_response_frame_limit,
 };

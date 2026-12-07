@@ -3,7 +3,7 @@
 // spans; does not execute tests,
 // mint verification credit, settle tracker work, or authorize a restart.
 
-use crate::acceptance_retired_checks::AcceptanceRetiredCheckReceipt;
+use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::declared_run_observer::{DeclaredRunReservation, DeclaredRunTerminal};
 use crate::engram_budget::EngramBudgetClock;

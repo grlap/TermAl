@@ -9,7 +9,7 @@
 // committed-input runs use the independent verification_record sender
 // (`engram_verification_record.rs`); acceptance
 // evidence still reads bound records Engram already holds
-// (`acceptance_evidence_selection.rs`).
+// (`acceptance/evidence_selection.rs`).
 //
 // Declared in main.rs beside the ordinary carried-check owner.
 

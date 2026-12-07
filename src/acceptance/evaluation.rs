@@ -3,26 +3,26 @@
 // brief, the evaluator's submission shape and CLI arguments, what one run of
 // them told the host, and the bounded extract kept of a receipt. Does not own
 // authority, persistence, process transport or HTTP; those live in
-// acceptance_evaluation_api.rs.
+// acceptance/evaluation_api.rs.
 
-use crate::acceptance_committed_input::AcceptanceCurrentClaim;
-use crate::acceptance_evaluation_api::TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME;
-use crate::acceptance_evaluation_attempts::{
+use crate::acceptance::committed_input::AcceptanceCurrentClaim;
+use crate::acceptance::evaluation_api::TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME;
+use crate::acceptance::evaluation_attempts::{
     ACCEPTANCE_EARLIER_RETIRED_WRITE_NOTICE, acceptance_evaluation_current_write_retired,
     acceptance_evaluation_has_retired_write,
 };
-use crate::acceptance_evaluation_citation_retry::{
+use crate::acceptance::evaluation_citation_retry::{
     AcceptanceCitableAlternatives, acceptance_citable_alternatives,
 };
-use crate::acceptance_evidence_recovery::{
+use crate::acceptance::evidence_recovery::{
     AcceptanceEvidenceRecoveryManifest, acceptance_evidence_unfinished,
 };
-use crate::acceptance_evidence_selection::{
+use crate::acceptance::evidence_selection::{
     AcceptanceCriterionEvidence, AcceptanceEvidenceIdentity, AcceptanceObligationAssessment,
     AcceptanceSelectedEvidence, acceptance_brief_verbatim_body, acceptance_criterion_evidence_cuts,
     acceptance_selected_proof_locators, render_acceptance_criterion_evidence,
 };
-use crate::acceptance_source::AcceptanceSourceBasis;
+use crate::acceptance::source::AcceptanceSourceBasis;
 use crate::delegations::{MAX_DELEGATION_CWD_CHARS, MAX_DELEGATION_PROMPT_BYTES, truncate_chars};
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramCliOutput, EngramConnectionConfig, EngramTransportError,
@@ -835,7 +835,7 @@ pub(crate) struct AcceptanceEvaluationTask {
     /// locator, until the assessments are read whole.
     pub(crate) assessment_first_pages: Vec<(String, Value)>,
     /// The obligation assessments of the indexed verification records
-    /// (`acceptance_obligation_assessment.rs`).
+    /// (`acceptance/evidence_selection/obligation_assessment.rs`).
     pub(crate) obligation_assessments: Vec<AcceptanceObligationAssessment>,
     /// The source revision this evaluation judges: the host's measured
     /// label of the task's configured owner identity. Engram refuses a citation
@@ -1617,7 +1617,7 @@ pub(crate) struct AcceptanceEvaluatorBrief {
     pub(crate) cuts: AcceptanceBriefCuts,
     /// The settings it was rendered with, so that a caller can render it
     /// again giving way on chosen parts only
-    /// (`acceptance_obligation_assessment.rs`).
+    /// (`acceptance/evidence_selection/obligation_assessment.rs`).
     pub(crate) plan: AcceptanceBriefPlan,
 }
 
@@ -2811,7 +2811,7 @@ pub(crate) enum AcceptanceEvaluationRunOutcome {
     /// (emitted only when the operation's transaction did not commit), or
     /// exit 2 with the argument parser's usage error (raised before any store
     /// is opened). Carries those words, and the records an off-source
-    /// refusal names as citable instead (acceptance_evaluation_citation_retry.rs).
+    /// refusal names as citable instead (acceptance/evaluation_citation_retry.rs).
     Refused {
         code: Option<String>,
         message: String,

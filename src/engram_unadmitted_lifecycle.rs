@@ -1,4 +1,4 @@
-use crate::acceptance_source::evaluation_closing_checkpoint;
+use crate::acceptance::evaluation_closing_checkpoint;
 use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
 use crate::engram_carried_checks::EngramWriterAct;
 use crate::engram_check_recognition::EngramCheckCommand;

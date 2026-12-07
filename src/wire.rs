@@ -81,14 +81,10 @@
 // `impl AppState` block.
 
 use crate::MessageSequence;
-use crate::acceptance_evaluation::{
-    AcceptanceCriterionBinding, acceptance_evaluation_receipt_extract,
-};
-use crate::acceptance_evaluation_attempts::AcceptanceEvaluationAttemptHistory;
-use crate::acceptance_evidence_selection::AcceptanceSelectedEvidence;
-use crate::acceptance_settings::AcceptanceEvaluatorDefaults;
-use crate::acceptance_source::{
-    AcceptanceSourcePayload, deserialize_acceptance_optional_source_id,
+use crate::acceptance::{
+    AcceptanceCriterionBinding, AcceptanceEvaluationAttemptHistory, AcceptanceEvaluatorDefaults,
+    AcceptanceSelectedEvidence, AcceptanceSourcePayload, acceptance_evaluation_receipt_extract,
+    deserialize_acceptance_optional_source_id,
 };
 use crate::codex_reviewer_mcp::CodexReviewerMcpObservation;
 use crate::delegation_review_attempts::{ReviewAttemptProvenance, ReviewAttemptReadState};

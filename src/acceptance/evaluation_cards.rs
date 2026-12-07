@@ -1,15 +1,15 @@
 // Owns acceptance outcome text in evaluator results/cards and post-submit refresh.
 // Does not own verdict execution, durable acknowledgement or card rendering.
-// Projects receipt truth alongside acceptance_settings.rs; never interprets child verdicts.
+// Projects receipt truth alongside acceptance/settings.rs; never interprets child verdicts.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     MAX_ACCEPTANCE_BRIEF_LABEL_CHARS, acceptance_brief_text, acceptance_evaluation_outcome_line,
 };
-use crate::acceptance_evaluation_attempts::{
+use crate::acceptance::evaluation_attempts::{
     ACCEPTANCE_EARLIER_RETIRED_WRITE_NOTICE, acceptance_evaluation_current_write_retired,
     acceptance_evaluation_has_retired_write, acceptance_evaluation_has_unknown_write,
 };
-use crate::acceptance_evidence_recovery::acceptance_evidence_unfinished;
+use crate::acceptance::evidence_recovery::acceptance_evidence_unfinished;
 use crate::delegations::{
     DelegationChildOutcome, DelegationLifecycleDelta, compact_delegation_public_summary,
     delegation_child_result_for_status, delegation_running_detail_locked,

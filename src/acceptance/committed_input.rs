@@ -30,22 +30,22 @@
 // acknowledged a run's record, the decision itself, and the committed source
 // pin. Native admission also retains the complete SourceId through owner
 // capture; evaluation submission rechecks that full identity. Does not own the
-// sighting preflight (src/acceptance_named_root_sighting.rs); the rest of the
-// evaluation request (src/acceptance_evaluation_api.rs); the registration and
+// sighting preflight (src/acceptance/named_root_sighting.rs); the rest of the
+// evaluation request (src/acceptance/evaluation_api.rs); the registration and
 // its pinned binding (src/test_run_registration.rs,
 // src/test_run_named_root.rs); the committed-input record
 // (src/test_run_committed_input.rs); or the verification record's sender and
 // its files (src/engram_verification_record.rs), which it only reads. It
 // grants no verdict. New module, declared beside
-// src/acceptance_named_root_sighting.rs.
+// src/acceptance/named_root_sighting.rs.
 
-use crate::acceptance_evaluation::AcceptanceEvaluationTask;
-use crate::acceptance_evaluation_api::acceptance_evaluation_host_target_locked;
-use crate::acceptance_native_input::{
+use crate::acceptance::evaluation::AcceptanceEvaluationTask;
+use crate::acceptance::evaluation_api::acceptance_evaluation_host_target_locked;
+use crate::acceptance::native_input::{
     acceptance_native_local_changes, acceptance_registered_input_outcome,
     acceptance_registered_input_start,
 };
-use crate::acceptance_retired_checks::{
+use crate::acceptance::retired_checks::{
     AcceptanceRetiredCheckDisposition, AcceptanceRetiredCheckSnapshot,
     acceptance_effective_retired_check_receipt,
 };

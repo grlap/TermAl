@@ -1,6 +1,6 @@
 use super::*;
-use crate::acceptance_evaluation_api::RequestAcceptanceEvaluationRequest;
-use crate::acceptance_retired_checks::validate_acceptance_check_requests;
+use crate::acceptance::RequestAcceptanceEvaluationRequest;
+use crate::acceptance::validate_acceptance_check_requests;
 
 #[test]
 fn retired_check_disposition_crosses_the_real_evaluation_post_without_replay() {

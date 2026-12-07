@@ -16,10 +16,9 @@
 // Extracted from state.rs into its own module so state.rs
 // stays focused on the runtime model rather than the serde schema.
 
-use crate::acceptance_named_root_sighting::{
-    EngramNamedRootContinuation, EngramNamedRootSettledKey,
+use crate::acceptance::{
+    EngramEvaluationCheckpoint, EngramNamedRootContinuation, EngramNamedRootSettledKey,
 };
-use crate::acceptance_source::EngramEvaluationCheckpoint;
 use crate::claude_outstanding_work::ClaudeOutstandingWork;
 use crate::codex_delegation_release::{
     CodexTerminalArchive, restore_codex_terminal_archive_barrier,

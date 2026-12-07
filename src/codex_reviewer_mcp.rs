@@ -2,7 +2,7 @@
 // Readiness is thread-scoped; neither a profile catalog nor another
 // thread's startup notification is evidence for this delegation.
 
-use crate::acceptance_evaluation_api::TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME;
+use crate::acceptance::TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME;
 use crate::delegation_mcp::{
     TERMAL_DELEGATION_MCP_SERVER_NAME, TERMAL_SUBMIT_REVIEW_RESULT_TOOL_NAME,
 };

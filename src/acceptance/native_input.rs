@@ -3,7 +3,7 @@
 // source_id results as launcher commit results. This consumer keeps acceptance's
 // clean-source policy; the producer may still record unchanged local changes.
 
-use crate::acceptance_committed_input::{
+use crate::acceptance::committed_input::{
     AcceptanceCommittedInputRefusal, AcceptanceCommittedInputRunStart,
     AcceptanceRegisteredInputOutcome, acceptance_committed_input_read_results,
     acceptance_committed_input_run_outcome, acceptance_committed_input_run_start,

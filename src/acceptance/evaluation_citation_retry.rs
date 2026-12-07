@@ -5,16 +5,17 @@
 // it, and the local refusal of a re-submission citing anything else for the
 // criteria they cover.
 // Does not own: deciding that a refusal is definitive, the stored refusal or
-// its persistence (acceptance_evaluation_refusal.rs), the typed resubmit and
-// its refreshed brief (acceptance_evaluation_api.rs), or which records Engram
+// its persistence (acceptance/evaluation_refusal.rs), the typed resubmit and
+// its refreshed brief (acceptance/evaluation_api.rs), or which records Engram
 // admits, which the tracker alone decides.
-// A new module beside acceptance_evaluation_refusal.rs, declared in main.rs.
+// A new module beside acceptance/evaluation_refusal.rs, declared in
+// acceptance/mod.rs.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     MAX_ACCEPTANCE_EVALUATION_VERDICTS, SubmitAcceptanceEvaluationRequest,
     is_citable_acceptance_locator,
 };
-use crate::acceptance_evaluation_attempts::AcceptanceEvaluationAttemptHistory;
+use crate::acceptance::evaluation_attempts::AcceptanceEvaluationAttemptHistory;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

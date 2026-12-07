@@ -40,7 +40,7 @@
 // function made the types + struct definitions hard to navigate
 // when editing; nothing else needs to live in this file.
 
-use crate::acceptance_evaluation_api::ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY;
+use crate::acceptance::ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY;
 use crate::capture_lifetime::CaptureLifetime;
 use crate::codex_discovery::{
     DiscoveredCodexThreads, collect_codex_discovery_scopes, discover_codex_threads,

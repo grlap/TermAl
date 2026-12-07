@@ -1,9 +1,9 @@
 // Owns project evaluator preferences, quota-aware Auto choice and operator policy.
 // Runtime observations extend the existing readiness cache; provider retries,
 // task evaluations, enablement/doctor and agent MCP tools keep their owners.
-// New feature boundary alongside acceptance_evaluation_api.rs.
+// New feature boundary alongside acceptance/evaluation_api.rs.
 
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_POLICY_READ_TIMEOUT, run_acceptance_evaluation_read,
 };
 use crate::api::{api_json_rejection, run_blocking_api};

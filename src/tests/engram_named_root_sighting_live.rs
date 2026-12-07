@@ -1,5 +1,5 @@
 // Owns the operator-run check of the acceptance evaluation's initial-sighting
-// preflight (src/acceptance_named_root_sighting.rs) against a real Engram
+// preflight (src/acceptance/named_root_sighting.rs) against a real Engram
 // binary and a disposable store: the host-private `named_root_sighting_read`
 // sent over the production host reader, its answer parsed by the real parser,
 // and the preflight's decision for each state the real producer gives here.

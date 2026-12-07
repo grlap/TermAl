@@ -1644,52 +1644,8 @@ use bounded_read_retained::*;
 mod bounded_read_process;
 #[cfg(test)]
 use bounded_read_process::*;
-mod acceptance_evaluation;
-#[cfg(test)]
-use acceptance_evaluation::*;
-mod acceptance_source;
-#[cfg(test)]
-use acceptance_source::*;
-mod acceptance_evaluation_attempts;
-#[cfg(test)]
-use acceptance_evaluation_attempts::*;
-mod acceptance_evaluation_refusal;
-
-mod acceptance_evaluation_citation_retry;
-#[cfg(test)]
-use acceptance_evaluation_citation_retry::*;
-mod acceptance_evaluation_reuse;
-
-mod acceptance_evaluation_brief_delivery;
-
-mod acceptance_evaluation_api;
-use acceptance_evaluation_api::*;
-mod acceptance_evidence_recovery;
-use acceptance_evidence_recovery::*;
-mod acceptance_evaluation_replay;
-use acceptance_evaluation_replay::*;
-mod acceptance_named_root_sighting;
-#[cfg(test)]
-use acceptance_named_root_sighting::*;
-mod acceptance_committed_input;
-#[cfg(test)]
-use acceptance_committed_input::*;
-mod acceptance_retired_checks;
-#[cfg(test)]
-use acceptance_retired_checks::*;
-mod acceptance_native_input;
-#[cfg(test)]
-use acceptance_native_input::*;
-mod acceptance_evidence_selection;
-#[cfg(test)]
-use acceptance_evidence_selection::*;
-mod acceptance_verification_evidence;
-
-mod acceptance_settings;
-use acceptance_settings::*;
-mod acceptance_evaluation_cards;
-#[cfg(test)]
-use acceptance_evaluation_cards::*;
+mod acceptance;
+use acceptance::*;
 mod coordination_cli;
 use coordination_cli::*;
 mod engram_mcp_config;

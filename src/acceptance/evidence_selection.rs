@@ -3,7 +3,7 @@
 // canonical bound-criterion closure index. Does not judge freshness or grant
 // citation authority; Engram still decides whether a submitted record counts.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     ACCEPTANCE_EVALUATION_REFUSAL_EXIT_CODE, AcceptanceBriefCuts, AcceptanceEvaluationEvidence,
     AcceptanceEvaluationTask, AcceptanceEvidenceVerification, AcceptanceOmissionDetail,
     EngramAcceptanceRequirementForEvaluation, EngramShowNoteForEvaluation,
@@ -11,11 +11,11 @@ use crate::acceptance_evaluation::{
     acceptance_evidence_verification, acceptance_source_workspace,
     is_acceptance_evaluation_work_ref, is_acceptance_record_id,
 };
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
     acceptance_evaluation_transport_error,
 };
-use crate::acceptance_source::{
+use crate::acceptance::source::{
     ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, AcceptanceSourceBasis, AcceptanceVerificationApplicability,
     AcceptanceVerificationSourceBasis, acceptance_attempt_source_label, acceptance_source_bytes,
     acceptance_verification_basis_agrees, deserialize_acceptance_verification_applicability,
@@ -37,9 +37,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 // The whole obligation assessment of each indexed verification record.
-#[path = "acceptance_obligation_assessment.rs"]
-mod acceptance_obligation_assessment;
-pub(crate) use acceptance_obligation_assessment::*;
+mod obligation_assessment;
+pub(crate) use obligation_assessment::*;
 
 pub(crate) const MAX_ACCEPTANCE_SELECTED_RECORDS: usize = 16;
 pub(crate) const MAX_ACCEPTANCE_BINDING_EVIDENCE_PAGES: usize = 16;

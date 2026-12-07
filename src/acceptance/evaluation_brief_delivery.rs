@@ -1,13 +1,13 @@
 // Typed host-brief delivery and ordinary requester contamination share the
 // evaluation single-flight boundary. Caller text cannot select the host origin.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     SubmitAcceptanceEvaluationRequest, acceptance_evaluation_payload_digest,
 };
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     AcceptanceEvaluationSubmissionInFlight, AcceptanceEvaluationSubmitAuthority,
 };
-use crate::acceptance_evaluation_reuse::AcceptanceEvaluationReuseReservation;
+use crate::acceptance::evaluation_reuse::AcceptanceEvaluationReuseReservation;
 use crate::delegations::{delegation_is_terminal, find_parent_delegation_index_locked};
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::AppState;

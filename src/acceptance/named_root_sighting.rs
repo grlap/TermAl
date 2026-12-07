@@ -4,13 +4,13 @@
 // of a named source root may go ahead: Engram refuses to record an evaluation
 // at a cut under a named root that has no sighting there, so an evaluator
 // started then would only have its verdict refused. Does not own the rest of
-// the request (`acceptance_evaluation_api.rs`), the selection of the
+// the request (`acceptance/evaluation_api.rs`), the selection of the
 // evaluation's root (`engram_source_roots.rs`), or the final admission, which
 // Engram still decides when the evaluation is recorded. The read is a
 // prerequisite check only: a present sighting is not a verdict.
 
-use crate::acceptance_evaluation::AcceptanceEvaluationTask;
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation::AcceptanceEvaluationTask;
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
 };
 use crate::engram_host_adapter::{
@@ -32,9 +32,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
-#[path = "acceptance_named_root_continuation.rs"]
-mod acceptance_named_root_continuation;
-pub(crate) use acceptance_named_root_continuation::*;
+mod named_root_continuation;
+pub(crate) use named_root_continuation::*;
 
 /// Engram's answer to `named_root_sighting_read`, schema version 1. Its shape
 /// is closed: serde does not refuse unknown fields inside internally tagged

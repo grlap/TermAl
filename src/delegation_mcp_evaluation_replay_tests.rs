@@ -1,6 +1,6 @@
 //! The parent bridge transports a retained reference, never a caller verdict.
 use super::*;
-use crate::acceptance_evaluation_replay::TERMAL_REPLAY_ACCEPTANCE_EVALUATION_TOOL_NAME;
+use crate::acceptance::TERMAL_REPLAY_ACCEPTANCE_EVALUATION_TOOL_NAME;
 
 #[test]
 fn replay_bridge_preserves_pending_at_both_persistence_boundaries() {

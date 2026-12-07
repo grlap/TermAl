@@ -8,11 +8,11 @@
 // rules that end an entry, and the naming request behind the
 // `termal_name_source_root` tool. Does not own when a basis is taken
 // (`engram_turn_observations.rs`, `engram_turn_checks.rs`,
-// `acceptance_evaluation_api.rs`), the held-claims read
+// `acceptance/evaluation_api.rs`), the held-claims read
 // (`engram_held_claims.rs`) or the MCP tool definition (`delegation_mcp.rs`).
 // New file.
 
-use crate::acceptance_named_root_sighting::{
+use crate::acceptance::{
     EngramNamingWorkInFlightGuard, prune_invalid_named_root_continuations_for_work_locked,
     record_engram_root_named_in_turn,
 };
@@ -1895,7 +1895,7 @@ pub(crate) const ENGRAM_NAMED_ROOT_SIGHTING_PRECONDITION: &str = "A named root n
 
 /// Added when a root is named: Engram sights a named root only when a turn
 /// opens in it, so an evaluation requested in the naming turn is refused
-/// (`acceptance_named_root_sighting.rs`).
+/// (`acceptance/named_root_sighting.rs`).
 pub(crate) const ENGRAM_SOURCE_ROOT_EVALUATION_NOTICE: &str = "Acceptance evaluation of this work needs a \
      later turn that opens in the named root: request it from such a turn, not from the turn the \
      root was named in.";
@@ -3060,7 +3060,7 @@ impl AppState {
             return Err(ApiError::conflict(error));
         }
         // A new name given during a turn takes effect at the session's next
-        // one (`acceptance_named_root_sighting.rs`). Marked with the turn
+        // one (`acceptance/named_root_sighting.rs`). Marked with the turn
         // running as the selection is installed, in this same lock hold and
         // before any later step that may fail or release the lock
         // (persistence, publication): a selection that stays

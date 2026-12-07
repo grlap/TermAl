@@ -3,7 +3,7 @@
 // unadmitted_worker_running (runtime-only, defaults false on restore).
 // Neither field participates in an admission/recovery predicate.
 
-use crate::acceptance_named_root_sighting::{
+use crate::acceptance::{
     engram_has_ready_named_root_continuation_for_boot,
     engram_has_settled_named_root_continuation_wait,
 };

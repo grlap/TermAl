@@ -2,19 +2,19 @@
 // receipts stay with the original run; a rejected check's disclosure is only
 // for the fresh request. Neither changes verification credit or root authority.
 
-use crate::acceptance_committed_input::{
+use crate::acceptance::committed_input::{
     AcceptanceCommittedInputDecision, AcceptanceCommittedInputRefusal,
     acceptance_committed_input_registration_unchanged, acceptance_published_registrations,
 };
-use crate::acceptance_evaluation::AcceptanceEvaluationTask;
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation::AcceptanceEvaluationTask;
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
     acceptance_evaluation_transport_error,
 };
-use crate::acceptance_evidence_selection::{
+use crate::acceptance::evidence_selection::{
     AcceptanceEvidenceIdentity, acceptance_criterion_evidence_read_timeout,
 };
-use crate::acceptance_source::ACCEPTANCE_VERIFICATION_FRAME_MAX_BYTES;
+use crate::acceptance::source::ACCEPTANCE_VERIFICATION_FRAME_MAX_BYTES;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
     engram_runtime_actor_identity,

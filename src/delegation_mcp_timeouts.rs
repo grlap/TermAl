@@ -10,7 +10,7 @@
 // which `decode_response` calls with the ordinary timeout) and the
 // safe-replay POST within a budget (`post_json_with_safe_replay_within`).
 // Does not own the server budgets these cover (`pinned_git_read.rs`,
-// `engram_source_roots.rs`, `acceptance_evaluation_api.rs`,
+// `engram_source_roots.rs`, `acceptance/evaluation_api.rs`,
 // `engram_host_adapter.rs`, the Codex child lifecycle constants), the tools
 // that make these calls (`delegation_mcp.rs`, `delegation_mcp_source_root.rs`),
 // the bridge's ordinary request wrappers
@@ -21,7 +21,7 @@
 // taking the wait it names; the rest is new, derived from the doubled
 // load-sensitive limits.
 
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::{
     ACCEPTANCE_EVALUATION_PERSIST_ACK_TIMEOUT, acceptance_evaluation_evidence_budget,
     acceptance_evaluation_request_overrun_budget, acceptance_evaluation_request_tracker_budget,
     acceptance_evaluation_submit_budget,

@@ -3,18 +3,18 @@
 // original attempt's cursors and actual-I/O quota; it is not tracker authority.
 // Lost runtime state closes recovery rather than minting another allowance.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     MAX_ACCEPTANCE_BRIEF_EVIDENCE_ENTRIES, acceptance_brief_text,
     acceptance_evaluation_payload_digest, is_citable_acceptance_locator,
 };
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, AcceptanceEvaluationSubmissionInFlight,
     AcceptanceEvaluationSubmitAuthority, acceptance_evaluation_claim_unconfirmed_locked,
     acceptance_evaluation_evidence_budget, acceptance_evaluation_project_locked,
     acceptance_evaluation_submit_authority_locked, acquire_acceptance_evaluation_permit,
     run_acceptance_evaluation_read,
 };
-use crate::acceptance_evidence_selection::{
+use crate::acceptance::evidence_selection::{
     AcceptanceAgentEvidenceBasis, AcceptanceEvidenceIdentity, AcceptanceNotesWindow,
     MAX_ACCEPTANCE_SELECTED_RECORDS, acceptance_compact_notes_carrier, acceptance_core_identity,
     validate_acceptance_selected_record,

@@ -37,7 +37,7 @@
 // src/engram_capabilities.rs); the tick thread (src/engram_retry_schedule.rs);
 // any credit, acceptance or tracker decision, which stay Engram's.
 
-use crate::acceptance_source::engram_control_request_frame_limit;
+use crate::acceptance::engram_control_request_frame_limit;
 use crate::api::file_content_hash;
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::declared_run_observer::{DeclaredRunReservation, declared_run_result_state};

@@ -1,20 +1,20 @@
 // Complete private verification metadata for the evaluator's source markers.
 // This read enumerates recorded facts; it grants no eligibility or credit.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     AcceptanceCriterionBinding, AcceptanceEvaluationEvidence, AcceptanceEvaluationTask,
     AcceptanceEvidenceVerification, EngramAcceptanceRequirementForEvaluation,
     acceptance_source_workspace, is_acceptance_tracker_word,
 };
-use crate::acceptance_evaluation_api::acceptance_evaluation_transport_error;
-use crate::acceptance_evidence_selection::{
+use crate::acceptance::evaluation_api::acceptance_evaluation_transport_error;
+use crate::acceptance::evidence_selection::{
     AcceptanceBindingEvidenceBasis, AcceptanceBindingEvidenceVerification,
     AcceptanceCriterionEvidence, AcceptanceEvidenceDiscovery,
     MAX_ACCEPTANCE_BINDING_EVIDENCE_PAGES, acceptance_binding_read_unsupported,
     acceptance_binding_source_revision, acceptance_canonical_index_unavailable,
     acceptance_criterion_evidence_read_timeout,
 };
-use crate::acceptance_source::{
+use crate::acceptance::source::{
     ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, acceptance_verification_basis_agrees,
 };
 use crate::engram_host_adapter::{

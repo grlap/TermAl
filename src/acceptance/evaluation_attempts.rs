@@ -1,14 +1,14 @@
 // Durable evaluator-attempt ownership. Reuses the existing request preparation
 // and submission fences; it does not infer tracker standing from host bindings.
 
-use crate::acceptance_evaluation::{AcceptanceEvaluationTargetSeed, acceptance_brief_text};
-use crate::acceptance_evaluation_citation_retry::AcceptanceEvaluationCitationRetry;
-use crate::acceptance_evaluation_refusal::{
+use crate::acceptance::evaluation::{AcceptanceEvaluationTargetSeed, acceptance_brief_text};
+use crate::acceptance::evaluation_citation_retry::AcceptanceEvaluationCitationRetry;
+use crate::acceptance::evaluation_refusal::{
     AcceptanceEvaluationRefusedSubmission, deserialize_acceptance_refused_submissions,
 };
-use crate::acceptance_evidence_recovery::AcceptanceUnfinishedEvidenceRead;
-use crate::acceptance_evidence_selection::AcceptanceEvidenceIdentity;
-use crate::acceptance_source::{
+use crate::acceptance::evidence_recovery::AcceptanceUnfinishedEvidenceRead;
+use crate::acceptance::evidence_selection::AcceptanceEvidenceIdentity;
+use crate::acceptance::source::{
     acceptance_attempt_source_label, deserialize_acceptance_optional_source_id,
 };
 use crate::engram_source_id::EngramSourceId;
@@ -90,7 +90,7 @@ pub(crate) struct AcceptanceEvaluationAttemptHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prepared_brief: Option<AcceptanceEvaluationPreparedBrief>,
     /// A refusal of this attempt that allowed its one re-submission
-    /// (acceptance_evaluation_citation_retry.rs).
+    /// (acceptance/evaluation_citation_retry.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) citation_retry: Option<AcceptanceEvaluationCitationRetry>,
     /// Presentation only: confirmed no-record judgments, including the refusal

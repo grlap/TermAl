@@ -24,11 +24,10 @@ mutex.
 */
 
 use crate::SessionSequence;
-use crate::acceptance_evidence_recovery::AcceptanceEvidenceRecovery;
-use crate::acceptance_named_root_sighting::{
-    EngramNamedRootContinuation, EngramNamedRootSettledKey, EngramNamingInFlightEntry,
+use crate::acceptance::{
+    AcceptanceEvidenceRecovery, AcceptanceRetiredCheckReceipt, EngramNamedRootContinuation,
+    EngramNamedRootSettledKey, EngramNamingInFlightEntry,
 };
-use crate::acceptance_retired_checks::AcceptanceRetiredCheckReceipt;
 use crate::agent_readiness::collect_agent_readiness;
 use crate::api_sse::WorkspaceFileChangeKind;
 use crate::app_boot::PersistSettlementLifetime;

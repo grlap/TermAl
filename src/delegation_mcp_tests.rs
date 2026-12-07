@@ -10,7 +10,7 @@
  */
 
 use super::*;
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::{
     TERMAL_EVALUATE_ACCEPTANCE_TOOL_DESCRIPTION, acceptance_evaluation_request_tracker_budget,
 };
 use crate::codex_delegation_release::{

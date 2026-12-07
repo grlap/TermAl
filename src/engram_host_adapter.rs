@@ -7,11 +7,10 @@
 // project settings routes, transcript mutation, or delegation lifecycle. Those
 // call this seam only after releasing the global state mutex.
 
-use crate::acceptance_named_root_sighting::{
-    EngramNamedRootContinuation, EngramNamedRootSettledKey, EngramRootNamedInTurn,
+use crate::acceptance::{
+    AcceptanceEvaluatorDefaults, EngramEvaluationCheckpoint, EngramNamedRootContinuation,
+    EngramNamedRootSettledKey, EngramRootNamedInTurn,
 };
-use crate::acceptance_settings::AcceptanceEvaluatorDefaults;
-use crate::acceptance_source::EngramEvaluationCheckpoint;
 use crate::declared_run_observer::DeclaredRunTurn;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_capabilities::{
@@ -759,7 +758,7 @@ pub(crate) enum EngramControlRequest {
     },
     /// Host-private: the initial sighting of the root a work's run binds at
     /// `run_cut` (the head when absent). Needs no routing token or bound
-    /// session (`acceptance_named_root_sighting.rs`).
+    /// session (`acceptance/named_root_sighting.rs`).
     NamedRootSightingRead {
         work_ref: String,
         run_id: String,
@@ -2540,10 +2539,10 @@ pub(crate) struct EngramSessionState {
     /// The new names this session gave during its current turn, one per
     /// claim, each with that turn's grant (`engram_source_roots.rs`): while
     /// the grant is still active and its turn did not open in the root, no
-    /// turn has (`acceptance_named_root_sighting.rs`). In memory only.
+    /// turn has (`acceptance/named_root_sighting.rs`). In memory only.
     pub(crate) roots_named_in_turn: Vec<EngramRootNamedInTurn>,
     /// Host-owned one-shot acceptance continuations keyed by queued `prompt_id`
-    /// (`acceptance_named_root_continuation.rs`). Revalidated before dispatch
+    /// (`acceptance/named_root_sighting/named_root_continuation.rs`). Revalidated before dispatch
     /// and pruned with `queued_prompts`.
     pub(crate) named_root_continuations: BTreeMap<String, EngramNamedRootContinuation>,
     /// One-shot sighting-settlement fence `(store, claim_id, generation)` so a

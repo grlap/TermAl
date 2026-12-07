@@ -2,7 +2,7 @@
 // receipt nonces and real runtime/reset/Stop ownership qualify a delivery.
 // Historical control records never authorize or delay an independent turn.
 
-use crate::acceptance_evaluation_api::acceptance_evaluation_followup_admission_locked;
+use crate::acceptance::acceptance_evaluation_followup_admission_locked;
 use crate::api::deliver_turn_dispatch;
 use crate::delegation_followup_admission::reserved_followup_is_admissible_locked;
 use crate::delegation_worker_handoff::worker_queued_followup_expanded_text;

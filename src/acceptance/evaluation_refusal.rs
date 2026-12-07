@@ -2,23 +2,23 @@
 // Local retirement ends retries while retaining the original unknown write;
 // it cannot manufacture a producer refusal or a submitted judgment.
 
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     ACCEPTANCE_EVALUATION_SUBMISSION_SCHEMA_VERSION, SubmitAcceptanceEvaluationRequest,
     SubmitAcceptanceEvaluationVerdict, acceptance_basis_word, acceptance_brief_text,
     acceptance_verdict_word,
 };
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     AcceptanceEvaluationSubmitAuthority, acceptance_evaluation_attempt_index_locked,
 };
-use crate::acceptance_evaluation_attempts::{
+use crate::acceptance::evaluation_attempts::{
     ACCEPTANCE_LOCAL_RETIREMENT_CODE, AcceptanceEvaluationAttemptHistory,
     AcceptanceEvaluationDefinitiveRefusal, MAX_ACCEPTANCE_EVALUATOR_ATTEMPTS,
 };
-use crate::acceptance_evaluation_citation_retry::{
+use crate::acceptance::evaluation_citation_retry::{
     AcceptanceCitableAlternatives, AcceptanceEvaluationCitationRetry,
     acceptance_citation_retry_allowed,
 };
-use crate::acceptance_evidence_selection::AcceptanceEvidenceIdentity;
+use crate::acceptance::evidence_selection::AcceptanceEvidenceIdentity;
 use crate::delegations::truncate_chars;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::AppState;
@@ -210,7 +210,7 @@ impl AppState {
     /// Settles a confirmed refusal of this attempt. One that names citable
     /// alternatives, on an attempt that has not used its re-submission, is
     /// kept as that retry instead of as definitive, and `true` says so
-    /// (acceptance_evaluation_citation_retry.rs).
+    /// (acceptance/evaluation_citation_retry.rs).
     pub(crate) fn record_acceptance_evaluation_refusal(
         &self,
         authority: &AcceptanceEvaluationSubmitAuthority,

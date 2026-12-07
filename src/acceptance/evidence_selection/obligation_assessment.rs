@@ -11,18 +11,18 @@
 // brief leaves, whole or named as not carried; and the requester's notice of
 // any assessment that was not read whole or not carried.
 // Does not own: which records the brief carries or how they are read
-// (acceptance_evidence_selection.rs), the brief's own sections and the order
-// in which they shrink (acceptance_evaluation.rs), or the tracker's own
+// (acceptance/evidence_selection.rs), the brief's own sections and the order
+// in which they shrink (acceptance/evaluation.rs), or the tracker's own
 // `show --note` text, which holders read through the tracker and TermAl passes
 // through untouched.
-// Split from: new code, a child module of acceptance_evidence_selection.rs beside
+// Split from: new code, a child module of acceptance/evidence_selection.rs beside
 // the exact record reads it extends.
 
 use super::{
     acceptance_criterion_evidence_read_timeout, acceptance_selected_proof_locators,
     render_acceptance_criterion_evidence,
 };
-use crate::acceptance_evaluation::{
+use crate::acceptance::evaluation::{
     AcceptanceBriefCuts, AcceptanceBriefPlan, AcceptanceEvaluationTask, AcceptanceEvaluatorBrief,
     AcceptanceOmissionDetail, MAX_ACCEPTANCE_CONTINUATION_BYTES, acceptance_brief_carried_failure,
     acceptance_brief_evidence_line, acceptance_same_session_verifications,

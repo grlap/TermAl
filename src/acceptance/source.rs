@@ -1,12 +1,12 @@
 // Private evaluation source admission and immutable subprocess handoff.
 // Identity remains the existing owner object; paths and summaries are not identities.
 
-use crate::acceptance_committed_input::AcceptanceCommittedInputAdmission;
-use crate::acceptance_evaluation::{
+use crate::acceptance::committed_input::AcceptanceCommittedInputAdmission;
+use crate::acceptance::evaluation::{
     AcceptanceEvaluationRunOutcome, acceptance_brief_text, acceptance_evaluation_payload_digest,
     acceptance_source_workspace, classify_acceptance_evaluation_run,
 };
-use crate::acceptance_evaluation_api::{
+use crate::acceptance::evaluation_api::{
     ACCEPTANCE_SOURCE_CAPTURE_LIMIT, validate_acceptance_evaluation_command_size,
 };
 use crate::engram_check_paths::{engram_exact_path_key, engram_worktree_root_path};
@@ -37,7 +37,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
 
-#[path = "engram_evaluation_checkpoint.rs"]
+#[path = "../engram_evaluation_checkpoint.rs"]
 mod engram_evaluation_checkpoint;
 pub(crate) use engram_evaluation_checkpoint::*;
 
