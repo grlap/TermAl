@@ -40,7 +40,7 @@
 
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
 use crate::codex_delegation_release::retain_followup_archive_compensation_locked;
-use crate::delegation_followup_admission::reconcile_removed_followup_prompt_locked;
+use crate::delegation_followup_admission::reconcile_removed_followup_prompt_with_submission_locked;
 use crate::delegations::{
     DelegationWaitRefresh, DetachedDelegationChildRuntime,
     consume_delegation_waits_for_stopped_parent_locked,
@@ -105,7 +105,10 @@ use crate::turn_lifecycle::{
     take_pending_engram_mcp_revocation_after_stop_failure_locked,
 };
 use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_now};
-use crate::wire::{ApiError, Author, HumanPromptSelection, SessionStatus, StateResponse};
+use crate::wire::{
+    ApiError, Author, DelegationMode, DelegationStatus, HumanPromptSelection, SessionStatus,
+    StateResponse,
+};
 use crate::wire_messages::Message;
 use anyhow::Result;
 #[cfg(test)]
@@ -460,6 +463,30 @@ impl AppState {
         if self.remote_session_target(session_id)?.is_some() {
             return self.proxy_remote_cancel_queued_prompt(session_id, prompt_id);
         }
+        // Probe the durable review mailbox off the state lock before queue
+        // removal can certify zero output for a Reviewer follow-up.
+        let review_submission_probe = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            inner
+                .find_delegation_index_by_child_session_id(session_id)
+                .and_then(|index| {
+                    let delegation = &inner.delegations[index];
+                    (delegation.mode == DelegationMode::Reviewer
+                        && delegation.status == DelegationStatus::Running
+                        && delegation.queued_followup_prompt_id.as_deref() == Some(prompt_id)
+                        && delegation.review_result_submission_attempt > 0)
+                        .then_some((
+                            delegation.id.clone(),
+                            delegation.review_result_submission_attempt,
+                        ))
+                })
+        };
+        let durable_review_submission_present = match review_submission_probe.as_ref() {
+            Some((delegation_id, attempt)) => {
+                self.durable_review_submission_present(session_id, delegation_id, *attempt)
+            }
+            None => false,
+        };
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let index = inner
             .find_visible_session_index(session_id)
@@ -504,7 +531,26 @@ impl AppState {
         let lifecycle = if removed_history {
             None
         } else {
-            reconcile_removed_followup_prompt_locked(&mut inner, session_id, prompt_id)
+            let durable_submission_for_current = inner
+                .find_delegation_index_by_child_session_id(session_id)
+                .is_some_and(|delegation_index| {
+                    let delegation = &inner.delegations[delegation_index];
+                    delegation.mode == DelegationMode::Reviewer
+                        && delegation.status == DelegationStatus::Running
+                        && delegation.queued_followup_prompt_id.as_deref() == Some(prompt_id)
+                        && (durable_review_submission_present
+                            || review_submission_probe.as_ref()
+                                != Some(&(
+                                    delegation.id.clone(),
+                                    delegation.review_result_submission_attempt,
+                                )))
+                });
+            reconcile_removed_followup_prompt_with_submission_locked(
+                &mut inner,
+                session_id,
+                prompt_id,
+                durable_submission_for_current,
+            )
         };
         let detached = if lifecycle.is_some() {
             let delegation = inner

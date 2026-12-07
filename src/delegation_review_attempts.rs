@@ -7,11 +7,15 @@ use crate::delegation_review_custody::{
     review_capacity_error, review_publication_head, review_slot_rows_on,
 };
 use crate::delegation_review_results::{
+    DELEGATION_REVIEW_RESULT_SCHEMA_VERSION, delegation_result_from_review_envelope,
     delegation_review_result_idempotency_key, validated_review_submission_envelope,
 };
 use crate::delegations::{
-    delegation_child_authoritative_output, delegation_child_output_before_prompt,
-    delegation_is_terminal, delegation_result_for_policy, delegation_result_output_page,
+    FOLLOWUP_CANCELED_BEFORE_START_SUMMARY, delegation_child_authoritative_output_for_delegation,
+    delegation_child_authoritative_output_for_delegation_before_prompt, delegation_is_terminal,
+    delegation_result_for_policy, delegation_result_for_record_in_state,
+    delegation_result_for_record_in_state_before_prompt, delegation_result_output_is_summary_only,
+    delegation_result_output_page, delegation_uses_transcript_completeness_provenance,
     find_parent_delegation_index_locked, validate_delegation_result_output_page,
 };
 use crate::federation_crypto::{federation_mac, federation_random};
@@ -22,8 +26,8 @@ use crate::mailboxes::{
 use crate::state::{AppState, StateInner};
 use crate::wire::{
     ApiError, DelegationMode, DelegationRecord, DelegationResult, DelegationResultOutputResponse,
-    DelegationResultResponse, DelegationResultSelection, DelegationStatus, DelegationWritePolicy,
-    RetainedReviewAttemptIdentity,
+    DelegationResultResponse, DelegationResultSelection, DelegationReviewMailboxResult,
+    DelegationStatus, DelegationWritePolicy, RetainedReviewAttemptIdentity,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
@@ -79,6 +83,12 @@ pub(crate) struct ReviewAttemptSnapshot {
     pub(crate) write_policy: DelegationWritePolicy,
     pub(crate) result: DelegationResult,
     pub(crate) provenance: ReviewAttemptProvenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) confirmed_no_output: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) structured_result_promoted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) original_output_unavailable: Option<bool>,
     original_submission_body: Option<String>,
     pub(crate) raw_output: Option<String>,
 }
@@ -309,24 +319,43 @@ pub(crate) fn review_snapshot_matches_before_prompt(
         return false;
     };
     let current = &inner.delegations[index];
+    let current_raw = if delegation_result_output_is_summary_only(current) {
+        None
+    } else {
+        inner
+            .find_session_index(&current.child_session_id)
+            .and_then(|i| {
+                delegation_child_authoritative_output_for_delegation_before_prompt(
+                    &inner.sessions[i].session,
+                    current,
+                    admitted_prompt,
+                )
+            })
+    };
+    let current_confirmed_no_output = (delegation_uses_transcript_completeness_provenance(current)
+        && current.attempt.failed_without_output)
+        .then_some(true);
+    let current_structured_result_promoted = (current.status == DelegationStatus::Failed)
+        .then_some(
+            current.review_result_schema_version == Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION),
+        );
+    let current_original_output_unavailable =
+        current.attempt.original_output_unavailable.then_some(true);
+    let (normalized_snapshot_result, _) = normalize_retained_review_attempt_delivery(snapshot);
     current.parent_session_id == snapshot.parent_session_id
         && review_original_project_locked(inner, current) == snapshot.original_project_id.as_deref()
         && current.child_session_id == snapshot.child_session_id
         && current.review_result_submission_attempt == snapshot.submission_attempt
         && current.write_policy == snapshot.write_policy
-        && current.result.as_ref() == Some(&snapshot.result)
+        && delegation_result_for_record_in_state_before_prompt(inner, current, admitted_prompt)
+            .as_deref()
+            == Some(&normalized_snapshot_result)
         && current.status == snapshot.result.status
         && delegation_is_terminal(current.status)
-        && inner
-            .find_session_index(&current.child_session_id)
-            .and_then(|i| {
-                delegation_child_output_before_prompt(
-                    &inner.sessions[i].session,
-                    current.status,
-                    admitted_prompt,
-                )
-            })
-            == snapshot.raw_output.as_deref()
+        && current_confirmed_no_output == snapshot.confirmed_no_output
+        && current_structured_result_promoted == snapshot.structured_result_promoted
+        && current_original_output_unavailable == snapshot.original_output_unavailable
+        && current_raw == snapshot.raw_output.as_deref()
 }
 
 impl AppState {
@@ -787,7 +816,7 @@ impl AppState {
         delegation: &str,
         attempt: u32,
     ) -> Result<ReviewAttemptSnapshot, ApiError> {
-        let (cut, raw_output) = {
+        let (cut, normalized_result, raw_output) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let index = find_parent_delegation_index_locked(&inner, parent, delegation)?;
             let record = &inner.delegations[index];
@@ -806,13 +835,23 @@ impl AppState {
             if attempt > MAX_RETAINED_REVIEW_ATTEMPTS {
                 return Err(review_capacity_error());
             }
-            let raw = inner
-                .find_session_index(&record.child_session_id)
-                .and_then(|i| {
-                    delegation_child_authoritative_output(&inner.sessions[i].session, record.status)
-                })
-                .map(str::to_owned);
-            (record.clone(), raw)
+            let raw = if delegation_result_output_is_summary_only(record) {
+                None
+            } else {
+                inner
+                    .find_session_index(&record.child_session_id)
+                    .and_then(|i| {
+                        delegation_child_authoritative_output_for_delegation(
+                            &inner.sessions[i].session,
+                            record,
+                        )
+                    })
+                    .map(str::to_owned)
+            };
+            let normalized = delegation_result_for_record_in_state(&inner, record)
+                .map(|result| result.into_owned())
+                .unwrap_or_else(|| record.result.clone().expect("checked terminal result"));
+            (record.clone(), normalized, raw)
         };
         let submission = self
             .mailbox_store
@@ -831,6 +870,13 @@ impl AppState {
             )
             .is_ok()
         });
+        let confirmed_no_output = (delegation_uses_transcript_completeness_provenance(&cut)
+            && cut.attempt.failed_without_output)
+            .then_some(true);
+        let structured_result_promoted = (cut.status == DelegationStatus::Failed).then_some(
+            cut.review_result_schema_version == Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION),
+        );
+        let original_output_unavailable = cut.attempt.original_output_unavailable.then_some(true);
         Ok(ReviewAttemptSnapshot {
             project_basis_recorded: true,
             original_project_id: {
@@ -844,7 +890,7 @@ impl AppState {
             child_session_id: cut.child_session_id,
             submission_attempt: attempt,
             write_policy: cut.write_policy,
-            result: cut.result.expect("checked terminal result"),
+            result: normalized_result,
             provenance: ReviewAttemptProvenance {
                 submission: if valid {
                     "validated"
@@ -857,6 +903,9 @@ impl AppState {
                 submission_message_id: submission.as_ref().map(|record| record.message_id.clone()),
                 raw_output_available: raw_output.is_some(),
             },
+            confirmed_no_output,
+            structured_result_promoted,
+            original_output_unavailable,
             original_submission_body: submission.map(|record| record.body),
             raw_output,
         })
@@ -1484,16 +1533,16 @@ impl AppState {
             ));
         }
         let revision = self.inner.lock().expect("state mutex poisoned").revision;
+        let (result, provenance) = normalize_retained_review_attempt_delivery(&snapshot);
         Ok(DelegationResultResponse {
             retained_review_attempts: Vec::new(),
             retained_review_attempts_error: None,
             review_attempt_state: Some(self.review_attempt_read_state(&snapshot, &id)),
             revision,
-            result: delegation_result_for_policy(&snapshot.result, &snapshot.write_policy)
-                .into_owned(),
+            result,
             submission_attempt: Some(attempt),
             result_id: Some(id),
-            review_attempt_provenance: Some(snapshot.provenance),
+            review_attempt_provenance: Some(provenance),
             acceptance_evaluation: None,
             server_instance_id: self.server_instance_id.clone(),
         })
@@ -1542,7 +1591,13 @@ impl AppState {
                 "retained review result identity does not match",
             ));
         }
-        let output = snapshot.raw_output.as_deref().ok_or_else(|| {
+        let (_, provenance) = normalize_retained_review_attempt_delivery(&snapshot);
+        let output = if provenance.raw_output_available {
+            snapshot.raw_output.as_deref()
+        } else {
+            None
+        }
+        .ok_or_else(|| {
             ApiError::not_found(
                 "raw output was unavailable at the retained terminal cut; no summary fallback",
             )
@@ -1565,4 +1620,83 @@ impl AppState {
             server_instance_id: self.server_instance_id.clone(),
         })
     }
+}
+
+fn retained_review_result_is_promoted_structured(snapshot: &ReviewAttemptSnapshot) -> bool {
+    if snapshot.result.status == DelegationStatus::Canceled {
+        return false;
+    }
+    if let Some(promoted) = snapshot.structured_result_promoted {
+        return promoted;
+    }
+    if snapshot.provenance.submission != "validated" {
+        return false;
+    }
+    let Some(body) = snapshot.original_submission_body.as_deref() else {
+        return false;
+    };
+    let Ok(envelope) = serde_json::from_str::<DelegationReviewMailboxResult>(body) else {
+        return false;
+    };
+    let expected = delegation_result_from_review_envelope(&envelope);
+    expected.status == snapshot.result.status
+        && expected.summary == snapshot.result.summary
+        && expected.findings == snapshot.result.findings
+        && expected.findings_incomplete == snapshot.result.findings_incomplete
+}
+
+/// Applies conservative delivery rules to retained unstructured Failed/Canceled
+/// Reviewer attempts without mutating the stored snapshot identity.
+fn normalize_retained_review_attempt_delivery(
+    snapshot: &ReviewAttemptSnapshot,
+) -> (DelegationResult, ReviewAttemptProvenance) {
+    let mut result =
+        delegation_result_for_policy(&snapshot.result, &snapshot.write_policy).into_owned();
+    let mut provenance = snapshot.provenance.clone();
+    let unstructured_non_completed = result.status == DelegationStatus::Canceled
+        || (result.status == DelegationStatus::Failed
+            && !retained_review_result_is_promoted_structured(snapshot));
+    if unstructured_non_completed {
+        let unstarted_followup_cancel = result.status == DelegationStatus::Canceled
+            && result.summary == FOLLOWUP_CANCELED_BEFORE_START_SUMMARY;
+        let confirmed_no_output = snapshot.confirmed_no_output == Some(true);
+        let legacy_unconfirmed_cancel = result.status == DelegationStatus::Canceled
+            && !confirmed_no_output
+            && result.findings_incomplete.is_none()
+            && !unstarted_followup_cancel;
+        let legacy_unconfirmed_failed_followup = result.status == DelegationStatus::Failed
+            && snapshot.submission_attempt > 1
+            && snapshot.confirmed_no_output.is_none()
+            && snapshot.structured_result_promoted.is_none()
+            && snapshot.result.findings_incomplete != Some(true);
+        if unstarted_followup_cancel
+            && provenance.submission == "missing"
+            && (confirmed_no_output || result.findings_incomplete != Some(true))
+        {
+            if result.findings_incomplete.is_none() {
+                result.findings_incomplete = Some(false);
+            }
+            provenance.raw_output_available = false;
+            result.original_output_unavailable = Some(true);
+        } else {
+            if !confirmed_no_output && result.findings_incomplete != Some(true) {
+                result.findings_incomplete = Some(true);
+            }
+            if legacy_unconfirmed_cancel
+                || unstarted_followup_cancel
+                || legacy_unconfirmed_failed_followup
+            {
+                provenance.raw_output_available = false;
+                result.original_output_unavailable = Some(true);
+            } else if snapshot.raw_output.is_none() {
+                provenance.raw_output_available = false;
+                result.original_output_unavailable = Some(true);
+            }
+        }
+    }
+    if snapshot.original_output_unavailable == Some(true) {
+        provenance.raw_output_available = false;
+        result.original_output_unavailable = Some(true);
+    }
+    (result, provenance)
 }

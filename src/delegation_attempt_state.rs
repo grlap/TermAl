@@ -12,7 +12,7 @@ use crate::delegations::{
 };
 use crate::engram_control_mode::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::prompt_delivery::{PromptDeliveryDisposition, ProviderHandoffOutcome};
 use crate::queued_prompt_durability::queued_prompt_held_for_durability;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
@@ -108,6 +108,41 @@ pub(crate) fn delegation_hold_is_live(inner: &StateInner, record: &DelegationRec
         .find_session_index(&record.child_session_id)
         .and_then(|index| delegation_child_hold(&inner.sessions[index]))
         .is_some_and(|live| live.prompt_id == hold.prompt_id)
+}
+
+/// Whether the child has not yet handed off the current delegation attempt to
+/// its provider, computed directly from live child state under the caller's
+/// lock rather than cached `attempt.pending_start` / `attempt.hold` fields.
+pub(crate) fn delegation_attempt_live_before_provider_handoff(
+    inner: &StateInner,
+    delegation: &DelegationRecord,
+    followup_awaits_first_turn: bool,
+) -> bool {
+    if delegation.status != DelegationStatus::Running {
+        return false;
+    }
+    let child = inner
+        .find_session_index(&delegation.child_session_id)
+        .map(|index| &inner.sessions[index]);
+    followup_awaits_first_turn
+        || child.is_some_and(|child| {
+            delegation_child_hold(child).is_some()
+                || delegation_child_admitting(child)
+                || child
+                    .provider_handoff_observations
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|prepared| {
+                        prepared.turn_generation == child.active_turn_generation
+                    })
+                || child
+                    .provider_handoff_observations
+                    .rows
+                    .iter()
+                    .rev()
+                    .find(|row| row.attempt == child.active_turn_generation)
+                    .is_some_and(|row| matches!(row.outcome, ProviderHandoffOutcome::EnqueueFailed))
+        })
 }
 
 /// Clears what a terminal record no longer has: a hold and a pending start.

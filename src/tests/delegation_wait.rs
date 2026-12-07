@@ -5642,3 +5642,3151 @@ fn fan_in_preserves_later_delegation_findings_unavailability_and_holds_within_bu
     );
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
+
+#[test]
+fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavailability() {
+    let find_fan_in_prompt = |state: &AppState, parent_id: &str, title: &str| -> String {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == parent_id)
+            .expect("parent session should exist");
+        parent
+            .session
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains(title) => Some(text.clone()),
+                _ => None,
+            })
+            .or_else(|| {
+                parent
+                    .queued_prompts
+                    .iter()
+                    .rev()
+                    .map(|queued| queued.pending_prompt.text.clone())
+                    .find(|text| text.contains(title))
+            })
+            .unwrap_or_else(|| panic!("parent should receive fan-in prompt `{title}`"))
+    };
+
+    // Case 1: Stop-conflict cancellation after a Reviewer emitted a High
+    // finding packet before structured submission must mark findings incomplete
+    // (never Findings: None) while paged output remains retrievable, and must
+    // disclose originalOutputUnavailable after child deletion.
+    let state = test_app_state();
+    install_delegation_codex_runtime(&state, "cancel-stop-conflict-reviewer");
+    let parent_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Review cancellation findings.".to_owned(),
+                title: Some("Stop-conflict canceled reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("reviewer delegation should be created");
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Canceled reviewer fan-in".to_owned()),
+            },
+        )
+        .expect("wait should be scheduled");
+
+    let high_packet = "## Result\n\nStatus: completed\n\nSummary:\nFound one High issue before structured submission.\n\nFindings:\n- **High · `src/lib.rs:77` — Canceled reviewer prose finding must not become None.**\n\nChanged files:\n- None";
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .expect("child session should exist");
+        let msg_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Stopping;
+        child.runtime_stop_in_progress = true;
+    }
+
+    let canceled = state
+        .cancel_delegation(&parent_id, &created.delegation.id)
+        .expect("cancel_delegation should settle on stop conflict");
+    assert_eq!(canceled.delegation.status, DelegationStatus::Canceled);
+    let cancel_result = canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("canceled reviewer should include compact result");
+    assert_eq!(cancel_result.status, DelegationStatus::Canceled);
+    assert_eq!(cancel_result.findings_incomplete, Some(true));
+    assert_eq!(cancel_result.original_output_unavailable, None);
+
+    let compact = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .expect("compact result should be readable");
+    assert_eq!(compact.result.status, DelegationStatus::Canceled);
+    assert_eq!(compact.result.findings_incomplete, Some(true));
+    assert_eq!(compact.result.original_output_unavailable, None);
+
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .expect("paged original output should remain readable");
+    assert!(!raw.summary_fallback);
+    assert!(raw.complete);
+    assert_eq!(raw.output, high_packet);
+
+    let fan_in_prompt = find_fan_in_prompt(&state, &parent_id, "Canceled reviewer fan-in");
+    assert!(
+        fan_in_prompt
+            .contains("- Findings incomplete. Read the original with `termal_get_session_result`"),
+        "canceled reviewer fan-in must direct reader to retrievable original output: {fan_in_prompt}"
+    );
+    assert!(
+        !fan_in_prompt.contains("Findings:\n- None"),
+        "canceled reviewer fan-in must never report Findings: None while original has findings: {fan_in_prompt}"
+    );
+
+    // Deleting the canceled Reviewer child later must project
+    // originalOutputUnavailable: true and replace the live paging locator.
+    state
+        .kill_session(&created.delegation.child_session_id)
+        .expect("child deletion should succeed");
+    let after_delete = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .expect("compact result should remain readable after child deletion");
+    assert_eq!(after_delete.result.findings_incomplete, Some(true));
+    assert_eq!(after_delete.result.original_output_unavailable, Some(true));
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Canceled deleted reviewer fan-in".to_owned()),
+            },
+        )
+        .expect("post-delete wait should fire immediately");
+    let deleted_fan_in = find_fan_in_prompt(&state, &parent_id, "Canceled deleted reviewer fan-in");
+    assert!(
+        deleted_fan_in.contains("Original child output is unavailable on the host")
+            && deleted_fan_in.contains("The original child transcript is unavailable on the host")
+            && deleted_fan_in.contains("Findings incomplete."),
+        "deleted canceled reviewer fan-in must disclose unavailable original: {deleted_fan_in}"
+    );
+    assert!(!deleted_fan_in.contains("Read the original with `termal_get_session_result`"));
+    assert!(!deleted_fan_in.contains("Findings:\n- None"));
+
+    // Case 2: Normal stop appends a stop marker after a Reviewer emitted a
+    // High finding before structured submission -> StopMarkerMasked guidance.
+    let masked_state = test_app_state();
+    install_delegation_codex_runtime(&masked_state, "cancel-normal-reviewer");
+    let masked_parent = test_session_id(&masked_state, Agent::Codex);
+    let masked = masked_state
+        .create_read_only_delegation(
+            &masked_parent,
+            CreateDelegationRequest {
+                prompt: "Review normal cancellation.".to_owned(),
+                title: Some("Normal canceled reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("normal reviewer delegation should be created");
+    masked_state
+        .create_delegation_wait(
+            &masked_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![masked.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Normal canceled reviewer fan-in".to_owned()),
+            },
+        )
+        .expect("wait should be scheduled");
+    {
+        let mut inner = masked_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&masked.delegation.child_session_id)
+            .expect("child session should exist");
+        let msg_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let stop_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: stop_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Turn stopped by user.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Stopping;
+        child.runtime_stop_in_progress = true;
+    }
+    let masked_canceled = masked_state
+        .cancel_delegation(&masked_parent, &masked.delegation.id)
+        .expect("normal cancel should settle");
+    assert_eq!(
+        masked_canceled.delegation.status,
+        DelegationStatus::Canceled
+    );
+    assert_eq!(
+        masked_canceled
+            .delegation
+            .result
+            .as_ref()
+            .and_then(|result| result.findings_incomplete),
+        Some(true)
+    );
+    let masked_fan_in = find_fan_in_prompt(
+        &masked_state,
+        &masked_parent,
+        "Normal canceled reviewer fan-in",
+    );
+    assert!(
+        masked_fan_in.contains("Findings incomplete.")
+            && masked_fan_in
+                .contains("Pre-stop assistant output may exist before the host stop marker")
+            && masked_fan_in.contains(&masked.delegation.child_session_id),
+        "stop-marker masked canceled reviewer must direct inspection to child session: {masked_fan_in}"
+    );
+    assert!(!masked_fan_in.contains("Findings:\n- None"));
+
+    // Case 3: Removing a running Reviewer child after it emitted partial prose
+    // before structured submission must mark findings_incomplete + unavailable.
+    let removed_state = test_app_state();
+    let removed_parent = test_session_id(&removed_state, Agent::Codex);
+    let removed = removed_state
+        .create_read_only_delegation(
+            &removed_parent,
+            CreateDelegationRequest {
+                prompt: "Review before child removal.".to_owned(),
+                title: Some("Removed running reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("reviewer delegation should be created");
+    removed_state
+        .create_delegation_wait(
+            &removed_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![removed.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Removed reviewer fan-in".to_owned()),
+            },
+        )
+        .expect("wait should be scheduled");
+    {
+        let mut inner = removed_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&removed.delegation.child_session_id)
+            .expect("child session should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Partial High finding before reviewer child session removal.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+    }
+    removed_state
+        .kill_session(&removed.delegation.child_session_id)
+        .expect("removing reviewer child should succeed");
+    let removed_compact = removed_state
+        .get_delegation_result(&removed_parent, &removed.delegation.id)
+        .expect("compact result should be readable");
+    assert_eq!(removed_compact.result.status, DelegationStatus::Failed);
+    assert_eq!(removed_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        removed_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    let removed_fan_in =
+        find_fan_in_prompt(&removed_state, &removed_parent, "Removed reviewer fan-in");
+    assert!(removed_fan_in.contains("Findings incomplete."));
+    assert!(removed_fan_in.contains("Original child output is unavailable on the host"));
+    assert!(!removed_fan_in.contains("Findings:\n- None"));
+
+    // Case 4 (M1): Canceling a Reviewer that already submitted a provisional
+    // structured review (with findings, without prose) after a normal stop
+    // marker must mark findings_incomplete == Some(true),
+    // originalOutputUnavailable == Some(true), AND return summaryFallback: true
+    // on paged output instead of paging the stop marker.
+    let (prov_state, _sender, prov_parent) = mailbox_test_state();
+    let (prov_id, prov_child) = install_required_review_delegation(&prov_state, &prov_parent);
+    let mut prov_req = structured_review_request();
+    prov_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/auth.rs".to_owned()),
+        line: Some(18),
+        message: "Provisional High finding before cancel.".to_owned(),
+    }];
+    prov_state
+        .submit_delegation_review_result(&prov_child, prov_req)
+        .expect("provisional structured submission should succeed");
+    {
+        let mut inner = prov_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&prov_child)
+            .expect("provisional child should exist");
+        let stop_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: stop_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Turn stopped by user.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&prov_id)
+            .expect("delegation should exist");
+        mark_delegation_canceled_locked(
+            &mut inner,
+            index,
+            Some("Canceled before settle.".to_owned()),
+        );
+    }
+    let prov_compact = prov_state
+        .get_delegation_result(&prov_parent, &prov_id)
+        .expect("canceled provisional reviewer compact result should be readable");
+    assert_eq!(prov_compact.result.status, DelegationStatus::Canceled);
+    assert_eq!(prov_compact.result.findings_incomplete, Some(true));
+    assert_eq!(prov_compact.result.original_output_unavailable, Some(true));
+    let prov_paged = prov_state
+        .get_delegation_result_output(&prov_parent, &prov_id, 0, 4096)
+        .expect("paged output should return summary fallback");
+    assert!(
+        prov_paged.summary_fallback,
+        "normal cancel after provisional submission with no prose must return summaryFallback: true"
+    );
+    assert_eq!(prov_paged.output, prov_compact.result.summary);
+
+    // Case 5: Quiet Reviewer canceled before emitting any prose or provisional
+    // submission cleanly reports findings_incomplete == Some(false) and None.
+    let quiet_state = test_app_state();
+    install_delegation_codex_runtime(&quiet_state, "cancel-quiet-reviewer");
+    let quiet_parent = test_session_id(&quiet_state, Agent::Codex);
+    let quiet = quiet_state
+        .create_read_only_delegation(
+            &quiet_parent,
+            CreateDelegationRequest {
+                prompt: "Quiet reviewer cancel control.".to_owned(),
+                title: Some("Quiet canceled reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("quiet reviewer delegation should be created");
+    quiet_state
+        .create_delegation_wait(
+            &quiet_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![quiet.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Quiet canceled reviewer fan-in".to_owned()),
+            },
+        )
+        .expect("quiet wait should be scheduled");
+    {
+        let mut inner = quiet_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&quiet.delegation.child_session_id)
+            .expect("quiet child session should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("quiet child should be mutable");
+        child.session.status = SessionStatus::Stopping;
+        child.runtime_stop_in_progress = true;
+    }
+    let quiet_canceled = quiet_state
+        .cancel_delegation(&quiet_parent, &quiet.delegation.id)
+        .expect("quiet cancel should settle");
+    assert_eq!(quiet_canceled.delegation.status, DelegationStatus::Canceled);
+    assert_eq!(
+        quiet_canceled
+            .delegation
+            .result
+            .as_ref()
+            .and_then(|result| result.findings_incomplete),
+        Some(false)
+    );
+    let quiet_fan_in = find_fan_in_prompt(
+        &quiet_state,
+        &quiet_parent,
+        "Quiet canceled reviewer fan-in",
+    );
+    assert!(quiet_fan_in.contains("Findings:\n- None"));
+    assert!(!quiet_fan_in.contains("Findings incomplete"));
+
+    // Case 6a (M2): Durable mailbox submission committed while the child is still
+    // Active (paused before record_delegation_review_submission) must not allow
+    // cancel_delegation to certify zero findings; and a late record call on that
+    // canceled record must keep it fail-closed while still returning conflict.
+    let (race_state, _race_sender, race_parent) = mailbox_test_state();
+    let (race_id, race_child) = install_required_review_delegation(&race_state, &race_parent);
+    race_state
+        .create_delegation_wait(
+            &race_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![race_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Raced durable submission cancel fan-in".to_owned()),
+            },
+        )
+        .expect("race wait should be scheduled");
+    let mut race_req = structured_review_request();
+    race_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/race.rs".to_owned()),
+        line: Some(42),
+        message: "Durable High finding racing cancellation.".to_owned(),
+    }];
+    let validated_race = race_state
+        .validate_delegation_review_submission(&race_child, race_req)
+        .expect("race submission should validate");
+    let race_body = serde_json::to_string(&validated_race.envelope).expect("envelope JSON");
+    race_state
+        .mailbox_store
+        .append_delegation_review_result(&MailboxAppendInput {
+            sender_session_id: validated_race.child_session_id.clone(),
+            sender_name: validated_race.sender_name.clone(),
+            target_session_id: validated_race.parent_session_id.clone(),
+            target_name: validated_race.target_name.clone(),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!(
+                "{}:{}",
+                validated_race.delegation_id, validated_race.submission_attempt
+            )),
+            body: race_body,
+            idempotency_key: delegation_review_result_idempotency_key(
+                &validated_race.delegation_id,
+                validated_race.submission_attempt,
+            ),
+        })
+        .expect("durable mailbox append should succeed before record step");
+    // Child has an active runtime (turn in progress) when cancel_delegation runs
+    // between mailbox append and record_delegation_review_submission.
+    let (race_runtime, _race_rx) = test_claude_runtime_handle("race-reviewer");
+    {
+        let mut inner = race_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&race_child)
+            .expect("race child should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("race child should be mutable");
+        child.runtime = SessionRuntime::Claude(race_runtime);
+        child.session.status = SessionStatus::Active;
+    }
+    let race_canceled = race_state
+        .cancel_delegation(&race_parent, &race_id)
+        .expect("cancel during durable submission window should settle");
+    assert_eq!(race_canceled.delegation.status, DelegationStatus::Canceled);
+    let race_result = race_canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("canceled raced delegation should include compact result");
+    assert_eq!(race_result.findings_incomplete, Some(true));
+    assert_eq!(race_result.original_output_unavailable, Some(true));
+    let race_fan_in = find_fan_in_prompt(
+        &race_state,
+        &race_parent,
+        "Raced durable submission cancel fan-in",
+    );
+    assert!(race_fan_in.contains("Findings incomplete."));
+    assert!(!race_fan_in.contains("Findings:\n- None"));
+    let late_err = race_state
+        .record_delegation_review_submission(&validated_race)
+        .expect_err("late record on canceled delegation must still return conflict");
+    assert_eq!(late_err.status, StatusCode::CONFLICT);
+    let race_compact_after_late = race_state
+        .get_delegation_result(&race_parent, &race_id)
+        .expect("compact result should remain readable after late record");
+    assert_eq!(
+        race_compact_after_late.result.findings_incomplete,
+        Some(true)
+    );
+    assert_eq!(
+        race_compact_after_late.result.original_output_unavailable,
+        Some(true)
+    );
+
+    // Case 6b (M1/M2): Validated submission paused BEFORE mailbox append while
+    // cancel_delegation runs (mailbox read returns Ok(None), but the in-flight
+    // submission guard is live). Cancellation AND its queued fan-in must
+    // immediately fail closed instead of certifying zero findings, and the
+    // subsequent append + record call still returns CONFLICT while keeping
+    // fail-closed provenance.
+    let (late_state, _late_sender, late_parent) = mailbox_test_state();
+    let (late_id, late_child) = install_required_review_delegation(&late_state, &late_parent);
+    late_state
+        .create_delegation_wait(
+            &late_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![late_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("In-flight pre-append cancel fan-in".to_owned()),
+            },
+        )
+        .expect("late wait should be scheduled");
+    let (late_runtime, _late_rx) = test_claude_runtime_handle("late-race-reviewer");
+    {
+        let mut inner = late_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&late_child)
+            .expect("late child should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("late child should be mutable");
+        child.runtime = SessionRuntime::Claude(late_runtime);
+        child.session.status = SessionStatus::Active;
+    }
+    let mut late_req = structured_review_request();
+    late_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/late_race.rs".to_owned()),
+        line: Some(7),
+        message: "In-flight High finding paused before mailbox append.".to_owned(),
+    }];
+    let validated_late = late_state
+        .validate_delegation_review_submission(&late_child, late_req)
+        .expect("late submission should validate before cancel");
+    let late_canceled = late_state
+        .cancel_delegation(&late_parent, &late_id)
+        .expect("cancel while validated submission is in flight must settle");
+    assert_eq!(late_canceled.delegation.status, DelegationStatus::Canceled);
+    let late_cancel_result = late_canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("canceled delegation with in-flight submission should have compact result");
+    assert_eq!(late_cancel_result.findings_incomplete, Some(true));
+    assert_eq!(late_cancel_result.original_output_unavailable, Some(true));
+    let late_fan_in = find_fan_in_prompt(
+        &late_state,
+        &late_parent,
+        "In-flight pre-append cancel fan-in",
+    );
+    assert!(late_fan_in.contains("Findings incomplete."));
+    assert!(!late_fan_in.contains("Findings:\n- None"));
+    let late_persist_err = late_state
+        .persist_validated_delegation_review_submission(&validated_late)
+        .expect_err("persisting paused submission after cancel must still return conflict");
+    assert_eq!(late_persist_err.status, StatusCode::CONFLICT);
+    drop(validated_late);
+    assert!(
+        late_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned")
+            .in_flight_delegation_review_submissions
+            .is_empty(),
+        "dropping validated submission must clear in-flight tracking"
+    );
+    let late_compact = late_state
+        .get_delegation_result(&late_parent, &late_id)
+        .expect("compact result should remain readable after late persist conflict");
+    assert_eq!(late_compact.result.findings_incomplete, Some(true));
+    assert_eq!(late_compact.result.original_output_unavailable, Some(true));
+
+    // Case 7 (M3): Legacy pre-Wave-11 canceled Reviewer (findings_incomplete: None,
+    // failed_without_output: false) queried via BOTH default and attempt-selected
+    // reads must mark findings_incomplete == Some(true), report
+    // originalOutputUnavailable == Some(true) + rawOutputAvailable == false, and
+    // refuse to page unattributed High prose via get_delegation_result_output_selected.
+    let (legacy_state, _legacy_sender, legacy_parent) = mailbox_test_state();
+    let (legacy_id, legacy_child) =
+        install_required_review_delegation(&legacy_state, &legacy_parent);
+    {
+        let mut inner = legacy_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&legacy_child)
+            .expect("legacy child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&legacy_id)
+            .expect("legacy delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.status = DelegationStatus::Canceled;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: legacy_id.clone(),
+            child_session_id: legacy_child.clone(),
+            status: DelegationStatus::Canceled,
+            summary: "Delegation canceled.".to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: None,
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let legacy_default = legacy_state
+        .get_delegation_result(&legacy_parent, &legacy_id)
+        .expect("default read on legacy canceled reviewer should succeed");
+    assert_eq!(legacy_default.result.findings_incomplete, Some(true));
+    assert_eq!(
+        legacy_default.result.original_output_unavailable,
+        Some(true)
+    );
+    let legacy_selected = legacy_state
+        .get_delegation_result_selected(
+            &legacy_parent,
+            &legacy_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: None,
+            },
+        )
+        .expect("attempt-selected read on legacy canceled reviewer should succeed");
+    assert_eq!(legacy_selected.result.findings_incomplete, Some(true));
+    assert_eq!(
+        legacy_selected.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        !legacy_selected
+            .review_attempt_provenance
+            .as_ref()
+            .expect("retained provenance")
+            .raw_output_available,
+        "attempt-selected read on legacy canceled reviewer must withhold unattributed raw output"
+    );
+    let legacy_selected_output_err = legacy_state
+        .get_delegation_result_output_selected(
+            &legacy_parent,
+            &legacy_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: legacy_selected.result_id.clone(),
+            },
+        )
+        .expect_err("attempt-selected paging must refuse unattributed legacy canceled prose");
+    assert_eq!(legacy_selected_output_err.status, StatusCode::NOT_FOUND);
+
+    // Case 8 (M4): Budgeted (>64 KiB) fan-in containing an unstructured failed
+    // Reviewer must keep submissionAttempt pinning with retention-refusal
+    // fallback and resultId paging guidance so a subsequent follow-up cannot
+    // hijack recovery links.
+    let budget_state = test_app_state();
+    install_delegation_codex_runtime(&budget_state, "budget-unstructured-reviewer");
+    let budget_parent = test_session_id(&budget_state, Agent::Codex);
+    let verbose_sibling = budget_state
+        .create_read_only_delegation(
+            &budget_parent,
+            CreateDelegationRequest {
+                prompt: "Verbose sibling reviewer.".to_owned(),
+                title: Some("Verbose sibling reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("verbose sibling should be created");
+    let unstructured_failed = budget_state
+        .create_read_only_delegation(
+            &budget_parent,
+            CreateDelegationRequest {
+                prompt: "Failed unstructured reviewer.".to_owned(),
+                title: Some("Failed unstructured reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("unstructured failed reviewer should be created");
+    let large_note = "Verbose sibling detail ".repeat(700);
+    {
+        let mut inner = budget_state.inner.lock().expect("state mutex poisoned");
+        let sibling_index = inner
+            .find_delegation_index(&verbose_sibling.delegation.id)
+            .expect("sibling should exist");
+        let sibling_record = &mut inner.delegations[sibling_index];
+        sibling_record.status = DelegationStatus::Completed;
+        sibling_record.review_result_submission_attempt = 1;
+        sibling_record.completed_at = Some(stamp_now());
+        sibling_record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: verbose_sibling.delegation.id.clone(),
+            child_session_id: verbose_sibling.delegation.child_session_id.clone(),
+            status: DelegationStatus::Completed,
+            summary: "Verbose sibling completed cleanly.".to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: (0..5).map(|i| format!("Note {i}: {large_note}")).collect(),
+        });
+        let failed_child_index = inner
+            .find_session_index(&unstructured_failed.delegation.child_session_id)
+            .expect("failed child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[failed_child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let failed_index = inner
+            .find_delegation_index(&unstructured_failed.delegation.id)
+            .expect("failed reviewer should exist");
+        mark_delegation_failed_locked(&mut inner, failed_index, "Reviewer runtime errored.");
+    }
+    let budget_wait = DelegationWaitRecord {
+        id: "wait-budget-unstructured-reviewer".to_owned(),
+        parent_session_id: budget_parent.clone(),
+        delegation_ids: vec![
+            verbose_sibling.delegation.id.clone(),
+            unstructured_failed.delegation.id.clone(),
+        ],
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Budgeted unstructured failed reviewer".to_owned()),
+    };
+    let (budget_prompt, _) = {
+        let inner = budget_state.inner.lock().expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &budget_wait)
+            .expect("budgeted fan-in should render")
+    };
+    assert!(budget_prompt.len() <= MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES);
+    assert!(
+        budget_prompt.contains(&format!(
+            "Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"submissionAttempt\":1}}` (if retention is refused, read `{{\"delegationId\":\"{}\"}}` only after confirming its `submissionAttempt` is 1).",
+            unstructured_failed.delegation.id, unstructured_failed.delegation.id
+        )),
+        "budgeted unstructured failed Reviewer Evidence line must pin submissionAttempt: {budget_prompt}"
+    );
+    assert!(
+        budget_prompt.contains(&format!(
+            "- Findings incomplete. Read the original with `termal_get_session_result` by fetching `{{\"delegationId\":\"{}\",\"submissionAttempt\":1}}` first",
+            unstructured_failed.delegation.id
+        )),
+        "unstructured failed Reviewer Findings incomplete guidance must pin submissionAttempt: {budget_prompt}"
+    );
+
+    // Unbudgeted (<64 KiB) fan-in for the same unstructured failed Reviewer must
+    // also pin submissionAttempt in BOTH its Evidence line and Findings
+    // incomplete guidance so a later follow-up cannot hijack attempt 1 recovery.
+    let unbudgeted_wait = DelegationWaitRecord {
+        id: "wait-unbudgeted-unstructured-reviewer".to_owned(),
+        parent_session_id: budget_parent.clone(),
+        delegation_ids: vec![unstructured_failed.delegation.id.clone()],
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Unbudgeted unstructured failed reviewer".to_owned()),
+    };
+    let (unbudgeted_prompt, _) = {
+        let inner = budget_state.inner.lock().expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &unbudgeted_wait)
+            .expect("unbudgeted fan-in should render")
+    };
+    assert!(unbudgeted_prompt.len() < MAX_DELEGATION_WAIT_RESUME_PROMPT_BYTES);
+    assert!(
+        unbudgeted_prompt.contains(&format!(
+            "Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\",\"submissionAttempt\":1}}` (if retention is refused, read `{{\"delegationId\":\"{}\"}}` only after confirming its `submissionAttempt` is 1).",
+            unstructured_failed.delegation.id, unstructured_failed.delegation.id
+        )),
+        "unbudgeted unstructured failed Reviewer Evidence line must pin submissionAttempt: {unbudgeted_prompt}"
+    );
+    assert!(
+        unbudgeted_prompt.contains("pass its `resultId` alongside `submissionAttempt`"),
+        "unbudgeted unstructured failed Reviewer paging guidance must require pinned resultId: {unbudgeted_prompt}"
+    );
+    assert!(
+        !unbudgeted_prompt.contains(&format!(
+            "Retrieve lists with `termal_get_session_result` using `{{\"delegationId\":\"{}\"}}`.",
+            unstructured_failed.delegation.id
+        )),
+        "unbudgeted unstructured failed Reviewer must not emit unpinned delegationId-only Evidence guidance: {unbudgeted_prompt}"
+    );
+
+    // Case 9 (R2 M2): Follow-up admission on a failed unstructured Reviewer with
+    // no assistant output (where persisted result.original_output_unavailable is
+    // None while retained capture projects Some(true)) must pass the reservation
+    // semantic-cut gate and rearm cleanly to attempt 2.
+    let (followup_state, _followup_sender, followup_parent) = mailbox_test_state();
+    let (followup_id, _followup_child) =
+        install_required_review_delegation(&followup_state, &followup_parent);
+    {
+        let mut inner = followup_state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&followup_id)
+            .expect("followup reviewer should exist");
+        mark_delegation_failed_locked(&mut inner, index, "Reviewer exited before writing output.");
+        assert_eq!(
+            inner.delegations[index]
+                .result
+                .as_ref()
+                .expect("failed reviewer should store result")
+                .original_output_unavailable,
+            None,
+            "persisted raw result starts with original_output_unavailable == None"
+        );
+    }
+    let projected_before_followup = followup_state
+        .get_delegation_result(&followup_parent, &followup_id)
+        .expect("failed reviewer result should be readable");
+    assert_eq!(
+        projected_before_followup.result.original_output_unavailable,
+        Some(true)
+    );
+    install_delegation_codex_runtime(&followup_state, "projected-failed-reviewer-followup");
+    let rearmed = followup_state
+        .followup_delegation(
+            &followup_parent,
+            &followup_id,
+            "Retry review after fixing transient exit.".to_owned(),
+        )
+        .expect("follow-up on projected failed Reviewer must not conflict at reservation gate");
+    assert_eq!(rearmed.delegation.status, DelegationStatus::Running);
+    assert_eq!(rearmed.delegation.review_result_submission_attempt, 2);
+
+    // Case 10 (R3 M1): Validated submission paused BEFORE mailbox append while
+    // the child enters SessionStatus::Error without prose.
+    // (a) Calling cancel_delegation must NOT settle a false zero-finding Failed
+    //     on its initial refresh; it must defer failure settlement and cancel
+    //     fail-closed (findings_incomplete == Some(true), no Findings: - None).
+    // (b) Polling without cancel must defer failure settlement until the
+    //     in-flight submission commits and promotes the validated High finding.
+    let (err_cancel_state, _err_cancel_sender, err_cancel_parent) = mailbox_test_state();
+    let (err_cancel_id, err_cancel_child) =
+        install_required_review_delegation(&err_cancel_state, &err_cancel_parent);
+    err_cancel_state
+        .create_delegation_wait(
+            &err_cancel_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![err_cancel_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("In-flight error cancel fan-in".to_owned()),
+            },
+        )
+        .expect("error-cancel wait should be scheduled");
+    let mut err_cancel_req = structured_review_request();
+    err_cancel_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/error_race.rs".to_owned()),
+        line: Some(12),
+        message: "High finding in flight when child enters Error.".to_owned(),
+    }];
+    let validated_err_cancel = err_cancel_state
+        .validate_delegation_review_submission(&err_cancel_child, err_cancel_req)
+        .expect("submission should validate before child error");
+    {
+        let mut inner = err_cancel_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&err_cancel_child)
+            .expect("error-cancel child should exist");
+        inner
+            .session_mut_by_index(child_index)
+            .expect("error-cancel child should be mutable")
+            .session
+            .status = SessionStatus::Error;
+    }
+    let err_canceled = err_cancel_state
+        .cancel_delegation(&err_cancel_parent, &err_cancel_id)
+        .expect("cancel while child is Error and submission is in flight should settle Canceled");
+    assert_eq!(err_canceled.delegation.status, DelegationStatus::Canceled);
+    let err_cancel_result = err_canceled
+        .delegation
+        .result
+        .as_ref()
+        .expect("canceled delegation should carry compact result");
+    assert_eq!(err_cancel_result.findings_incomplete, Some(true));
+    assert_eq!(err_cancel_result.original_output_unavailable, Some(true));
+    let err_cancel_fan_in = find_fan_in_prompt(
+        &err_cancel_state,
+        &err_cancel_parent,
+        "In-flight error cancel fan-in",
+    );
+    assert!(err_cancel_fan_in.contains("Findings incomplete."));
+    assert!(!err_cancel_fan_in.contains("Findings:\n- None"));
+    drop(validated_err_cancel);
+
+    let (err_promote_state, _err_promote_sender, err_promote_parent) = mailbox_test_state();
+    let (err_promote_id, err_promote_child) =
+        install_required_review_delegation(&err_promote_state, &err_promote_parent);
+    err_promote_state
+        .create_delegation_wait(
+            &err_promote_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![err_promote_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("In-flight error promote fan-in".to_owned()),
+            },
+        )
+        .expect("error-promote wait should be scheduled");
+    let mut err_promote_req = structured_review_request();
+    err_promote_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/promote_race.rs".to_owned()),
+        line: Some(99),
+        message: "High finding promoted after deferred error refresh.".to_owned(),
+    }];
+    let validated_err_promote = err_promote_state
+        .validate_delegation_review_submission(&err_promote_child, err_promote_req)
+        .expect("submission should validate before child error");
+    {
+        let mut inner = err_promote_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&err_promote_child)
+            .expect("error-promote child should exist");
+        inner
+            .session_mut_by_index(child_index)
+            .expect("error-promote child should be mutable")
+            .session
+            .status = SessionStatus::Error;
+    }
+    let polled_while_in_flight = err_promote_state
+        .get_delegation(&err_promote_parent, &err_promote_id)
+        .expect("poll during in-flight submission should succeed");
+    assert_eq!(
+        polled_while_in_flight.delegation.status,
+        DelegationStatus::Running,
+        "poll must defer unstructured Failed settlement while validated submission is in flight"
+    );
+    err_promote_state
+        .persist_validated_delegation_review_submission(&validated_err_promote)
+        .expect("resuming in-flight submission should commit and promote");
+    drop(validated_err_promote);
+    let err_promote_fan_in = find_fan_in_prompt(
+        &err_promote_state,
+        &err_promote_parent,
+        "In-flight error promote fan-in",
+    );
+    assert!(err_promote_fan_in.contains("High finding promoted after deferred error refresh."));
+    assert!(!err_promote_fan_in.contains("Findings:\n- None"));
+
+    // Case 11 (R3 M2): Legacy retained Failed Reviewer snapshot (signed without
+    // confirmed_no_output, storing findings_incomplete: Some(false) and no raw
+    // output) must normalize findings_incomplete to Some(true) and
+    // original_output_unavailable to Some(true) on exact submissionAttempt +
+    // resultId reads while preserving the exact retained result_id; whereas a
+    // newly retained confirmed-no-output Failed Reviewer keeps Some(false).
+    let (legacy_failed_state, _legacy_failed_sender, legacy_failed_parent) = mailbox_test_state();
+    let (legacy_failed_id, legacy_failed_child) =
+        install_required_review_delegation(&legacy_failed_state, &legacy_failed_parent);
+    {
+        let mut inner = legacy_failed_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&legacy_failed_child)
+            .expect("legacy failed child should exist");
+        inner
+            .session_mut_by_index(child_index)
+            .expect("legacy failed child should be mutable")
+            .session
+            .status = SessionStatus::Error;
+        let index = inner
+            .find_delegation_index(&legacy_failed_id)
+            .expect("legacy failed reviewer should exist");
+        refresh_delegation_from_child_locked(&mut inner, index);
+    }
+    let (confirmed_snap, confirmed_id) = legacy_failed_state
+        .retain_review_attempt(&legacy_failed_parent, &legacy_failed_id, 1)
+        .expect("confirmed empty failure should retain");
+    assert_eq!(confirmed_snap.confirmed_no_output, Some(true));
+    let confirmed_selected = legacy_failed_state
+        .get_delegation_result_selected(
+            &legacy_failed_parent,
+            &legacy_failed_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: Some(confirmed_id.clone()),
+            },
+        )
+        .expect("confirmed empty retained read should succeed");
+    assert_eq!(confirmed_selected.result.findings_incomplete, Some(false));
+    assert_eq!(
+        confirmed_selected.result.original_output_unavailable,
+        Some(true)
+    );
+    // Replace the retained custody slot in SQLite with a pre-Wave-11 snapshot
+    // (confirmed_no_output: None, findings_incomplete: Some(false), raw_output: None).
+    let slot_key = review_attempt_key(&legacy_failed_id, 1);
+    let saved_slot_row = legacy_failed_state
+        .mailbox_store
+        .read_idempotent_message(&legacy_failed_child, &slot_key)
+        .expect("slot read should succeed")
+        .expect("retained slot should exist");
+    let auth_key = legacy_failed_state
+        .mailbox_store
+        .review_attempt_auth_key(false)
+        .expect("auth key read should succeed")
+        .expect("auth key should exist");
+    let mut legacy_slot: ReviewCustodySlot =
+        decode_review_value(&saved_slot_row.body, &auth_key).expect("slot decode should succeed");
+    let mut legacy_snap = confirmed_snap.clone();
+    legacy_snap.confirmed_no_output = None;
+    legacy_snap.result.findings_incomplete = Some(false);
+    legacy_snap.result.original_output_unavailable = None;
+    legacy_snap.raw_output = None;
+    legacy_snap.provenance.raw_output_available = false;
+    let legacy_candidate: SignedReviewAttempt = serde_json::from_str(
+        &encode_review_value(&legacy_snap, &auth_key).expect("legacy snapshot encode"),
+    )
+    .expect("signed legacy candidate");
+    let legacy_failed_result_id = review_candidate_id(&legacy_candidate).expect("legacy result id");
+    legacy_slot.candidate = Some(legacy_candidate);
+    if let Some(publication) = legacy_slot.publication.as_mut() {
+        publication.result_id = legacy_failed_result_id.clone();
+    }
+    let updated_slot_body =
+        encode_review_value(&legacy_slot, &auth_key).expect("legacy slot encode");
+    legacy_failed_state
+        .mailbox_store
+        .connection()
+        .expect("mailbox sqlite connection")
+        .execute(
+            "UPDATE mailbox_messages SET body=?2 WHERE id=?1",
+            rusqlite::params![saved_slot_row.message_id, updated_slot_body],
+        )
+        .expect("legacy slot update should succeed");
+    let legacy_failed_selected = legacy_failed_state
+        .get_delegation_result_selected(
+            &legacy_failed_parent,
+            &legacy_failed_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: Some(legacy_failed_result_id.clone()),
+            },
+        )
+        .expect("exact pinned read of legacy retained Failed Reviewer must succeed");
+    assert_eq!(
+        legacy_failed_selected.result_id.as_deref(),
+        Some(legacy_failed_result_id.as_str()),
+        "normalization must preserve the exact retained resultId"
+    );
+    assert_eq!(
+        legacy_failed_selected.result.findings_incomplete,
+        Some(true),
+        "legacy retained Failed Reviewer without confirmed_no_output must not certify false"
+    );
+    assert_eq!(
+        legacy_failed_selected.result.original_output_unavailable,
+        Some(true)
+    );
+    assert_eq!(
+        legacy_failed_selected
+            .review_attempt_provenance
+            .as_ref()
+            .map(|p| p.raw_output_available),
+        Some(false)
+    );
+
+    // Case 12 (R3 M3): Cold-transcript unstructured failed Reviewer fan-in must
+    // pin submissionAttempt and require reviewAttemptProvenance.rawOutputAvailable
+    // + resultId in BOTH Evidence and Findings incomplete, keeping the cold-window
+    // caveat and never emitting bare unpinned outputOffset/outputLimit or
+    // promising summaryFallback: true on a pinned raw page.
+    let (cold_state, _cold_sender, cold_parent) = mailbox_test_state();
+    let (cold_id, cold_child) = install_required_review_delegation(&cold_state, &cold_parent);
+    {
+        let mut inner = cold_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&cold_child)
+            .expect("cold child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&cold_id)
+            .expect("cold reviewer should exist");
+        mark_delegation_failed_locked(&mut inner, index, "Reviewer exited after prose.");
+        // Evict the resident window so child_window_is_cold == true (ColdUnchecked).
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("cold child should be mutable");
+        child.session.messages.clear();
+        child.message_start_index = 1;
+        child.session.message_count = 2;
+    }
+    let cold_wait = DelegationWaitRecord {
+        id: "wait-cold-unstructured-reviewer".to_owned(),
+        parent_session_id: cold_parent.clone(),
+        delegation_ids: vec![cold_id.clone()],
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Cold unstructured failed reviewer".to_owned()),
+    };
+    let (cold_prompt, _) = {
+        let inner = cold_state.inner.lock().expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &cold_wait).expect("cold fan-in should render")
+    };
+    assert!(
+        cold_prompt.contains("cold on disk (not checked during fan-in); fetch that pinned compact result first, check `reviewAttemptProvenance.rawOutputAvailable`, and only when raw output is available pass its `resultId` alongside `submissionAttempt`"),
+        "cold unstructured Reviewer Evidence line must require pinned compact-first rawOutputAvailable + resultId: {cold_prompt}"
+    );
+    assert!(
+        cold_prompt.contains(&format!(
+            "- Findings incomplete. Child session `{cold_child}` has a cold transcript (not checked during fan-in); fetch `{{\"delegationId\":\"{cold_id}\",\"submissionAttempt\":1}}` first"
+        )),
+        "cold unstructured Reviewer Findings incomplete line must pin submissionAttempt: {cold_prompt}"
+    );
+    assert!(
+        !cold_prompt.contains(&format!(
+            "{{\"delegationId\":\"{cold_id}\",\"outputOffset\":0,\"outputLimit\":4096}}"
+        )),
+        "cold unstructured Reviewer must not emit unpinned delegationId + outputOffset/outputLimit: {cold_prompt}"
+    );
+    assert!(
+        !cold_prompt.contains("`summaryFallback: true`"),
+        "cold pinned Reviewer must not promise summaryFallback: true on a pinned raw page: {cold_prompt}"
+    );
+
+    // Case 13 (R4 M1): Queued unstarted Reviewer follow-up must reject new
+    // structured review submissions before its first turn starts; and if a
+    // provisional submission is already present when canceled_before_start runs,
+    // cancellation and fan-in must fail closed instead of certifying Findings: None.
+    let (queued_state, _queued_sender, queued_parent) = mailbox_test_state();
+    let (queued_id, queued_child) =
+        install_required_review_delegation(&queued_state, &queued_parent);
+    queued_state
+        .create_delegation_wait(
+            &queued_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![queued_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Queued follow-up cancel with provisional submission".to_owned()),
+            },
+        )
+        .expect("queued wait should be scheduled");
+    {
+        let mut inner = queued_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&queued_child)
+            .expect("queued child should exist");
+        let queued_prompt_id = "queued-followup-prompt-2".to_owned();
+        inner.sessions[child_index]
+            .queued_prompts
+            .push_back(QueuedPromptRecord {
+                engram_ordinary_handoff: false,
+                promoted_message_index: None,
+                promotion_disposition_known: true,
+                engram_waiting: false,
+                engram_bind: None,
+                engram_evaluate: None,
+                engram_interrupted: false,
+                source: QueuedPromptSource::User,
+                attachments: Vec::new(),
+                pending_prompt: PendingPrompt {
+                    engram_interrupted: false,
+                    is_engram_retained: false,
+                    id: queued_prompt_id.clone(),
+                    attachments: Vec::new(),
+                    timestamp: stamp_now(),
+                    text: "Attempt 2 prompt waiting behind project reset.".to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            });
+        let index = inner
+            .find_delegation_index(&queued_id)
+            .expect("queued delegation should exist");
+        inner.delegations[index].queued_followup_prompt_id = Some(queued_prompt_id);
+    }
+    let mut queued_req = structured_review_request();
+    queued_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/queued.rs".to_owned()),
+        line: Some(10),
+        message: "Submission while queued attempt has not started.".to_owned(),
+    }];
+    let rejected_before_start = queued_state
+        .submit_delegation_review_result(&queued_child, queued_req.clone())
+        .expect_err("submission before queued follow-up starts must be rejected");
+    assert_eq!(rejected_before_start.status, StatusCode::CONFLICT);
+    // Even if a pre-existing provisional result is already on the record when
+    // canceled_before_start runs, it must fail closed rather than certify zero findings.
+    {
+        let mut inner = queued_state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&queued_id)
+            .expect("queued delegation should exist");
+        inner.delegations[index].submitted_review_result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: queued_id.clone(),
+            child_session_id: queued_child.clone(),
+            status: DelegationStatus::Completed,
+            summary: "Pre-existing provisional High submission.".to_owned(),
+            findings: vec![DelegationFinding {
+                severity: "High".to_owned(),
+                file: Some("src/queued.rs".to_owned()),
+                line: Some(10),
+                message: "Pre-existing provisional High finding.".to_owned(),
+            }],
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+        let _ = mark_delegation_canceled_with_options_locked(
+            &mut inner,
+            index,
+            Some(FOLLOWUP_CANCELED_BEFORE_START_SUMMARY.to_owned()),
+            true,
+        );
+        let wait_refresh = refresh_delegation_waits_locked(&mut inner);
+        let revision = queued_state.commit_locked(&mut inner).expect("commit");
+        queued_state.enqueue_delegation_refresh_locked(
+            &inner,
+            revision,
+            None,
+            &DetachedDelegationChildRuntime::default(),
+            &wait_refresh,
+        );
+        drop(inner);
+        queued_state.publish_delegation_refresh_side_effects(
+            revision,
+            None,
+            DetachedDelegationChildRuntime::default(),
+            wait_refresh,
+        );
+    }
+    let queued_compact = queued_state
+        .get_delegation_result(&queued_parent, &queued_id)
+        .expect("canceled queued delegation with provisional submission must be readable");
+    assert_eq!(queued_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        queued_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    let queued_fan_in = find_fan_in_prompt(
+        &queued_state,
+        &queued_parent,
+        "Queued follow-up cancel with provisional submission",
+    );
+    assert!(queued_fan_in.contains("Findings incomplete."));
+    assert!(!queued_fan_in.contains("Findings:\n- None"));
+
+    // Case 14 (R4 M2): Historical retained Failed Reviewer snapshot that carries
+    // submission == "validated" + a High-bearing original_submission_body that
+    // was NEVER promoted into snapshot.result (which has findings: [] and
+    // findings_incomplete: Some(false)) must normalize findings_incomplete to
+    // Some(true) on exact submissionAttempt + resultId reads while preserving
+    // the exact retained result_id.
+    let (unpromoted_state, _unpromoted_sender, unpromoted_parent) = mailbox_test_state();
+    let (unpromoted_id, unpromoted_child) =
+        install_required_review_delegation(&unpromoted_state, &unpromoted_parent);
+    let mut high_envelope_req = structured_review_request();
+    high_envelope_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/unpromoted.rs".to_owned()),
+        line: Some(55),
+        message: "Validated envelope High finding never promoted into retained Failed cut."
+            .to_owned(),
+    }];
+    let validated_unpromoted = unpromoted_state
+        .validate_delegation_review_submission(&unpromoted_child, high_envelope_req)
+        .expect("envelope should validate");
+    let unpromoted_envelope_json =
+        serde_json::to_string(&validated_unpromoted.envelope).expect("envelope JSON");
+    drop(validated_unpromoted);
+    {
+        let mut inner = unpromoted_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&unpromoted_child)
+            .expect("unpromoted child should exist");
+        inner
+            .session_mut_by_index(child_index)
+            .expect("unpromoted child should be mutable")
+            .session
+            .status = SessionStatus::Error;
+        let index = inner
+            .find_delegation_index(&unpromoted_id)
+            .expect("unpromoted delegation should exist");
+        refresh_delegation_from_child_locked(&mut inner, index);
+    }
+    let (base_snap, _) = unpromoted_state
+        .retain_review_attempt(&unpromoted_parent, &unpromoted_id, 1)
+        .expect("initial retain should succeed");
+    let unpromoted_slot_key = review_attempt_key(&unpromoted_id, 1);
+    let unpromoted_slot_row = unpromoted_state
+        .mailbox_store
+        .read_idempotent_message(&unpromoted_child, &unpromoted_slot_key)
+        .expect("slot read should succeed")
+        .expect("retained slot should exist");
+    let unpromoted_key = unpromoted_state
+        .mailbox_store
+        .review_attempt_auth_key(false)
+        .expect("auth key read")
+        .expect("auth key exists");
+    let mut unpromoted_slot: ReviewCustodySlot =
+        decode_review_value(&unpromoted_slot_row.body, &unpromoted_key).expect("slot decode");
+    let mut unpromoted_snap_val =
+        serde_json::to_value(&base_snap).expect("snapshot should serialize to Value");
+    let obj = unpromoted_snap_val
+        .as_object_mut()
+        .expect("snapshot JSON object");
+    obj.remove("confirmedNoOutput");
+    obj.remove("structuredResultPromoted");
+    obj.insert(
+        "originalSubmissionBody".to_owned(),
+        serde_json::Value::String(unpromoted_envelope_json),
+    );
+    obj.get_mut("provenance")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("provenance object")
+        .insert(
+            "submission".to_owned(),
+            serde_json::Value::String("validated".to_owned()),
+        );
+    obj.get_mut("result")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("result object")
+        .insert(
+            "findingsIncomplete".to_owned(),
+            serde_json::Value::Bool(false),
+        );
+    let unpromoted_snap: ReviewAttemptSnapshot =
+        serde_json::from_value(unpromoted_snap_val).expect("legacy unpromoted snapshot");
+    let unpromoted_candidate: SignedReviewAttempt = serde_json::from_str(
+        &encode_review_value(&unpromoted_snap, &unpromoted_key).expect("encode unpromoted"),
+    )
+    .expect("signed candidate");
+    let unpromoted_result_id =
+        review_candidate_id(&unpromoted_candidate).expect("unpromoted result id");
+    unpromoted_slot.candidate = Some(unpromoted_candidate);
+    if let Some(publication) = unpromoted_slot.publication.as_mut() {
+        publication.result_id = unpromoted_result_id.clone();
+    }
+    let unpromoted_slot_body =
+        encode_review_value(&unpromoted_slot, &unpromoted_key).expect("encode slot");
+    unpromoted_state
+        .mailbox_store
+        .connection()
+        .expect("sqlite connection")
+        .execute(
+            "UPDATE mailbox_messages SET body=?2 WHERE id=?1",
+            rusqlite::params![unpromoted_slot_row.message_id, unpromoted_slot_body],
+        )
+        .expect("slot update should succeed");
+    let unpromoted_selected = unpromoted_state
+        .get_delegation_result_selected(
+            &unpromoted_parent,
+            &unpromoted_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: Some(unpromoted_result_id.clone()),
+            },
+        )
+        .expect("exact pinned read of legacy unpromoted Failed snapshot must succeed");
+    assert_eq!(
+        unpromoted_selected.result_id.as_deref(),
+        Some(unpromoted_result_id.as_str()),
+        "exact retained resultId must be preserved"
+    );
+    assert_eq!(
+        unpromoted_selected.result.findings_incomplete,
+        Some(true),
+        "unpromoted validated envelope on legacy Failed snapshot must normalize findings_incomplete to Some(true)"
+    );
+    assert_eq!(
+        unpromoted_selected.result.original_output_unavailable,
+        Some(true)
+    );
+
+    // Case 15 (R5 M1): Removing a queued Reviewer follow-up via cancel_queued_prompt
+    // when a prior-version High submission exists ONLY in the durable mailbox
+    // (no provisional submitted_review_result, no in-flight guard) must probe the
+    // mailbox off-lock and fail closed instead of publishing Findings: None.
+    let (qremove_state, _qremove_sender, qremove_parent) = mailbox_test_state();
+    let (qremove_id, qremove_child) =
+        install_required_review_delegation(&qremove_state, &qremove_parent);
+    qremove_state
+        .create_delegation_wait(
+            &qremove_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![qremove_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Queue removal with durable-only High submission".to_owned()),
+            },
+        )
+        .expect("qremove wait should be scheduled");
+    let mut qremove_req = structured_review_request();
+    qremove_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/queue_remove.rs".to_owned()),
+        line: Some(33),
+        message: "Durable-only High finding before queued prompt removal.".to_owned(),
+    }];
+    let validated_qremove = qremove_state
+        .validate_delegation_review_submission(&qremove_child, qremove_req)
+        .expect("envelope should validate while started");
+    let qremove_body = serde_json::to_string(&validated_qremove.envelope).expect("envelope JSON");
+    qremove_state
+        .mailbox_store
+        .append_delegation_review_result(&MailboxAppendInput {
+            sender_session_id: validated_qremove.child_session_id.clone(),
+            sender_name: validated_qremove.sender_name.clone(),
+            target_session_id: validated_qremove.parent_session_id.clone(),
+            target_name: validated_qremove.target_name.clone(),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!(
+                "{}:{}",
+                validated_qremove.delegation_id, validated_qremove.submission_attempt
+            )),
+            body: qremove_body,
+            idempotency_key: delegation_review_result_idempotency_key(
+                &validated_qremove.delegation_id,
+                validated_qremove.submission_attempt,
+            ),
+        })
+        .expect("durable mailbox append should commit");
+    // Drop the live submission guard to model a restarted host with ONLY the
+    // durable mailbox row and a queued unstarted follow-up prompt.
+    drop(validated_qremove);
+    let qremove_prompt_id = "queued-followup-durable-only".to_owned();
+    {
+        let mut inner = qremove_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&qremove_child)
+            .expect("qremove child should exist");
+        inner.sessions[child_index]
+            .queued_prompts
+            .push_back(QueuedPromptRecord {
+                engram_ordinary_handoff: false,
+                promoted_message_index: None,
+                promotion_disposition_known: true,
+                engram_waiting: false,
+                engram_bind: None,
+                engram_evaluate: None,
+                engram_interrupted: false,
+                source: QueuedPromptSource::User,
+                attachments: Vec::new(),
+                pending_prompt: PendingPrompt {
+                    engram_interrupted: false,
+                    is_engram_retained: false,
+                    id: qremove_prompt_id.clone(),
+                    attachments: Vec::new(),
+                    timestamp: stamp_now(),
+                    text: "Queued follow-up with durable-only submission.".to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            });
+        let index = inner
+            .find_delegation_index(&qremove_id)
+            .expect("qremove delegation should exist");
+        inner.delegations[index].queued_followup_prompt_id = Some(qremove_prompt_id.clone());
+        assert!(inner.delegations[index].submitted_review_result.is_none());
+        assert!(inner.in_flight_delegation_review_submissions.is_empty());
+    }
+    qremove_state
+        .cancel_queued_prompt(&qremove_child, &qremove_prompt_id)
+        .expect("cancel_queued_prompt should succeed");
+    let qremove_compact = qremove_state
+        .get_delegation_result(&qremove_parent, &qremove_id)
+        .expect("canceled delegation should be readable");
+    assert_eq!(qremove_compact.result.status, DelegationStatus::Canceled);
+    assert_eq!(qremove_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        qremove_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    let qremove_fan_in = find_fan_in_prompt(
+        &qremove_state,
+        &qremove_parent,
+        "Queue removal with durable-only High submission",
+    );
+    assert!(qremove_fan_in.contains("Findings incomplete."));
+    assert!(!qremove_fan_in.contains("Findings:\n- None"));
+
+    // Case 16 (R5 M2): A Reviewer whose prompt has already been handed off to
+    // the provider (no longer queued, no live hold, no HandingOff delivery) but
+    // whose cached attempt.pending_start is still stale true before
+    // sync_delegation_attempt_for_child_session runs must NOT get a false
+    // not-started conflict on submit_delegation_review_result.
+    let (stale_start_state, _stale_start_sender, stale_start_parent) = mailbox_test_state();
+    let (stale_start_id, stale_start_child) =
+        install_required_review_delegation(&stale_start_state, &stale_start_parent);
+    {
+        let mut inner = stale_start_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&stale_start_id)
+            .expect("stale-start delegation should exist");
+        inner.delegations[index].attempt.pending_start = true;
+    }
+    stale_start_state
+        .submit_delegation_review_result(&stale_start_child, structured_review_request())
+        .expect("stale cached pending_start after provider handoff must not reject submission");
+
+    // Case 17 (R6 M1): Ordinary promoted Reviewer follow-up paused AFTER
+    // prepare_turn_dispatch (queue removed, Active, no HandingOff receipt,
+    // current-generation prepared handoff present) must REJECT a delayed
+    // submission BEFORE the provider send, and ACCEPT it immediately AFTER
+    // observe_provider_handoff clears the prepared handoff (even while cached
+    // attempt.pending_start is still true).
+    let (prepared_state, _prepared_sender, prepared_parent) = mailbox_test_state();
+    let (prepared_id, prepared_child) =
+        install_required_review_delegation(&prepared_state, &prepared_parent);
+    {
+        let mut inner = prepared_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&prepared_child)
+            .expect("prepared child should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("prepared child should be mutable");
+        child.session.status = SessionStatus::Active;
+        child.active_turn_generation = 2;
+        child.provider_handoff_observations.prepared = Some(ProviderHandoffPrompt {
+            prompt_id: "promoted-ordinary-followup".to_owned(),
+            source: QueuedPromptSource::User,
+            turn_generation: 2,
+        });
+        let index = inner
+            .find_delegation_index(&prepared_id)
+            .expect("prepared delegation should exist");
+        inner.delegations[index].attempt.pending_start = true;
+    }
+    let rejected_before_send = prepared_state
+        .submit_delegation_review_result(&prepared_child, structured_review_request())
+        .expect_err("delayed submission before provider send must be rejected");
+    assert_eq!(rejected_before_send.status, StatusCode::CONFLICT);
+    {
+        let mut inner = prepared_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&prepared_child)
+            .expect("prepared child should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("prepared child should be mutable");
+        observe_provider_handoff(child, 2, true);
+    }
+    prepared_state
+        .submit_delegation_review_result(&prepared_child, structured_review_request())
+        .expect("submission after provider send must succeed even before pending_start sync");
+
+    // Case 18 (R6 M2): Base-persisted canceled Reviewer follow-up whose summary
+    // is FOLLOWUP_CANCELED_BEFORE_START_SUMMARY and findings_incomplete is None
+    // while submitted_review_result holds a provisional High finding must
+    // project findings_incomplete == Some(true) and original_output_unavailable
+    // == Some(true) on compact reads and render Findings incomplete in fan-in
+    // (never Findings: None).
+    let (legacy_prov_state, _legacy_prov_sender, legacy_prov_parent) = mailbox_test_state();
+    let (legacy_prov_id, legacy_prov_child) =
+        install_required_review_delegation(&legacy_prov_state, &legacy_prov_parent);
+    {
+        let mut inner = legacy_prov_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&legacy_prov_id)
+            .expect("legacy provisional delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.status = DelegationStatus::Canceled;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.submitted_review_result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: legacy_prov_id.clone(),
+            child_session_id: legacy_prov_child.clone(),
+            status: DelegationStatus::Completed,
+            summary: "Base-persisted provisional High review.".to_owned(),
+            findings: vec![DelegationFinding {
+                severity: "High".to_owned(),
+                file: Some("src/legacy_prov.rs".to_owned()),
+                line: Some(19),
+                message: "High finding preserved on base-canceled follow-up.".to_owned(),
+            }],
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: legacy_prov_id.clone(),
+            child_session_id: legacy_prov_child.clone(),
+            status: DelegationStatus::Canceled,
+            summary: FOLLOWUP_CANCELED_BEFORE_START_SUMMARY.to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: None,
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let legacy_prov_compact = legacy_prov_state
+        .get_delegation_result(&legacy_prov_parent, &legacy_prov_id)
+        .expect("legacy provisional canceled follow-up must be readable");
+    assert_eq!(legacy_prov_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        legacy_prov_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    let legacy_prov_wait = DelegationWaitRecord {
+        id: "wait-legacy-provisional-canceled-followup".to_owned(),
+        parent_session_id: legacy_prov_parent.clone(),
+        delegation_ids: vec![legacy_prov_id.clone()],
+        mode: DelegationWaitMode::All,
+        created_at: stamp_now(),
+        title: Some("Legacy provisional canceled follow-up fan-in".to_owned()),
+    };
+    let (legacy_prov_prompt, _) = {
+        let inner = legacy_prov_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        delegation_wait_resume_prompt_locked(&inner, &legacy_prov_wait)
+            .expect("legacy provisional fan-in should render")
+    };
+    assert!(legacy_prov_prompt.contains("Findings incomplete."));
+    assert!(!legacy_prov_prompt.contains("Findings:\n- None"));
+
+    // Case 19 (R7 M1): If the provider send FAILS (`observe_provider_handoff(..., false)`
+    // clears `prepared` and records `EnqueueFailed` while the child still appears
+    // Active before `record_rejected_turn_dispatch_with_federation` settles it),
+    // a delayed submission for that generation must still be rejected.
+    let (failed_send_state, _failed_send_sender, failed_send_parent) = mailbox_test_state();
+    let (failed_send_id, failed_send_child) =
+        install_required_review_delegation(&failed_send_state, &failed_send_parent);
+    {
+        let mut inner = failed_send_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&failed_send_child)
+            .expect("failed-send child should exist");
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("failed-send child should be mutable");
+        child.session.status = SessionStatus::Active;
+        child.active_turn_generation = 2;
+        child.provider_handoff_observations.prepared = Some(ProviderHandoffPrompt {
+            prompt_id: "promoted-failed-send-followup".to_owned(),
+            source: QueuedPromptSource::User,
+            turn_generation: 2,
+        });
+        observe_provider_handoff(child, 2, false);
+        assert!(child.provider_handoff_observations.prepared.is_none());
+    }
+    let rejected_after_failed_send = failed_send_state
+        .submit_delegation_review_result(&failed_send_child, structured_review_request())
+        .expect_err("delayed submission after EnqueueFailed must still be rejected");
+    assert_eq!(rejected_after_failed_send.status, StatusCode::CONFLICT);
+    let _ = failed_send_id;
+
+    // Case 20 (R7 M2): Base-persisted unstarted canceled follow-up where attempt 1
+    // left prose in the child transcript and attempt 2's durable envelope exists
+    // in SQLite (unrecorded in primary state). The first paged read recovers the
+    // durable envelope, marks findings_incomplete == Some(true), and MUST still
+    // return summaryFallback == true instead of exposing attempt 1's prose.
+    let (unstarted_rec_state, _unstarted_rec_sender, unstarted_rec_parent) = mailbox_test_state();
+    let (unstarted_rec_id, unstarted_rec_child) =
+        install_required_review_delegation(&unstarted_rec_state, &unstarted_rec_parent);
+    let mut unstarted_rec_req = structured_review_request();
+    unstarted_rec_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/unstarted_rec.rs".to_owned()),
+        line: Some(88),
+        message: "Durable attempt-2 High finding recovered on canceled unstarted follow-up."
+            .to_owned(),
+    }];
+    let validated_unstarted_rec = unstarted_rec_state
+        .validate_delegation_review_submission(&unstarted_rec_child, unstarted_rec_req)
+        .expect("envelope should validate");
+    let unstarted_rec_body =
+        serde_json::to_string(&validated_unstarted_rec.envelope).expect("envelope JSON");
+    unstarted_rec_state
+        .mailbox_store
+        .append_delegation_review_result(&MailboxAppendInput {
+            sender_session_id: validated_unstarted_rec.child_session_id.clone(),
+            sender_name: validated_unstarted_rec.sender_name.clone(),
+            target_session_id: validated_unstarted_rec.parent_session_id.clone(),
+            target_name: validated_unstarted_rec.target_name.clone(),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!(
+                "{}:{}",
+                validated_unstarted_rec.delegation_id, validated_unstarted_rec.submission_attempt
+            )),
+            body: unstarted_rec_body,
+            idempotency_key: delegation_review_result_idempotency_key(
+                &validated_unstarted_rec.delegation_id,
+                validated_unstarted_rec.submission_attempt,
+            ),
+        })
+        .expect("durable envelope append should commit");
+    drop(validated_unstarted_rec);
+    {
+        let mut inner = unstarted_rec_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&unstarted_rec_child)
+            .expect("unstarted-rec child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Attempt 1 prose that must NEVER leak through unstarted attempt 2."
+                    .to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&unstarted_rec_id)
+            .expect("unstarted-rec delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.status = DelegationStatus::Canceled;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.submitted_review_result = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: unstarted_rec_id.clone(),
+            child_session_id: unstarted_rec_child.clone(),
+            status: DelegationStatus::Canceled,
+            summary: FOLLOWUP_CANCELED_BEFORE_START_SUMMARY.to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: None,
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let unstarted_rec_paged = unstarted_rec_state
+        .get_delegation_result_output(&unstarted_rec_parent, &unstarted_rec_id, 0, 4096)
+        .expect("paged read after durable recovery should return summary fallback");
+    assert!(
+        unstarted_rec_paged.summary_fallback,
+        "recovering a durable envelope on an unstarted canceled follow-up must NOT expose attempt 1 prose"
+    );
+    assert_eq!(
+        unstarted_rec_paged.output,
+        FOLLOWUP_CANCELED_BEFORE_START_SUMMARY
+    );
+    let unstarted_rec_compact = unstarted_rec_state
+        .get_delegation_result(&unstarted_rec_parent, &unstarted_rec_id)
+        .expect("compact read should succeed");
+    assert_eq!(unstarted_rec_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        unstarted_rec_compact.result.original_output_unavailable,
+        Some(true)
+    );
+
+    // Case 21 (R8 M1): Direct legacy cancel_delegation of an unstarted follow-up
+    // (generic "Delegation canceled." summary, findings_incomplete: None,
+    // original_output_unavailable: false) with attempt 1 prose in the child
+    // transcript and a durable attempt 2 envelope in SQLite. Paging recovers
+    // the durable envelope and fills findings_incomplete == Some(true), and MUST
+    // preserve the legacy summary-only fence (`original_output_unavailable = true`,
+    // `summaryFallback == true`) instead of exposing attempt 1 prose.
+    let (direct_rec_state, _direct_rec_sender, direct_rec_parent) = mailbox_test_state();
+    let (direct_rec_id, direct_rec_child) =
+        install_required_review_delegation(&direct_rec_state, &direct_rec_parent);
+    let mut direct_rec_req = structured_review_request();
+    direct_rec_req.findings = vec![SubmitDelegationReviewFinding {
+        severity: "High".to_owned(),
+        file: Some("src/direct_rec.rs".to_owned()),
+        line: Some(77),
+        message: "Durable attempt-2 High finding recovered on directly canceled legacy follow-up."
+            .to_owned(),
+    }];
+    let validated_direct_rec = direct_rec_state
+        .validate_delegation_review_submission(&direct_rec_child, direct_rec_req)
+        .expect("envelope should validate");
+    let direct_rec_body =
+        serde_json::to_string(&validated_direct_rec.envelope).expect("envelope JSON");
+    direct_rec_state
+        .mailbox_store
+        .append_delegation_review_result(&MailboxAppendInput {
+            sender_session_id: validated_direct_rec.child_session_id.clone(),
+            sender_name: validated_direct_rec.sender_name.clone(),
+            target_session_id: validated_direct_rec.parent_session_id.clone(),
+            target_name: validated_direct_rec.target_name.clone(),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!(
+                "{}:{}",
+                validated_direct_rec.delegation_id, validated_direct_rec.submission_attempt
+            )),
+            body: direct_rec_body,
+            idempotency_key: delegation_review_result_idempotency_key(
+                &validated_direct_rec.delegation_id,
+                validated_direct_rec.submission_attempt,
+            ),
+        })
+        .expect("durable envelope append should commit");
+    drop(validated_direct_rec);
+    {
+        let mut inner = direct_rec_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&direct_rec_child)
+            .expect("direct-rec child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Attempt 1 prose that must NEVER leak through directly canceled legacy attempt 2."
+                    .to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&direct_rec_id)
+            .expect("direct-rec delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.status = DelegationStatus::Canceled;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.submitted_review_result = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: direct_rec_id.clone(),
+            child_session_id: direct_rec_child.clone(),
+            status: DelegationStatus::Canceled,
+            summary: "Delegation canceled.".to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: None,
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let direct_rec_paged = direct_rec_state
+        .get_delegation_result_output(&direct_rec_parent, &direct_rec_id, 0, 4096)
+        .expect("paged read after durable recovery on direct legacy cancel must return summary fallback");
+    assert!(
+        direct_rec_paged.summary_fallback,
+        "recovering a durable envelope on a directly canceled legacy follow-up must NOT expose attempt 1 prose"
+    );
+    assert_eq!(direct_rec_paged.output, "Delegation canceled.");
+    let direct_rec_compact = direct_rec_state
+        .get_delegation_result(&direct_rec_parent, &direct_rec_id)
+        .expect("compact read should succeed");
+    assert_eq!(direct_rec_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        direct_rec_compact.result.original_output_unavailable,
+        Some(true)
+    );
+
+    // Case 22 (R9 M1): An unstarted Reviewer follow-up that fails during
+    // delayed queue promotion (before its prompt reaches the child transcript)
+    // must record confirmed no output and unavailable original output so
+    // default paging returns summary fallback, compact projection reports
+    // findingsIncomplete=false + originalOutputUnavailable=true, and exact
+    // retained attempt capture never signs attempt 1 prose as attempt 2 output.
+    let (unstarted_fail_state, _, unstarted_fail_parent) = mailbox_test_state();
+    let (unstarted_fail_id, unstarted_fail_child) =
+        install_required_review_delegation(&unstarted_fail_state, &unstarted_fail_parent);
+    unstarted_fail_state
+        .submit_delegation_review_result(
+            &unstarted_fail_child,
+            SubmitDelegationReviewResultRequest {
+                schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+                status: DelegationStatus::Completed,
+                summary: "Attempt 1 completed cleanly.".to_owned(),
+                findings: Vec::new(),
+                files_inspected: vec!["src/delegations.rs".to_owned()],
+                commands_run: Vec::new(),
+                notes: Vec::new(),
+                suggested_tracker_updates: Vec::new(),
+            },
+        )
+        .expect("attempt 1 structured submission should succeed");
+    let attempt1_sentinel = "ATTEMPT-1-PROSE-SENTINEL: must never leak as unstarted attempt 2.";
+    finish_delegation_child_with_assistant_text(
+        &unstarted_fail_state,
+        &unstarted_fail_child,
+        attempt1_sentinel,
+    );
+    unstarted_fail_state
+        .refresh_delegation_for_child_session(&unstarted_fail_child)
+        .expect("attempt 1 completion refresh should succeed");
+    let unstarted_fail_project = {
+        let mut inner = unstarted_fail_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&unstarted_fail_child)
+            .expect("child should exist");
+        let root = unstarted_fail_state
+            .test_temp_root
+            .as_ref()
+            .expect("temp root")
+            .path()
+            .to_string_lossy()
+            .into_owned();
+        let project = inner
+            .create_project(
+                Some("Unstarted follow-up fail reset".to_owned()),
+                root,
+                default_local_remote_id(),
+            )
+            .id;
+        inner
+            .session_mut_by_index(child_index)
+            .expect("child should be mutable")
+            .session
+            .project_id = Some(project.clone());
+        assert!(inner.engram_project_resets.claim(&project).is_some());
+        let parent_index = inner
+            .find_session_index(&unstarted_fail_parent)
+            .expect("parent should exist");
+        inner.sessions[parent_index].session.status = SessionStatus::Active;
+        project
+    };
+    let queued_followup = unstarted_fail_state
+        .followup_delegation(
+            &unstarted_fail_parent,
+            &unstarted_fail_id,
+            "Attempt 2 queued follow-up.".to_owned(),
+        )
+        .expect("attempt 2 follow-up should queue behind active project reset");
+    assert_eq!(queued_followup.delegation.status, DelegationStatus::Running);
+    assert_eq!(
+        queued_followup.delegation.review_result_submission_attempt,
+        2
+    );
+    unstarted_fail_state
+        .create_delegation_wait(
+            &unstarted_fail_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![unstarted_fail_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Unstarted failed follow-up wait".to_owned()),
+            },
+        )
+        .expect("wait should register");
+    {
+        let mut inner = unstarted_fail_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let generation = inner
+            .engram_project_resets
+            .owners
+            .get(&unstarted_fail_project)
+            .copied()
+            .expect("reset generation should exist");
+        assert!(
+            inner
+                .engram_project_resets
+                .release(&unstarted_fail_project, generation)
+        );
+    }
+    let start_err = unstarted_fail_state
+        .start_next_queued_turn_off_lock(&unstarted_fail_child, true, false)
+        .err()
+        .expect("delayed runtime start must fail in spawn-disabled fixture");
+    assert!(format!("{start_err:#}").contains("spawn"), "{start_err:#}");
+    let unstarted_fail_compact = unstarted_fail_state
+        .get_delegation_result(&unstarted_fail_parent, &unstarted_fail_id)
+        .expect("compact result should be readable after unstarted follow-up start failure");
+    assert_eq!(
+        unstarted_fail_compact.result.status,
+        DelegationStatus::Failed
+    );
+    assert_eq!(
+        unstarted_fail_compact.result.findings_incomplete,
+        Some(false),
+        "unstarted failed follow-up must certify zero attempt-2 findings"
+    );
+    assert_eq!(
+        unstarted_fail_compact.result.original_output_unavailable,
+        Some(true),
+        "unstarted failed follow-up must report original output unavailable"
+    );
+    let unstarted_fail_paged = unstarted_fail_state
+        .get_delegation_result_output(&unstarted_fail_parent, &unstarted_fail_id, 0, 4096)
+        .expect("paged output should fall back to failure summary");
+    assert!(
+        unstarted_fail_paged.summary_fallback,
+        "unstarted failed follow-up must return summaryFallback=true instead of attempt 1 prose"
+    );
+    assert!(
+        !unstarted_fail_paged.output.contains(attempt1_sentinel),
+        "default paged output must never expose attempt 1 prose: {}",
+        unstarted_fail_paged.output
+    );
+    let (unstarted_fail_snap, unstarted_fail_result_id) = unstarted_fail_state
+        .retain_review_attempt(&unstarted_fail_parent, &unstarted_fail_id, 2)
+        .expect("retaining failed attempt 2 should succeed");
+    assert!(
+        unstarted_fail_snap.raw_output.is_none(),
+        "retained snapshot for unstarted failed attempt 2 must never sign attempt 1 prose as raw output"
+    );
+    assert!(!unstarted_fail_snap.provenance.raw_output_available);
+    let unstarted_fail_selected = unstarted_fail_state
+        .get_delegation_result_selected(
+            &unstarted_fail_parent,
+            &unstarted_fail_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(unstarted_fail_result_id.clone()),
+            },
+        )
+        .expect("exact retained selector read for attempt 2 should succeed");
+    assert_eq!(
+        unstarted_fail_selected.result.findings_incomplete,
+        Some(false)
+    );
+    assert_eq!(
+        unstarted_fail_selected.result.original_output_unavailable,
+        Some(true)
+    );
+    let retained_output_err = unstarted_fail_state
+        .get_delegation_result_output_selected(
+            &unstarted_fail_parent,
+            &unstarted_fail_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(unstarted_fail_result_id),
+            },
+        )
+        .expect_err("retained raw output read for unstarted failed attempt 2 must fail with 404");
+    assert_eq!(retained_output_err.status, StatusCode::NOT_FOUND);
+    let unstarted_fail_fan_in = find_fan_in_prompt(
+        &unstarted_fail_state,
+        &unstarted_fail_parent,
+        "Unstarted failed follow-up wait",
+    );
+    assert!(
+        !unstarted_fail_fan_in.contains(attempt1_sentinel),
+        "fan-in must never expose attempt 1 prose: {unstarted_fail_fan_in}"
+    );
+    assert!(
+        !unstarted_fail_fan_in.contains("For full output add"),
+        "fan-in must not direct reader to attempt 1 prose as attempt 2 raw output: {unstarted_fail_fan_in}"
+    );
+
+    // Case 23 (R10 M1): Base-written durable High submission committed to the
+    // mailbox for a queued unstarted Reviewer attempt 2 must prevent before-start
+    // failure settlement from certifying zero findings or consuming the parent
+    // wait with `Findings: None`, and a subsequent compact read recovers the
+    // durable High finding.
+    let (dur_fail_state, _, dur_fail_parent) = mailbox_test_state();
+    let (dur_fail_id, dur_fail_child) =
+        install_required_review_delegation(&dur_fail_state, &dur_fail_parent);
+    dur_fail_state
+        .submit_delegation_review_result(
+            &dur_fail_child,
+            SubmitDelegationReviewResultRequest {
+                schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+                status: DelegationStatus::Completed,
+                summary: "Attempt 1 done.".to_owned(),
+                findings: Vec::new(),
+                files_inspected: vec!["src/delegations.rs".to_owned()],
+                commands_run: Vec::new(),
+                notes: Vec::new(),
+                suggested_tracker_updates: Vec::new(),
+            },
+        )
+        .expect("attempt 1 structured submission should succeed");
+    finish_delegation_child_with_assistant_text(
+        &dur_fail_state,
+        &dur_fail_child,
+        "Attempt 1 prose before durable attempt-2 startup failure.",
+    );
+    dur_fail_state
+        .refresh_delegation_for_child_session(&dur_fail_child)
+        .expect("attempt 1 refresh should succeed");
+    let dur_fail_project = {
+        let mut inner = dur_fail_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&dur_fail_child)
+            .expect("child should exist");
+        let root = dur_fail_state
+            .test_temp_root
+            .as_ref()
+            .expect("temp root")
+            .path()
+            .to_string_lossy()
+            .into_owned();
+        let project = inner
+            .create_project(
+                Some("Durable unstarted fail reset".to_owned()),
+                root,
+                default_local_remote_id(),
+            )
+            .id;
+        inner
+            .session_mut_by_index(child_index)
+            .expect("child should be mutable")
+            .session
+            .project_id = Some(project.clone());
+        assert!(inner.engram_project_resets.claim(&project).is_some());
+        let parent_index = inner
+            .find_session_index(&dur_fail_parent)
+            .expect("parent should exist");
+        inner.sessions[parent_index].session.status = SessionStatus::Active;
+        project
+    };
+    dur_fail_state
+        .followup_delegation(
+            &dur_fail_parent,
+            &dur_fail_id,
+            "Attempt 2 queued follow-up with durable envelope.".to_owned(),
+        )
+        .expect("attempt 2 should queue behind project reset");
+    // Simulate an envelope already committed to the mailbox on the base build
+    // for attempt 2 before upgrade while the queued follow-up is still held.
+    let dur_fail_env_body = serde_json::to_string(&DelegationReviewMailboxResult {
+        schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+        kind: DELEGATION_REVIEW_RESULT_KIND.to_owned(),
+        delegation_id: dur_fail_id.clone(),
+        child_session_id: dur_fail_child.clone(),
+        submission_attempt: 2,
+        status: DelegationStatus::Completed,
+        summary: "Durable High finding on attempt 2.".to_owned(),
+        findings: vec![DelegationFinding {
+            severity: "High".to_owned(),
+            file: Some("src/delegation_followup_admission.rs".to_owned()),
+            line: Some(367),
+            message: "Durable High finding must not be hidden by before-start failure.".to_owned(),
+        }],
+        files_inspected: vec!["src/delegation_followup_admission.rs".to_owned()],
+        commands_run: Vec::new(),
+        notes: Vec::new(),
+        suggested_tracker_updates: Vec::new(),
+    })
+    .expect("serialize durable attempt-2 envelope");
+    dur_fail_state
+        .mailbox_store
+        .append_delegation_review_result(&MailboxAppendInput {
+            sender_session_id: dur_fail_child.clone(),
+            sender_name: "Reviewer".to_owned(),
+            target_session_id: dur_fail_parent.clone(),
+            target_name: "Parent".to_owned(),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!("{dur_fail_id}:2")),
+            body: dur_fail_env_body,
+            idempotency_key: delegation_review_result_idempotency_key(&dur_fail_id, 2),
+        })
+        .expect("durable attempt-2 envelope append should commit");
+    dur_fail_state
+        .create_delegation_wait(
+            &dur_fail_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![dur_fail_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Durable envelope before-start failure wait".to_owned()),
+            },
+        )
+        .expect("wait should register");
+    {
+        let mut inner = dur_fail_state.inner.lock().expect("state mutex poisoned");
+        let generation = inner
+            .engram_project_resets
+            .owners
+            .get(&dur_fail_project)
+            .copied()
+            .expect("reset generation should exist");
+        assert!(
+            inner
+                .engram_project_resets
+                .release(&dur_fail_project, generation)
+        );
+    }
+    let dur_fail_err = dur_fail_state
+        .start_next_queued_turn_off_lock(&dur_fail_child, true, false)
+        .err()
+        .expect("delayed runtime start must fail");
+    assert!(
+        format!("{dur_fail_err:#}").contains("spawn"),
+        "{dur_fail_err:#}"
+    );
+    let dur_fail_fan_in = find_fan_in_prompt(
+        &dur_fail_state,
+        &dur_fail_parent,
+        "Durable envelope before-start failure wait",
+    );
+    assert!(
+        dur_fail_fan_in.contains("Findings incomplete."),
+        "consumed parent wait must mark findings incomplete when a durable attempt-2 submission exists: {dur_fail_fan_in}"
+    );
+    assert!(
+        !dur_fail_fan_in.contains("Findings:\n- None"),
+        "consumed parent wait must NEVER report Findings: None when a durable High submission exists: {dur_fail_fan_in}"
+    );
+    let dur_fail_recovered = dur_fail_state
+        .get_delegation_result(&dur_fail_parent, &dur_fail_id)
+        .expect("subsequent compact read should recover the durable High submission");
+    assert_eq!(dur_fail_recovered.result.findings.len(), 1);
+    assert_eq!(dur_fail_recovered.result.findings[0].severity, "High");
+    assert_eq!(
+        dur_fail_recovered.result.original_output_unavailable,
+        Some(true),
+        "promoted structured result after before-start failure must keep originalOutputUnavailable=true"
+    );
+    let dur_fail_paged = dur_fail_state
+        .get_delegation_result_output(&dur_fail_parent, &dur_fail_id, 0, 4096)
+        .expect("paging after promotion must return summary fallback instead of attempt 1 prose");
+    assert!(
+        dur_fail_paged.summary_fallback,
+        "paging promoted attempt-2 after before-start failure must return summaryFallback=true"
+    );
+    assert_eq!(dur_fail_paged.output, "Durable High finding on attempt 2.");
+    let (dur_fail_snap, dur_fail_result_id) = dur_fail_state
+        .retain_review_attempt(&dur_fail_parent, &dur_fail_id, 2)
+        .expect("retaining promoted attempt 2 should succeed");
+    assert!(
+        dur_fail_snap.raw_output.is_none(),
+        "retaining promoted attempt 2 after before-start failure must not capture attempt 1 prose"
+    );
+    assert!(!dur_fail_snap.provenance.raw_output_available);
+    let dur_fail_selected = dur_fail_state
+        .get_delegation_result_selected(
+            &dur_fail_parent,
+            &dur_fail_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(dur_fail_result_id.clone()),
+            },
+        )
+        .expect("exact retained compact read for promoted before-start failure should succeed");
+    assert_eq!(
+        dur_fail_selected.result.original_output_unavailable,
+        Some(true),
+        "exact retained compact read must preserve originalOutputUnavailable=true across decode"
+    );
+    assert!(
+        !dur_fail_selected
+            .review_attempt_provenance
+            .expect("provenance present")
+            .raw_output_available
+    );
+    let dur_fail_retained_out = dur_fail_state
+        .get_delegation_result_output_selected(
+            &dur_fail_parent,
+            &dur_fail_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(dur_fail_result_id),
+            },
+        )
+        .expect_err("retained raw output read for promoted before-start failure must return 404");
+    assert_eq!(dur_fail_retained_out.status, StatusCode::NOT_FOUND);
+
+    // Case 24 (R10 M2): A Reviewer follow-up (`submissionAttempt > 1`) that
+    // already failed on the base build without Wave 11 provenance flags (and a
+    // base-retained snapshot containing stale attempt-1 prose bytes) must be
+    // fenced as unconfirmed attribution on both default paging and exact
+    // retained delivery while preserving `resultId`.
+    let (legacy_fup_state, _, legacy_fup_parent) = mailbox_test_state();
+    let (legacy_fup_id, legacy_fup_child) =
+        install_required_review_delegation(&legacy_fup_state, &legacy_fup_parent);
+    let legacy_attempt1_prose =
+        "LEGACY-ATTEMPT-1-PROSE: must never leak as attempt 2 on base-persisted failure.";
+    {
+        let mut inner = legacy_fup_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&legacy_fup_child)
+            .expect("child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: legacy_attempt1_prose.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&legacy_fup_id)
+            .expect("delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.review_result_submission_attempt = 2;
+        record.status = DelegationStatus::Failed;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.submitted_review_result = None;
+        record.attempt.failed_output_message_id = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: legacy_fup_id.clone(),
+            child_session_id: legacy_fup_child.clone(),
+            status: DelegationStatus::Failed,
+            summary: "runtime spawn disabled in test fixture".to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let legacy_fup_compact = legacy_fup_state
+        .get_delegation_result(&legacy_fup_parent, &legacy_fup_id)
+        .expect("compact read of legacy base failed follow-up should succeed");
+    assert_eq!(legacy_fup_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        legacy_fup_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        legacy_fup_compact.result.notes.iter().any(|note| note
+            .contains("Current-attempt attribution is unconfirmed for this legacy failed record")
+            && note.contains(&legacy_fup_child)),
+        "compact notes should direct caller to transcript history with unconfirmed attribution: {:?}",
+        legacy_fup_compact.result.notes
+    );
+    let legacy_fup_paged = legacy_fup_state
+        .get_delegation_result_output(&legacy_fup_parent, &legacy_fup_id, 0, 4096)
+        .expect("default paging of legacy base failed follow-up should return summary fallback");
+    assert!(
+        legacy_fup_paged.summary_fallback,
+        "legacy base failed follow-up must return summaryFallback=true instead of attempt 1 prose"
+    );
+    assert_eq!(
+        legacy_fup_paged.output,
+        "runtime spawn disabled in test fixture"
+    );
+    // Also retain attempt 2 and rewrite its stored slot into a pre-Wave-11
+    // base snapshot carrying stale attempt-1 rawOutput bytes (no confirmedNoOutput
+    // or structuredResultPromoted fields) to verify exact selector normalization.
+    let (legacy_fup_snap, _) = legacy_fup_state
+        .retain_review_attempt(&legacy_fup_parent, &legacy_fup_id, 2)
+        .expect("initial retain should succeed");
+    let legacy_fup_slot_key = review_attempt_key(&legacy_fup_id, 1);
+    let legacy_fup_slot_row = legacy_fup_state
+        .mailbox_store
+        .read_idempotent_message(&legacy_fup_child, &legacy_fup_slot_key)
+        .expect("slot read")
+        .expect("slot exists");
+    let legacy_fup_key = legacy_fup_state
+        .mailbox_store
+        .review_attempt_auth_key(false)
+        .expect("auth key read")
+        .expect("auth key exists");
+    let mut legacy_fup_slot: ReviewCustodySlot =
+        decode_review_value(&legacy_fup_slot_row.body, &legacy_fup_key).expect("slot decode");
+    let mut legacy_fup_snap_val =
+        serde_json::to_value(&legacy_fup_snap).expect("serialize snapshot");
+    let legacy_obj = legacy_fup_snap_val
+        .as_object_mut()
+        .expect("snapshot object");
+    legacy_obj.remove("confirmedNoOutput");
+    legacy_obj.remove("structuredResultPromoted");
+    legacy_obj.insert(
+        "rawOutput".to_owned(),
+        serde_json::Value::String(legacy_attempt1_prose.to_owned()),
+    );
+    legacy_obj
+        .get_mut("provenance")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("provenance object")
+        .insert(
+            "rawOutputAvailable".to_owned(),
+            serde_json::Value::Bool(true),
+        );
+    legacy_obj
+        .get_mut("result")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("result object")
+        .insert(
+            "findingsIncomplete".to_owned(),
+            serde_json::Value::Bool(false),
+        );
+    legacy_obj
+        .get_mut("result")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("result object")
+        .remove("originalOutputUnavailable");
+    let legacy_fup_snap: ReviewAttemptSnapshot =
+        serde_json::from_value(legacy_fup_snap_val).expect("reparse legacy base failed snapshot");
+    let legacy_fup_candidate: SignedReviewAttempt = serde_json::from_str(
+        &encode_review_value(&legacy_fup_snap, &legacy_fup_key)
+            .expect("sign legacy base failed snapshot"),
+    )
+    .expect("parse signed candidate");
+    let legacy_fup_result_id =
+        review_candidate_id(&legacy_fup_candidate).expect("compute legacy resultId");
+    legacy_fup_slot.candidate = Some(legacy_fup_candidate);
+    if let Some(publication) = legacy_fup_slot.publication.as_mut() {
+        publication.result_id = legacy_fup_result_id.clone();
+    }
+    let legacy_fup_slot_body =
+        encode_review_value(&legacy_fup_slot, &legacy_fup_key).expect("encode slot");
+    legacy_fup_state
+        .mailbox_store
+        .connection()
+        .expect("sqlite connection")
+        .execute(
+            "UPDATE mailbox_messages SET body=?2 WHERE id=?1",
+            rusqlite::params![legacy_fup_slot_row.message_id, legacy_fup_slot_body],
+        )
+        .expect("slot update");
+    let legacy_fup_selected = legacy_fup_state
+        .get_delegation_result_selected(
+            &legacy_fup_parent,
+            &legacy_fup_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(legacy_fup_result_id.clone()),
+            },
+        )
+        .expect("exact retained selector read for legacy base failed snapshot should succeed");
+    assert_eq!(
+        legacy_fup_selected.result_id.as_deref(),
+        Some(legacy_fup_result_id.as_str()),
+        "exact retained resultId must be preserved"
+    );
+    assert_eq!(
+        legacy_fup_selected.result.findings_incomplete,
+        Some(true),
+        "legacy base failed follow-up snapshot must normalize findingsIncomplete to Some(true)"
+    );
+    assert_eq!(
+        legacy_fup_selected.result.original_output_unavailable,
+        Some(true),
+        "legacy base failed follow-up snapshot must normalize originalOutputUnavailable to Some(true)"
+    );
+    assert!(
+        !legacy_fup_selected
+            .review_attempt_provenance
+            .expect("provenance present")
+            .raw_output_available,
+        "legacy base failed follow-up snapshot must withhold stale attempt-1 rawOutput"
+    );
+    let legacy_fup_retained_out = legacy_fup_state
+        .get_delegation_result_output_selected(
+            &legacy_fup_parent,
+            &legacy_fup_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(legacy_fup_result_id),
+            },
+        )
+        .expect_err("retained raw output read for legacy base failed follow-up must return 404");
+    assert_eq!(legacy_fup_retained_out.status, StatusCode::NOT_FOUND);
+    // Verify fan-in wording uses "legacy failed record" (never "legacy canceled record")
+    // in both the Evidence line and the Findings incomplete bullet (R11 Low).
+    legacy_fup_state
+        .create_delegation_wait(
+            &legacy_fup_parent,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![legacy_fup_id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Legacy failed follow-up fan-in".to_owned()),
+            },
+        )
+        .expect("wait on legacy failed follow-up should fan in immediately");
+    let legacy_fup_fan_in = find_fan_in_prompt(
+        &legacy_fup_state,
+        &legacy_fup_parent,
+        "Legacy failed follow-up fan-in",
+    );
+    assert!(
+        legacy_fup_fan_in.contains("legacy failed record"),
+        "fan-in should identify legacy failed record: {legacy_fup_fan_in}"
+    );
+    assert!(
+        !legacy_fup_fan_in.contains("legacy canceled record"),
+        "fan-in for legacy failed follow-up must not call it a canceled record: {legacy_fup_fan_in}"
+    );
+
+    // Case 24b (R11 M2): An already-started legacy failed Reviewer follow-up
+    // (`submissionAttempt == 2`, `findingsIncomplete == Some(true)` written by
+    // base lifecycle settlement) must keep genuine attempt-2 prose readable on
+    // BOTH default paging and exact retained selector reads.
+    let (legacy_started_state, _, legacy_started_parent) = mailbox_test_state();
+    let (legacy_started_id, legacy_started_child) =
+        install_required_review_delegation(&legacy_started_state, &legacy_started_parent);
+    let legacy_started_prose =
+        "ATTEMPT-2-GENUINE-PROSE: High finding emitted by started legacy follow-up.";
+    {
+        let mut inner = legacy_started_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&legacy_started_child)
+            .expect("child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: legacy_started_prose.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&legacy_started_id)
+            .expect("delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.review_result_submission_attempt = 2;
+        record.status = DelegationStatus::Failed;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.submitted_review_result = None;
+        record.attempt.failed_output_message_id = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: legacy_started_id.clone(),
+            child_session_id: legacy_started_child.clone(),
+            status: DelegationStatus::Failed,
+            summary: "child finished without a result packet".to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: Some(true),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let legacy_started_paged = legacy_started_state
+        .get_delegation_result_output(&legacy_started_parent, &legacy_started_id, 0, 4096)
+        .expect("default paging for started legacy failed follow-up must return attempt-2 prose");
+    assert!(!legacy_started_paged.summary_fallback);
+    assert_eq!(legacy_started_paged.output, legacy_started_prose);
+    let (legacy_started_snap, _) = legacy_started_state
+        .retain_review_attempt(&legacy_started_parent, &legacy_started_id, 2)
+        .expect("initial retain should succeed");
+    let legacy_started_slot_key = review_attempt_key(&legacy_started_id, 1);
+    let legacy_started_slot_row = legacy_started_state
+        .mailbox_store
+        .read_idempotent_message(&legacy_started_child, &legacy_started_slot_key)
+        .expect("slot read")
+        .expect("slot exists");
+    let legacy_started_key = legacy_started_state
+        .mailbox_store
+        .review_attempt_auth_key(false)
+        .expect("auth key read")
+        .expect("auth key exists");
+    let mut legacy_started_slot: ReviewCustodySlot =
+        decode_review_value(&legacy_started_slot_row.body, &legacy_started_key)
+            .expect("slot decode");
+    let mut legacy_started_val =
+        serde_json::to_value(&legacy_started_snap).expect("serialize snapshot");
+    let legacy_started_obj = legacy_started_val.as_object_mut().expect("snapshot object");
+    legacy_started_obj.remove("confirmedNoOutput");
+    legacy_started_obj.remove("structuredResultPromoted");
+    let legacy_started_snap: ReviewAttemptSnapshot =
+        serde_json::from_value(legacy_started_val).expect("reparse legacy started snapshot");
+    let legacy_started_candidate: SignedReviewAttempt = serde_json::from_str(
+        &encode_review_value(&legacy_started_snap, &legacy_started_key)
+            .expect("sign legacy started snapshot"),
+    )
+    .expect("parse signed candidate");
+    let legacy_started_result_id =
+        review_candidate_id(&legacy_started_candidate).expect("compute resultId");
+    legacy_started_slot.candidate = Some(legacy_started_candidate);
+    if let Some(publication) = legacy_started_slot.publication.as_mut() {
+        publication.result_id = legacy_started_result_id.clone();
+    }
+    let legacy_started_slot_body =
+        encode_review_value(&legacy_started_slot, &legacy_started_key).expect("encode slot");
+    legacy_started_state
+        .mailbox_store
+        .connection()
+        .expect("sqlite connection")
+        .execute(
+            "UPDATE mailbox_messages SET body=?2 WHERE id=?1",
+            rusqlite::params![legacy_started_slot_row.message_id, legacy_started_slot_body],
+        )
+        .expect("slot update");
+    let legacy_started_selected = legacy_started_state
+        .get_delegation_result_selected(
+            &legacy_started_parent,
+            &legacy_started_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(legacy_started_result_id.clone()),
+            },
+        )
+        .expect("exact retained selector for started legacy failed follow-up must succeed");
+    assert!(
+        legacy_started_selected
+            .review_attempt_provenance
+            .expect("provenance present")
+            .raw_output_available,
+        "started legacy failed follow-up must preserve rawOutputAvailable=true"
+    );
+    let legacy_started_retained_out = legacy_started_state
+        .get_delegation_result_output_selected(
+            &legacy_started_parent,
+            &legacy_started_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(legacy_started_result_id),
+            },
+        )
+        .expect(
+            "exact retained output for started legacy failed follow-up must return attempt-2 prose",
+        );
+    assert!(!legacy_started_retained_out.summary_fallback);
+    assert_eq!(legacy_started_retained_out.output, legacy_started_prose);
+
+    // Case 25 (R12 M1): Recovering and promoting a durable attempt-2 envelope
+    // onto a legacy base-persisted unstarted failed Reviewer follow-up must
+    // persist the legacy summary-only fence (`original_output_unavailable = true`)
+    // before reopening Failed, so post-promotion paging returns summaryFallback=true
+    // and exact retained compact/output reads never expose attempt 1 prose.
+    let (legacy_rec_fail_state, _, legacy_rec_fail_parent) = mailbox_test_state();
+    let (legacy_rec_fail_id, legacy_rec_fail_child) =
+        install_required_review_delegation(&legacy_rec_fail_state, &legacy_rec_fail_parent);
+    let legacy_rec_attempt1_prose =
+        "LEGACY-REC-ATTEMPT-1: must never leak after reopening and promoting legacy Failed.";
+    {
+        let mut inner = legacy_rec_fail_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&legacy_rec_fail_child)
+            .expect("child should exist");
+        let msg_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[child_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: msg_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: legacy_rec_attempt1_prose.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let index = inner
+            .find_delegation_index(&legacy_rec_fail_id)
+            .expect("delegation should exist");
+        let record = &mut inner.delegations[index];
+        record.review_result_submission_attempt = 2;
+        record.status = DelegationStatus::Failed;
+        record.completed_at = Some(stamp_now());
+        record.review_result_schema_version = None;
+        record.submitted_review_result = None;
+        record.attempt.failed_output_message_id = None;
+        record.attempt.failed_without_output = false;
+        record.attempt.original_output_unavailable = false;
+        record.result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: legacy_rec_fail_id.clone(),
+            child_session_id: legacy_rec_fail_child.clone(),
+            status: DelegationStatus::Failed,
+            summary: "runtime spawn disabled in base build".to_owned(),
+            findings: Vec::new(),
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: Vec::new(),
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
+    let legacy_rec_env_body = serde_json::to_string(&DelegationReviewMailboxResult {
+        schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+        kind: DELEGATION_REVIEW_RESULT_KIND.to_owned(),
+        delegation_id: legacy_rec_fail_id.clone(),
+        child_session_id: legacy_rec_fail_child.clone(),
+        submission_attempt: 2,
+        status: DelegationStatus::Completed,
+        summary: "Promoted attempt-2 High finding from legacy failed record.".to_owned(),
+        findings: vec![DelegationFinding {
+            severity: "High".to_owned(),
+            file: Some("src/delegation_review_results.rs".to_owned()),
+            line: Some(718),
+            message: "Recovered High finding must keep legacy transcript fence.".to_owned(),
+        }],
+        files_inspected: vec!["src/delegation_review_results.rs".to_owned()],
+        commands_run: Vec::new(),
+        notes: Vec::new(),
+        suggested_tracker_updates: Vec::new(),
+    })
+    .expect("serialize envelope");
+    legacy_rec_fail_state
+        .mailbox_store
+        .append_delegation_review_result(&MailboxAppendInput {
+            sender_session_id: legacy_rec_fail_child.clone(),
+            sender_name: "Reviewer".to_owned(),
+            target_session_id: legacy_rec_fail_parent.clone(),
+            target_name: "Parent".to_owned(),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!("{legacy_rec_fail_id}:2")),
+            body: legacy_rec_env_body,
+            idempotency_key: delegation_review_result_idempotency_key(&legacy_rec_fail_id, 2),
+        })
+        .expect("append durable envelope");
+    let legacy_rec_compact = legacy_rec_fail_state
+        .get_delegation_result(&legacy_rec_fail_parent, &legacy_rec_fail_id)
+        .expect("compact read should reopen and promote durable attempt-2 envelope");
+    assert_eq!(
+        legacy_rec_compact.result.status,
+        DelegationStatus::Completed
+    );
+    assert_eq!(legacy_rec_compact.result.findings.len(), 1);
+    assert_eq!(
+        legacy_rec_compact.result.original_output_unavailable,
+        Some(true),
+        "reopening legacy Failed to promote envelope must preserve originalOutputUnavailable=true"
+    );
+    let legacy_rec_paged = legacy_rec_fail_state
+        .get_delegation_result_output(&legacy_rec_fail_parent, &legacy_rec_fail_id, 0, 4096)
+        .expect("default paging after promoting legacy Failed must return summary fallback");
+    assert!(legacy_rec_paged.summary_fallback);
+    assert_eq!(
+        legacy_rec_paged.output,
+        "Promoted attempt-2 High finding from legacy failed record."
+    );
+    let (legacy_rec_snap, legacy_rec_result_id) = legacy_rec_fail_state
+        .retain_review_attempt(&legacy_rec_fail_parent, &legacy_rec_fail_id, 2)
+        .expect("retain promoted attempt 2 should succeed");
+    assert!(legacy_rec_snap.raw_output.is_none());
+    let legacy_rec_selected = legacy_rec_fail_state
+        .get_delegation_result_selected(
+            &legacy_rec_fail_parent,
+            &legacy_rec_fail_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(legacy_rec_result_id.clone()),
+            },
+        )
+        .expect("exact retained compact read should succeed");
+    assert_eq!(
+        legacy_rec_selected.result.original_output_unavailable,
+        Some(true)
+    );
+    assert!(
+        !legacy_rec_selected
+            .review_attempt_provenance
+            .expect("provenance")
+            .raw_output_available
+    );
+    let legacy_rec_out_err = legacy_rec_fail_state
+        .get_delegation_result_output_selected(
+            &legacy_rec_fail_parent,
+            &legacy_rec_fail_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(legacy_rec_result_id),
+            },
+        )
+        .expect_err("retained raw output read must return 404");
+    assert_eq!(legacy_rec_out_err.status, StatusCode::NOT_FOUND);
+
+    // Case 26 (R13 M1): Direct promotion of an already-recorded provisional
+    // `submitted_review_result` during a before-start queued follow-up failure
+    // must carry `attempt.original_output_unavailable = true` through
+    // `terminalize_submitted_review_result_locked`, so default paging returns
+    // `summaryFallback=true`, compact/retained reads report
+    // `originalOutputUnavailable=true`, and retention never captures attempt-1 prose.
+    let (direct_promo_state, _, direct_promo_parent) = mailbox_test_state();
+    let (direct_promo_id, direct_promo_child) =
+        install_required_review_delegation(&direct_promo_state, &direct_promo_parent);
+    direct_promo_state
+        .submit_delegation_review_result(
+            &direct_promo_child,
+            SubmitDelegationReviewResultRequest {
+                schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+                status: DelegationStatus::Completed,
+                summary: "Attempt 1 done.".to_owned(),
+                findings: Vec::new(),
+                files_inspected: vec!["src/delegations.rs".to_owned()],
+                commands_run: Vec::new(),
+                notes: Vec::new(),
+                suggested_tracker_updates: Vec::new(),
+            },
+        )
+        .expect("attempt 1 structured submission should succeed");
+    let direct_promo_attempt1_prose =
+        "DIRECT-PROMO-ATTEMPT-1: must never leak through before-start provisional promotion.";
+    finish_delegation_child_with_assistant_text(
+        &direct_promo_state,
+        &direct_promo_child,
+        direct_promo_attempt1_prose,
+    );
+    direct_promo_state
+        .refresh_delegation_for_child_session(&direct_promo_child)
+        .expect("attempt 1 refresh should succeed");
+    let direct_promo_project = {
+        let mut inner = direct_promo_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&direct_promo_child)
+            .expect("child should exist");
+        let root = direct_promo_state
+            .test_temp_root
+            .as_ref()
+            .expect("temp root")
+            .path()
+            .to_string_lossy()
+            .into_owned();
+        let project = inner
+            .create_project(
+                Some("Direct promo before-start reset".to_owned()),
+                root,
+                default_local_remote_id(),
+            )
+            .id;
+        inner
+            .session_mut_by_index(child_index)
+            .expect("child should be mutable")
+            .session
+            .project_id = Some(project.clone());
+        assert!(inner.engram_project_resets.claim(&project).is_some());
+        let parent_index = inner
+            .find_session_index(&direct_promo_parent)
+            .expect("parent should exist");
+        inner.sessions[parent_index].session.status = SessionStatus::Active;
+        project
+    };
+    direct_promo_state
+        .followup_delegation(
+            &direct_promo_parent,
+            &direct_promo_id,
+            "Attempt 2 queued follow-up with base-recorded provisional result.".to_owned(),
+        )
+        .expect("attempt 2 should queue behind project reset");
+    // Simulate base build having already recorded `submitted_review_result`
+    // while attempt 2 was still queued before upgrading.
+    {
+        let mut inner = direct_promo_state
+            .inner
+            .lock()
+            .expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&direct_promo_id)
+            .expect("delegation should exist");
+        inner.delegations[index].submitted_review_result = Some(DelegationResult {
+            base_revision: None,
+            worktree_path: None,
+            worker_output_unavailable: None,
+            original_output_unavailable: None,
+            reviewer_mcp_observations: Vec::new(),
+            delegation_id: direct_promo_id.clone(),
+            child_session_id: direct_promo_child.clone(),
+            status: DelegationStatus::Completed,
+            summary: "Directly promoted attempt-2 provisional result.".to_owned(),
+            findings: vec![DelegationFinding {
+                severity: "High".to_owned(),
+                file: Some("src/delegations.rs".to_owned()),
+                line: Some(5458),
+                message: "Direct promotion must keep transcript fence.".to_owned(),
+            }],
+            findings_incomplete: Some(false),
+            changed_files: Vec::new(),
+            observed_workspace_changes: Vec::new(),
+            observed_workspace_changes_omitted: 0,
+            files_inspected: vec!["src/delegations.rs".to_owned()],
+            commands_run: Vec::new(),
+            notes: Vec::new(),
+        });
+        let generation = inner
+            .engram_project_resets
+            .owners
+            .get(&direct_promo_project)
+            .copied()
+            .expect("reset generation should exist");
+        assert!(
+            inner
+                .engram_project_resets
+                .release(&direct_promo_project, generation)
+        );
+    }
+    let direct_promo_err = direct_promo_state
+        .start_next_queued_turn_off_lock(&direct_promo_child, true, false)
+        .err()
+        .expect("delayed runtime start must fail");
+    assert!(
+        format!("{direct_promo_err:#}").contains("spawn"),
+        "{direct_promo_err:#}"
+    );
+    let direct_promo_compact = direct_promo_state
+        .get_delegation_result(&direct_promo_parent, &direct_promo_id)
+        .expect("compact read should succeed");
+    assert_eq!(
+        direct_promo_compact.result.status,
+        DelegationStatus::Completed
+    );
+    assert_eq!(direct_promo_compact.result.findings.len(), 1);
+    assert_eq!(
+        direct_promo_compact.result.original_output_unavailable,
+        Some(true),
+        "direct provisional promotion during before-start failure must set originalOutputUnavailable=true"
+    );
+    let direct_promo_paged = direct_promo_state
+        .get_delegation_result_output(&direct_promo_parent, &direct_promo_id, 0, 4096)
+        .expect("default paging must return summary fallback instead of attempt 1 prose");
+    assert!(direct_promo_paged.summary_fallback);
+    assert_eq!(
+        direct_promo_paged.output,
+        "Directly promoted attempt-2 provisional result."
+    );
+    let (direct_promo_snap, direct_promo_result_id) = direct_promo_state
+        .retain_review_attempt(&direct_promo_parent, &direct_promo_id, 2)
+        .expect("retain promoted attempt 2 should succeed");
+    assert!(direct_promo_snap.raw_output.is_none());
+    let direct_promo_selected = direct_promo_state
+        .get_delegation_result_selected(
+            &direct_promo_parent,
+            &direct_promo_id,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(direct_promo_result_id.clone()),
+            },
+        )
+        .expect("exact retained compact read should succeed");
+    assert_eq!(
+        direct_promo_selected.result.original_output_unavailable,
+        Some(true)
+    );
+    let direct_promo_out_err = direct_promo_state
+        .get_delegation_result_output_selected(
+            &direct_promo_parent,
+            &direct_promo_id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(2),
+                result_id: Some(direct_promo_result_id),
+            },
+        )
+        .expect_err("retained raw output read must return 404");
+    assert_eq!(direct_promo_out_err.status, StatusCode::NOT_FOUND);
+
+    let _ = fs::remove_file(state.persistence_path.as_path());
+    let _ = fs::remove_file(masked_state.persistence_path.as_path());
+    let _ = fs::remove_file(removed_state.persistence_path.as_path());
+    let _ = fs::remove_file(prov_state.persistence_path.as_path());
+    let _ = fs::remove_file(quiet_state.persistence_path.as_path());
+    let _ = fs::remove_file(race_state.persistence_path.as_path());
+    let _ = fs::remove_file(late_state.persistence_path.as_path());
+    let _ = fs::remove_file(legacy_state.persistence_path.as_path());
+    let _ = fs::remove_file(budget_state.persistence_path.as_path());
+    let _ = fs::remove_file(followup_state.persistence_path.as_path());
+    let _ = fs::remove_file(err_cancel_state.persistence_path.as_path());
+    let _ = fs::remove_file(err_promote_state.persistence_path.as_path());
+    let _ = fs::remove_file(legacy_failed_state.persistence_path.as_path());
+    let _ = fs::remove_file(cold_state.persistence_path.as_path());
+    let _ = fs::remove_file(queued_state.persistence_path.as_path());
+    let _ = fs::remove_file(unpromoted_state.persistence_path.as_path());
+    let _ = fs::remove_file(qremove_state.persistence_path.as_path());
+    let _ = fs::remove_file(stale_start_state.persistence_path.as_path());
+    let _ = fs::remove_file(prepared_state.persistence_path.as_path());
+    let _ = fs::remove_file(legacy_prov_state.persistence_path.as_path());
+    let _ = fs::remove_file(failed_send_state.persistence_path.as_path());
+    let _ = fs::remove_file(unstarted_rec_state.persistence_path.as_path());
+    let _ = fs::remove_file(direct_rec_state.persistence_path.as_path());
+    let _ = fs::remove_file(unstarted_fail_state.persistence_path.as_path());
+    let _ = fs::remove_file(dur_fail_state.persistence_path.as_path());
+    let _ = fs::remove_file(legacy_fup_state.persistence_path.as_path());
+    let _ = fs::remove_file(legacy_started_state.persistence_path.as_path());
+    let _ = fs::remove_file(legacy_rec_fail_state.persistence_path.as_path());
+    let _ = fs::remove_file(direct_promo_state.persistence_path.as_path());
+}

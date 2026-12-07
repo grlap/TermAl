@@ -20,8 +20,9 @@ use crate::delegation_worker_handoff::apply_worker_handoff_expanded_text;
 use crate::delegations::{
     DelegationLifecycleDelta, DelegationWaitRefresh, DetachedDelegationChildRuntime,
     FOLLOWUP_CANCELED_BEFORE_START_SUMMARY, delegation_is_terminal,
-    detach_terminal_delegation_child_runtime_locked, mark_delegation_canceled_with_options_locked,
-    mark_delegation_failed_locked, rearm_terminal_delegation_for_followup_locked,
+    detach_terminal_delegation_child_runtime_locked,
+    mark_delegation_canceled_with_options_and_submission_locked,
+    mark_delegation_failed_before_start_locked, rearm_terminal_delegation_for_followup_locked,
     refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
     strip_parent_card_delta,
 };
@@ -345,6 +346,29 @@ impl AppState {
         failure: &QueuedFollowupStartFailure,
         detail: &str,
     ) -> Result<()> {
+        let probe = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_delegation_index(&failure.delegation_id) else {
+                return Ok(());
+            };
+            let delegation = &inner.delegations[index];
+            if delegation.status != DelegationStatus::Running
+                || delegation.queued_followup_prompt_id.as_deref() != Some(&failure.prompt_id)
+                || !delegation_followup_awaits_first_turn(&inner, delegation)
+            {
+                return Ok(());
+            }
+            (delegation.mode == DelegationMode::Reviewer).then(|| {
+                (
+                    delegation.child_session_id.clone(),
+                    delegation.id.clone(),
+                    delegation.review_result_submission_attempt,
+                )
+            })
+        };
+        let probed_submission = probe.as_ref().is_some_and(|(child_id, del_id, attempt)| {
+            self.durable_review_submission_present(child_id, del_id, *attempt)
+        });
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_delegation_index(&failure.delegation_id) else {
             return Ok(());
@@ -356,15 +380,32 @@ impl AppState {
         {
             return Ok(());
         }
+        let durable_submission_present = delegation.mode == DelegationMode::Reviewer
+            && (probed_submission
+                || probe.as_ref().is_none_or(|(child_id, del_id, attempt)| {
+                    delegation.child_session_id != *child_id
+                        || delegation.id != *del_id
+                        || delegation.review_result_submission_attempt != *attempt
+                }));
         if inner
             .delegation_followup_admissions
             .contains_key(&failure.delegation_id)
         {
-            self.fail_undelivered_followup_locked(&mut inner, &failure.delegation_id, detail);
+            self.fail_undelivered_followup_locked(
+                &mut inner,
+                &failure.delegation_id,
+                detail,
+                durable_submission_present,
+            );
             return Ok(()); // The original admission still owns off-lock cleanup.
         }
-        let delta =
-            mark_delegation_failed_locked(&mut inner, index, detail).map(strip_parent_card_delta);
+        let delta = mark_delegation_failed_before_start_locked(
+            &mut inner,
+            index,
+            detail,
+            durable_submission_present,
+        )
+        .map(strip_parent_card_delta);
         let mut detached = detach_terminal_delegation_child_runtime_locked(&mut inner, index);
         retain_followup_archive_compensation_locked(&mut inner, index, &mut detached);
         let committed = self.commit_locked(&mut inner);
@@ -534,6 +575,7 @@ impl AppState {
                         inner,
                         &previous.id,
                         &format!("Follow-up prompt admission could not be persisted: {error:#}"),
+                        false,
                     );
                 }
                 return Err(error);
@@ -559,7 +601,13 @@ impl AppState {
     // this lock before an unrelated commit can persist a phantom active turn.
     // The reservation carries runtime cleanup to its off-lock release path,
     // including when persistence remains unavailable.
-    fn fail_undelivered_followup_locked(&self, inner: &mut StateInner, id: &str, detail: &str) {
+    fn fail_undelivered_followup_locked(
+        &self,
+        inner: &mut StateInner,
+        id: &str,
+        detail: &str,
+        durable_submission_present: bool,
+    ) {
         if !inner.delegation_followup_admissions.contains_key(id) {
             return;
         }
@@ -569,7 +617,12 @@ impl AppState {
         if inner.delegations[index].status != DelegationStatus::Running {
             return;
         }
-        mark_delegation_failed_locked(inner, index, detail);
+        mark_delegation_failed_before_start_locked(
+            inner,
+            index,
+            detail,
+            durable_submission_present,
+        );
         let mut detached = detach_terminal_delegation_child_runtime_locked(inner, index);
         retain_followup_archive_compensation_locked(inner, index, &mut detached);
         // Release publishes a fresh full snapshot. Do not replay a saved card
@@ -669,10 +722,20 @@ impl Drop for DelegationFollowupAdmission {
 // another User or Human prompt remains, it owns the same not-yet-started attempt.
 // Automatic mailbox/orchestrator wakes cannot replace an explicit follow-up;
 // otherwise settle explicitly rather than deriving a result from old output.
+#[cfg(test)]
 pub(crate) fn reconcile_removed_followup_prompt_locked(
     inner: &mut StateInner,
     child_id: &str,
     removed_id: &str,
+) -> Option<DelegationLifecycleDelta> {
+    reconcile_removed_followup_prompt_with_submission_locked(inner, child_id, removed_id, false)
+}
+
+pub(crate) fn reconcile_removed_followup_prompt_with_submission_locked(
+    inner: &mut StateInner,
+    child_id: &str,
+    removed_id: &str,
+    durable_submission_present: bool,
 ) -> Option<DelegationLifecycleDelta> {
     let Some(index) = inner.find_delegation_index_by_child_session_id(child_id) else {
         return None;
@@ -723,11 +786,12 @@ pub(crate) fn reconcile_removed_followup_prompt_locked(
         inner.mark_delegation_mutated(index);
         None
     } else {
-        mark_delegation_canceled_with_options_locked(
+        mark_delegation_canceled_with_options_and_submission_locked(
             inner,
             index,
             Some(FOLLOWUP_CANCELED_BEFORE_START_SUMMARY.to_owned()),
             true,
+            durable_submission_present,
         )
     }
 }
@@ -816,6 +880,34 @@ impl DelegationFollowupAdmission {
     }
 
     pub(crate) fn fail_queued_start(&self, detail: &str) {
+        let probe = {
+            let inner = self.state.inner.lock().expect("state mutex poisoned");
+            if !inner
+                .delegation_followup_admissions
+                .get(&self.previous.id)
+                .is_some_and(|reservation| reservation.reservation_id == self.reservation_id)
+            {
+                return;
+            }
+            let Some(index) = inner.find_delegation_index(&self.previous.id) else {
+                return;
+            };
+            let delegation = &inner.delegations[index];
+            if !delegation_followup_awaits_first_turn(&inner, delegation) {
+                return;
+            }
+            (delegation.mode == DelegationMode::Reviewer).then(|| {
+                (
+                    delegation.child_session_id.clone(),
+                    delegation.id.clone(),
+                    delegation.review_result_submission_attempt,
+                )
+            })
+        };
+        let probed_submission = probe.as_ref().is_some_and(|(child_id, del_id, attempt)| {
+            self.state
+                .durable_review_submission_present(child_id, del_id, *attempt)
+        });
         let mut inner = self.state.inner.lock().expect("state mutex poisoned");
         if !inner
             .delegation_followup_admissions
@@ -827,9 +919,21 @@ impl DelegationFollowupAdmission {
         let Some(index) = inner.find_delegation_index(&self.previous.id) else {
             return;
         };
-        if delegation_followup_awaits_first_turn(&inner, &inner.delegations[index]) {
-            self.state
-                .fail_undelivered_followup_locked(&mut inner, &self.previous.id, detail);
+        let delegation = &inner.delegations[index];
+        if delegation_followup_awaits_first_turn(&inner, delegation) {
+            let durable_submission_present = delegation.mode == DelegationMode::Reviewer
+                && (probed_submission
+                    || probe.as_ref().is_none_or(|(child_id, del_id, attempt)| {
+                        delegation.child_session_id != *child_id
+                            || delegation.id != *del_id
+                            || delegation.review_result_submission_attempt != *attempt
+                    }));
+            self.state.fail_undelivered_followup_locked(
+                &mut inner,
+                &self.previous.id,
+                detail,
+                durable_submission_present,
+            );
         }
     }
 

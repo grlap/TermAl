@@ -114,7 +114,18 @@ pub(super) fn assert_observation(
         .iter()
         .find(|d| d.id == fixture.delegation)
         .unwrap();
-    assert_eq!(delegation.result.as_ref(), Some(result));
+    // `original_output_unavailable` is a read-time projection derived from live
+    // transcript availability and is skipped when deserializing persisted state.
+    let mut expected_saved = result.clone();
+    expected_saved.original_output_unavailable = None;
+    assert_eq!(delegation.result.as_ref(), Some(&expected_saved));
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert_eq!(
+            delegation_result_for_record_in_state(&inner, delegation).as_deref(),
+            Some(result)
+        );
+    }
     let child = saved
         .sessions
         .iter()

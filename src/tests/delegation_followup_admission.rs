@@ -368,7 +368,7 @@ fn canceled_restored_followup_keeps_cleanup_and_manual_archive_retries_same_atte
                 )
                 .unwrap();
         }
-        let canceled = {
+        let canceled_client = {
             let inner = state.inner.lock().unwrap();
             let canceled =
                 inner.delegations[inner.find_delegation_index(&delegation).unwrap()].clone();
@@ -386,7 +386,7 @@ fn canceled_restored_followup_keeps_cleanup_and_manual_archive_retries_same_atte
                 release.undurable_terminal.lock().unwrap().as_ref(),
                 Some(&canceled)
             );
-            canceled
+            delegation_record_for_client_in_state(&inner, &canceled)
         };
         let (runtime, input_rx, _) = test_shared_codex_runtime("canceled-manual-archive-retry");
         install_single_wire_codex_fixture(&state, Some(runtime));
@@ -410,7 +410,7 @@ fn canceled_restored_followup_keeps_cleanup_and_manual_archive_retries_same_atte
                 .get_delegation(&parent, &delegation)
                 .unwrap()
                 .delegation,
-            canceled
+            canceled_client
         );
         assert!(
             state

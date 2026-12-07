@@ -6,13 +6,17 @@ boot reconciliation. Generic mailbox transport remains in mailboxes.rs;
 delegation lifecycle terminalization remains in delegations.rs.
 */
 
-use crate::delegation_attempt_state::clear_delegation_attempt_presentation;
+use crate::delegation_attempt_state::{
+    clear_delegation_attempt_presentation, delegation_attempt_live_before_provider_handoff,
+};
 use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
 use crate::delegations::{
     DelegationChildOutcome, DelegationLifecycleDelta, DelegationWaitRefresh,
     DetachedDelegationChildRuntime, MAX_DELEGATION_RESULT_FINDINGS,
-    compact_delegation_public_summary, delegation_child_outcome, delegation_is_terminal,
-    detach_terminal_delegation_child_runtime_locked, record_delegation_workspace_observations,
+    child_current_turn_window_complete, compact_delegation_public_summary,
+    delegation_child_outcome, delegation_is_terminal, delegation_result_output_is_summary_only,
+    detach_terminal_delegation_child_runtime_locked,
+    latest_non_stop_current_turn_assistant_message_id, record_delegation_workspace_observations,
     refresh_delegation_from_child_locked, refresh_delegation_waits_locked,
     settle_terminal_delegation_child_locked, update_parent_delegation_card_locked,
 };
@@ -20,7 +24,7 @@ use crate::mailboxes::{
     MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxAppendReceipt, MailboxAppendResult,
     MailboxDispatchOutcomeRecord, MailboxIdempotencyRecord, mailbox_api_error,
 };
-use crate::state::{AppState, StateInner};
+use crate::state::{AppState, StateInner, StateMutex};
 use crate::turns::stamp_now;
 use crate::wire::{
     ApiError, DelegationCommandResult, DelegationFinding, DelegationMode, DelegationRecord,
@@ -30,6 +34,7 @@ use crate::wire::{
 use crate::wire_messages::ParallelAgentStatus;
 use anyhow::Result;
 use axum::http::StatusCode;
+use std::sync::Arc;
 
 pub(crate) const DELEGATION_REVIEW_RESULT_TOPIC: &str = "delegation-review-result/v1";
 pub(crate) const DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN: &str = "delegation-review-*";
@@ -44,6 +49,57 @@ pub(crate) const DELEGATION_REVIEW_RESULT_SCHEMA_VERSION: u32 = 1;
 const MAX_DELEGATION_REVIEW_RESULT_LIST_ITEMS: usize = 200;
 pub(crate) const MAX_DELEGATION_REVIEW_RESULT_TEXT_CHARS: usize = 16 * 1024;
 
+/// Releases the in-flight submission count on drop. Because `Drop` locks
+/// `StateInner`, callers must drop `ValidatedDelegationReviewMailboxSubmission`
+/// outside any `StateInner` lock scope.
+struct InFlightDelegationReviewSubmissionGuard {
+    inner: Arc<StateMutex<StateInner>>,
+    key: (String, u32),
+    released: bool,
+}
+
+impl std::fmt::Debug for InFlightDelegationReviewSubmissionGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InFlightDelegationReviewSubmissionGuard")
+            .field("key", &self.key)
+            .finish()
+    }
+}
+
+impl InFlightDelegationReviewSubmissionGuard {
+    fn release(&mut self) -> bool {
+        if self.released {
+            return false;
+        }
+        self.released = true;
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((count, deferred)) = inner
+            .in_flight_delegation_review_submissions
+            .get_mut(&self.key)
+        {
+            if *count <= 1 {
+                let (_, deferred) = inner
+                    .in_flight_delegation_review_submissions
+                    .remove(&self.key)
+                    .unwrap_or((0, false));
+                return deferred;
+            }
+            *count -= 1;
+            return *deferred;
+        }
+        false
+    }
+}
+
+impl Drop for InFlightDelegationReviewSubmissionGuard {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ValidatedDelegationReviewMailboxSubmission {
     pub(crate) delegation_id: String,
@@ -53,9 +109,47 @@ pub(crate) struct ValidatedDelegationReviewMailboxSubmission {
     pub(crate) sender_name: String,
     pub(crate) target_name: String,
     pub(crate) envelope: DelegationReviewMailboxResult,
+    in_flight_guard: Option<InFlightDelegationReviewSubmissionGuard>,
+}
+
+impl ValidatedDelegationReviewMailboxSubmission {
+    fn release_in_flight(mut self) -> bool {
+        self.in_flight_guard
+            .as_mut()
+            .is_some_and(InFlightDelegationReviewSubmissionGuard::release)
+    }
 }
 
 impl AppState {
+    /// Checks off-lock whether the durable review mailbox already holds an
+    /// envelope for `(child_session_id, delegation_id, attempt)`. Fails closed
+    /// (`true`) if durable mailbox state cannot be inspected.
+    pub(crate) fn durable_review_submission_present(
+        &self,
+        child_session_id: &str,
+        delegation_id: &str,
+        attempt: u32,
+    ) -> bool {
+        #[cfg(test)]
+        let mailbox_enabled = self.mailbox_store.connection_if_enabled().is_some();
+        #[cfg(not(test))]
+        let mailbox_enabled = true;
+        if !mailbox_enabled {
+            return false;
+        }
+        match self
+            .mailbox_store
+            .read_delegation_review_result_for_recovery(
+                child_session_id,
+                &delegation_review_result_idempotency_key(delegation_id, attempt),
+            ) {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            // Fail closed when durable mailbox state cannot be inspected.
+            Err(_) => true,
+        }
+    }
+
     /// Accepts the one mailbox message shape available to delegation children.
     /// The route derives every identity and delivery field from the durable
     /// delegation link; the model supplies only the bounded review payload.
@@ -65,7 +159,12 @@ impl AppState {
         request: SubmitDelegationReviewResultRequest,
     ) -> std::result::Result<MailboxAppendReceipt, ApiError> {
         let submission = self.validate_delegation_review_submission(child_session_id, request)?;
-        self.persist_validated_delegation_review_submission(&submission)
+        let result = self.persist_validated_delegation_review_submission(&submission);
+        let deferred_refresh = submission.release_in_flight();
+        if result.is_err() && deferred_refresh {
+            let _ = self.refresh_delegation_for_child_session(child_session_id);
+        }
+        result
     }
 
     pub(crate) fn persist_validated_delegation_review_submission(
@@ -210,13 +309,19 @@ impl AppState {
                 return Ok(());
             };
             let delegation = &inner.delegations[delegation_index];
+            let canceled_needs_fail_closed = delegation.status == DelegationStatus::Canceled
+                && (delegation.attempt.failed_without_output
+                    || delegation
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.findings_incomplete != Some(true)));
             if delegation.mode != DelegationMode::Reviewer
                 || delegation.review_result_schema_version.is_some()
                 || delegation.submitted_review_result.is_some()
-                || !matches!(
+                || !(matches!(
                     delegation.status,
                     DelegationStatus::Running | DelegationStatus::Failed
-                )
+                ) || canceled_needs_fail_closed)
             {
                 return Ok(());
             }
@@ -280,6 +385,7 @@ impl AppState {
                         sender_name: stored.sender_name.clone(),
                         target_name: stored.target_name.clone(),
                         envelope,
+                        in_flight_guard: None,
                     },
                 ) {
                     // A conflict means concurrent lifecycle work made this
@@ -362,7 +468,7 @@ impl AppState {
         request: SubmitDelegationReviewResultRequest,
     ) -> std::result::Result<ValidatedDelegationReviewMailboxSubmission, ApiError> {
         validate_delegation_review_result_request(&request)?;
-        let inner = self.inner.lock().expect("state mutex poisoned");
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
         let delegation_index = inner
             .find_delegation_index_by_child_session_id(child_session_id)
             .ok_or_else(|| {
@@ -384,6 +490,17 @@ impl AppState {
         {
             return Err(ApiError::conflict(
                 "delegation is no longer accepting a structured review result",
+            ));
+        }
+        if delegation.status == DelegationStatus::Running
+            && delegation_attempt_live_before_provider_handoff(
+                &inner,
+                delegation,
+                delegation_followup_awaits_first_turn(&inner, delegation),
+            )
+        {
+            return Err(ApiError::conflict(
+                "delegation attempt has not started yet; wait for its turn to begin before submitting a structured review result",
             ));
         }
         let child_index = inner
@@ -456,14 +573,30 @@ impl AppState {
                 "delegation review result exceeds the {MAX_MAILBOX_BODY_BYTES}-byte aggregate envelope limit; reduce findings, commands, files, notes, or suggested tracker updates and retry"
             )));
         }
+        let delegation_id = delegation.id.clone();
+        let parent_session_id = delegation.parent_session_id.clone();
+        let submission_attempt = delegation.review_result_submission_attempt;
+        let sender_name = child.session.name.clone();
+        let target_name = parent.session.name.clone();
+        let in_flight_key = (delegation_id.clone(), submission_attempt);
+        let entry = inner
+            .in_flight_delegation_review_submissions
+            .entry(in_flight_key.clone())
+            .or_insert((0, false));
+        entry.0 += 1;
         Ok(ValidatedDelegationReviewMailboxSubmission {
-            delegation_id: delegation.id.clone(),
-            parent_session_id: delegation.parent_session_id.clone(),
+            delegation_id,
+            parent_session_id,
             child_session_id: child_session_id.to_owned(),
-            submission_attempt: delegation.review_result_submission_attempt,
-            sender_name: child.session.name.clone(),
-            target_name: parent.session.name.clone(),
+            submission_attempt,
+            sender_name,
+            target_name,
             envelope,
+            in_flight_guard: Some(InFlightDelegationReviewSubmissionGuard {
+                inner: self.inner.clone(),
+                key: in_flight_key,
+                released: false,
+            }),
         })
     }
 
@@ -498,6 +631,52 @@ impl AppState {
                     == Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION)
             {
                 return Ok(());
+            }
+            if delegation.status == DelegationStatus::Canceled {
+                // Cancellation wins lifecycle status, but a durable submission
+                // for the same attempt means cancellation cannot certify zero
+                // findings or an available transcript when no prose was emitted.
+                let preserve_legacy_summary_only =
+                    delegation_result_output_is_summary_only(delegation);
+                let child = inner
+                    .find_session_index(&submission.child_session_id)
+                    .and_then(|child_index| inner.sessions.get(child_index));
+                let transcript_unavailable = preserve_legacy_summary_only
+                    || child.is_none_or(|child| {
+                        latest_non_stop_current_turn_assistant_message_id(&child.session).is_none()
+                            && child_current_turn_window_complete(child)
+                    });
+                let record = &mut inner.delegations[delegation_index];
+                let mut mutated = false;
+                if record.submitted_review_result.is_none() {
+                    record.submitted_review_result = Some(result);
+                    mutated = true;
+                }
+                if record.attempt.failed_without_output {
+                    record.attempt.failed_without_output = false;
+                    mutated = true;
+                }
+                if let Some(canceled_result) = record.result.as_mut()
+                    && canceled_result.findings_incomplete != Some(true)
+                {
+                    canceled_result.findings_incomplete = Some(true);
+                    mutated = true;
+                }
+                if transcript_unavailable && !record.attempt.original_output_unavailable {
+                    record.attempt.original_output_unavailable = true;
+                    mutated = true;
+                }
+                if mutated {
+                    inner.mark_delegation_mutated(delegation_index);
+                    self.commit_locked(&mut inner).map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to persist fail-closed canceled delegation review provenance: {err:#}"
+                        ))
+                    })?;
+                }
+                return Err(ApiError::conflict(
+                    "delegation was canceled before its structured result could be recorded",
+                ));
             }
             if !matches!(
                 delegation.status,
@@ -537,11 +716,16 @@ impl AppState {
             // only a failed required review from the same attempt, then derive
             // its terminal state again while the envelope is present.
             let reopened_terminal = delegation.status == DelegationStatus::Failed;
+            let preserve_legacy_summary_only =
+                reopened_terminal && delegation_result_output_is_summary_only(delegation);
             if reopened_terminal {
                 let record = &mut inner.delegations[delegation_index];
                 record.status = DelegationStatus::Running;
                 record.completed_at = None;
                 record.result = None;
+                if preserve_legacy_summary_only {
+                    record.attempt.original_output_unavailable = true;
+                }
                 inner.sync_running_read_only_delegation_index(delegation_index);
             }
             let record = &mut inner.delegations[delegation_index];
@@ -550,7 +734,17 @@ impl AppState {
             record.submitted_review_result = Some(result);
             inner.mark_delegation_mutated(delegation_index);
 
-            let (lifecycle_delta, detached_child, wait_refresh) = if reopened_terminal {
+            let deferred_refresh = inner
+                .in_flight_delegation_review_submissions
+                .get_mut(&(
+                    submission.delegation_id.clone(),
+                    submission.submission_attempt,
+                ))
+                .map(|entry| std::mem::replace(&mut entry.1, false))
+                .unwrap_or(false);
+            let (lifecycle_delta, detached_child, wait_refresh) = if reopened_terminal
+                || deferred_refresh
+            {
                 let lifecycle_delta =
                     refresh_delegation_from_child_locked(&mut inner, delegation_index);
                 let detached_child =

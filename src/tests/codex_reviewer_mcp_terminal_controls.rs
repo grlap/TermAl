@@ -345,7 +345,16 @@ fn reset_during_status_wait(startup: bool) {
     }
     // Neither a Ready continuation nor a model turn may survive the reset.
     let saved = saved_delegation(&fixture);
-    assert_eq!(saved.result.as_ref(), Some(&result));
+    let mut expected_saved = result.clone();
+    expected_saved.original_output_unavailable = None;
+    assert_eq!(saved.result.as_ref(), Some(&expected_saved));
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert_eq!(
+            delegation_result_for_record_in_state(&inner, &saved).as_deref(),
+            Some(&result)
+        );
+    }
     assert_eq!(saved.status, DelegationStatus::Failed);
     assert!(fixture.pending.lock().unwrap().is_empty());
     assert!(fixture.input_rx.try_recv().is_err());

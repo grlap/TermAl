@@ -4441,7 +4441,10 @@ async fn delegation_route_failed_start_response_matches_durable_child_state() {
         .iter()
         .find(|delegation| delegation.id == response.delegation.id)
         .expect("failed delegation should be durable");
-    assert_eq!(stored_delegation, &response.delegation);
+    assert!(stored_delegation.attempt.failed_without_output);
+    let mut expected_response_delegation = stored_delegation.clone();
+    expected_response_delegation.attempt.failed_without_output = false;
+    assert_eq!(expected_response_delegation, response.delegation);
     let stored_child = inner
         .sessions
         .iter()

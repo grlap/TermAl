@@ -870,6 +870,7 @@ fn durable_review_envelope_repairs_terminal_observation_before_state_recording()
         .mailbox_store
         .append_delegation_review_result(&input)
         .expect("mailbox append should commit before the simulated interruption");
+    drop(submission);
     state
         .mailbox_store
         .record_initial_dispatch_outcome(&appended.receipt.message_id, "durableButNotWoken")
@@ -939,6 +940,7 @@ fn invalid_durable_review_envelope_is_quarantined_without_bricking_lifecycle_api
         .mailbox_store
         .append_delegation_review_result(&input)
         .expect("corrupt fixture should model an already-durable artifact");
+    drop(submission);
     finish_delegation_child_with_assistant_text(
         &state,
         &child_session_id,
@@ -1041,6 +1043,7 @@ fn mismatched_durable_review_envelope_is_quarantined_without_an_api_error() {
         .mailbox_store
         .append_delegation_review_result(&input)
         .expect("mismatched fixture should model an already-durable artifact");
+    drop(submission);
     finish_delegation_child_with_assistant_text(
         &state,
         &child_session_id,
@@ -1429,7 +1432,9 @@ fn removed_review_child_does_not_hide_the_persisted_failed_result() {
         .get_delegation_result(&parent_session_id, &delegation_id)
         .expect("missing child must not hide the persisted failed result")
         .result;
-    assert_eq!(recovered, initial);
+    let mut expected = initial;
+    expected.original_output_unavailable = Some(true);
+    assert_eq!(recovered, expected);
 }
 
 #[test]

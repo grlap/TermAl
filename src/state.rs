@@ -2155,6 +2155,14 @@ pub(crate) struct StateInner {
     // The value coalesces a child completion observed before this submission
     // owner's final durability acknowledgement; no separate refresh queue.
     pub(crate) acceptance_evaluation_submissions_in_flight: HashMap<String, bool>,
+    /// Reviewer delegations with a validated structured review submission in
+    /// progress between validation and `record_delegation_review_submission`.
+    /// Tracks `(active_count, deferred_terminal_refresh)` so a child terminal
+    /// observation deferred during the in-flight window is replayed immediately
+    /// when `record_delegation_review_submission` runs. Memory only: a restart
+    /// has no request in flight, and durable mailbox recovery covers any
+    /// envelope already appended before exit.
+    pub(crate) in_flight_delegation_review_submissions: HashMap<(String, u32), (usize, bool)>,
     /// Attempt-scoped read cursors, replay cache and actual-I/O allowance.
     /// A restart loses these capabilities; it never resets an old allowance.
     pub(crate) acceptance_evidence_recovery:
@@ -2434,6 +2442,7 @@ impl StateInner {
             delegations: Vec::new(),
             delegation_followup_admissions: HashMap::new(),
             acceptance_evaluation_submissions_in_flight: HashMap::new(),
+            in_flight_delegation_review_submissions: HashMap::new(),
             acceptance_evidence_recovery: HashMap::new(),
             review_packet_retention_failures: HashMap::new(),
             acceptance_source_captures_live: Arc::default(),
