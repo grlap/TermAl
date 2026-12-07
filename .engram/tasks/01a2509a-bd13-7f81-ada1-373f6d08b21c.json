@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/mailboxes.rs (4,616 lines) is split into src/mailboxes/mod.rs (543 lines) and eleven private child modules by area — api 645, send 186, store_admission 324, store_append 495, store_delivery 241, store_participants 127, store_read 472, store_rows 412, store_wakeups 234, wake_queue 867, wake_recovery 312. Items moved verbatim; 15 formerly file-private items became pub(super); four functions that outside the module only tests call are re-exported under cfg(test) only; comment and document pointers (README.md and docs/architecture.md among them) name the new files. Landed as 8551163bf60cef4120d7a8be6391d9a66b58810e on origin/master after three review rounds (round 3 clean, no findings), FULL gate test-7d1be79a-6d3b-4581-886c-5f54e7a1377d PASS, release build test-48aa45ea-33d3-45d7-9134-b47f0fccb440 PASS, binary installed 2026-12-07T14:38:47Z, host not restarted. Independent acceptance evaluation f6ec852d8744473f8c000a890b5526e5: 3/3 pass.",
+    "completed_at": "2026-12-07T14:42:22.504416700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
