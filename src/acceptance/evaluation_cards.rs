@@ -184,6 +184,7 @@ pub(crate) fn acceptance_evaluator_terminal_outcome(
             "Human-readable child output remains available through paged full-output reads."
                 .to_owned(),
         ],
+        source_message_id: None,
     }
 }
 

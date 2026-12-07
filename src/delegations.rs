@@ -4855,6 +4855,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
             files_inspected,
             commands_run,
             notes,
+            source_message_id,
         } => {
             let completed_at = stamp_now();
             let unavailable = if delegation.mode == DelegationMode::Reviewer {
@@ -4907,7 +4908,12 @@ pub(crate) fn refresh_delegation_from_child_locked(
                     record.queued_followup_prompt_id = None;
                     record.completed_at = Some(completed_at.clone());
                     clear_delegation_attempt_presentation(record);
-                    record.attempt.failed_output_message_id = None;
+                    record.attempt.failed_output_message_id =
+                        if delegation.mode == DelegationMode::Reviewer {
+                            source_message_id
+                        } else {
+                            None
+                        };
                     record.attempt.failed_without_output = false;
                     record.attempt.original_output_unavailable = false;
                     record.result = Some(result.clone());
@@ -6356,6 +6362,7 @@ pub(crate) enum DelegationChildOutcome {
         files_inspected: Vec<String>,
         commands_run: Vec<DelegationCommandResult>,
         notes: Vec<String>,
+        source_message_id: Option<String>,
     },
     Failed {
         summary: String,
@@ -6481,8 +6488,13 @@ fn delegation_child_result_outcome(
 }
 
 fn delegation_child_latest_result_outcome(child: &SessionRecord) -> Option<DelegationChildOutcome> {
-    let (result, _) = latest_assistant_message_delegation_result_with_message_id(&child.session)?;
-    Some(delegation_child_outcome_from_result(child, result, None))
+    let (result, source_message_id) =
+        latest_assistant_message_delegation_result_with_message_id(&child.session)?;
+    Some(delegation_child_outcome_from_result(
+        child,
+        result,
+        source_message_id,
+    ))
 }
 
 fn delegation_child_outcome_from_result(
@@ -6509,6 +6521,7 @@ fn delegation_child_outcome_from_result(
         files_inspected: result.files_inspected,
         commands_run: child_commands_run(&child.session),
         notes: result.notes,
+        source_message_id,
     }
 }
 
@@ -6912,13 +6925,12 @@ pub(crate) fn delegation_child_authoritative_output_for_delegation_before_prompt
 ) -> Option<&'a str> {
     if delegation.status == DelegationStatus::Failed
         && let Some(message_id) = delegation.attempt.failed_output_message_id.as_deref()
-        && let Some(selected) = delegation_child_current_turn_assistant_message_before_prompt(
+    {
+        return delegation_child_current_turn_assistant_message_before_prompt(
             session,
             message_id,
             admitted_prompt,
-        )
-    {
-        return Some(selected);
+        );
     }
     delegation_child_output_before_prompt(session, delegation.status, admitted_prompt)
 }

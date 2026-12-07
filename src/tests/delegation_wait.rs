@@ -8790,3 +8790,346 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
     let _ = fs::remove_file(legacy_rec_fail_state.persistence_path.as_path());
     let _ = fs::remove_file(direct_promo_state.persistence_path.as_path());
 }
+
+#[test]
+fn idle_unstructured_reviewer_preserves_completed_packet_before_trailing_update() {
+    let find_fan_in_prompt = |state: &AppState, parent_id: &str, title: &str| -> String {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let parent = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == parent_id)
+            .expect("parent session should exist");
+        parent
+            .session
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| match message {
+                Message::Text {
+                    author: Author::You,
+                    text,
+                    ..
+                } if text.contains(title) => Some(text.clone()),
+                _ => None,
+            })
+            .or_else(|| {
+                parent
+                    .queued_prompts
+                    .iter()
+                    .rev()
+                    .map(|queued| queued.pending_prompt.text.clone())
+                    .find(|text| text.contains(title))
+            })
+            .unwrap_or_else(|| panic!("parent should receive fan-in prompt `{title}`"))
+    };
+
+    // Case 1: Idle unstructured Reviewer emits a Completed result packet with a
+    // High finding followed by a trailing plain assistant update in the same
+    // turn. Settlement downgrades the missing structured review to Failed, must
+    // pin the packet's message ID, and both paged full-output reads and
+    // retained-attempt capture must return the High-bearing packet rather than
+    // the trailing plain update.
+    let (state, parent_id, _) = mailbox_test_state();
+    install_delegation_codex_runtime(&state, "idle-unstructured-reviewer-trailing");
+    let created = state
+        .create_read_only_delegation(
+            &parent_id,
+            CreateDelegationRequest {
+                prompt: "Review completed packet with trailing update.".to_owned(),
+                title: Some("Idle unstructured reviewer with trailing update".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("reviewer delegation should be created");
+    state
+        .create_delegation_wait(
+            &parent_id,
+            CreateDelegationWaitRequest {
+                delegation_ids: vec![created.delegation.id.clone()],
+                mode: DelegationWaitMode::All,
+                title: Some("Trailing update reviewer fan-in".to_owned()),
+            },
+        )
+        .expect("wait should be scheduled");
+
+    let high_packet = "## Result\n\nStatus: completed\n\n### Summary:\nFound one High defect before trailing update.\n\n### Findings:\n- **High — `src/lib.rs:99`:** Pinned original packet must survive trailing plain update.\n\n### Changed files:\n- None";
+    let trailing_update = "Finished writing review summary above.";
+    let packet_msg_id = {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .expect("child session should exist");
+        let packet_id = inner.next_message_id();
+        let trailing_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id.clone(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: trailing_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: trailing_update.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Idle;
+        packet_id
+    };
+
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .expect("idle unstructured reviewer should settle");
+
+    let compact = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .expect("compact result should be readable");
+    assert_eq!(compact.result.status, DelegationStatus::Failed);
+    assert_eq!(compact.result.findings_incomplete, Some(true));
+    assert_eq!(compact.result.original_output_unavailable, None);
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == created.delegation.id)
+            .expect("delegation record should exist");
+        assert_eq!(
+            record.attempt.failed_output_message_id.as_deref(),
+            Some(packet_msg_id.as_str()),
+            "downgraded unstructured reviewer must pin the selected Completed packet message ID"
+        );
+    }
+
+    let raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .expect("paged original output should return the High-bearing packet");
+    assert!(!raw.summary_fallback);
+    assert!(
+        raw.output.contains("High — `src/lib.rs:99`"),
+        "paged output must return the pinned High packet, got: {}",
+        raw.output
+    );
+    assert!(
+        !raw.output.contains(trailing_update),
+        "paged output must not return the trailing plain update"
+    );
+
+    let (retained_snap, retained_result_id) = state
+        .retain_review_attempt(&parent_id, &created.delegation.id, 1)
+        .expect("retain review attempt 1 should succeed");
+    assert!(
+        retained_snap
+            .raw_output
+            .as_deref()
+            .is_some_and(|raw| raw.contains("High — `src/lib.rs:99`")),
+        "retained attempt raw output must capture the pinned High packet, got: {:?}",
+        retained_snap.raw_output
+    );
+    let retained_raw = state
+        .get_delegation_result_output_selected(
+            &parent_id,
+            &created.delegation.id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: Some(retained_result_id),
+            },
+        )
+        .expect("retained attempt paged output should succeed");
+    assert!(!retained_raw.summary_fallback);
+    assert!(retained_raw.output.contains("High — `src/lib.rs:99`"));
+
+    let fan_in = find_fan_in_prompt(&state, &parent_id, "Trailing update reviewer fan-in");
+    assert!(
+        !fan_in.contains("Findings:\n- None"),
+        "fan-in must not report Findings: None, got:\n{fan_in}"
+    );
+    assert!(
+        fan_in.contains("outputOffset"),
+        "fan-in should direct reader to exact original paging, got:\n{fan_in}"
+    );
+
+    // Case 2: If the pinned packet message is evicted from the sliding window
+    // while the trailing plain update remains in memory, full-output paging
+    // must not fall through to the trailing plain update as summaryFallback=false;
+    // it must disclose originalOutputUnavailable=true and return summaryFallback=true.
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&created.delegation.child_session_id)
+            .expect("child session should exist");
+        for index in 0..SESSION_IN_MEMORY_MESSAGE_LIMIT {
+            let cmd_id = inner.next_message_id();
+            let child = inner
+                .session_mut_by_index(child_index)
+                .expect("child session should be mutable");
+            push_message_on_record(
+                child,
+                Message::Command {
+                    id: cmd_id,
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    command: format!("rg filler-{index}"),
+                    command_language: Some("shell".to_owned()),
+                    output: String::new(),
+                    output_language: Some("text".to_owned()),
+                    status: CommandStatus::Success,
+                },
+            );
+        }
+        let trailing_after_eviction_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: trailing_after_eviction_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: trailing_update.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        trim_retained_session_messages(
+            &mut inner.sessions[child_index],
+            SESSION_IN_MEMORY_MESSAGE_LIMIT,
+        );
+        assert!(inner.sessions[child_index].message_start_index > 0);
+        assert!(
+            inner.sessions[child_index]
+                .session
+                .messages
+                .iter()
+                .all(|message| message.id() != packet_msg_id)
+        );
+    }
+    let evicted_compact = state
+        .get_delegation_result(&parent_id, &created.delegation.id)
+        .expect("compact result should remain readable after pinned packet eviction");
+    assert_eq!(evicted_compact.result.findings_incomplete, Some(true));
+    assert_eq!(
+        evicted_compact.result.original_output_unavailable,
+        Some(true)
+    );
+    let evicted_raw = state
+        .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
+        .expect("paged output after pinned packet eviction should return summary fallback");
+    assert!(
+        evicted_raw.summary_fallback,
+        "evicted pinned packet must return summaryFallback=true instead of trailing plain update: {}",
+        evicted_raw.output
+    );
+    assert!(!evicted_raw.output.contains(trailing_update));
+
+    // Case 3: Errored unstructured Reviewer whose latest assistant message is a
+    // Completed High-bearing packet also pins its message ID so a late
+    // post-settlement assistant chunk cannot hijack full-output paging.
+    let err_state = test_app_state();
+    install_delegation_codex_runtime(&err_state, "errored-unstructured-reviewer-late-chunk");
+    let err_parent = test_session_id(&err_state, Agent::Codex);
+    let err_created = err_state
+        .create_read_only_delegation(
+            &err_parent,
+            CreateDelegationRequest {
+                prompt: "Review errored packet with late chunk.".to_owned(),
+                title: Some("Errored unstructured reviewer".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("errored reviewer delegation should be created");
+    let err_packet_id = {
+        let mut inner = err_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&err_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let packet_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id.clone(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        packet_id
+    };
+    err_state
+        .refresh_delegation_for_child_session(&err_created.delegation.child_session_id)
+        .expect("errored unstructured reviewer should settle");
+    {
+        let mut inner = err_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&err_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let late_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: late_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Late transport error chunk after settlement.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == err_created.delegation.id)
+            .expect("errored delegation record should exist");
+        assert_eq!(
+            record.attempt.failed_output_message_id.as_deref(),
+            Some(err_packet_id.as_str())
+        );
+    }
+    let err_raw = err_state
+        .get_delegation_result_output(&err_parent, &err_created.delegation.id, 0, 4096)
+        .expect("errored reviewer paged output should return pinned packet");
+    assert!(!err_raw.summary_fallback);
+    assert!(err_raw.output.contains("High — `src/lib.rs:99`"));
+
+    let _ = fs::remove_file(state.persistence_path.as_path());
+    let _ = fs::remove_file(err_state.persistence_path.as_path());
+}
