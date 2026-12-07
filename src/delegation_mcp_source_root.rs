@@ -4,10 +4,10 @@
 // argument shaping. Does not own naming itself, its validation or its budget
 // (`engram_source_roots.rs`), the allowance the bridge waits the request out
 // for (`delegation_mcp_timeouts.rs`), or the bridge's dispatch, caller
-// classification and tool list (`delegation_mcp.rs`, which calls both
-// functions here). Split out of `delegation_mcp.rs`, which is already past
-// its size limit, so this tool adds only its dispatch and tool-list entries
-// there.
+// classification and tool list (`delegation_mcp/`, which calls both
+// functions here). Split out of `delegation_mcp.rs`, which was already past
+// its size limit, so this tool added only its dispatch and tool-list entries
+// there (now `delegation_mcp/serve.rs` and `delegation_mcp/tool_list.rs`).
 
 use crate::delegation_mcp::{TermalDelegationMcpBridge, optional_string};
 use crate::delegation_mcp_timeouts::DelegationLongCall;

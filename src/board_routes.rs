@@ -7,7 +7,7 @@ their wire request types, caller→scope resolution (session → local project �
 scope id), and store-error → ApiError mapping. Deliberately does NOT own: store
 semantics, validation, CAS/idempotency (src/coordination_board.rs — the store
 is the single validation authority and its Validation messages pass through
-verbatim), MCP tool exposure (src/delegation_mcp.rs), or UI rendering.
+verbatim), MCP tool exposure (src/delegation_mcp/), or UI rendering.
 The split design mirrors the handlers in src/mailboxes/api.rs.
 
 Wire notes:

@@ -2,7 +2,7 @@
 // projections. Does not sample, infer link authority, persist, or recover peers.
 // New bridge adapter; runtime and projection owners remain unchanged.
 
-use super::TermalDelegationMcpBridge;
+use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 const AGENT_FEDERATION_SOURCE_BYTES: u64 = 18 * 1024 * 1024;
@@ -400,5 +400,5 @@ fn agent_federation_status(
 }
 
 #[cfg(test)]
-#[path = "delegation_mcp_federation_tests.rs"]
+#[path = "../delegation_mcp_federation_tests.rs"]
 mod delegation_mcp_federation_tests;

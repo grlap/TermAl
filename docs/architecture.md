@@ -1621,7 +1621,7 @@ termal/
 |   |-- delegation_review_custody.rs # bounded authenticated mailbox slots + publication CAS
 |   |-- coordination_board.rs # level-triggered project facts + CAS/idempotency
 |   |-- board_routes.rs      # authorized board list/get/set HTTP handlers
-|   |-- delegation_mcp.rs    # parent-scoped delegation, mailbox, and board MCP bridge
+|   |-- delegation_mcp/      # parent-scoped delegation, mailbox, and board MCP bridge
 |   |
 |   |-- # Sessions + turns + messages
 |   |-- session_crud.rs       # create_session, create/delete_project, update_app_settings

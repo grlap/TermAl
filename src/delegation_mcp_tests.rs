@@ -2,7 +2,7 @@
  * Delegation MCP bridge unit/integration tests and their local HTTP fixtures.
  *
  * This module owns only test support and assertions for the production bridge in
- * `src/delegation_mcp.rs`; it does not define runtime behavior or public APIs.
+ * `src/delegation_mcp/`; it does not define runtime behavior or public APIs.
  * It intentionally lives beside that production module instead of under
  * `src/tests/`, whose files are declared through `src/tests/mod.rs`. The explicit
  * placement avoids accidental double compilation and makes the test module's

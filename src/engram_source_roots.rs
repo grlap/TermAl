@@ -9,7 +9,8 @@
 // `termal_name_source_root` tool. Does not own when a basis is taken
 // (`engram_turn_observations.rs`, `engram_turn_checks.rs`,
 // `acceptance/evaluation_api.rs`), the held-claims read
-// (`engram_held_claims.rs`) or the MCP tool definition (`delegation_mcp.rs`).
+// (`engram_held_claims.rs`) or the MCP tool definition
+// (`delegation_mcp_source_root.rs`).
 // New file.
 
 use crate::acceptance::{

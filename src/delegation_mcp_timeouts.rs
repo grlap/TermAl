@@ -12,12 +12,12 @@
 // Does not own the server budgets these cover (`pinned_git_read.rs`,
 // `engram_source_roots.rs`, `acceptance/evaluation_api.rs`,
 // `engram_host_adapter.rs`, the Codex child lifecycle constants), the tools
-// that make these calls (`delegation_mcp.rs`, `delegation_mcp_source_root.rs`),
+// that make these calls (`delegation_mcp/`, `delegation_mcp_source_root.rs`),
 // the bridge's ordinary request wrappers
 // and its replay classification and backoff, or the Codex config the tool
-// timeout is written into (`delegation_mcp.rs`). New module: the follow-up
+// timeout is written into (`delegation_mcp/`). New module: the follow-up
 // allowance, the response decoder and the safe-replay POST body moved here
-// from `delegation_mcp.rs` (which is already past its size limit), each
+// from `delegation_mcp.rs` (which was already past its size limit), each
 // taking the wait it names; the rest is new, derived from the doubled
 // load-sensitive limits.
 

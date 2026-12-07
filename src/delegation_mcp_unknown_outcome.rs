@@ -4,7 +4,7 @@
 // Does not decide what is unknown (`delegation_mcp_timeouts.rs` and the host's
 // unknown-outcome clause do), retry anything, or change other tool errors.
 // New module beside `delegation_mcp_durability_pending.rs`, whose structured
-// error shape it follows; `delegation_mcp.rs` is past its size limit.
+// error shape it follows; `delegation_mcp.rs` was past its size limit.
 
 use crate::delegation_mcp::{TermalDelegationApiError, mcp_json_rpc_result, mcp_tool_text_result};
 use crate::delegation_mcp_timeouts::{

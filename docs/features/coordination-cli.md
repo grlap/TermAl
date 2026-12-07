@@ -9,7 +9,7 @@ MCP registration is required; a running TermAl server is the only dependency.
 
 The CLI is a thin client of the loopback HTTP API. Every command runs through
 the same bridge code as the `termal_*` delegation MCP tools
-(`src/delegation_mcp.rs`), so id-or-name resolution, the root-only guard, the
+(`src/delegation_mcp/`), so id-or-name resolution, the root-only guard, the
 self/child target rejections, idempotency keys, FIFO read bounds, typed
 safe-replay retries and forward-only CAS acknowledgement are the MCP contracts,
 not re-implementations. The CLI never opens `termal.sqlite` or

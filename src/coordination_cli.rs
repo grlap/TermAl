@@ -7,7 +7,7 @@
  *
  * Deliberately does not own: any HTTP, session-name resolution, idempotency,
  * safe-replay, FIFO or CAS-acknowledgement semantics. Every operation runs
- * through `TermalDelegationMcpBridge` in `src/delegation_mcp.rs` (the code
+ * through `TermalDelegationMcpBridge` in `src/delegation_mcp/` (the code
  * path behind the `termal_*` MCP tools), so the CLI is a thin client of the
  * loopback HTTP API, inherits the MCP contracts verbatim, and never opens the
  * live SQLite database.

@@ -282,9 +282,9 @@ pub(crate) fn classify_claude_control_request(
     // The exact-name match below is the only identity the CLI exposes for
     // this tool, and it cannot collide with MCP tools: the CLI always
     // namespaces those as `mcp__<server>__<tool>` in `can_use_tool` (the
-    // convention `src/delegation_mcp.rs` matches its own tool by), so an MCP
-    // tool that names itself `AskUserQuestion` arrives with the prefix and
-    // takes the ordinary permission flow.
+    // convention `src/delegation_mcp/capability.rs` matches its own tool
+    // by), so an MCP tool that names itself `AskUserQuestion` arrives with
+    // the prefix and takes the ordinary permission flow.
     if request.tool_name == "AskUserQuestion" {
         if claude_question_is_unattended(approval_mode, delegation_child) {
             let key = format!("ask-user-question\n{}", request.request_id);

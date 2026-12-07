@@ -1,8 +1,8 @@
-// Model-facing response projections introduced beside delegation_mcp.rs.
+// Model-facing response projections of the delegation MCP bridge.
 // Owns compact spawn metadata and own-message body omission. Does not change
 // HTTP responses, durable session/mailbox records, or receipt issuance/ack.
 
-use super::is_terminal_delegation_status;
+use crate::delegation_mcp::wait_tools::is_terminal_delegation_status;
 use crate::delegations::truncate_chars;
 use crate::mailboxes::MailboxMessage;
 use anyhow::{Context, Result};

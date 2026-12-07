@@ -3,7 +3,7 @@
 // Owns descriptor selection, application or explicit removal of TermAl-owned
 // environment on per-session agent processes, plus the base-tier context
 // refresh lifecycle and its bounded `engram work next` child process.
-// Runtime-specific JSON composition remains in `delegation_mcp.rs`; ordinary
+// Runtime-specific JSON composition remains in `delegation_mcp/`; ordinary
 // work-session transport and project settings validation remain in
 // `engram_host_adapter.rs`.
 

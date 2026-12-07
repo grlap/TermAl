@@ -6,7 +6,7 @@
 // (engram_named_root_capacity.rs, engram_named_root_release.rs), the
 // allowance the bridge waits the request out for (delegation_mcp_timeouts.rs),
 // or the bridge's dispatch, caller classification and tool list
-// (delegation_mcp.rs, which calls both functions here).
+// (delegation_mcp/, which calls both functions here).
 // New module.
 
 use crate::delegation_mcp::{TermalDelegationMcpBridge, optional_string};
