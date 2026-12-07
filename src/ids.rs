@@ -4,7 +4,7 @@
 // wrap the strings that already exist on the wire — `Session.id`,
 // `Project.id`, `RemoteConfig.id`, etc. — so the *internal* mapping
 // code that crosses the local / remote boundary cannot accidentally
-// substitute the wrong identity space. The wire types in `src/wire.rs`
+// substitute the wrong identity space. The wire types in `src/wire/`
 // stay on `String` for two reasons:
 //
 // 1. Downstream consumers (TypeScript, tests, HTTP clients) have

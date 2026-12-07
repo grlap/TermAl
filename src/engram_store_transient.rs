@@ -5,7 +5,7 @@
 //
 // Owns: the set of transient store codes, the classifier over an
 // `EngramTransportError`, and the stable API code a host route reports for
-// such a refusal (`ApiErrorKind::EngramStoreTransient` in wire.rs).
+// such a refusal (`ApiErrorKind::EngramStoreTransient` in wire/errors.rs).
 // Does not own: deciding whether, how long or how often to wait. Each caller
 // owns that: test-run registration's launcher waits with a bounded, printed
 // backoff (scripts/test-run-registration.mjs). It also does not own reading

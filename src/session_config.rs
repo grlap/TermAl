@@ -48,7 +48,7 @@
 // in `src/runtime.rs`.
 //
 // Cross-refs: `src/turn_lifecycle.rs` clears the flag on runtime stop;
-// `src/wire.rs::UpdateSessionSettingsRequest` and `SessionModelOption`
+// `src/wire/sessions.rs::UpdateSessionSettingsRequest` and `SessionModelOption`
 // pin the wire shape; `src/tests/session_settings.rs` and
 // `src/tests/codex_threads.rs` cover the behaviour.
 

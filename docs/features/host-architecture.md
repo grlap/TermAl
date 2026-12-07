@@ -1189,7 +1189,7 @@ included; it should be named for what it is when its owner is extracted.
 | `StateInner` | `engram_turn_basis_captures_live` | `verification` |
 | `AppState` | `engram_carried_poll_lock` | `verification` |
 | `QueuedPromptRecord` (`session_interaction.rs:163` to `:169`) | `engram_waiting`, `engram_bind`, `engram_evaluate`, `engram_interrupted`: the retained intents and the interrupted marker of a queued prompt | `admission` |
-| Derived at serialisation | `pending_engram_mcp_revocation_session_ids` on the host-level state response (`wire.rs:2502`); `engram_operator_disabled` per project (`wire.rs:358`) | `context`; `settings` |
+| Derived at serialisation | `pending_engram_mcp_revocation_session_ids` on the host-level state response (`wire/state.rs:130`); `engram_operator_disabled` per project (`wire/projects.rs:46`) | `context`; `settings` |
 
 ### 6.4 What is persisted and what the client sees
 

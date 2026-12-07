@@ -1680,7 +1680,7 @@ termal/
 |   |-- runtime.rs           # shared runtime types + Claude/Codex/ACP command enums
 |   |
 |   |-- # Wire (DTOs)
-|   |-- wire.rs              # shared wire vocabulary: ApiError, Agent, enums, core types
+|   |-- wire/                # shared wire vocabulary: ApiError, Agent, enums, core types
 |   |-- wire_messages.rs     # Message enum + interaction request DTOs + parallel-agent types
 |   |-- wire_git.rs          # every Git DTO (request + response + GitDiff types)
 |   |-- wire_terminal.rs     # TerminalCommand DTOs + streaming types + tuning constants

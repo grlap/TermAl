@@ -146,7 +146,7 @@ export async function sourceOwnerMetadata(env = process.env, { launchAdmission =
 // counted after escaping.
 const hostReasonChars = 512;
 // The host's typed code for a project with no Engram binaryPath configured
-// (src/wire.rs).
+// (src/wire/errors.rs).
 const sourceOwnerUnconfiguredCode = "engram_source_owner_unconfigured";
 
 // The host's own reason for refusing source-owner metadata, from a bounded

@@ -78,11 +78,11 @@ Send JSON with `Content-Type: application/json` to the running host's
 camelCase. All fields are optional at the wire level; omission or JSON `null`
 means no explicit value. Unknown fields are ignored by this request type, so
 check spelling rather than treating a successful POST as field validation.
-Source: [CreateSessionRequest](../../src/wire.rs#L1158), `src/wire.rs:1156–1176`.
+Source: [CreateSessionRequest](../../src/wire/sessions.rs#L406), `src/wire/sessions.rs:404–426`.
 
 | Field | Accepted value and behavior |
 | --- | --- |
-| `agent` | Case-sensitive `Codex`, `Claude`, `Cursor`, `Gemini`, `OpenCode`, `Kimi`; omitted defaults to `Codex`. The lowercase CLI spellings are not JSON enum values (`src/wire.rs:197`, `src/session_crud.rs:3749`). |
+| `agent` | Case-sensitive `Codex`, `Claude`, `Cursor`, `Gemini`, `OpenCode`, `Kimi`; omitted defaults to `Codex`. The lowercase CLI spellings are not JSON enum values (`src/wire/agents.rs:12`, `src/session_crud.rs:3749`). |
 | `name` | String; trimmed, with blank treated as absent. Absence generates a name (`src/session_crud.rs:3795`, `src/state_inner.rs:113`). |
 | `workdir` | String naming an existing directory; trimmed, resolved and normalized. Empty or non-directory paths fail. Use an absolute path in coordinator requests (`src/paths.rs:354`, `src/paths.rs:381`). |
 | `projectId` | String matching an existing project. With no workdir, the project's root is used. With both, a local workdir must be inside that project. With workdir alone, the host infers a containing project; without either, it uses its default workdir (`src/session_crud.rs:3775–3835`). |
@@ -91,10 +91,10 @@ Source: [CreateSessionRequest](../../src/wire.rs#L1158), `src/wire.rs:1156–117
 If a Codex request omits `model`, TermAl uses the saved `defaultCodexModel`
 preference (`src/state_inner.rs:119–120`, `src/turns.rs:508–534`). When that
 preference is unset, blank or set to `default`, the built-in fallback is
-`gpt-5.4` (`src/turns.rs:539–541`, `src/wire.rs:439–443`). The app-server catalog
+`gpt-5.4` (`src/turns.rs:539–541`, `src/wire/agents.rs:87–93`). The app-server catalog
 supplies the available model choices.
 
-Agent-specific fields, validated against `src/wire.rs:834–1043` and
+Agent-specific fields, validated against `src/wire/agents.rs:150–368` and
 `src/session_crud.rs:3750–3773`, `src/session_crud.rs:3841–3985`:
 
 | Agent | Fields and JSON values |
@@ -114,7 +114,7 @@ promise that a particular provider/model supports every setting.
 
 Success is **HTTP 201** with a JSON object containing `sessionId`, `session`,
 `revision` and `serverInstanceId` (`src/api.rs:1395–1400`,
-[CreateSessionResponse](../../src/wire.rs#L3000)). `session` is the full session
+[CreateSessionResponse](../../src/wire/sessions.rs#L566)). `session` is the full session
 wire object with resolved identity, workdir, project and settings. A new local
 root is idle, with no messages, runtime or `parentDelegationId`
 (`src/state_inner.rs:157`, `src/state_inner.rs:181–253`). `revision` is the
@@ -133,7 +133,7 @@ Assignment delivery and Engram turn admission happen separately
 Errors have two body formats. This handler takes Axum's `Json` extractor directly;
 it does **not** use `api_json_rejection` (`src/api.rs:1374`, `src/api.rs:1397`).
 Extractor rejections are plain text; handler `ApiError` responses are JSON
-`{"error":"..."}` (`src/wire.rs:186`).
+`{"error":"..."}` (`src/wire/errors.rs:247`).
 
 | Condition | Status and body |
 | --- | --- |
@@ -234,6 +234,6 @@ Three recorded TermAl creations returned sessions `session-12326`,
 their creator, package mappings and receipts remain in their tracker notes.
 Those identifiers are examples of creation receipts, not targets to recreate.
 
-The POST has no creation idempotency key (`src/wire.rs:1158`). If transport fails
+The POST has no creation idempotency key (`src/wire/sessions.rs:406`). If transport fails
 after sending, do not blindly retry: a root may already exist. Reconcile the
 session inventory and provenance before deciding whether to create another.

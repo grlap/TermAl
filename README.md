@@ -444,7 +444,7 @@ termal/
 │   ├── remote*.rs           # SSH tunnels, remote routing, proxies, and sync
 │   ├── orchestrator*.rs     # Orchestrator templates, instances, and transitions
 │   ├── terminal*.rs         # Terminal run/stream support
-│   ├── wire*.rs             # HTTP/SSE wire types
+│   ├── wire/ / wire_*.rs    # HTTP/SSE wire types
 │   └── tests/               # Backend test modules
 ├── ui/
 │   ├── src/

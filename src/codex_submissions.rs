@@ -37,7 +37,7 @@
 // gated by a `RuntimeToken` — the error source is outside any specific
 // runtime context, so token matching does not apply.
 //
-// Cross-refs: `src/wire.rs` for `ApprovalDecision`,
+// Cross-refs: `src/wire/interactions.rs` for `ApprovalDecision`,
 // `UserInputSubmissionRequest`, `McpElicitationSubmissionRequest`,
 // `CodexAppRequestSubmissionRequest`; `src/session_interaction.rs` for
 // `set_approval_decision_on_record` + the `set_*_request_state_on_record`

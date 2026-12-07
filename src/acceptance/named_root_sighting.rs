@@ -437,7 +437,7 @@ fn acceptance_named_root_turn_pending_locked(
 }
 
 /// The stable reason code a caller reads in the refusal's text, since an
-/// `ApiErrorKind` stays in-process (`wire.rs`).
+/// `ApiErrorKind` stays in-process (`wire/errors.rs`).
 const ACCEPTANCE_NAMED_ROOT_TURN_PENDING_CODE: &str = "named_root_turn_pending";
 
 /// The refusal for an evaluation requested before any turn opened in the

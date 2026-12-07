@@ -2,7 +2,7 @@
 // every runtime event handler ultimately calls to add to or modify a
 // session transcript. Each method follows the same two-step pattern:
 // mutate `SessionRecord.session.messages` and enqueue its matching typed
-// `DeltaEvent` (see `src/wire.rs`) in the same state-mutex critical section.
+// `DeltaEvent` (see `src/wire/delta.rs`) in the same state-mutex critical section.
 // The ordered broadcaster serializes it after the lock is released.
 //
 // Three of the five participate in streaming-text reconciliation.

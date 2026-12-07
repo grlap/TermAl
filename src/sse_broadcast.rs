@@ -20,7 +20,7 @@
 //   cumulative `stateDiff` from that cut (`state_broadcast_diff.rs`) for
 //   connections that opted in, plus the full snapshot only while legacy
 //   connections are counted.
-// - **Delta events** (`DeltaEvent` in `wire.rs`) — narrow per-field
+// - **Delta events** (`DeltaEvent` in `wire/delta.rs`) — narrow per-field
 //   updates queued behind any earlier state snapshot and then pushed by
 //   that same broadcaster thread. Clients that stay connected apply them to
 //   their local copy without re-parsing the whole state tree.
