@@ -1,0 +1,30 @@
+{
+  "id": "01a25240-9446-7db2-bca5-df779d425a4d",
+  "external_ref": null,
+  "title": "A Windows Ctrl+C restart leaves the preceding TermAl instance without a shutdown record",
+  "outcome": "Diagnose why the supported Ctrl+C stop on Central reached the next host boot without a shutdown journal record. A normal stop should be recorded, and an interrupted stop should disclose the deciding phase when it can be established. Preserve conservative reporting for actual abnormal exits.",
+  "acceptance": [
+    "Deterministic coverage of the supported shutdown path verifies that completed graceful shutdown records the correct preceding instance and outcome, including the stop path exercised on Windows.",
+    "An interrupted shutdown remains distinguishable from a completed graceful shutdown. Existing durable state drain, gate evidence and instance identity guarantees remain intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "greg-reported",
+    "restart",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

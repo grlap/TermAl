@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Long delegation result text (a compact source_id JSON string, long hashes) now wraps inside the expanded Parallel agents card at normal and narrow panel widths; title, status, result text and controls stay visible and usable. Implemented and reviewed by Termal::Gemini (session-21463; READY manifest 73f318d995c34d089ac5c94ee98cc821), landed as acf2f92344fb514dc05ae07512b37043dcbebbeb on origin/master with FULL test-fb5d911f-404b-4086-b573-b8019b910a91 PASS and the UI built, installed and read back over HTTP (Merger POST-PUSH note 80bf72eb36a4497188091ee559cd282b); host not restarted. Closure was handed to session-22633 by the Coordinator after the owner's evaluation submission was refused for a rebound named root: focused UI check test-39c8b2f5-788e-4dc5-883d-b87e7581b41e (parallel-agents-card.test.tsx) PASS and settled in the named root on the landed commit; independent evaluation ba6e75906a0545cd8a4961cf1ef98fa0 2/2 pass.",
+    "completed_at": "2026-12-07T19:12:11.147879400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -17,12 +17,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Already resolved in landed commit acf2f92344fb514dc05ae07512b37043dcbebbeb for w-638fd2c923dc (closed with done seal fbf5f7554b354fbab8ab39b3dcfc534c; both R2 Codex and Claude reviewers confirmed the two internal <wbr> assertions were removed in ui/src/parallel-agents-card.test.tsx).",
   "completion": null
 }

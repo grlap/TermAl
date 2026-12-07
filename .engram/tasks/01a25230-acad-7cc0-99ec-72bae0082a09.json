@@ -1,0 +1,28 @@
+{
+  "id": "01a25230-acad-7cc0-99ec-72bae0082a09",
+  "external_ref": null,
+  "title": "Three header comments of the delegation MCP module say slightly more than the code does",
+  "outcome": "Three Low findings from the round-3 Codex review of the delegation_mcp split (w-5da4c5cb1840, candidate 634b41d5da1fc9e5ffb94b2bd804a827ab98c7b1; delegation-b939a0a3-5436-4a9d-81c4-414ff63930b0, review-result-d4e3564ee6a1d7d43e8799902c148b464728c6953f574bee0921957bcf81f7f0). They are introduced by that candidate (new or revised header comments), change no behaviour, and were left out of it after three review rounds that each found only comment wording. (1) src/delegation_mcp_source_root.rs:9 says the source-root tool added only its dispatch and tool-list entries to the single file; commit 3ced0fc99 also added termal_name_source_root to tool_requires_root_session, which now lives in src/delegation_mcp/caller.rs. (2) src/delegation_mcp/caller.rs:2 speaks of \"a reviewer or an evaluator child\"; the predicates check eligibility for the structured review result (reviewer mode and reviewResultRequired) and for acceptance evaluation (acceptanceEvaluationAllowed), not the delegation mode alone. (3) src/delegation_mcp/session_config.rs:5 says a Never-policy local Codex root may call \"the mailbox and read-only coordination tools\" without approval; the code is an explicit allowlist of eleven tools and leaves out, for example, the read-only termal_federation_status. Each header says exactly what the code does.",
+  "acceptance": [
+    "The three headers (src/delegation_mcp_source_root.rs, src/delegation_mcp/caller.rs, src/delegation_mcp/session_config.rs) state what the code does on the three points named in the outcome, with no code change"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "comments",
+    "low",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
