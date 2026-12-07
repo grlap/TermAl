@@ -1,0 +1,30 @@
+{
+  "id": "01a24fdb-0e3d-7911-87ec-c3870171267c",
+  "external_ref": null,
+  "title": "A terminal reviewer error can hide an earlier same-turn findings packet behind latest-only output",
+  "outcome": "When a Reviewer sends a finding-bearing packet and then an error or update before terminal Error, the failed result states what output is actually available. A link to the original must make clear whether it returns the terminal error text or the finding-bearing packet. Any change to which packet is authoritative needs an explicit contract decision.",
+  "acceptance": [
+    "A deterministic test covers a High-bearing Completed packet followed by plain text and a terminal Error in the same turn. The compact result marks findings incomplete as appropriate and explains what paging and retention return.",
+    "The terminal result stays Failed. Preserve the current Error latest-only rule unless an explicit decision changes it. Keep full paging, compact guidance, and retained output consistent with the selected rule."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "delegation",
+    "legacy-state",
+    "output-attribution",
+    "review-medium"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
