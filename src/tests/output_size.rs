@@ -343,7 +343,7 @@ async fn failed_telemetry_journal_does_not_affect_delivery_or_panic_classificati
     let root = TestTempRoot::create("output-observation");
     let blocker = root.join("not-a-directory");
     fs::write(&blocker, "fixture").unwrap();
-    let lifecycle = HostLifecycle::open(blocker, "test".to_owned(), None);
+    let lifecycle = HostLifecycle::open(blocker, "test".to_owned());
     observe_output_size(
         OutputProducer::Other,
         OutputSizeStage::NativePreWrite,
@@ -364,7 +364,6 @@ async fn failed_telemetry_journal_does_not_affect_delivery_or_panic_classificati
         at: "boot".into(),
         instance_id: "test".into(),
         pid: 1,
-        binary_sha256: None,
     };
     let panic = HostLifecycleRecord::Panic {
         at: "panic".into(),

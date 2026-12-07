@@ -20,7 +20,6 @@ fn boot(id: &str) -> HostLifecycleRecord {
         at: format!("{id}-boot"),
         instance_id: id.to_owned(),
         pid: 7,
-        binary_sha256: None,
     }
 }
 
@@ -139,7 +138,7 @@ fn host_lifecycle_classifies_clean_fatal_panic_unclean_and_unknown_ends() {
 fn host_lifecycle_open_classifies_the_previous_boot_and_skips_a_torn_line() {
     let state = test_app_state();
     let directory = journal_directory(&state, "open");
-    let first = HostLifecycle::open(directory.clone(), "first".into(), Some("a".repeat(64)));
+    let first = HostLifecycle::open(directory.clone(), "first".into());
     assert_eq!(first.previous, HostPreviousEnd::Unknown);
     first.journal.append(&heartbeat("first", "t1")).unwrap();
     // A hard reset can leave a partial last line.
@@ -151,7 +150,7 @@ fn host_lifecycle_open_classifies_the_previous_boot_and_skips_a_torn_line() {
             .unwrap();
         file.write_all(b"{\"kind\":\"heartbe").unwrap();
     }
-    let second = HostLifecycle::open(directory.clone(), "second".into(), None);
+    let second = HostLifecycle::open(directory.clone(), "second".into());
     assert!(
         matches!(&second.previous, HostPreviousEnd::Unclean { instance_id, last_heartbeat_at: Some(at), .. }
         if instance_id == "first" && at == "t1"),
@@ -159,7 +158,7 @@ fn host_lifecycle_open_classifies_the_previous_boot_and_skips_a_torn_line() {
         second.previous
     );
     second.record_panic("worker", Some("src/x.rs:9".into()), "late".into());
-    let third = HostLifecycle::open(directory.clone(), "third".into(), None);
+    let third = HostLifecycle::open(directory.clone(), "third".into());
     assert!(
         matches!(&third.previous, HostPreviousEnd::Panic { instance_id, thread, .. }
         if instance_id == "second" && thread == "worker"),
@@ -170,13 +169,50 @@ fn host_lifecycle_open_classifies_the_previous_boot_and_skips_a_torn_line() {
         .journal
         .append(&shutdown("third", HostShutdownOutcome::Graceful))
         .unwrap();
-    let fourth = HostLifecycle::open(directory, "fourth".into(), None);
+    let fourth = HostLifecycle::open(directory, "fourth".into());
     assert!(
         matches!(&fourth.previous, HostPreviousEnd::Shutdown { instance_id, outcome: HostShutdownOutcome::Graceful, .. }
         if instance_id == "third"),
         "{:?}",
         fourth.previous
     );
+}
+
+#[test]
+fn host_lifecycle_reads_an_earlier_boot_record_and_writes_none_of_its_binary_digest() {
+    let state = test_app_state();
+    let directory = journal_directory(&state, "earlier-build");
+    // A boot record as earlier builds wrote it, with a digest of the binary.
+    let earlier_boot = json!({ "kind": "boot", "at": "old-boot", "instanceId": "old", "pid": 7,
+        "binarySha256": "a".repeat(64) });
+    let earlier_heartbeat = serde_json::to_string(&heartbeat("old", "t1")).unwrap();
+    fs::write(
+        directory.join(HOST_LIFECYCLE_FILE),
+        format!("{earlier_boot}\n{earlier_heartbeat}\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        HostLifecycleJournal::new(directory.clone()).read_records(),
+        [boot("old"), heartbeat("old", "t1")]
+    );
+    let next = HostLifecycle::open(directory.clone(), "next".into());
+    assert_eq!(
+        next.previous,
+        HostPreviousEnd::Unclean {
+            instance_id: "old".into(),
+            boot_at: "old-boot".into(),
+            last_heartbeat_at: Some("t1".into()),
+            panics: 0
+        },
+    );
+    // This build's own boot record names the instance and the process only.
+    let text = fs::read_to_string(directory.join(HOST_LIFECYCLE_FILE)).unwrap();
+    let written: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(written["kind"], "boot");
+    assert_eq!(written["instanceId"], "next");
+    let mut keys: Vec<_> = written.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["at", "instanceId", "kind", "pid"]);
 }
 
 #[test]
@@ -200,7 +236,7 @@ fn host_lifecycle_reads_every_whole_line_around_a_torn_multibyte_character() {
         journal.read_records(),
         [boot("torn"), heartbeat("torn", "t1")]
     );
-    let next = HostLifecycle::open(directory, "next".into(), None);
+    let next = HostLifecycle::open(directory, "next".into());
     assert!(
         matches!(&next.previous, HostPreviousEnd::Unclean { instance_id, last_heartbeat_at: Some(at), .. }
         if instance_id == "torn" && at == "t1"),
@@ -306,7 +342,7 @@ fn host_lifecycle_appends_continue_when_rotation_cannot_rename() {
 fn host_lifecycle_heartbeat_is_metadata_only_and_takes_counters_without_the_state_lock() {
     let state = test_app_state();
     let directory = journal_directory(&state, "heartbeat");
-    let lifecycle = HostLifecycle::open(directory.clone(), state.server_instance_id.clone(), None);
+    let lifecycle = HostLifecycle::open(directory.clone(), state.server_instance_id.clone());
     // One observed writer tick with payload, as the persist thread records it.
     let scope = state.persist_observer.begin_at(std::time::Instant::now());
     state.persist_observer.update(|tick| {
@@ -468,11 +504,7 @@ fn host_lifecycle_panic_records_carry_no_paths_or_formatted_data() {
 fn host_lifecycle_thread_records_the_shutdown_without_waiting_out_a_heartbeat() {
     let state = test_app_state();
     let directory = journal_directory(&state, "finish");
-    let lifecycle = Arc::new(HostLifecycle::open(
-        directory.clone(),
-        "finishing".into(),
-        None,
-    ));
+    let lifecycle = Arc::new(HostLifecycle::open(directory.clone(), "finishing".into()));
     let stop = Arc::new(HostLifecycleStop::default());
     let (running, thread_stop, thread_state) =
         (Arc::clone(&lifecycle), Arc::clone(&stop), state.clone());
@@ -502,7 +534,7 @@ fn host_lifecycle_thread_records_the_shutdown_without_waiting_out_a_heartbeat() 
         &finished_rx,
         "host lifecycle finish without waiting out a heartbeat",
     );
-    let next = HostLifecycle::open(directory, "after".into(), None);
+    let next = HostLifecycle::open(directory, "after".into());
     assert!(
         matches!(&next.previous, HostPreviousEnd::Shutdown { instance_id, outcome: HostShutdownOutcome::Fatal, panics: 0, .. }
         if instance_id == "finishing"),
@@ -518,7 +550,6 @@ fn host_lifecycle_thread_records_a_stop_requested_before_its_first_wait() {
     let lifecycle = Arc::new(HostLifecycle::open(
         directory.clone(),
         "stopped-early".into(),
-        None,
     ));
     let stop = Arc::new(HostLifecycleStop::default());
     stop.request(HostShutdownOutcome::Graceful);
@@ -540,7 +571,7 @@ fn host_lifecycle_thread_records_a_stop_requested_before_its_first_wait() {
         &finished_rx,
         "host lifecycle thread stopped before its first wait",
     );
-    let next = HostLifecycle::open(directory, "after".into(), None);
+    let next = HostLifecycle::open(directory, "after".into());
     assert!(
         matches!(&next.previous, HostPreviousEnd::Shutdown { instance_id, outcome: HostShutdownOutcome::Graceful, panics: 0, .. }
         if instance_id == "stopped-early"),

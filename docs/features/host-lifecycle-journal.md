@@ -19,9 +19,10 @@ skipped, and the lines around it still count.
 
 ## Records
 
-- `boot`: the instance id, process id and the server binary's SHA-256. Written
-  by the journal's own thread once the server is bound and its recovery has
-  started, so hashing the binary never delays serving.
+- `boot`: the instance id and process id. Written by the journal's own thread
+  once the server is bound and its recovery has started. A journal written by
+  an earlier build may carry a `binarySha256` value in this record; it is
+  ignored.
 - `heartbeat`: once a minute, counters only.
   - `persistTicks` and `persistFailedTicks`: the writer's process totals.
   - `persistedPayloadBytes`: payload bytes the writer serialized since the last

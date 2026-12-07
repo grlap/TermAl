@@ -60,7 +60,6 @@ pub(crate) enum HostLifecycleRecord {
         at: String,
         instance_id: String,
         pid: u32,
-        binary_sha256: Option<String>,
     },
     Heartbeat {
         at: String,
@@ -435,14 +434,6 @@ fn host_process_memory() -> (Option<u64>, Option<u64>) {
     }
 }
 
-fn host_binary_sha256() -> Option<String> {
-    use sha2::Digest;
-    let mut file = fs::File::open(std::env::current_exe().ok()?).ok()?;
-    let mut hasher = sha2::Sha256::new();
-    std::io::copy(&mut file, &mut hasher).ok()?;
-    Some(format!("{:x}", hasher.finalize()))
-}
-
 /// This instance's journal and its previous instance's end.
 pub(crate) struct HostLifecycle {
     pub(crate) journal: HostLifecycleJournal,
@@ -504,11 +495,7 @@ pub(crate) fn host_lifecycle_panic_hook(
 
 impl HostLifecycle {
     /// Classifies the previous end, then records this boot.
-    pub(crate) fn open(
-        directory: PathBuf,
-        instance_id: String,
-        binary_sha256: Option<String>,
-    ) -> Self {
+    pub(crate) fn open(directory: PathBuf, instance_id: String) -> Self {
         let journal = HostLifecycleJournal::new(directory);
         let previous = host_lifecycle_classify(&journal.read_records());
         if let Err(error) = journal.terminate_torn_line() {
@@ -521,7 +508,6 @@ impl HostLifecycle {
             at: host_lifecycle_now(),
             instance_id: instance_id.clone(),
             pid: std::process::id(),
-            binary_sha256,
         };
         if let Err(error) = journal.append_boot(boot) {
             eprintln!("host lifecycle> boot record not written: {}", error.kind());
@@ -533,11 +519,11 @@ impl HostLifecycle {
         }
     }
 
-    /// Starts the server's journal on its own thread, so hashing the binary
-    /// and the boot, heartbeat and shutdown appends stay off the async startup
-    /// path. The thread writes the boot record, installs the panic hook, then
-    /// a heartbeat each minute until run_server asks it to record the shutdown.
-    /// The panic record is the one exception: see record_panic.
+    /// Starts the server's journal on its own thread, so the boot, heartbeat
+    /// and shutdown appends stay off the async startup path. The thread writes
+    /// the boot record, installs the panic hook, then a heartbeat each minute
+    /// until run_server asks it to record the shutdown. The panic record is
+    /// the one exception: see record_panic.
     pub(crate) fn start(state: &AppState) -> Option<HostLifecycleRuntime> {
         let directory = state.persistence_path.parent()?.to_path_buf();
         let stop = Arc::new(HostLifecycleStop::default());
@@ -546,11 +532,7 @@ impl HostLifecycle {
         let thread = std::thread::Builder::new()
             .name("termal-host-lifecycle".to_owned())
             .spawn(move || {
-                let lifecycle = Arc::new(Self::open(
-                    directory,
-                    state.server_instance_id.clone(),
-                    host_binary_sha256(),
-                ));
+                let lifecycle = Arc::new(Self::open(directory, state.server_instance_id.clone()));
                 if HOST_LIFECYCLE.set(Arc::clone(&lifecycle)).is_ok() {
                     let previous_hook = std::panic::take_hook();
                     std::panic::set_hook(host_lifecycle_panic_hook(previous_hook, || {

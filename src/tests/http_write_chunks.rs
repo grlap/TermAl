@@ -637,7 +637,7 @@ async fn task_panics_record_writer_context_unknown_context_bounded_trace_and_cha
         .unwrap()
         .join("writer-panic-journal");
     fs::create_dir_all(&directory).unwrap();
-    let lifecycle = Arc::new(HostLifecycle::open(directory, "writer-test".into(), None));
+    let lifecycle = Arc::new(HostLifecycle::open(directory, "writer-test".into()));
     let previous_calls = Arc::new(AtomicU64::new(0));
     let bytes = Bytes::from_static(b"aaaabbbb");
     let start = bytes.as_ptr() as usize;
@@ -762,7 +762,7 @@ fn panic_journal_still_skips_contention_and_reads_legacy_records() {
         .unwrap()
         .join("contended-panic-journal");
     fs::create_dir_all(&path).unwrap();
-    let lifecycle = Arc::new(HostLifecycle::open(path, "contended".into(), None));
+    let lifecycle = Arc::new(HostLifecycle::open(path, "contended".into()));
     let held = lifecycle.journal.writing.lock().unwrap();
     let worker = lifecycle.clone();
     let (tx, rx) = mpsc::channel();
