@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "scope-and-design",
+    "revision_id": "66e71343fc624f95adec243a2139be4a",
+    "previous": "dc8048a357fc4c65bd03de2fc2093ec3",
+    "body_sha256": "03a32413741112117fb1f695ab75527e3264f2976026c1d66ef5241e365eab34",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-07T01:20:16.980247800Z"
+    }
+  },
+  "body": "A requirement may block work only if it follows from the agreed scope, design or Greg’s decision. A review finding needs a concrete failure in current code, an observed run or a reproducible case. File unrelated findings separately. Widening requirements needs Greg’s decision. Fix correctness, recovery and technical debt before starting new product features. Get Greg’s input for new user-facing work. Small UI fixes may proceed within scope.\n\nExtend the component that owns the behaviour. Replace obsolete implementations and preserve stored data and authority. Avoid parallel session, authority and recovery mechanisms. For a ruling that changes a contract, have a second architect read it against source before implementation. Run its predicted failing test before changing product code. Reconsider the ruling if the failure does not reproduce.\n\nUse deterministic behavior tests. Count operations to prove performance and keep elapsed times for reporting and investigation of ordinary TermAl and Engram use. Tests must never assert an elapsed-time bound, compare measured timings, or sleep for synchronization. Use explicit synchronization and drive production deadlines, expiry and retries with a controlled clock or explicit expiry delivery. The shared deadlock guard is the sole test time limit. It uses a single generous constant to turn a hang into a failure and is never tuned per test. Keep stress, load and scale tests out of the unit suite. Exercise boundaries with the smallest input that crosses them. Acceptance criteria and acceptance evaluations must never require elapsed time or load as evidence. Reviewers report violations as Medium and require removal.\n\nFor a refusal, show the deciding check, observed reason and available remedy. Pending names the dependency and release condition. Unknown names the missing observation. Return remote reasons to the caller. Assign diagnosis when an expected result is neither recorded nor surfaced. Optimize the workflow against actual completed work, elapsed time, token use and human intervention. Prioritize completing work with its recorded evidence and keeping Engram exchange simple.\n\nAfter the TermAl Rust explicit-import conversion, preserve explicit imports in converted production modules. Import a crate item from its defining module, or via the parent that exposes a private `#[path]` child. Import external names from their own crate. Test modules may retain the existing parent glob. When carrying an older change onto the converted master, add the explicit imports for any introduced names and check the applicable targets."
+}
