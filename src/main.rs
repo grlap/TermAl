@@ -140,7 +140,7 @@ async fn run_main() {
 /// terminating TermAl. Rust's stdlib leaves SIGPIPE at `SIG_DFL` for shell
 /// pipeline compatibility, which is fatal for a server that supervises
 /// long-lived child processes — without this, a Codex crash silently kills
-/// TermAl before the runtime supervisor in `src/codex.rs` can run its
+/// TermAl before the runtime supervisor in `src/codex/` can run its
 /// cleanup paths and respawn the child.
 #[cfg(unix)]
 fn ignore_sigpipe() {

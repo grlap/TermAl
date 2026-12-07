@@ -12,7 +12,7 @@
 // owns the TermAl side of the launch: the keeper command and the pipe.
 //
 // Does not own when a server ends (`owned_codex_server.rs`), nor the JSON-RPC
-// wire (`codex.rs`): the app-server inherits the keeper's stdio, so TermAl
+// wire (`codex/`): the app-server inherits the keeper's stdio, so TermAl
 // talks to it exactly as before. Windows keeps its kill-on-close job and
 // other Unix hosts end only the server. The keeper signals only its own
 // unreaped children, whose pids cannot be reused while they stay unreaped.

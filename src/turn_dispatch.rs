@@ -6,7 +6,7 @@
 // `Idle -> Active -> Approval -> Idle` state transitions + the
 // `RuntimeToken` staleness guards. The agent-specific turn runners
 // themselves live in `turns.rs` (Claude via `claude.rs`, ACP via
-// `acp.rs`) and `codex.rs` / `codex_rpc.rs` for Codex. This file is the
+// `acp.rs`) and `codex/` / `codex_rpc.rs` for Codex. This file is the
 // switchboard that picks the right runner and performs the spawn-if-
 // needed bookkeeping.
 //

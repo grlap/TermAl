@@ -41,8 +41,10 @@
 // events; `shared_codex_app_server_event_matches_active_turn` is the
 // variant used for method-bearing app-server traffic.
 //
-// Related modules: `src/codex.rs` owns the spawn/init + delta-stream +
-// stdout line helpers; `src/codex_rpc.rs` owns `send_codex_json_rpc_request`
+// Related modules: `src/codex/` owns spawning the app-server and its
+// reader and writer threads; `src/codex_text_stream.rs` owns appending
+// agent-message deltas; `src/codex_turn_cleanup.rs` owns the capped
+// stdout line reads; `src/codex_rpc.rs` owns `send_codex_json_rpc_request`
 // and `wait_for_codex_json_rpc_response`; `src/codex_validation.rs`
 // validates request bodies before dispatch; `src/state.rs` +
 // `src/session_interaction.rs` define the record-mutation pattern the

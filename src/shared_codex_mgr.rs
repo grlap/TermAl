@@ -11,7 +11,7 @@
 //
 // Lifecycle. The runtime is lazy: nothing starts until the first
 // Codex session asks for it (`shared_codex_runtime_for`), at which point
-// `spawn_shared_codex_runtime` (in `src/codex.rs`) forks the process
+// `spawn_shared_codex_runtime` (in `src/codex/spawn.rs`) forks the process
 // and performs the JSON-RPC `initialize` / `initialized` handshake.
 // Every later Codex session that spawns piggybacks on the same
 // runtime. Because every session shares one child, if that child
@@ -382,7 +382,8 @@ impl AppState {
     /// while other sessions stream), and must not be torn down for one
     /// unanswered request. Genuinely dead servers never need this probe —
     /// the stdout reader's EOF path and the `wait()` thread already fail
-    /// pending requests and retire the runtime (`src/codex.rs`).
+    /// pending requests and retire the runtime
+    /// (`src/codex/runtime_process.rs`).
     pub(crate) fn shared_codex_stdout_silence_if_matches(
         &self,
         runtime_id: &str,

@@ -7,7 +7,7 @@ this brief leads with the mental model and the pitfalls rather than a call graph
 
 Primary implementation:
 
-- `src/codex.rs` — spawn/attach, the writer loop, thread-setup + parking, waiters
+- `src/codex/` — spawn/attach, the writer loop, thread-setup + parking, waiters
 - `src/codex_thread_recovery.rs` — definitive lost-rollout recovery on resume
 - `src/codex_events.rs` — inbound event routing and per-session state mutation
 - `src/runtime.rs` — `SharedCodexSessionState`, `CodexRuntimeCommand`, the type defs

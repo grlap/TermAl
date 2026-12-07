@@ -1652,7 +1652,7 @@ termal/
 |   |-- claude_outstanding_work.rs # Claude work still running that may write, and where
 |   |-- engram_claude_interference.rs # The one rule for when that work reaches a check or carried gate
 |   |-- claude_args.rs       # Claude CLI argv construction + message parsing
-|   |-- codex.rs             # Codex shared-runtime spawn + session state
+|   |-- codex/               # Codex runtime: spawn, writer thread, thread setup, turn start
 |   |-- codex_engram_bootstrap.rs # New-thread instruction composition + async config/read
 |   |-- codex_home.rs        # Codex home directory setup + stderr formatters
 |   |-- codex_bin.rs         # Codex executable discovery + web-search formatters

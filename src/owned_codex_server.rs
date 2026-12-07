@@ -7,7 +7,7 @@
 // or a release that could not run ends it explicitly.
 //
 // Does not own the shared per-profile app-servers, which serve many sessions
-// and keep their own lifetime, nor the JSON-RPC wire, which `codex.rs` runs
+// and keep their own lifetime, nor the JSON-RPC wire, which `codex/` runs
 // for both kinds of server. Ending signals only the process TermAl started;
 // on Linux the keeper signals only its own children.
 

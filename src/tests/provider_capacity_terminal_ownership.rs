@@ -459,7 +459,7 @@ fn an_old_capacity_terminal_cannot_settle_a_new_armed_receipted_request() {
         let mut sessions = fixture.runtime.sessions.lock().unwrap();
         let shared = sessions.get_mut(&fixture.session_id).unwrap();
         // The writer's real arming seam, before response or turn/started
-        // supplies the new turn id (codex.rs).
+        // supplies the new turn id (codex/start_turn.rs).
         clear_shared_codex_turn_session_state(shared);
         shared.pending_turn_start_request_id = Some("armed-recovery-request".to_owned());
         shared.active_turn_generation = Some(generation);

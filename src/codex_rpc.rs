@@ -9,8 +9,8 @@
 // agent exit, and the shared-Codex runtime command error-detail
 // summarizer used when a runtime command channel send fails.
 //
-// Extracted from codex.rs so the event-handler block can stay separate
-// from the transport layer.
+// Extracted from codex.rs (now codex/) so the event-handler block can stay
+// separate from the transport layer.
 
 use crate::runtime::{
     CodexJsonRpcResponseCommand, CodexJsonRpcResponsePayload, CodexPendingRequestMap,
@@ -28,8 +28,8 @@ use uuid::Uuid;
 pub(crate) const CODEX_MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The `initialize` params every Codex app-server handshake sends — shared by
-/// the persistent app-server writer (`src/codex.rs`) and the REPL path
-/// (`src/turns.rs`) so the two cannot drift.
+/// the persistent app-server writer (`src/codex/runtime_process.rs`) and the
+/// REPL path (`src/turns.rs`) so the two cannot drift.
 ///
 /// `capabilities.experimentalApi` is load-bearing: `thread/resume.excludeTurns`
 /// (which keeps huge rollout histories out of the resume response and under

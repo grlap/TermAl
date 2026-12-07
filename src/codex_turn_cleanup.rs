@@ -302,10 +302,10 @@ fn clear_shared_codex_completed_turn_state_fields(
 /// All three production callers are safe, but not for the same reason, and the third
 /// is the one to watch:
 ///
-/// * `complete_shared_codex_thread_setup` (`codex.rs`) — takes the setup out of the
-///   slot before calling this. Nothing is left to discard.
-/// * `handle_shared_codex_start_turn` (`codex.rs`) — returns early, before reaching
-///   this, if a setup is in flight. That early bail is load-bearing and it is NOT the
+/// * `complete_shared_codex_thread_setup` (`codex/setup_slot.rs`) — takes the setup out
+///   of the slot before calling this. Nothing is left to discard.
+/// * `handle_shared_codex_start_turn` (`codex/start_turn.rs`) — returns early, before
+///   reaching this, if a setup is in flight. That early bail is load-bearing and it is NOT the
 ///   same claim as "the writer thread is serialized". An earlier revision asserted
 ///   exactly that — prompt handling and turn start both run on the writer thread, so a
 ///   setup supposedly could not be live — and it was FALSE: the `StartTurnAfterSetup`
@@ -313,9 +313,9 @@ fn clear_shared_codex_completed_turn_state_fields(
 ///   before it sends, so a detach plus a fresh prompt can slip into that gap and re-arm
 ///   the session with a new setup. The hand-off then arrives to find one in flight.
 ///   Serializing the writer says nothing about what a waiter puts on the queue.
-/// * `forget_shared_codex_thread` (`codex.rs`) — safe by POSITION, not by its guard.
-///   Its `thread_id` check does NOT imply "no setup in flight": `thread/started` can
-///   bind the thread while the setup is still pending, so `{setup in flight}` and
+/// * `forget_shared_codex_thread` (`codex/thread_routing.rs`) — safe by POSITION, not by
+///   its guard. Its `thread_id` check does NOT imply "no setup in flight": `thread/started`
+///   can bind the thread while the setup is still pending, so `{setup in flight}` and
 ///   `{thread bound}` genuinely overlap. It is safe only because its one caller runs
 ///   on the `StartTurnAfterSetup` hand-off failure path, i.e. after
 ///   `complete_shared_codex_thread_setup` has already taken the setup.

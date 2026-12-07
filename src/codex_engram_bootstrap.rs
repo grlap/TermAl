@@ -1,5 +1,5 @@
 // Owns new-thread Engram instruction composition and asynchronous config/read.
-// Hooks into codex.rs thread setup; that file retains thread binding and turn
+// Hooks into codex/ thread setup; that module retains thread binding and turn
 // delivery. The original setup slot owns the newest parked prompt across the
 // read/start boundary; both continuations reject stale slot identities.
 // Does not own advancing context nudges, compaction-event routing or live resume.

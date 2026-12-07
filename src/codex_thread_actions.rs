@@ -11,7 +11,7 @@
 //
 // all five actions fan out through `perform_codex_json_rpc_request`
 // (see `src/state.rs`), which issues one json-rpc call over the shared
-// codex app-server runtime (see `src/codex.rs` for the spawn path and
+// codex app-server runtime (see `src/codex/spawn.rs` for the spawn path and
 // `src/codex_rpc.rs` for the request/response helpers). remote-backed
 // sessions short-circuit to an upstream termal before local dispatch.
 //

@@ -1093,8 +1093,8 @@ fn app_state_boot_imports_a_top_level_codex_thread_without_materializing_its_chi
 fn import_discovered_codex_threads_reclaims_a_suppressed_thread_a_session_still_owns() {
     // Pins the invariant that makes orphan suppression safe at all.
     //
-    // The thread-setup failure paths (`codex.rs`) suppress a thread they could not
-    // bind — but they may be suppressing one the session record STILL CLAIMS:
+    // The thread-setup failure paths (`codex/thread_setup.rs`) suppress a thread they
+    // could not bind — but they may be suppressing one the session record STILL CLAIMS:
     // `set_external_session_id_if_runtime_matches` writes `external_session_id`
     // BEFORE the `commit_locked` that is the only thing able to fail, and
     // `thread/started` writes it unconditionally. So "suppressed" and "claimed"
