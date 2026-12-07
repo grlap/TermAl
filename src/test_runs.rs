@@ -226,7 +226,7 @@ pub(crate) struct TestRunDetail {
     /// Only what results.json's `input` records (src/test_run_committed_input.rs).
     pub(crate) committed_input: Option<TestRunCommittedInput>,
     /// The run's Engram verification record as the host itself holds it
-    /// (src/engram_verification_record.rs), not the state file beside the run.
+    /// (src/engram_verification_record/view.rs), not the state file beside the run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) verification_record: Option<TestRunVerificationRecordView>,
 }

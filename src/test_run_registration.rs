@@ -164,7 +164,7 @@ pub(crate) struct TestRunRegistration {
     #[serde(default)]
     pub(crate) monitoring_interrupted_at: Option<String>,
     // What the host itself observed of the run's Engram verification record
-    // (src/engram_verification_record.rs): the receipt it received and
+    // (src/engram_verification_record/progress.rs): the receipt it received and
     // checked, its settlement once durable, or a refusal. Written only by the
     // host under the state lock; the state file beside the run is an
     // informational mirror and never stands in for it.

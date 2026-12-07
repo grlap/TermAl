@@ -5,7 +5,7 @@
 // later resumes that name each such record once it is settled, refused, or
 // left pending by the host's latest look.
 //
-// Does not own: sending or settling records (engram_verification_record.rs),
+// Does not own: sending or settling records (engram_verification_record/),
 // the settled-record line a session's next prompt carries
 // (engram_received_check_notice.rs), the first resume's verdicts and
 // budgets (test_run_waits.rs), or the queue and dispatch of resumes.

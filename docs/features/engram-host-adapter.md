@@ -1681,7 +1681,7 @@ on an admitted clean checkout or explicitly with `--input commit`
 in a claim's named source root, on the exact store, that ends with terminal
 results and a coherent committed-input record, is sent to Engram with
 `verification_record` over the initiating session's work session
-(`src/engram_verification_record.rs`), once that work session lists
+(`src/engram_verification_record/`), once that work session lists
 `verification_record_v1`, and its durable receipt is kept. Engram decides
 credit and acceptance from it; a criterion bound with `--bind N=test` is
 satisfied by that record, not by what the agent says. Every other recognised

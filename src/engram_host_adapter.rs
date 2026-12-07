@@ -786,7 +786,7 @@ pub(crate) enum EngramControlRequest {
         targets: Vec<EngramVerificationBindTarget>,
     },
     /// Host-private: one registered committed-input launcher run's
-    /// verification record (`engram_verification_record.rs`), sent on the
+    /// verification record (`engram_verification_record/`), sent on the
     /// initiating session's ordinary connection.
     /// `record` is the body exactly as first built and persisted beside the
     /// run, so a retry sends the same bytes under the same operation key; the

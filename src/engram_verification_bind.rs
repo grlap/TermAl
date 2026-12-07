@@ -7,7 +7,7 @@
 // Retained request and receipt data shapes do not grant credit; there is no
 // verification_bind decision, sender or retry owner. New registered
 // committed-input runs use the independent verification_record sender
-// (`engram_verification_record.rs`); acceptance
+// (`engram_verification_record/`); acceptance
 // evidence still reads bound records Engram already holds
 // (`acceptance/evidence_selection.rs`).
 //
