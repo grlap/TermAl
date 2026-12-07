@@ -2,8 +2,9 @@
 //!
 //! This child module owns store-level persistence, idempotency, writer-admission,
 //! dispatch-finalization, and lifecycle-transition tests. Production mailbox API
-//! behavior remains in `mailboxes.rs`; keep private access through the sibling
-//! `#[path]` module rather than widening visibility for tests.
+//! behavior remains in `mailboxes/`; keep the tests' access inside that module
+//! through this `#[path]` child (`pub(super)` at most in the module's files)
+//! rather than widening visibility further for tests.
 
 use super::*;
 use crate::coordination_persist::remove_empty_test_request_custody_columns_for_test;

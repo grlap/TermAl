@@ -7,12 +7,12 @@ Owns:
 - the acknowledgement-time refresh of covered queued wakes (both the receipt
   and the legacy numeric acknowledgement routes);
 - the store read of one wake's boundary row, which dispatch-time revalidation
-  in `mailboxes.rs` uses to tell an owed continuation from a wake a handoff
-  already covered.
+  in `mailboxes/wake_recovery.rs` uses to tell an owed continuation from a wake
+  a handoff already covered.
 
 Does not own:
 - the decision to drop or keep a queue head at dispatch time, which stays in
-  `revalidate_front_mailbox_wakeup_for_session` (`mailboxes.rs`);
+  `revalidate_front_mailbox_wakeup_for_session` (`mailboxes/wake_recovery.rs`);
 - delivery, failure recovery, restart reconciliation or Stop handling.
 
 New beside `mailboxes.rs`; it replaces the acknowledgement-time removal of

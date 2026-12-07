@@ -4,7 +4,7 @@
 // Owns: MailboxMessageCurrentStatus, attach_mailbox_message_current_status and
 // mailbox_current_status_unavailable.
 // Does not own: the wording (src/mailbox_status_text.rs), the store reads that
-// call it, or the routes (src/mailboxes.rs, src/mailbox_relay_routes.rs).
+// call it, or the routes (src/mailboxes/api.rs, src/mailbox_relay_routes.rs).
 // New module beside src/mailboxes.rs, written with this change.
 
 use crate::mailbox_relay_progress::MailboxRelayProgress;

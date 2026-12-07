@@ -1,6 +1,6 @@
 // Owns central directory-key mailbox creation and authorized read adapters.
 // Does not choose an authority or maintain a satellite replica. New adapters
-// reuse mailboxes.rs transactions, deduplication, issuance, and cursor CAS.
+// reuse mailboxes/ transactions, deduplication, issuance, and cursor CAS.
 
 use crate::delegation_review_results::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::federation_mailbox_authority::FederationMailboxAuthority;

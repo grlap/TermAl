@@ -8,7 +8,7 @@ scope id), and store-error → ApiError mapping. Deliberately does NOT own: stor
 semantics, validation, CAS/idempotency (src/coordination_board.rs — the store
 is the single validation authority and its Validation messages pass through
 verbatim), MCP tool exposure (src/delegation_mcp.rs), or UI rendering.
-The split design mirrors src/mailboxes.rs' route section.
+The split design mirrors the handlers in src/mailboxes/api.rs.
 
 Wire notes:
 - `set` distinguishes "set to JSON null" from "delete": JSON cannot express

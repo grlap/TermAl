@@ -6,7 +6,7 @@
 // Owns: the send-receipt line (the wake status AT SEND TIME and the next
 // action), the per-state wake sentence, and the exact read's "as of" and
 // acknowledgement formatting. Domain cause wording belongs to its producer.
-// Does not own: reading or storing any state (src/mailboxes.rs). It promises
+// Does not own: reading or storing any state (src/mailboxes/). It promises
 // no wake, retry or delivery, and never asks for a resend or a poll.
 // New module beside src/mailboxes.rs, not split out of it.
 

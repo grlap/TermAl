@@ -437,8 +437,8 @@ termal/
 │   ├── opencode.rs / kimi*.rs # OpenCode and Kimi ACP adapters
 │   ├── engram_*.rs         # Engram host adapter, observations, checks
 │   ├── work_*.rs           # Read-only Work and project-memory readers
-│   ├── delegat*.rs         # Child sessions, policies, results, MCP tools, waits
-│   ├── mailboxes.rs        # Durable cross-session messaging
+│   ├── delegat*.rs / delegations/ # Child sessions, policies, results, MCP tools, waits
+│   ├── mailboxes/          # Durable cross-session messaging
 │   ├── coordination_*.rs   # Coordination board, CLI, and injected guidance
 │   ├── test_run*.rs        # Test-run discovery, registration, evidence, waits
 │   ├── remote*.rs           # SSH tunnels, remote routing, proxies, and sync

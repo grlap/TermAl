@@ -1615,7 +1615,7 @@ termal/
 |   |
 |   |-- # Durable coordination
 |   |-- coordination_persist.rs # current coordination.sqlite schema init + validation
-|   |-- mailboxes.rs         # durable edge-triggered peer messages + cursors
+|   |-- mailboxes/           # durable edge-triggered peer messages + cursors
 |   |-- delegation_review_results.rs # typed review validation, projection + recovery
 |   |-- delegation_review_attempts.rs # retained terminal cuts + explicit immutable result selection
 |   |-- delegation_review_custody.rs # bounded authenticated mailbox slots + publication CAS

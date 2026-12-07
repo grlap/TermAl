@@ -1,6 +1,6 @@
 // Owns commit-adjacent domain mailbox authorization under link -> state locks.
 // Does not wait for storage admission or perform transport. New adapter between
-// mailboxes.rs transaction boundaries and M1/L1's exact authority witnesses.
+// mailboxes/ transaction boundaries and M1/L1's exact authority witnesses.
 
 use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
 use crate::federation_link::{FederationLinkLease, FederationLinkState};
