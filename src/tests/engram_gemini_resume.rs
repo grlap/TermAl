@@ -690,7 +690,10 @@ fn run_restarted_gemini_turn(
                 if terminated {
                     if let Err(err) = process.wait() {
                         failures.push(format!("ACP fixture process wait failed: {err}"));
-                        terminated = false;
+                        #[cfg(windows)]
+                        {
+                            terminated = false;
+                        }
                     }
                 }
             }

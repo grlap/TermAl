@@ -249,6 +249,7 @@ pub(crate) fn engram_focused_node_completion(
 /// Only this bounded foreground launcher form gets a non-recognition notice.
 /// Describe non-test commands separately from unsupported test forms. This
 /// changes feedback only; recognized checks (including Builds) stay excluded.
+#[cfg(test)]
 pub(crate) fn engram_unsupported_focused_line(command: &str) -> Option<String> {
     engram_unsupported_focused_line_in(command, EngramShellDialect::Unknown)
 }

@@ -1841,6 +1841,7 @@ impl AppState {
 
     // Implementation detail: all callers use the wrapper above so tagged
     // delegation failures are settled before returning to queue drainers.
+    #[cfg(test)]
     pub(crate) fn start_next_queued_turn_inner_off_lock(
         &self,
         session_id: &str,

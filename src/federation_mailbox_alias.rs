@@ -288,6 +288,7 @@ pub(crate) fn federation_mailbox_alias_basis_locked(
 }
 
 impl AppState {
+    #[cfg(test)]
     pub(crate) async fn federation_mailbox_alias_directory(
         &self,
         session: &str,

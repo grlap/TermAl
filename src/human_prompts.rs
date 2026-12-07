@@ -32,9 +32,10 @@ use crate::persist_fence::{
     PersistFence, PersistFenceError, PersistFenceTarget, PersistSessionWriteStamp,
 };
 use crate::project_environment::project_environment_for_session_locked;
+#[cfg(windows)]
+use crate::prompt_delivery::{PromptDeliveryDisposition, PromptDeliveryResume};
 use crate::prompt_delivery::{
-    PromptDeliveryDisposition, PromptDeliveryOutcome, PromptDeliveryResume,
-    mark_prompt_delivery_promoted, receipted_prompt_intent,
+    PromptDeliveryOutcome, mark_prompt_delivery_promoted, receipted_prompt_intent,
 };
 use crate::provider_capacity_retry::clear_provider_capacity_retry;
 use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
@@ -314,12 +315,14 @@ pub(crate) fn require_human_runtime_reset_owner(
     Ok(())
 }
 
+#[cfg(windows)]
 #[derive(Clone)]
 pub(crate) struct HumanResetResume {
     pub(crate) prompt_id: String,
     pub(crate) resume: PromptDeliveryResume,
 }
 
+#[cfg(windows)]
 pub(crate) fn capture_human_reset_resume(
     record: &SessionRecord,
     prompt_id: &str,
@@ -335,6 +338,7 @@ pub(crate) fn capture_human_reset_resume(
     })
 }
 
+#[cfg(windows)]
 pub(crate) fn transfer_human_reset_resume(
     record: &mut SessionRecord,
     saved: &HumanResetResume,

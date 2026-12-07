@@ -10,7 +10,7 @@ use super::{
 use crate::federation_identity::FederationHostIdentity;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 use std::time::Duration;
@@ -435,7 +435,7 @@ fn load_average() -> Metric<[f64; 3]> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn bounded_read(path: &FsPath, limit: usize) -> Result<String, Reason> {
     use std::io::Read;
     let file = fs::File::open(path).map_err(|_| Reason::ProbeFailed)?;

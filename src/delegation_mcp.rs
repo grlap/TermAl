@@ -393,7 +393,7 @@ pub(crate) fn termal_agent_process_env_with_command_and_role(
     env
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn termal_agent_process_env(
     session_id: &str,
     base_url: &str,

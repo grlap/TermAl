@@ -1069,6 +1069,7 @@ pub(crate) fn claude_event_starts_compaction(message: &Value) -> bool {
 
 /// Writes Claude initialize, with the runtime's SessionStart compact hook
 /// when it registers one.
+#[cfg(test)]
 pub(crate) fn write_claude_initialize(
     writer: &mut impl Write,
     state: &AppState,

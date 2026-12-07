@@ -6479,6 +6479,7 @@ pub(crate) fn delegated_child_dispatch_is_blocked_locked(
         .is_some_and(|delegation| delegation_is_terminal(delegation.status))
 }
 
+#[cfg(test)]
 pub(crate) fn latest_assistant_delegation_result(
     session: &Session,
     synthesize_plain_output: bool,

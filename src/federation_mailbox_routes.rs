@@ -65,6 +65,7 @@ pub(crate) async fn join_federation_mailboxes(
         .map(Json)
 }
 
+#[cfg(test)]
 pub(crate) async fn list_federation_mailbox_participants(
     AxumPath(session): AxumPath<String>,
     State(state): State<AppState>,
@@ -83,6 +84,7 @@ async fn list_federation_mailbox_participants_with_role(
         .map(|snapshot| Json(snapshot.participants))
 }
 
+#[cfg(test)]
 pub(crate) async fn list_federation_mailbox_directory(
     AxumPath(session): AxumPath<String>,
     State(state): State<AppState>,

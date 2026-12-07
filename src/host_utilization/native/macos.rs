@@ -8,6 +8,7 @@ pub(super) struct Platform {
     host: libc::mach_port_t,
 }
 unsafe extern "C" {
+    fn mach_host_self() -> libc::mach_port_t;
     fn mach_port_deallocate(
         task: libc::mach_port_t,
         name: libc::mach_port_t,
@@ -25,7 +26,7 @@ impl Drop for Platform {
 impl Platform {
     pub(super) fn new() -> Self {
         Self {
-            host: unsafe { libc::mach_host_self() },
+            host: unsafe { mach_host_self() },
         }
     }
     #[allow(deprecated)]
