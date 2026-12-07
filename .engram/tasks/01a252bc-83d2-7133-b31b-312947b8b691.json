@@ -1,0 +1,28 @@
+{
+  "id": "01a252bc-83d2-7133-b31b-312947b8b691",
+  "external_ref": null,
+  "title": "Three Codex runtime comments are out of date about callers and helpers",
+  "outcome": "Findings of the round-2 review pair of the codex.rs split (w-ca5a8d7cf922, candidate b6b18f4d5032cecf3702a82d4b95df05eb847167, base 634b41d5da1fc9e5ffb94b2bd804a827ab98c7b1), left out of that candidate because none concerns the move. They change no behaviour. (1) Low, pre-existing: the doc comment of clear_shared_codex_turn_session_state in src/codex_turn_cleanup.rs says \"All three production callers\" and lists three; a fourth production path calls it, forget_shared_codex_thread_if_generation_matches (src/codex/thread_routing.rs after the split), on the turn-started watchdog's expiry after checking the bound thread and the active generation. The list names every production caller and why each is safe. (2) Low, pre-existing: the header of src/codex_thread_actions.rs says all five actions fan out through `perform_codex_json_rpc_request` (see `src/state.rs`); the helpers are in src/shared_codex_mgr.rs and production thread actions call perform_codex_json_rpc_request_for and perform_codex_json_rpc_request_on_runtime. The header names the helpers the actions call and the file that holds them. (3) Note, introduced by the candidate: the header of src/codex/runtime_process.rs lists the writer's commands handled elsewhere and omits the generic JSON-RPC request command, which goes to start_shared_codex_rpc_command in responses.rs; the \"responses:\" line of src/codex/mod.rs mentions only the activity-extended wait. Both mention the RPC command.",
+  "acceptance": [
+    "The three comments (clear_shared_codex_turn_session_state's caller list in src/codex_turn_cleanup.rs, the header of src/codex_thread_actions.rs, and the runtime_process.rs header with the responses line of src/codex/mod.rs) state what the code does on the points named in the outcome, with no code change"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "comments",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

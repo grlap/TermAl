@@ -1,0 +1,32 @@
+{
+  "id": "01a2529a-43cc-76c3-b568-ca5a8d7cf922",
+  "external_ref": null,
+  "title": "Split src/codex.rs (3,657 lines) into a parent module and child modules by area, changing no behaviour",
+  "outcome": "Greg, 2026-12-07 in session-22633: \"nastepna rzecz, ktora boli to rozmiary plikow, delegations.rs...\" and then \"ok, pracuj bez pytania\". After src/delegations.rs (w-9a81fc827379), src/mailboxes.rs (w-373f6d08b21c), src/wire.rs (w-e3fa3176bd13), src/engram_verification_record.rs (w-5188ddda804d) and src/delegation_mcp.rs (w-5da4c5cb1840), all landed, src/codex.rs (3,657 lines at 634b41d5d) is the largest production file on master that a verbatim move can bring under 1,000 lines per file (src/acceptance/evaluation_api.rs is longer but holds one 1,272-line method, so it needs its own piece; the longest function of codex.rs is 720 lines). The file is the Codex runtime implementation: spawning a session's runtime and the shared app server, the stdin watchdog and watched writer, the app-server process and its threads, session lookup by thread and turn, waiting for JSON-RPC responses, the prompt command, thread setup (request, completion, abort, guard), starting a turn, and the startup and turn failure paths. It becomes src/codex/mod.rs plus private child modules, one per area. Items move verbatim; the parent re-exports what production code in the rest of termal names today, so the crate root's glob keeps resolving; names that outside the module only tests use are re-exported under cfg(test). Visibility widens only where a sibling child now needs a formerly file-private item, and only to the module. Behaviour, protocol text and timing constants are unchanged.",
+  "acceptance": [
+    "The contents of src/codex.rs live in src/codex/mod.rs and child modules grouped by area, and no source file of the module is longer than 1,000 lines",
+    "Every moved item keeps its body, signature and attributes; declared visibility changes only by pub(super) on formerly file-private items, methods and fields that a sibling child module now uses or that tests reach through the parent, each named in the commit message. Production code outside the module names nothing it could not name before; every pub(crate) name that is no longer re-exported for production is named in the commit message and is used by no production code outside the module",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "file-size",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

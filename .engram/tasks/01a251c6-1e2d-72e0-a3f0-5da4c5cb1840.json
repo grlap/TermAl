@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/delegation_mcp.rs (3,732 lines) is split into src/delegation_mcp/mod.rs and seventeen new child modules by area, with the two existing children (projection, federation) moved into the directory; the largest file of the module is tool_list.rs at 495 lines. Items moved verbatim; visibility changed only by pub(super) on 47 items/methods and 7 fields (33 items + 4 fields for sibling children, 14 items + 3 fields only for the module's own test tree); 21 pub(crate) names no production code outside the module uses are re-exported only under cfg(test). Landed as commit 634b41d5da1fc9e5ffb94b2bd804a827ab98c7b1 (tree 8ef3cdfbdaae2e7f66a23e708fba2f93a38c31be) on origin/master by the Merger (session-21431): published state confirmed 2026-12-07T21:09:47.1087046Z, pushed_at unknown (the Merger captured the time only after remote confirmation, so no landing object with a substituted push time is recorded); binary installed 2026-12-07T22:08:37.3481438Z from release run test-f669338f-31e3-4a50-aa71-980caabcac1d (Merger notes 9178eb6ac4ba4acfbb6aaf3617d18e33, ee4dcb2eaa2b45f1b277582d06d6991f). Review: three rounds, round 3 clean of Medium+ (Codex 3 Low filed as w-72bae0082a09, Claude no findings). Gate: FULL test-ba8dee9c-98bf-4752-9721-f84a5b657412 PASS on the exact input; post-landing focused check in the named root test-4784f1c2-9656-4f07-b8cf-e0b07d7d4f1c PASS (3074 passed, 0 failed, 105 ignored; record 643b60b0a12f48c59ccda8391c97a69c). Acceptance evaluation cbf8489743d24c40a318ba76ed24b034 (independent session, attempt 2): all three criteria pass; attempt 1 (fe3363b7992c49c0ac0dcf194cbe9585) had returned insufficient_evidence on criterion 3 until the FULL gate records were cited in note 11f6c8c9ed924dcda440280f13939cf3.",
+    "completed_at": "2026-12-07T22:22:08.265498Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
