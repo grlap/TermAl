@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/delegations.rs (7,503 lines at the landing base) is replaced by src/delegations/mod.rs (409 lines) and 14 private child modules by area (child_outcome, create, fan_in_prompt, followup, isolated_worktree, lifecycle, prompt, publish, read, read_only_gate, refresh, result_view, start, waits; largest 873 lines). 234 items moved verbatim; the only visibility changes are pub(super) on 19 formerly file-private items; the parent re-exports the 58 names production code outside the module already imported. Landed as 34d18014a3a110ea99329f56f0900b12bb3bfb18 on origin/master after a clean review round 2 (Codex + Claude), FULL test-c1af9214-be13-452e-9351-51280ea4cd81 PASS, release build PASS, binary and UI installed. Independent acceptance evaluation be6596d0305444be9ce01d3d400c8e32: 3/3 pass.",
+    "completed_at": "2026-12-07T13:01:52.577192700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

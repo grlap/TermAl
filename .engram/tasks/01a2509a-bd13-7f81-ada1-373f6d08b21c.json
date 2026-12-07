@@ -1,0 +1,32 @@
+{
+  "id": "01a2509a-bd13-7f81-ada1-373f6d08b21c",
+  "external_ref": null,
+  "title": "Split src/mailboxes.rs (4,616 lines) into a parent module and child modules by area, changing no behaviour",
+  "outcome": "Greg, 2026-12-07 in session-22633: \"nastepna rzecz, ktora boli to rozmiary plikow, delegations.rs...\" and then \"ok, pracuj bez pytania\". After src/delegations.rs was split (w-9a81fc827379, landed 34d18014a), src/mailboxes.rs is the largest production file on master (4,616 lines at 34d18014a): about 420 lines of types and limits, one `impl AppState` of about 1,270 lines (append and notify, wake queueing, wake revalidation and recovery), the HTTP handlers, one `impl MailboxStore` of about 1,760 lines (opening and write admission, append, dispatch outcome and notification state, participants, wakeup reads, page reads and acknowledgement) and about 390 lines of row helpers. It becomes src/mailboxes/mod.rs plus child modules, one per area. Items move verbatim; the parent keeps the shared types and re-exports what production code in the rest of termal names today, so `crate::mailboxes::X` and the crate root's glob keep resolving; names that outside the module only tests use are re-exported under cfg(test). Visibility widens only where a sibling child or the module's store tests now need a formerly file-private item, and only to the module. No code in the store test file src/mailboxes_store_tests.rs changes; one header comment line in it names the directory instead of the old file.",
+  "acceptance": [
+    "The contents of src/mailboxes.rs live in src/mailboxes/mod.rs and child modules grouped by area, and no source file of that module is longer than 1,000 lines",
+    "Every moved item keeps its body, signature and attributes. The only visibility changes are: formerly file-private items made visible to the mailboxes module, and four pub(crate) functions that outside the module only tests call (list_mailboxes_with_availability, mailbox_sqlite_write_error, mailbox_summaries_for_session, mailbox_participants), which the parent re-exports under cfg(test) only. Production code outside the module names nothing it could not name before",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "file-size",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
