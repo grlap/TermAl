@@ -6429,16 +6429,28 @@ pub(crate) fn delegation_child_outcome(
             // the reviewer already wrote a well-formed result packet. For this
             // error state, trust only the latest assistant candidate so an older
             // packet followed by newer error text cannot mask the real failure.
+            // When an earlier current-turn packet is superseded by trailing
+            // error text, preserve Failed and the terminal error summary while
+            // pinning the newest parseable current-turn packet only if it
+            // carries recognized findings so full-output paging does not hide
+            // them behind the trailing error text.
             delegation_child_result_for_status(child).unwrap_or_else(|| {
                 let findings_incomplete =
                     latest_non_stop_current_turn_assistant_message_id(&child.session).is_some()
                         || !child_current_turn_window_complete(child);
+                let source_message_id =
+                    latest_assistant_delegation_result_with_message_id(&child.session, false)
+                        .and_then(|(result, message_id)| {
+                            (!result.findings.is_empty())
+                                .then_some(message_id)
+                                .flatten()
+                        });
                 DelegationChildOutcome::Failed {
                     summary: child.session.preview.clone(),
                     findings: Vec::new(),
                     notes: Vec::new(),
                     findings_incomplete,
-                    source_message_id: None,
+                    source_message_id,
                 }
             })
         }

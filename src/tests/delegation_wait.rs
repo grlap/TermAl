@@ -626,8 +626,11 @@ fn explorer_idle_failed_packet_with_trailing_chunk_pages_selected_packet_while_e
     assert!(raw.complete);
     assert!(!raw.summary_fallback);
 
-    // Case 2: Error-state child must preserve the latest-only fence and must not
-    // fall back past newer error text to an older packet.
+    // Case 2: Error-state child preserves Failed and the terminal error summary
+    // while pinning the newest current-turn finding-bearing packet so paging
+    // does not hide its High finding behind trailing error text (non-finding
+    // and clean-corrected controls stay latest-only in
+    // `error_child_with_current_turn_finding_packet_and_trailing_error_pins_packet_while_preserving_error_summary`).
     let state = test_app_state();
     let parent_id = test_session_id(&state, Agent::Codex);
     let created = state
@@ -687,11 +690,12 @@ fn explorer_idle_failed_packet_with_trailing_chunk_pages_selected_packet_while_e
         .get_delegation_result(&parent_id, &created.delegation.id)
         .unwrap();
     assert_eq!(response.result.status, DelegationStatus::Failed);
+    assert_eq!(response.result.summary, "simulated runtime error");
     assert_eq!(response.result.findings_incomplete, Some(true));
     let raw = state
         .get_delegation_result_output(&parent_id, &created.delegation.id, 0, 4096)
         .unwrap();
-    assert_eq!(raw.output, error_text);
+    assert_eq!(raw.output, failed_packet);
     assert!(raw.complete);
     assert!(!raw.summary_fallback);
 
@@ -9132,4 +9136,522 @@ fn idle_unstructured_reviewer_preserves_completed_packet_before_trailing_update(
 
     let _ = fs::remove_file(state.persistence_path.as_path());
     let _ = fs::remove_file(err_state.persistence_path.as_path());
+}
+
+#[test]
+fn error_child_with_current_turn_finding_packet_and_trailing_error_pins_packet_while_preserving_error_summary()
+ {
+    let high_packet = "## Result\n\nStatus: completed\n\n### Summary:\nFound one High defect before runtime error.\n\n### Findings:\n- **High — `src/lib.rs:120`:** Current-turn High packet must remain retrievable after trailing error.\n\n### Changed files:\n- None";
+    let clean_packet = "## Result\n\nStatus: completed\n\n### Summary:\nNo issues found after correction.\n\n### Findings:\n- None\n\n### Changed files:\n- None";
+    let error_text = "Runtime crashed before emitting a final packet.";
+
+    // Case 1: Explorer in SessionStatus::Error with an earlier current-turn
+    // High-bearing packet and trailing plain error text preserves Failed and
+    // the terminal error summary while pinning the High-bearing packet for
+    // full-output paging, and fails closed if that pinned packet is evicted.
+    let exp_state = test_app_state();
+    let exp_parent = test_session_id(&exp_state, Agent::Codex);
+    let exp_created = exp_state
+        .create_read_only_delegation(
+            &exp_parent,
+            CreateDelegationRequest {
+                prompt: "Explore and report findings.".to_owned(),
+                title: Some("Explorer error with High packet".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("explorer delegation should be created");
+    let exp_packet_id = {
+        let mut inner = exp_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&exp_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let packet_id = inner.next_message_id();
+        let error_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id.clone(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: error_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: error_text.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "simulated explorer runtime error".to_owned();
+        packet_id
+    };
+    exp_state
+        .refresh_delegation_for_child_session(&exp_created.delegation.child_session_id)
+        .expect("errored explorer should settle");
+    let exp_compact = exp_state
+        .get_delegation_result(&exp_parent, &exp_created.delegation.id)
+        .expect("compact result should be readable");
+    assert_eq!(exp_compact.result.status, DelegationStatus::Failed);
+    assert_eq!(
+        exp_compact.result.summary,
+        "simulated explorer runtime error"
+    );
+    assert_eq!(exp_compact.result.findings_incomplete, Some(true));
+    assert_eq!(exp_compact.result.original_output_unavailable, None);
+    let exp_raw = exp_state
+        .get_delegation_result_output(&exp_parent, &exp_created.delegation.id, 0, 4096)
+        .expect("paged output should return pinned High packet");
+    assert!(!exp_raw.summary_fallback);
+    assert_eq!(
+        exp_raw.output, high_packet,
+        "Explorer Error with current-turn High packet and trailing error text must page the pinned High packet"
+    );
+
+    // Evicting the pinned packet while trailing error text stays in memory must
+    // disclose originalOutputUnavailable=true and return summaryFallback=true.
+    {
+        let mut inner = exp_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&exp_created.delegation.child_session_id)
+            .expect("child session should exist");
+        for index in 0..SESSION_IN_MEMORY_MESSAGE_LIMIT {
+            let cmd_id = inner.next_message_id();
+            let child = inner
+                .session_mut_by_index(child_index)
+                .expect("child session should be mutable");
+            push_message_on_record(
+                child,
+                Message::Command {
+                    id: cmd_id,
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    command: format!("rg exp-filler-{index}"),
+                    command_language: Some("shell".to_owned()),
+                    output: String::new(),
+                    output_language: Some("text".to_owned()),
+                    status: CommandStatus::Success,
+                },
+            );
+        }
+        let trailing_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: trailing_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: error_text.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        trim_retained_session_messages(
+            &mut inner.sessions[child_index],
+            SESSION_IN_MEMORY_MESSAGE_LIMIT,
+        );
+        assert!(
+            inner.sessions[child_index]
+                .session
+                .messages
+                .iter()
+                .all(|message| message.id() != exp_packet_id)
+        );
+    }
+    let exp_evicted = exp_state
+        .get_delegation_result(&exp_parent, &exp_created.delegation.id)
+        .expect("compact result should remain readable after eviction");
+    assert_eq!(exp_evicted.result.original_output_unavailable, Some(true));
+    let exp_evicted_raw = exp_state
+        .get_delegation_result_output(&exp_parent, &exp_created.delegation.id, 0, 4096)
+        .expect("evicted pinned packet should return summary fallback");
+    assert!(exp_evicted_raw.summary_fallback);
+    assert_eq!(exp_evicted_raw.output, "simulated explorer runtime error");
+
+    // Case 2: Reviewer in SessionStatus::Error with current-turn High-bearing
+    // Completed packet + trailing plain update preserves Failed and error
+    // summary while pinning the High packet for both paging and retained capture.
+    let (rev_state, rev_parent, _) = mailbox_test_state();
+    install_delegation_codex_runtime(&rev_state, "reviewer-error-high-trailing");
+    let rev_created = rev_state
+        .create_read_only_delegation(
+            &rev_parent,
+            CreateDelegationRequest {
+                prompt: "Review and report findings.".to_owned(),
+                title: Some("Reviewer error with High packet".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("reviewer delegation should be created");
+    let rev_packet_id = {
+        let mut inner = rev_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&rev_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let packet_id = inner.next_message_id();
+        let trailing_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: packet_id.clone(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: trailing_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Finished writing review summary above.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "reviewer runtime disconnected".to_owned();
+        packet_id
+    };
+    rev_state
+        .refresh_delegation_for_child_session(&rev_created.delegation.child_session_id)
+        .expect("errored reviewer should settle");
+    let rev_compact = rev_state
+        .get_delegation_result(&rev_parent, &rev_created.delegation.id)
+        .expect("reviewer compact result should be readable");
+    assert_eq!(rev_compact.result.status, DelegationStatus::Failed);
+    assert_eq!(rev_compact.result.summary, "reviewer runtime disconnected");
+    assert_eq!(rev_compact.result.findings_incomplete, Some(true));
+    assert_eq!(rev_compact.result.original_output_unavailable, None);
+    {
+        let inner = rev_state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == rev_created.delegation.id)
+            .expect("reviewer delegation record should exist");
+        assert_eq!(
+            record.attempt.failed_output_message_id.as_deref(),
+            Some(rev_packet_id.as_str())
+        );
+    }
+    let rev_raw = rev_state
+        .get_delegation_result_output(&rev_parent, &rev_created.delegation.id, 0, 4096)
+        .expect("reviewer paged output should return pinned High packet");
+    assert!(!rev_raw.summary_fallback);
+    assert_eq!(rev_raw.output, high_packet);
+    let (rev_snap, rev_result_id) = rev_state
+        .retain_review_attempt(&rev_parent, &rev_created.delegation.id, 1)
+        .expect("retain review attempt 1 should succeed");
+    assert_eq!(rev_snap.raw_output.as_deref(), Some(high_packet));
+    let rev_selected_raw = rev_state
+        .get_delegation_result_output_selected(
+            &rev_parent,
+            &rev_created.delegation.id,
+            0,
+            4096,
+            &DelegationResultSelection {
+                submission_attempt: Some(1),
+                result_id: Some(rev_result_id),
+            },
+        )
+        .expect("retained attempt paged output should return High packet");
+    assert!(!rev_selected_raw.summary_fallback);
+    assert_eq!(rev_selected_raw.output, high_packet);
+
+    // Case 3 (Control A): Clean 0-finding packet followed by trailing error
+    // text in SessionStatus::Error must NOT pin the clean packet; it keeps
+    // Failed, the terminal error summary, and latest error text for paging.
+    let clean_state = test_app_state();
+    let clean_parent = test_session_id(&clean_state, Agent::Codex);
+    let clean_created = clean_state
+        .create_read_only_delegation(
+            &clean_parent,
+            CreateDelegationRequest {
+                prompt: "Explore clean then error.".to_owned(),
+                title: Some("Explorer error after clean packet".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("clean control delegation should be created");
+    {
+        let mut inner = clean_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&clean_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let pkt_id = inner.next_message_id();
+        let err_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: pkt_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: clean_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: err_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: error_text.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "clean packet then runtime error".to_owned();
+    }
+    clean_state
+        .refresh_delegation_for_child_session(&clean_created.delegation.child_session_id)
+        .expect("clean control should settle");
+    let clean_compact = clean_state
+        .get_delegation_result(&clean_parent, &clean_created.delegation.id)
+        .expect("clean control compact result should be readable");
+    assert_eq!(clean_compact.result.status, DelegationStatus::Failed);
+    assert_eq!(
+        clean_compact.result.summary,
+        "clean packet then runtime error"
+    );
+    assert_eq!(clean_compact.result.findings_incomplete, Some(true));
+    let clean_raw = clean_state
+        .get_delegation_result_output(&clean_parent, &clean_created.delegation.id, 0, 4096)
+        .expect("clean control paged output should return latest error text");
+    assert!(!clean_raw.summary_fallback);
+    assert_eq!(clean_raw.output, error_text);
+
+    // Case 4 (Control B): High-bearing packet superseded within the same turn
+    // by an explicit clean corrected packet, followed by trailing error text
+    // in SessionStatus::Error, stops at the newest parseable packet (clean) and
+    // must NOT resurrect the superseded High packet.
+    let corrected_state = test_app_state();
+    let corrected_parent = test_session_id(&corrected_state, Agent::Codex);
+    let corrected_created = corrected_state
+        .create_read_only_delegation(
+            &corrected_parent,
+            CreateDelegationRequest {
+                prompt: "Explore High then corrected clean then error.".to_owned(),
+                title: Some("Explorer error after corrected clean packet".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("corrected control delegation should be created");
+    {
+        let mut inner = corrected_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&corrected_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let high_id = inner.next_message_id();
+        let clean_id = inner.next_message_id();
+        let err_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: high_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: clean_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: clean_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: err_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: error_text.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "corrected clean then runtime error".to_owned();
+    }
+    corrected_state
+        .refresh_delegation_for_child_session(&corrected_created.delegation.child_session_id)
+        .expect("corrected control should settle");
+    let corrected_compact = corrected_state
+        .get_delegation_result(&corrected_parent, &corrected_created.delegation.id)
+        .expect("corrected control compact result should be readable");
+    assert_eq!(corrected_compact.result.status, DelegationStatus::Failed);
+    assert_eq!(
+        corrected_compact.result.summary,
+        "corrected clean then runtime error"
+    );
+    let corrected_raw = corrected_state
+        .get_delegation_result_output(&corrected_parent, &corrected_created.delegation.id, 0, 4096)
+        .expect("corrected control paged output should return latest error text");
+    assert!(!corrected_raw.summary_fallback);
+    assert_eq!(corrected_raw.output, error_text);
+
+    // Case 5 (Control C): Multi-turn follow-up isolation — an attempt-1 High
+    // packet separated by an attempt-2 user prompt must NEVER be pinned when
+    // attempt 2 fails in SessionStatus::Error with plain error text.
+    let fup_state = test_app_state();
+    let fup_parent = test_session_id(&fup_state, Agent::Codex);
+    let fup_created = fup_state
+        .create_read_only_delegation(
+            &fup_parent,
+            CreateDelegationRequest {
+                prompt: "Attempt 1 explore.".to_owned(),
+                title: Some("Follow-up turn error isolation".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Explorer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("follow-up isolation delegation should be created");
+    let attempt2_error_text = "Attempt 2 crashed before any attempt-2 result packet.";
+    {
+        let mut inner = fup_state.inner.lock().expect("state mutex poisoned");
+        let child_index = inner
+            .find_session_index(&fup_created.delegation.child_session_id)
+            .expect("child session should exist");
+        let a1_id = inner.next_message_id();
+        let a2_prompt_id = inner.next_message_id();
+        let a2_err_id = inner.next_message_id();
+        let child = inner
+            .session_mut_by_index(child_index)
+            .expect("child session should be mutable");
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: a1_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: high_packet.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: a2_prompt_id,
+                timestamp: stamp_now(),
+                author: Author::You,
+                text: "Attempt 2 follow-up prompt.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: a2_err_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: attempt2_error_text.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Error;
+        child.session.preview = "attempt 2 runtime error".to_owned();
+    }
+    fup_state
+        .refresh_delegation_for_child_session(&fup_created.delegation.child_session_id)
+        .expect("attempt 2 error should settle");
+    let fup_compact = fup_state
+        .get_delegation_result(&fup_parent, &fup_created.delegation.id)
+        .expect("attempt 2 compact result should be readable");
+    assert_eq!(fup_compact.result.status, DelegationStatus::Failed);
+    assert_eq!(fup_compact.result.summary, "attempt 2 runtime error");
+    {
+        let inner = fup_state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == fup_created.delegation.id)
+            .expect("attempt 2 delegation record should exist");
+        assert!(
+            record.attempt.failed_output_message_id.is_none(),
+            "prior-attempt High packet must never be pinned across user-prompt boundary"
+        );
+    }
+    let fup_raw = fup_state
+        .get_delegation_result_output(&fup_parent, &fup_created.delegation.id, 0, 4096)
+        .expect("attempt 2 paged output should return attempt 2 error text");
+    assert!(!fup_raw.summary_fallback);
+    assert_eq!(fup_raw.output, attempt2_error_text);
+
+    let _ = fs::remove_file(exp_state.persistence_path.as_path());
+    let _ = fs::remove_file(rev_state.persistence_path.as_path());
+    let _ = fs::remove_file(clean_state.persistence_path.as_path());
+    let _ = fs::remove_file(corrected_state.persistence_path.as_path());
+    let _ = fs::remove_file(fup_state.persistence_path.as_path());
 }
