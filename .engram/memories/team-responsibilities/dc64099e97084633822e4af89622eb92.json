@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "team-responsibilities",
+    "revision_id": "dc64099e97084633822e4af89622eb92",
+    "previous": "c3e5a47c668a4fd6829ba52615e7543a",
+    "body_sha256": "71b9a9ca8891692c29eda6dd72511e167f963d5128cf20c0a3523eb95b7344e9",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-07T11:37:56.958789600Z"
+    }
+  },
+  "body": "The coordinator assigns work, removes blockers and owns operational recovery. The feature owner decides the implementation and follows it through acceptance. Architects handle explicit design decisions and blocked design questions. The check-in role collects status. Advisor relays information. Follow the no-chatter rule in `.agents/skills/termal-coordination/SKILL.md`. Per Greg’s direct instruction to the TermAl Coordinator on 2026-12-04 UTC, routine test reporting to the coordinator is limited to final FULL integration gate outcomes. Keep targeted, focused and review-round results on the Engram item. The Coder sends one complete READY to the Merger. Mail the coordinator when a concrete blocker, decision or mandatory operations notice needs action. For restart-window checks, the coordinator reads the host’s existing test and review state and asks for help only for a concrete gap. Send concrete collaboration failures to the responsible project architect with impact, evidence and owner. Route Engram defects to Engram’s team and TermAl recording defects to TermAl’s coordinator. The project Coordinator maintains coordination procedures and the Merger maintains integration procedures.\n\nUse implementation-capable high-effort sessions for code, fixtures, tests and documentation. Medium-effort sessions may inspect read-only, coordinate, collect evidence or perform merger duties. Antigravity is available on Central for task work; prefer a simple model and leave login, subscription and configuration to Greg. Coordinators may resume a paused queue on its owning host. If recovery fails, create a session with the same agent, model and project and inform Greg. Report a provider refusal and respect it across sessions. Resolve a successor by live native identity and actual project/tool binding. A handoff to a removed session does not transfer its claim.\n\nTreat coordination defects as P0. Greg gave this priority directly to the TermAl Coordinator on 2026-12-05 UTC: \"bledy koordynacji sa P0, to duzo psuje jak cos nie dziala jak widzisz\". This applies to coordination defects such as failed handoffs, missing continuation wakes, and conflicting ownership or named-root release decisions.\n\nGreg’s direct correction in the TermAl Coordinator session after Wave 13: “Jestes koordynatorem. To nie jest twoja praca.” The work’s owner commissions independent acceptance, processes the verdict and closes the item. When that owner hits a session or named-root blocker, the Coordinator resolves it by arranging an eligible replacement owner and an audited handoff if needed. The Coordinator stays in the coordination role and does not take the acceptance claim, commission the evaluator or close the item as a workaround."
+}

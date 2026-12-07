@@ -20,12 +20,19 @@
   ],
   "assigned_to": "Termal::Sol-a7bb",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed delegation findings provenance from compact and fan-in output through exact original paging and retained attempts. Wave 13 preserves terminal Failed and its error summary while recovering the verified same-turn findings packet, with explicit unavailable fallback when the original is missing. Exact d6c747e03739c6adee27f93da4929cad924b2c2f passed FULL test-77507748 and release test-748785f9, and was installed with verified read-back at 2026-12-07T11:18:32.799Z. Independent Claude evaluation 5c9279adb87d4fbd8ba9449b380de12d passed all four criteria in the same named worktree, generation 5362. No test repeat was needed after handoff.",
+    "completed_at": "2026-12-07T11:26:44.512016500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

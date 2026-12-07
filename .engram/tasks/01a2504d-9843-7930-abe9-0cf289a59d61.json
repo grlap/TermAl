@@ -1,0 +1,30 @@
+{
+  "id": "01a2504d-9843-7930-abe9-0cf289a59d61",
+  "external_ref": null,
+  "title": "Coordinator takes over acceptance when the owner hits a preflight refusal",
+  "outcome": "The work owner commissions independent acceptance, processes its verdict, and closes the item. If an owner cannot proceed in its current session, the Coordinator arranges an eligible replacement owner and a traceable handoff that preserves the exact source and reusable verification. The replacement owner conducts the acceptance workflow.",
+  "acceptance": [
+    "The maintained TermAl coordination and role instructions state who commissions independent acceptance and closes the item and describe the Coordinator’s recovery responsibility after an owner-session or root-binding refusal.",
+    "The Wave 13 preflight-refusal scenario has a documented recovery path that identifies an eligible replacement, transfers the claim and existing evidence, and gets the replacement owner to commission acceptance and close the item. The Coordinator remains responsible for routing and blocker recovery."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "acceptance",
+    "coordination",
+    "greg-directed",
+    "roles"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
