@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Acceptance is the first family of termal with a declared boundary. Stage 1 landed as 958bce6166b4f532076be4a90d0717b17f2bae14 on origin/master (pushed 2026-12-07T06:51:38Z; the Merger's mechanical carry of reviewed candidate 2de7eacec onto 2336344b3, 74/74 paths identical), FULL test-322d85f6-3032-42bc-804b-b7b3c49778f9 PASS, exact build installed 2026-12-07T07:58:22Z. The eighteen acceptance_* modules are private children of src/acceptance/mod.rs (20 files, 19,940 lines); production code outside the family names only the 81 items the parent re-exports; main.rs declares the family once; the test tree keeps its paths through a cfg(test) re-export. No item, body or visibility changed. Inventory and staged plan: note 5f176838a53b443182ea137c7ac1c092 (S2 own state as one AcceptanceState, S3 named-root continuation to engram, S4 68 inside-only methods off impl AppState, S5 the callbacks with delegations and the MCP tool listing). Review: round 1 found only stale comments, fixed; round 2 pair clean (0 Medium or higher; two Low rejected with reasons in note 19b6124884d242f0b7825c70cd309878). Independent acceptance evaluation delegation-179846cf-e797-46a2-96b1-a9298b550f18: 4/4 pass, requested in the Merger's root without re-naming it, which avoided the rebound refusal. For the next family: .evidence/crate-split-22633/family-parent.mjs does the transformation (names main.rs needs and cfg(test)-only items go in --also/--not; it now rewrites src/ mentions in test files, lists comments that say where a module is declared, and writes the parent header with its origin); run rustfmt on the changed files; expect the review to check comments that name moved files.",
+    "completed_at": "2026-12-07T08:03:04.794749400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

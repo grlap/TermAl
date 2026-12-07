@@ -1,0 +1,30 @@
+{
+  "id": "01a24f81-9166-7602-a470-83e68e5249e6",
+  "external_ref": null,
+  "title": "Legacy completed reviewer follow-up can expose a previous attempt’s transcript after upgrade",
+  "outcome": "A structured reviewer result already promoted to Completed before the upgrade preserves its submitted findings and never pages or saves the previous attempt’s prose as its own transcript. Use positive attempt attribution or a conservative unavailable result for this historical shape.",
+  "acceptance": [
+    "A deterministic fixture from the base reproduces a follow-up already promoted before it started, with a saved structured result, a startup transport diagnostic and no unavailable-output bit. When loaded by the corrected build, compact, paged and exact retained views preserve structured findings and never expose the previous attempt’s raw output as the promoted result.",
+    "A structured promotion with a positively attributed started attempt continues to serve its own output. The fix avoids inferring the attempt identity by parsing arbitrary human-readable diagnostic text."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "delegation",
+    "legacy-state",
+    "output-attribution",
+    "review-medium"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a24fa5-61e0-7191-a6d9-1d6c9c309895",
+  "external_ref": null,
+  "title": "Node helper test `registered committed run survives an in-place source producer update` fails on Windows with EBUSY appending to copied source-producer.exe",
+  "outcome": "The Node helper test `registered committed run survives an in-place source producer update` in `scripts/test-launcher-registration-fixtures.mjs` deterministically handles or avoids Windows transient `EBUSY` locks on the copied `source-producer.exe` instead of flaking unrelated FULL gates.",
+  "acceptance": [
+    "The failure in `scripts/test-launcher-registration-fixtures.mjs` (`registered committed run survives an in-place source producer update`) no longer fails with Windows `EBUSY` when updating the copied `source-producer.exe` after running it as a source producer, without weakening the test's in-place producer-update assertions or adding wall-clock timing expectations.",
+    "The fix passes `node-helper-tests` (and the required landing gate on the exact candidate) without masking unrelated write errors."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "gate-failure",
+    "test-launcher",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

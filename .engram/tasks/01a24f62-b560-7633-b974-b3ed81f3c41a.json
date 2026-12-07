@@ -1,0 +1,31 @@
+{
+  "id": "01a24f62-b560-7633-b974-b3ed81f3c41a",
+  "external_ref": null,
+  "title": "Direct detached FULL on macOS reports no launcher association despite the captured STARTED output",
+  "outcome": "Diagnose the repeated direct Codex macOS launcher-association warning and make the host preserve a uniquely identified STARTED run through terminal verification, or report exactly which observation is missing. The Clippy classification refusal remains tracked on its own bug.",
+  "acceptance": [
+    "Trace the launcher observation for the reported direct detached macOS runs through provider output capture, STARTED handling, registration and terminal association. Identify the first missing or rejected observation, or record the exact evidence still needed.",
+    "For a supported direct detached launch from a confirmed named root whose STARTED is uniquely captured in completion output, preserve the exact run association through terminal verification. If association is unavailable, report the deciding reason at the appropriate boundary.",
+    "A deterministic behaviour test covers the confirmed macOS direct-launch path with output collected after the initial execution tool yields. Retain the existing protection against ambiguous or foreign output."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "host-recording",
+    "macos",
+    "test-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

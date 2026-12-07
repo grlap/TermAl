@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "verification-and-recovery",
+    "revision_id": "ab36964dbdee4bbe81833dddb1963d39",
+    "previous": "a3d7e251813c4c838f9f2a08843d59d5",
+    "body_sha256": "ac2a4164624de19822ef94cfed5f189ef20e7ef0d7eb620936191d3a3b2220a6",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-07T07:23:24.567251500Z"
+    }
+  },
+  "body": "Use the project launcher and the host’s registered committed-input route in the claim’s named root. Renew the bound claim to cover the run plus margin (interim TTL 10800 s) and retain it until the verification record arrives. Keep the run input unchanged through settlement. Keep a carried check focused on its item, one per claim. Use terminal results and bounded failure diagnostics. Record a missing or refused step once with its owner. Recover a passed run if delivery fails. Investigate a failed test before running it again.\n\nUse Engram’s source_id. Avoid parallel hashes, repository scans and whole-environment snapshots for source identity. Use the actual command, result and artifact. A check inside an operation needs a critical agreed requirement and a concrete failure. For Unified EO use the agreed command, chronology, valid host-observed artifact, equal before/after source_id and existing identity, claim, root, store and committed-declaration checks. Other observations are diagnostic.\n\nRequest independent evaluation in a later turn after required verification lands. On hosts affected by the evaluation-submission scope defect, hold the evaluation turn open with termal_wait_delegations and avoid tracker writes until submission. Read the original verdict. After a criteria revision, report a real scope mismatch or refusal to the coordinator. A routine revision does not need another root naming. Close only on met criteria; cancel or supersede obsolete work with the real reason. Never manufacture a pass or rerun a successful gate to obtain paperwork.\n\nGreg’s direct instruction in the TermAl Coordinator session: “Zapisuj to jako błędy.” Track unexpected host verification classification, launcher association, and verification reporting failures as Engram Bug items. Add each recurrence to an active bug that covers the same failure. When a closed bug is the only match, keep its seal and create a linked open bug for the recurring symptom. Preserve the actual test verdict independently of the host report. Record the exact failure and leave its cause open when unproven."
+}
