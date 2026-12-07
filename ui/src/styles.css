@@ -8953,10 +8953,14 @@ textarea {
 .parallel-agents-card {
   padding-block: 0.78rem;
   font-family: var(--code-font);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .parallel-agents-card .message-meta {
   margin-bottom: 0.12rem;
+  flex-wrap: wrap;
+  row-gap: 0.28rem;
 }
 
 .parallel-agents-card-label {
@@ -8967,17 +8971,22 @@ textarea {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 0.2rem 12px;
+  min-width: 0;
 }
 
 .parallel-agents-header h3 {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .parallel-agents-summary {
   color: var(--text-muted);
   font-size: 0.94rem;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .parallel-agents-toggle {
@@ -8994,13 +9003,20 @@ textarea {
   margin: 0.6rem 0 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.34rem;
+  min-width: 0;
+}
+
+.parallel-agent-row {
+  min-width: 0;
 }
 
 .parallel-agent-line {
   display: flex;
   align-items: flex-start;
   gap: 0.55rem;
+  min-width: 0;
 }
 
 .parallel-agent-branch,
@@ -9015,6 +9031,7 @@ textarea {
   min-width: 0;
   flex: 1 1 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.14rem;
 }
 
@@ -9022,12 +9039,16 @@ textarea {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.8rem;
+  flex-wrap: wrap;
+  gap: 0.14rem 0.8rem;
+  min-width: 0;
 }
 
 .parallel-agent-title {
   min-width: 0;
+  flex: 1 1 auto;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .parallel-agent-status {
@@ -9035,6 +9056,10 @@ textarea {
   font-size: 0.92rem;
   text-transform: lowercase;
   white-space: nowrap;
+  flex: 0 0 auto;
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .parallel-agent-status-active {
@@ -9053,10 +9078,14 @@ textarea {
   display: flex;
   align-items: flex-start;
   gap: 0.55rem;
+  min-width: 0;
 }
 
 .parallel-agent-detail {
   color: var(--text-muted);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .parallel-agent-actions {
@@ -9064,6 +9093,7 @@ textarea {
   flex-wrap: wrap;
   gap: 0.35rem;
   margin-top: 0.26rem;
+  min-width: 0;
 }
 
 .parallel-agent-action {

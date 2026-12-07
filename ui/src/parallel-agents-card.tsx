@@ -7,6 +7,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { MessageMeta } from "./message-card-meta";
 import { MessageActivityStatus } from "./message-activity-status";
 import { MessageNavigationButtons } from "./panels/conversation-navigation";
+import { renderPlainTextWithSoftBreaks } from "./plain-text-wrapping";
 import {
   renderHighlightedText,
   type SearchHighlightTone,
@@ -175,7 +176,7 @@ const ParallelAgentRow = memo(function ParallelAgentRow({
         <div className="parallel-agent-copy">
           <div className="parallel-agent-title-row">
             <span className="parallel-agent-title">
-              {renderHighlightedText(
+              {renderPlainTextWithSoftBreaks(
                 agent.title,
                 searchQuery,
                 searchHighlightTone,
@@ -195,7 +196,7 @@ const ParallelAgentRow = memo(function ParallelAgentRow({
               {isLast ? " " : "\u2502"}
             </span>
             <span className="parallel-agent-detail">
-              {renderHighlightedText(
+              {renderPlainTextWithSoftBreaks(
                 parallelAgentDetail(agent),
                 searchQuery,
                 searchHighlightTone,

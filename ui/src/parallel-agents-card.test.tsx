@@ -1,10 +1,12 @@
-// Owns: focused helper coverage for parallel-agent message cards.
+// Owns: focused helper and component coverage for parallel-agent message cards.
 // Does not own: MessageCard dispatch, delegation side effects, or message virtualization.
 // Split from: ui/src/MessageCard.test.tsx.
 
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  ParallelAgentsCard,
   parallelAgentDetail,
   parallelAgentStatusLabel,
   parallelAgentStatusTone,
@@ -164,5 +166,85 @@ describe("parallel-agent card helpers", () => {
         detail: "   ",
       }),
     ).toBe("Task failed.");
+  });
+});
+
+describe("ParallelAgentsCard component", () => {
+  const LONG_SOURCE_ID_DETAIL =
+    'Reviewed candidate source_id={"commit":"fa488a20b4ccbeb946fc76c541d3144f6111deec","tree":"c24d734c9266da16d540ddc0bd19d62d183d1310","git_delta":{"sha256":"5430cbcb9ad1e16d540ddc0bd19d62d183d1310c24d734c9266da16d540ddc0bd","dirty":false,"gitlinks":[]}} resultId=review-result-814ca6a3f172f9e2d230250fee0482e40915aacb2bf6abab1d7cb97591b52af9';
+  const LONG_TITLE =
+    "Review_delegation_candidate_fa488a20b4ccbeb946fc76c541d3144f6111deec";
+
+  it("preserves full source_id detail, title, status, and usable controls when expanded", () => {
+    const onOpenAgentSession = vi.fn();
+    const onInsertAgentResult = vi.fn();
+    const message = makeParallelAgentsMessage([
+      {
+        id: "delegation-completed",
+        source: "delegation",
+        status: "completed",
+        title: LONG_TITLE,
+        detail: LONG_SOURCE_ID_DETAIL,
+      },
+    ]);
+
+    const { container } = render(
+      <ParallelAgentsCard
+        message={message}
+        onOpenAgentSession={onOpenAgentSession}
+        onInsertAgentResult={onInsertAgentResult}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Show tasks" });
+    fireEvent.click(toggle);
+
+    expect(screen.getByRole("button", { name: "Hide tasks" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    const titleEl = container.querySelector(".parallel-agent-title");
+    const statusEl = container.querySelector(".parallel-agent-status");
+    const detailEl = container.querySelector(".parallel-agent-detail");
+
+    expect(titleEl?.textContent).toBe(LONG_TITLE);
+    expect(statusEl?.textContent?.trim()).toBe("completed");
+    expect(detailEl?.textContent).toBe(LONG_SOURCE_ID_DETAIL);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Insert result" }));
+    expect(onOpenAgentSession).toHaveBeenCalledWith("delegation-completed");
+    expect(onInsertAgentResult).toHaveBeenCalledWith("delegation-completed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide tasks" }));
+    expect(container.querySelector(".parallel-agents-tree")).toBeNull();
+  });
+
+  it("preserves search highlights across soft-break tokens in long source_id details", () => {
+    const message = makeParallelAgentsMessage([
+      {
+        id: "delegation-search",
+        source: "delegation",
+        status: "completed",
+        title: "Codex review",
+        detail: LONG_SOURCE_ID_DETAIL,
+      },
+    ]);
+
+    const { container } = render(
+      <ParallelAgentsCard
+        message={message}
+        searchQuery="git_delta"
+        searchHighlightTone="active"
+      />,
+    );
+
+    const detailEl = container.querySelector(".parallel-agent-detail");
+    const highlight = detailEl?.querySelector("mark.search-highlight");
+
+    expect(detailEl?.textContent).toBe(LONG_SOURCE_ID_DETAIL);
+    expect(highlight).toHaveClass("is-active");
+    expect(highlight?.textContent).toBe("git_delta");
   });
 });
