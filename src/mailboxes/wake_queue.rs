@@ -13,16 +13,12 @@ use crate::federation_mailbox_bridge::mailbox_reference_handle;
 use crate::federation_mailbox_identity::federation_mailbox_participant_current_locked;
 use crate::federation_mailbox_protocol::FederationMailboxBinding;
 use crate::federation_snapshots::federation_snapshot_locked;
-use crate::mailbox_relay_dispatch::{
-    MailboxRelayDrainOwner, local_mailbox_head_for_relay, mailbox_fifo_authority_is_fenced,
-    mailbox_fifo_entry_is_runnable, mailbox_fifo_prefix, mailbox_fifo_protected_floor,
-    mailbox_relay_peer_current_locked, relay_wake_covers_boundary,
+use crate::mailbox_relay::{
+    MailboxRelayDrainOwner, MailboxRelayLocator, MailboxRelayPrincipal, MailboxRelayWakeSegment,
+    local_mailbox_head_for_relay, mailbox_fifo_authority_is_fenced, mailbox_fifo_entry_is_runnable,
+    mailbox_fifo_prefix, mailbox_fifo_protected_floor, mailbox_relay_peer_current_locked,
+    relay_store_error, relay_wake_covers_boundary, same_mailbox_relay_enrollment,
 };
-use crate::mailbox_relay_protocol::{
-    MailboxRelayLocator, MailboxRelayPrincipal, same_mailbox_relay_enrollment,
-};
-use crate::mailbox_relay_store::relay_store_error;
-use crate::mailbox_relay_wakes::MailboxRelayWakeSegment;
 #[cfg(test)]
 use crate::mailboxes::TEST_MAILBOX_AFTER_PREFIX_OBSERVATION;
 use crate::mailboxes::acknowledged_wake::mailbox_continuation_notification_text;

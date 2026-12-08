@@ -12,10 +12,9 @@ use crate::federation_delivery::{
 };
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_mailbox_namespace::native_sender_has_relay_intent;
-use crate::mailbox_relay_protocol::MailboxRelayAppend;
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
-use crate::mailbox_relay_store::{
-    check_mailbox_relay_home, commit_mailbox_relay_append, relay_store_error,
+use crate::mailbox_relay::{
+    MailboxRelayAppend, check_mailbox_relay_home, commit_mailbox_relay_append,
+    mailbox_relay_store_id, relay_store_error,
 };
 use crate::mailbox_test_request::{MailboxTestPayload, validate_mailbox_test_payload};
 use crate::mailbox_test_request_custody::{

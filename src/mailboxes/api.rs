@@ -13,9 +13,9 @@ use crate::federation_mailbox_namespace::NativeMailboxNamespace;
 use crate::federation_mailbox_protocol::{
     FederationMailboxOperation, federation_mailbox_root_locked,
 };
-use crate::mailbox_relay_protocol::MailboxRelayLocator;
-use crate::mailbox_relay_routes::{
-    MailboxRelayListing, MailboxRelayUnavailableDomain, MailboxUnavailablePriorDomain,
+use crate::mailbox_relay::{
+    MailboxRelayListing, MailboxRelayLocator, MailboxRelayUnavailableDomain,
+    MailboxUnavailablePriorDomain,
 };
 use crate::mailboxes::current_status::mailbox_current_status_unavailable;
 use crate::mailboxes::store_rows::mailbox_participant_retired_during_read;

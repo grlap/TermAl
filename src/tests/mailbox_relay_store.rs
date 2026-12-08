@@ -861,7 +861,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
                 .mailbox_relay_association(&base_relay.sender, &summary.id)
                 .unwrap()
                 .expect("association present for listed relay mailbox");
-            // Match production `list_native_mailbox_relays` (`src/mailbox_relay_routes.rs:670`),
+            // Match production `list_native_mailbox_relays` (`src/mailbox_relay/routes.rs:670`),
             // which persists/refreshes the association via `remember_mailbox_relay` per row.
             target_store
                 .remember_mailbox_relay(&conversation, &summary.id, &names, || Ok(()))
@@ -890,7 +890,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
             .attach_mailbox_relay_home_progress(&mut message)
             .unwrap();
         // Match production `attach_native_mailbox_relay_progress` ->
-        // `observe_native_mailbox_relay_target` (`src/mailbox_relay_progress.rs:120-156`)
+        // `observe_native_mailbox_relay_target` (`src/mailbox_relay/progress.rs:120-156`)
         // on the populated recipient (`base_relay.sender`) and assert the
         // decoded notification and computed wake segment.
         let target_associated = target_store
@@ -932,7 +932,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         let sender_session = base_relay.sender.native_session_id.clone();
         let key_owned = key.to_owned();
         move |target_store: &MailboxStore| {
-            // Match production native send admission (`src/mailbox_relay_routes.rs:349`),
+            // Match production native send admission (`src/mailbox_relay/routes.rs:349`),
             // which checks retained intent lookup before `pin_mailbox_relay`.
             assert!(
                 target_store

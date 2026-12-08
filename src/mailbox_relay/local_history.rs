@@ -3,12 +3,12 @@
 
 use crate::federation_mailbox_authority::FederationMailboxAdmission;
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::protocol::{
     MailboxRelayHome, MailboxRelayOperation, MailboxRelayPrincipal, MailboxRelaySummary,
 };
-use crate::mailbox_relay_routes::mailbox_relay_locator_lookup_error;
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
-use crate::mailbox_relay_store::relay_store_error;
+use crate::mailbox_relay::routes::mailbox_relay_locator_lookup_error;
+use crate::mailbox_relay::schema::mailbox_relay_store_id;
+use crate::mailbox_relay::store::relay_store_error;
 use crate::mailboxes::{mailbox_api_error, mailbox_summaries_for_session_with_empty};
 use crate::state::AppState;
 use crate::wire::ApiError;

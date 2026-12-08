@@ -33,12 +33,10 @@ use crate::federation_rpc::{
 };
 use crate::federation_security_context::{FederationSecurityContext, FederationSenderDeadline};
 use crate::host_utilization;
-use crate::mailbox_relay_errors::{
+use crate::mailbox_relay::{
+    MAILBOX_RELAY_RPC_ROUTE, MailboxRelayOperation, UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE,
     mailbox_relay_verified_refusal, mailbox_relay_verified_writer_admission,
-};
-use crate::mailbox_relay_protocol::{MAILBOX_RELAY_RPC_ROUTE, MailboxRelayOperation};
-use crate::mailbox_relay_routes::{
-    UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE, unknown_native_mailbox_locator,
+    unknown_native_mailbox_locator,
 };
 use crate::wire::{ApiError, ApiErrorKind, ErrorResponse};
 use anyhow::Result;

@@ -8,7 +8,7 @@ use crate::engram_host_adapter::{
 use crate::engram_verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordVerification,
 };
-use crate::mailbox_relay_protocol::mailbox_relay_uuid;
+use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::mailbox_test_hex_id;
 use crate::native_test_completion;
 use crate::wire::ApiError;

@@ -5,8 +5,9 @@
 
 use crate::delegations::truncate_chars;
 use crate::engram_store_transient::ENGRAM_STORE_TRANSIENT_API_CODE;
-use crate::mailbox_relay_errors::NATIVE_MAILBOX_HOME_ASSOCIATION_MISSING_CODE;
-use crate::mailbox_relay_routes::UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE;
+use crate::mailbox_relay::{
+    NATIVE_MAILBOX_HOME_ASSOCIATION_MISSING_CODE, UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE,
+};
 use crate::output_encoding::{Json, OutputLimitResponse, ResponseMutationOutcome};
 use crate::state::StateLockBlock;
 use crate::wire::state::ErrorResponse;

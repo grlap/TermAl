@@ -1,7 +1,7 @@
 // One-way coordination extension. Pending membership is written by the original
 // send transaction; only this upgrade discovers pre-extension in-flight sends.
 
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_relay::mailbox_relay_store_id;
 use crate::mailbox_test_request_pending::{
     CausalPendingReason, CausalPendingRow, CausalPendingState, next_causal_pending_order,
 };

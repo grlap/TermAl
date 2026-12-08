@@ -3,7 +3,7 @@
 
 use crate::api::run_blocking_api;
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::mailbox_relay_protocol::mailbox_relay_uuid;
+use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::MailboxTestPayload;
 use crate::mailboxes::{
     MailboxAppendReceipt, SendMailboxMessageRequest, mailbox_api_error, mailbox_id_echo,

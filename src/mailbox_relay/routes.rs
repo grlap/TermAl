@@ -9,14 +9,14 @@ use crate::federation_mailbox_namespace::native_mailbox_local_target_error;
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
 use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
 use crate::federation_runtime::FederationPeerHandle;
-use crate::mailbox_relay_errors::native_mailbox_home_association_missing;
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::errors::native_mailbox_home_association_missing;
+use crate::mailbox_relay::protocol::{
     MailboxRelayAppend, MailboxRelayConversation, MailboxRelayDescriptor, MailboxRelayHome,
     MailboxRelayLocator, MailboxRelayOperation, MailboxRelayPrincipal, MailboxRelaySummary,
     same_mailbox_relay_enrollment, valid_mailbox_relay_name,
 };
-use crate::mailbox_relay_rpc::{MailboxRelayAuthority, NATIVE_MAILBOX_RELAY_LINK_CHANGED};
-use crate::mailbox_relay_store::relay_store_error;
+use crate::mailbox_relay::rpc::{MailboxRelayAuthority, NATIVE_MAILBOX_RELAY_LINK_CHANGED};
+use crate::mailbox_relay::store::relay_store_error;
 use crate::mailbox_test_request_custody::MailboxTestSendCustody;
 use crate::mailboxes::{
     AcknowledgeMailboxRequest, MailboxAppendReceipt, MailboxMessage, MailboxReadResponse,

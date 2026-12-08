@@ -18,7 +18,7 @@ use crate::federation_rpc::FederationRpcClient;
 use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};
 use crate::federation_ssh_settlement::FederationOsAccount;
 use crate::federation_worker_observation::FederationWorkerReporter;
-use crate::mailbox_relay_wakes::MailboxRelayWakeWorker;
+use crate::mailbox_relay::MailboxRelayWakeWorker;
 use crate::state::AppState;
 use crate::test_run_remote_waits::RemoteTestRunWaitRecovery;
 use crate::wire::ApiErrorKind;

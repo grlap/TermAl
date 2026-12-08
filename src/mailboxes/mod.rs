@@ -25,9 +25,9 @@ use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor_reservations::FederationExecutorReservationCache;
 use crate::federation_mailbox_local_history::NativeMailboxRouteMiss;
 use crate::federation_mailbox_reads::{FederationMailboxClientRead, FederationMailboxReadCache};
-use crate::mailbox_relay_dispatch::MailboxRelayDrainOwner;
-use crate::mailbox_relay_errors::MailboxRelayHomeRpcFailures;
-use crate::mailbox_relay_wakes::MailboxRelayHomeWakeRefusals;
+use crate::mailbox_relay::{
+    MailboxRelayDrainOwner, MailboxRelayHomeRpcFailures, MailboxRelayHomeWakeRefusals,
+};
 use crate::mailbox_test_request::MailboxTestPayload;
 use crate::mailbox_test_request_custody::MailboxTestSenderScope;
 use crate::mailboxes::current_status::MailboxMessageCurrentStatus;

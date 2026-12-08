@@ -9,7 +9,7 @@ use crate::engram_verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordRootState,
 };
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::mailbox_relay_protocol::MailboxRelayPrincipal;
+use crate::mailbox_relay::MailboxRelayPrincipal;
 use crate::mailbox_test_request::{
     MAILBOX_TEST_REQUEST_MAX_BYTES, MailboxTestAssociation, MailboxTestCapturedTarget,
     MailboxTestPayload, MailboxTestRequest, validate_mailbox_test_payload,

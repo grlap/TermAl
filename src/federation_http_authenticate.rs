@@ -30,12 +30,11 @@ use crate::federation_prompt_policy_rpc::{
 };
 use crate::federation_protocol::FederationRequestAuthority;
 use crate::host_utilization;
-use crate::mailbox_relay_errors::{
-    MailboxRelayHomeRpcStage, MailboxRelayPhaseTrace, MailboxRelayWriterAdmissionRefusal,
-    mailbox_relay_diagnostic_metadata, mailbox_relay_refusal_body,
-    mailbox_relay_writer_admission_body,
+use crate::mailbox_relay::{
+    MAILBOX_RELAY_RPC_ROUTE, MailboxRelayHomeRpcStage, MailboxRelayPhaseTrace,
+    MailboxRelayWriterAdmissionRefusal, mailbox_relay_diagnostic_metadata,
+    mailbox_relay_refusal_body, mailbox_relay_writer_admission_body,
 };
-use crate::mailbox_relay_protocol::MAILBOX_RELAY_RPC_ROUTE;
 use crate::output_encoding::{
     MAX_ENCODED_OUTPUT_BYTES, bound_finite_http_response_with_limit, restore_output_failure,
 };

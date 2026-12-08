@@ -6,8 +6,9 @@ use crate::api::run_blocking_api;
 use crate::coordination_causal_completion_ready::CausalReadyPlan;
 use crate::federation_identity::FederationHostIdentity;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::mailbox_relay_dispatch::mailbox_relay_peer_current_locked;
-use crate::mailbox_relay_protocol::{MailboxRelayPrincipal, mailbox_relay_uuid};
+use crate::mailbox_relay::{
+    MailboxRelayPrincipal, mailbox_relay_peer_current_locked, mailbox_relay_uuid,
+};
 use crate::mailboxes::mailbox_api_error;
 use crate::state::AppState;
 use crate::test_run_causal_completion::TestRunCausalKey;

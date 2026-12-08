@@ -2,7 +2,7 @@
 // owner. These are observations, never verification qualification. No new
 // result read, process probe, source capture or retrospective origin adoption.
 
-use crate::mailbox_relay_protocol::mailbox_relay_uuid;
+use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::native_test_completion;
 use crate::state::StateInner;
 use crate::test_run_committed_input::{TestRunCommittedInput, test_run_commit_id_valid};

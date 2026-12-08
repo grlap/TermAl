@@ -4,7 +4,7 @@
 // to a sequence. Does not own choosing or queueing the wake
 // (wake_queue.rs). New file, split from mailboxes.rs.
 
-use crate::mailbox_relay_wakes::MailboxRelayWakeSegment;
+use crate::mailbox_relay::MailboxRelayWakeSegment;
 use crate::mailboxes::store_rows::{begin_mailbox_write, mailbox_sqlite_write_error};
 use crate::mailboxes::{MailboxDispatchOutcomeRecord, MailboxStore, MailboxWakeupRecovery};
 #[cfg(test)]

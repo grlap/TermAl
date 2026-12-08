@@ -12,8 +12,9 @@ use crate::engram_check_recognition::{
 use crate::engram_host::EngramHost;
 use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
 use crate::engram_verification_record::engram_verification_record_row_matches;
-use crate::mailbox_relay_dispatch::MailboxRelayDispatchAuthority;
-use crate::mailbox_relay_protocol::{MailboxRelayLocator, MailboxRelayPrincipal};
+use crate::mailbox_relay::{
+    MailboxRelayDispatchAuthority, MailboxRelayLocator, MailboxRelayPrincipal,
+};
 use crate::mailboxes::mailbox_api_error;
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session_runtime::RuntimeToken;

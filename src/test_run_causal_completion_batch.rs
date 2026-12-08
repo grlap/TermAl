@@ -3,10 +3,10 @@
 use crate::api::run_blocking_api;
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::federation_stale_link;
-use crate::mailbox_relay_dispatch::mailbox_relay_peer_current_locked;
-use crate::mailbox_relay_protocol::{MailboxRelayOperation, same_mailbox_relay_enrollment};
-use crate::mailbox_relay_rpc::{MailboxRelayRequestError, NativeMailboxRelayDescriptorError};
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_relay::{
+    MailboxRelayOperation, MailboxRelayRequestError, NativeMailboxRelayDescriptorError,
+    mailbox_relay_peer_current_locked, mailbox_relay_store_id, same_mailbox_relay_enrollment,
+};
 use crate::mailbox_test_request::MailboxTestMode;
 use crate::mailbox_test_request_custody::MailboxTestSenderScope;
 use crate::mailbox_test_request_pending::{

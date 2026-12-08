@@ -85,11 +85,11 @@ use crate::human_prompts::run_test_human_drain_capture_hook;
 use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged};
 use crate::human_queue_choices::{HumanResumeOwner, ordinary_known_unpromoted_head};
 #[cfg(test)]
-use crate::mailbox_relay_dispatch::TEST_MAILBOX_RELAY_AFTER_SEND_REVALIDATION;
-use crate::mailbox_relay_dispatch::{
-    MailboxRelayDrainOwner, consume_mailbox_relay_hold, mailbox_relay_admission_held,
+use crate::mailbox_relay::TEST_MAILBOX_RELAY_AFTER_SEND_REVALIDATION;
+use crate::mailbox_relay::{
+    MailboxRelayDrainOwner, MailboxRelayWakeSegment, consume_mailbox_relay_hold,
+    mailbox_relay_admission_held,
 };
-use crate::mailbox_relay_wakes::MailboxRelayWakeSegment;
 use crate::mailboxes::{mailbox_api_error, note_mailbox_continuation_boundary};
 use crate::messages::{
     cached_message_index_on_record, global_message_index, push_message_on_record,

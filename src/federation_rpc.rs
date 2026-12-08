@@ -14,7 +14,7 @@ use crate::federation_native_binding_proof::FederationNativeBindingRequest;
 use crate::federation_onboarding_protocol::FederationOnboardingRpc;
 use crate::federation_prompt_policy_rpc::FederationPromptPolicyRequest;
 use crate::federation_protocol::FederationHealth;
-use crate::mailbox_relay_protocol::MailboxRelayRequest;
+use crate::mailbox_relay::MailboxRelayRequest;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

@@ -9,13 +9,13 @@ use crate::engram_control_mode::{
 };
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::mailbox_relay_dispatch::{MailboxRelayDispatchAuthority, relay_wake_covers_boundary};
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::dispatch::{MailboxRelayDispatchAuthority, relay_wake_covers_boundary};
+use crate::mailbox_relay::protocol::{
     MailboxRelayConversation, MailboxRelayHome, MailboxRelayLocator, MailboxRelayOperation,
     MailboxRelayPrincipal, valid_mailbox_relay_id,
 };
-use crate::mailbox_relay_rpc::MailboxRelayAuthority;
-use crate::mailbox_relay_wakes::{MailboxRelayWakeSegment, mailbox_relay_bounded_reason};
+use crate::mailbox_relay::rpc::MailboxRelayAuthority;
+use crate::mailbox_relay::wakes::{MailboxRelayWakeSegment, mailbox_relay_bounded_reason};
 use crate::mailboxes::{
     MailboxMessage, MailboxStore, mailbox_api_error, mailbox_relay_current_status_summary,
 };

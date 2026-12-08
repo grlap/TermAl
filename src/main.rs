@@ -1004,9 +1004,10 @@ use federation_identity::*;
 mod federation_mailbox_protocol;
 #[cfg(test)]
 use federation_mailbox_protocol::*;
-mod mailbox_relay_protocol;
+mod mailbox_relay;
+use mailbox_relay::get_mailbox_relay_wake_diagnostics;
 #[cfg(test)]
-use mailbox_relay_protocol::*;
+use mailbox_relay::*;
 mod mailbox_test_request;
 #[cfg(test)]
 use mailbox_test_request::*;
@@ -1019,30 +1020,9 @@ use test_run_causal_request::*;
 mod test_run_typed_launch;
 #[cfg(test)]
 use test_run_typed_launch::*;
-mod mailbox_relay_errors;
-#[cfg(test)]
-use mailbox_relay_errors::*;
 mod federation_durability_diagnostics;
 
 mod federation_link_diagnostics;
-
-mod mailbox_relay_schema;
-#[cfg(test)]
-use mailbox_relay_schema::*;
-mod mailbox_relay_store;
-#[cfg(test)]
-use mailbox_relay_store::*;
-mod mailbox_relay_rpc;
-#[cfg(test)]
-use mailbox_relay_rpc::*;
-mod mailbox_relay_local_history;
-
-mod mailbox_relay_dispatch;
-#[cfg(test)]
-use mailbox_relay_dispatch::*;
-mod mailbox_relay_wakes;
-use mailbox_relay_wakes::*;
-mod mailbox_relay_routes;
 
 mod federation_mailbox_errors;
 #[cfg(test)]
@@ -1825,10 +1805,6 @@ mod coordination_persist;
 use coordination_persist::*;
 mod mailboxes;
 use mailboxes::*;
-
-mod mailbox_relay_progress;
-#[cfg(test)]
-use mailbox_relay_progress::*;
 
 mod coordination_board;
 #[cfg(test)]

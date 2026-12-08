@@ -6,10 +6,10 @@
 
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::protocol::{
     MAILBOX_RELAY_VERSION, MailboxRelayOperation, MailboxRelayRequest, mailbox_relay_uuid,
 };
-use crate::mailbox_relay_rpc::NATIVE_MAILBOX_RELAY_LINK_CHANGED;
+use crate::mailbox_relay::rpc::NATIVE_MAILBOX_RELAY_LINK_CHANGED;
 use crate::wire::{ApiError, ApiErrorKind};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};

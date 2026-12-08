@@ -6,9 +6,9 @@ use crate::api::run_blocking_api;
 use crate::federation_identity::{FederationHostIdentity, validate_federation_reference};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_snapshots::federation_snapshot_locked;
-use crate::mailbox_relay_dispatch::mailbox_relay_peer_current_locked;
-use crate::mailbox_relay_protocol::{
-    MailboxRelayOperation, MailboxRelayPrincipal, mailbox_relay_uuid,
+use crate::mailbox_relay::{
+    MailboxRelayOperation, MailboxRelayPrincipal, mailbox_relay_peer_current_locked,
+    mailbox_relay_uuid,
 };
 use crate::native_test_completion;
 use crate::persist::{open_sqlite_state_read_connection, read_metadata_for_fence};

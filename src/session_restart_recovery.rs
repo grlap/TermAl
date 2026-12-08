@@ -2,7 +2,7 @@
 // available and the listener is ready. The existing queue and its content
 // durability fence own delivery; this marker grants no runtime authority.
 
-use crate::mailbox_relay_dispatch::{mailbox_fifo_prefix, mailbox_fifo_protected_floor};
+use crate::mailbox_relay::{mailbox_fifo_prefix, mailbox_fifo_protected_floor};
 use crate::queued_prompt_durability::queue_durable_orchestrator_prompt_on_record;
 use crate::session_interaction::sync_pending_prompts;
 use crate::session_runtime::SessionRuntime;

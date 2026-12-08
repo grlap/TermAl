@@ -4,7 +4,7 @@
 use super::*;
 use crate::coordination_cli::{CoordinationCliCommand, validate_coordination_cli_output};
 use crate::federation_identity::FederationHostIdentity;
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::{
     MAILBOX_RELAY_VERSION, MailboxRelayAppend, MailboxRelayConversation, MailboxRelayHome,
     MailboxRelayOperation, MailboxRelayRequest,
 };

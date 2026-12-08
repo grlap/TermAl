@@ -4,13 +4,13 @@
 use crate::federation_delivery::federation_delivery_conflict;
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_mailbox_namespace::native_sender_has_domain_intent;
-use crate::mailbox_relay_dispatch::validate_mailbox_relay_wake_peer;
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::dispatch::validate_mailbox_relay_wake_peer;
+use crate::mailbox_relay::protocol::{
     MAILBOX_RELAY_VERSION, MailboxRelayAppend, MailboxRelayConversation, MailboxRelayPrincipal,
     MailboxRelayWake, mailbox_relay_uuid, same_mailbox_relay_enrollment, valid_mailbox_relay_id,
     valid_mailbox_relay_name,
 };
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_relay::schema::mailbox_relay_store_id;
 use crate::mailbox_test_request_custody::{
     MailboxTestSenderScope, mailbox_test_scope_from_row, validate_mailbox_test_sender_scope,
 };

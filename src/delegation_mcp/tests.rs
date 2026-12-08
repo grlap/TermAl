@@ -26,7 +26,7 @@ use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
 use crate::engram_source_command::{ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET};
 use crate::engram_source_roots::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
 use crate::federation_identity::FederationHostIdentity;
-use crate::mailbox_relay_protocol::{MailboxRelayHome, MailboxRelayLocator};
+use crate::mailbox_relay::{MailboxRelayHome, MailboxRelayLocator};
 use crate::mailboxes::mailbox_sqlite_write_error;
 #[cfg(target_os = "linux")]
 use crate::test_temp_root::TestTempRoot;

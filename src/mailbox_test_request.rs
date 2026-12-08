@@ -5,7 +5,7 @@ use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordRootState,
 };
-use crate::mailbox_relay_protocol::{MailboxRelayPrincipal, mailbox_relay_uuid};
+use crate::mailbox_relay::{MailboxRelayPrincipal, mailbox_relay_uuid};
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

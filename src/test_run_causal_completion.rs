@@ -3,9 +3,10 @@
 
 use crate::federation_identity::FederationHostIdentity;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::mailbox_relay_dispatch::mailbox_relay_peer_current_locked;
-use crate::mailbox_relay_protocol::{MailboxRelayPrincipal, mailbox_relay_uuid};
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
+use crate::mailbox_relay::{
+    MailboxRelayPrincipal, mailbox_relay_peer_current_locked, mailbox_relay_store_id,
+    mailbox_relay_uuid,
+};
 use crate::mailbox_test_request::{
     MailboxTestMode, MailboxTestPayload, validate_mailbox_test_payload,
 };

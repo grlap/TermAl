@@ -14,21 +14,21 @@ use crate::federation_mailbox_protocol::{
 use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::federation_runtime::FederationPeerHandle;
-use crate::mailbox_relay_errors::{
+use crate::mailbox_relay::errors::{
     MailboxRelayPhaseScope, MailboxRelayWriterAdmissionRefusal, mailbox_relay_phase,
     native_mailbox_home_association_missing,
 };
-use crate::mailbox_relay_protocol::{
+use crate::mailbox_relay::protocol::{
     MAILBOX_RELAY_RPC_ROUTE, MAILBOX_RELAY_VERSION, MailboxRelayConversation,
     MailboxRelayDescriptor, MailboxRelayHome, MailboxRelayOperation, MailboxRelayPrincipal,
     MailboxRelayRequest, MailboxRelayResponse, MailboxRelaySummary, mailbox_relay_uuid,
     valid_mailbox_relay_id,
 };
-use crate::mailbox_relay_routes::{
+use crate::mailbox_relay::routes::{
     mailbox_relay_locator_lookup_error, unknown_native_mailbox_locator,
 };
-use crate::mailbox_relay_schema::mailbox_relay_store_id;
-use crate::mailbox_relay_store::relay_store_error;
+use crate::mailbox_relay::schema::mailbox_relay_store_id;
+use crate::mailbox_relay::store::relay_store_error;
 use crate::mailboxes::{mailbox_api_error, mailbox_summaries_for_session_with_empty};
 use crate::output_encoding::Json;
 use crate::state::{AppState, StateInner};
