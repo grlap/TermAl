@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The launcher helper test \"registered committed run survives an in-place source producer update\" no longer fails on a Windows EBUSY: its append stage waits, on EBUSY from the open only, for a holder of the copied producer to let go; other errors end it at once; the append is still in place and the test gained an assertion and two tests (a real Windows holder; ENOENT). Landed as 866ad0141f201c12f7666f5ff7b0d4a1d5ae860c on origin/master after FULL test-e115cbe8-9130-48be-9da0-bdffe0a6287a PASS; no_install. Independent acceptance: both criteria passed (delegation-2451b663-b080-4ce5-a6a1-93ae21d3528e). Evidence note d5098577f09446989fb6ebf0f2b6f87d.",
+    "completed_at": "2026-12-08T13:46:42.540201700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
