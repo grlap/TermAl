@@ -5033,7 +5033,7 @@ fn commit_session_created_locked_signals_background_persist_instead_of_blocking(
             None,
         );
         // `create_session` already called `push_session` internally
-        // (see `state_inner.rs`), so the record is in `inner.sessions`
+        // (see `state/inner_methods.rs`), so the record is in `inner.sessions`
         // at a known id — re-stamp it via `session_mut_by_index` to
         // mirror the real caller in `session_crud.rs`, which
         // overwrites the pushed slot with agent-specific field

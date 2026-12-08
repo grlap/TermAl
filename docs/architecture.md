@@ -82,7 +82,7 @@ Retained inventory families are classified narrowly:
 | Classification | Current behavior and representative owners |
 | --- | --- |
 | Current temporal ordering | SSE reconnect/resnapshot fallback, exact revision and server-instance admission, late hydration/remote responses, mailbox cursor CAS, runtime/turn generations and interrupted-operation recovery. Owners include `app-live-state*`, `live-updates.ts`, `state-revision.ts`, `remote_state_events.rs`, `turn_lifecycle.rs` and their tests. An older event means an earlier event from this runtime, not an older client protocol. |
-| Current state movement | Pane scroll-position moves, tab routing, resident-history reveal/eviction, session-store materialization, source/shared Codex-home precedence, project/remote localization and derived SQLite overview/index maintenance. Owners include `pane-scroll-position-migration.ts`, `workspace*.ts`, transcript/marker hooks, `state_boot.rs`, `remote_sync.rs` and `persist_sqlite_overview.rs`. These move current state or rebuild derived data; they do not translate obsolete authoritative schemas. |
+| Current state movement | Pane scroll-position moves, tab routing, resident-history reveal/eviction, session-store materialization, source/shared Codex-home precedence, project/remote localization and derived SQLite overview/index maintenance. Owners include `pane-scroll-position-migration.ts`, `workspace*.ts`, transcript/marker hooks, `state/boot.rs`, `remote_sync.rs` and `persist_sqlite_overview.rs`. These move current state or rebuild derived data; they do not translate obsolete authoritative schemas. |
 | Current input/platform handling | Windows verbatim/case/separator path normalization; optional configuration and compact serde defaults; unknown/invalid-input rejection; Git patch-only document enrichment; bounded render-error/Markdown/Mermaid fallbacks; clipboard/caret/browser feature detection; CSS/viewport defaults; remote install platform selection; fixture text containing words such as “migration.” These do not accept a retired TermAl wire/storage shape. |
 | Explicit pinned external protocol | Advertised ACP v1 load/resume and permission kinds, Claude structural result status, Codex v2 methods/catalog fields and the 0.153.4 thread database. The [contract register](features/current-agent-contracts.md) supplies versioned evidence. A deprecated upstream method still advertised by that pin is different from a guessed old-protocol fallback. |
 | Current result-mode boundary | Human prose parsing in non-reviewer result handling is presentation for that mode, not recovery authority for reviewer delegations. Reviewer results require the validated structured submission; negative obsolete-shape and mirror-event tests guard against restoring removed authority. |
@@ -371,7 +371,7 @@ through `StateInner::session_mut` / `session_mut_by_index` /
 `stamp_session_at_index` / `push_session` / `remove_session_at` /
 `retain_sessions` so the record's `mutation_stamp` gets bumped. A
 raw `&mut inner.sessions[idx]` would skip the stamp and the delta
-persist would drop the update. See `src/state_inner.rs` for the
+persist would drop the update. See `src/state/inner_methods.rs` for the
 helpers.
 
 Streaming paths (`append_text_delta`, `update_command_message`) bump revision and publish a `DeltaEvent` instead of a full snapshot, avoiding the cost of serializing all sessions on every token. They use `commit_delta_locked()` which bumps revision + wakes the persist thread but skips the full-state broadcast; callers emit the matching `DeltaEvent` explicitly via `publish_delta()` under the same lock. `publish_state_locked()` and `publish_delta()` both feed one bounded ordered broadcaster mailbox: consecutive snapshots can coalesce, but a retained snapshot queued before a retained delta is sent before that delta so the frontend does not see an artificial revision gap. If snapshot serialization falls behind and the mailbox reaches capacity, producers drop the oldest pending work instead of blocking while holding `StateInner`; dropped deltas surface as ordinary revision gaps and the frontend repairs from `/api/state`.
@@ -633,7 +633,7 @@ The `state`, `delta` and `workspaceFilesChanged` payloads carry a `revision: u64
 
 #### State diffs (`stateDiff`)
 
-A connection opened with `GET /api/events?stateDiff=1` (every browser connection) gets general commits as `stateDiff` events instead of a full `state` per cut; any other connection, including the remote hub, is legacy and keeps a full `state` per cut. The broadcaster (`state_broadcast_diff.rs`) diffs each cut against the last cut it emitted:
+A connection opened with `GET /api/events?stateDiff=1` (every browser connection) gets general commits as `stateDiff` events instead of a full `state` per cut; any other connection, including the remote hub, is legacy and keeps a full `state` per cut. The broadcaster (`state/broadcast_diff.rs`) diffs each cut against the last cut it emitted:
 
 - **Shape** — `{ baseRevision, revision, serverInstanceId, header, sessions: { changed, removed, order? }, delegations: { changed, removed } }`. `header` carries every small slice absolutely (`codex`, `agentReadiness`, `preferences`, `projects`, `orchestrators`, `workspaces`, `delegationWaits`, `testRunWaits`, `testRunOverview`, `pendingEngramMcpRevocationSessionIds`) in its `StateResponse` shape. Session rows include bounded `testRunActivity`; no global run-summary array is transmitted. Changed rows are absolute: a session whose summary was captured anew since the base, or any key a forwarded delta touched; `removed` lists base or touched keys absent from the cut; `order` appears only when session membership or order changed. A cut published without a revision bump emits no diff and keeps the base, so its changes ride the next diff.
 - **Bases** — only a full `state` the broadcaster marks `stateDiffBase: true` is a base: at worker start, after a mailbox loss, after an emission that failed or reached no receiver, on a new server instance, and for any cut captured after a full-state request (an opted-in connection's registration or `POST /api/events/full-state`, counted by a request generation each cut records under the state lock, so a cut captured earlier cannot answer a later request). Marked states go to every connection; the mark is the only change to the payload, and legacy readers ignore it. Initial, lag-recovery, `/api/state` and fallback states are unmarked. While legacy connections are counted, the broadcaster also sends each diffed cut as an unmarked full `state` that only legacy connections forward.
@@ -1602,10 +1602,11 @@ termal/
 |   |-- process_limits.rs    # early Unix RLIMIT_NOFILE lift inherited by agents
 |   |
 |   |-- # State: core types + sessions + persist + broadcast
-|   |-- state/               # AppState, StateInner, PersistRequest/Delta, core types
-|   |-- state_inner.rs       # StateInner CRUD + session-array primitives + finders
-|   |-- state_accessors.rs   # snapshot / readiness cache / session-state readers
-|   |-- state_boot.rs        # boot-time: discovered Codex threads + recovery + normalize
+|   |-- state/               # AppState, StateInner, PersistRequest/Delta, core types;
+|   |                        # StateInner CRUD + session-array primitives + finders;
+|   |                        # snapshot / readiness cache / session-state readers;
+|   |                        # boot-time: discovered Codex threads + recovery +
+|   |                        # normalize; the broadcast worker and its stateDiff
 |   |-- app_boot.rs          # AppState::new_with_paths — the heavy startup wiring
 |   |-- server_instance_lock.rs # server mode: data-directory instance lock, then boot
 |   |-- sse_broadcast.rs     # commit_locked + persist-wake + state/delta/file broadcast

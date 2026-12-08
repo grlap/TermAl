@@ -12,7 +12,7 @@ Primary implementation:
 - `src/codex_events.rs` — inbound event routing and per-session state mutation
 - `src/runtime.rs` — `SharedCodexSessionState`, `CodexRuntimeCommand`, the type defs
 - `src/session_runtime.rs` — `SharedCodexRuntime`, `RuntimeToken`, detach
-- `src/state_boot.rs` — `import_discovered_codex_threads` (boot-time discovery)
+- `src/state/boot.rs` — `import_discovered_codex_threads` (boot-time discovery)
 - `src/session_lifecycle.rs` — `kill_session` (removal + rediscovery suppression)
 
 Related briefs: [agent-delegation-sessions.md](./agent-delegation-sessions.md),

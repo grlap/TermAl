@@ -49,9 +49,8 @@ use crate::runtime::{
 };
 use crate::session_interaction::sync_pending_prompts;
 use crate::session_runtime::{DeferredStopCallback, RuntimeToken};
-use crate::state::AppState;
-use crate::state_accessors::{
-    SESSION_HISTORY_PAGE_MAX_MESSAGES, SESSION_TAIL_DEFAULT_MESSAGES,
+use crate::state::{
+    AppState, SESSION_HISTORY_PAGE_MAX_MESSAGES, SESSION_TAIL_DEFAULT_MESSAGES,
     SESSION_TAIL_HYDRATION_MAX_MESSAGES,
 };
 use crate::test_run_typed_launch::TypedTestLaunchTurn;

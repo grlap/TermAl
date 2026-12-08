@@ -28,7 +28,7 @@
 //    delivering and replace it.
 //
 // `state_snapshot_payload_for_sse` builds the initial snapshot by
-// calling `AppState::snapshot` (see `state_accessors.rs`) and
+// calling `AppState::snapshot` (see `state/accessors.rs`) and
 // serializing it off-thread via a `spawn_blocking` so the async
 // runtime doesn't block on JSON serialization.
 //

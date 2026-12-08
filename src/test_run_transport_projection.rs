@@ -3,8 +3,7 @@
 // materialize it after dropping StateInner; serializing an action response
 // uses the same cut as snapshots and the ordered broadcaster.
 
-use crate::state::{AppState, StateInner};
-use crate::state_broadcast_worker::ImmutableStateSnapshot;
+use crate::state::{AppState, ImmutableStateSnapshot, StateInner};
 use crate::test_run_observations::{
     TestRunProjectionCut, TestRunProjectionSource, test_run_project_history,
 };

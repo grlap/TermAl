@@ -50,11 +50,11 @@ use crate::persist::{
 use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::persisted_state::PersistedState;
 use crate::session_runtime::RuntimeToken;
+#[cfg(test)]
+use crate::state::collect_persist_delta_from_shared_state;
 use crate::state::{
     AppState, PersistRequest, RuntimeStopOwnerKind, SessionRecord, StateInner, StateMutexGuard,
 };
-#[cfg(test)]
-use crate::state_inner::collect_persist_delta_from_shared_state;
 use crate::wire::ApiError;
 #[cfg(test)]
 use anyhow::Context;

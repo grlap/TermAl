@@ -1,7 +1,7 @@
 // What the persist thread is asked and what it writes: `PersistRequest`,
 // the plan captured under the state mutex with its session and
 // delegation candidates, and the materialized `PersistDelta`. Collecting
-// them is in state_inner.rs and writing in persist.rs.
+// them is in inner_methods.rs and writing in persist.rs.
 // New file, split from state.rs.
 
 use crate::persist_fence::PersistFence;

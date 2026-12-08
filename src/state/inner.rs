@@ -3,8 +3,8 @@
 // revisions: whether a remote's snapshot or delta revision is stale, and
 // recording the revisions applied. Also `bootstrap_default_local_state`,
 // the state the server starts with when none was loaded, and
-// `RuntimeMatchOutcome`. The other methods of `StateInner` are outside
-// this module (state_inner.rs, state_boot.rs and the areas' own files).
+// `RuntimeMatchOutcome`. The other methods of `StateInner` are in
+// inner_methods.rs, boot.rs and, outside this module, the areas' own files.
 // New file, split from state.rs.
 
 use crate::SessionSequence;
@@ -47,9 +47,9 @@ use crate::orchestrators::OrchestratorInstance;
 use crate::persist::{PersistMetadataWatermarks, PersistTracked};
 #[cfg(test)]
 use crate::state::app_state::AppState;
+use crate::state::broadcast_worker::StateProjectionCache;
+use crate::state::lock_observer::next_state_lock_epoch;
 use crate::state::reset_fences::EngramProjectResetFences;
-use crate::state_broadcast_worker::StateProjectionCache;
-use crate::state_lock_observer::next_state_lock_epoch;
 use crate::test_run_cards::TestRunCardRef;
 use crate::test_run_history_store::{
     TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
@@ -110,7 +110,7 @@ pub(crate) struct StateInner {
     pub(crate) metadata_watermarks: Arc<Mutex<PersistMetadataWatermarks>>,
     /// Process-local projections; a restored/replaced StateInner starts cold.
     /// Lock only under StateInner. Its session summary handle is the one part
-    /// cut consumers use after release (`state_broadcast_worker.rs`).
+    /// cut consumers use after release (`broadcast_worker.rs`).
     pub(crate) state_projection_cache: Mutex<StateProjectionCache>,
     // Runtime identity of this whole value, refreshed by construction/restore.
     // Never persisted; replacing it cannot join observations across reloads.

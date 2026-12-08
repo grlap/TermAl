@@ -96,10 +96,8 @@ use crate::session_runtime::SessionRuntime;
 use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{
     AppState, DurableGeminiConversation, EngramProjectResetFences, SessionRecord, StateInner,
-    validate_persisted_remote_configs,
+    StateProjectionCache, next_state_lock_epoch, validate_persisted_remote_configs,
 };
-use crate::state_broadcast_worker::StateProjectionCache;
-use crate::state_lock_observer::next_state_lock_epoch;
 use crate::test_run_cards::TestRunCardRef;
 use crate::test_run_compaction::TestRunCompacted;
 use crate::test_run_observations::{TestRunCommandObservation, test_run_observation_boot};

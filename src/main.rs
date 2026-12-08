@@ -1397,9 +1397,6 @@ mod test_panic_journal;
 
 mod state;
 use state::*;
-mod state_lock_observer;
-#[cfg(test)]
-use state_lock_observer::*;
 mod engram_budget;
 #[cfg(test)]
 use engram_budget::*;
@@ -2002,12 +1999,6 @@ use project_environment::*;
 mod sse_broadcast;
 #[cfg(test)]
 use sse_broadcast::*;
-mod state_broadcast_worker;
-#[cfg(test)]
-use state_broadcast_worker::*;
-mod state_broadcast_diff;
-#[cfg(test)]
-use state_broadcast_diff::*;
 mod shared_codex_mgr;
 
 mod shared_codex_profile;
@@ -2020,22 +2011,14 @@ mod session_identity;
 
 mod session_sync;
 
-mod state_accessors;
-#[cfg(test)]
-use state_accessors::*;
 mod session_history;
 #[cfg(test)]
 use session_history::*;
 mod session_body_sequence;
 
-mod state_boot;
-
 mod session_restart_recovery;
 #[cfg(test)]
 use session_restart_recovery::*;
-mod state_inner;
-#[cfg(test)]
-use state_inner::*;
 mod cold_transcript;
 #[cfg(test)]
 use cold_transcript::*;

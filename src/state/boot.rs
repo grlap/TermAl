@@ -86,7 +86,7 @@ impl StateInner {
     /// The re-stamp step is load-bearing: `create_session` returns an
     /// owned `SessionRecord` whose whole-struct slot replace would
     /// otherwise erase the stamp that `push_session` applied (see
-    /// `stamp_session_at_index` in `state_inner.rs` for the
+    /// `stamp_session_at_index` in `inner_methods.rs` for the
     /// mutation-stamp invariant).
     pub(crate) fn import_discovered_codex_threads(
         &mut self,

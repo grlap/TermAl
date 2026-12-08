@@ -1,6 +1,6 @@
 // `StateInner` implementation bulk: everything between the boot
-// helpers (in `state_boot.rs`) and the core type / constructor /
-// persist-revision helpers that stay in `state/`.
+// helpers (in `boot.rs`) and the core type / constructor /
+// persist-revision helpers in the module's other files.
 //
 // What lives here:
 //
@@ -440,7 +440,7 @@ impl StateInner {
 
     /// Adds a Codex `threadId` to the user's ignore list so it is
     /// skipped on subsequent startup discovery scans (see
-    /// `state_boot.rs::import_discovered_codex_threads`).
+    /// `boot.rs::import_discovered_codex_threads`).
     pub(crate) fn ignore_discovered_codex_thread(&mut self, thread_id: Option<&str>) {
         if let Some(thread_id) = normalize_optional_identifier(thread_id) {
             self.ignored_discovered_codex_thread_ids
@@ -536,7 +536,7 @@ impl StateInner {
     /// Use when the caller already has the index (e.g., from a loop or a
     /// prior `find_session_index`) and needs to re-stamp the slot
     /// WITHOUT using the resulting `&mut SessionRecord`. Production
-    /// callers: `import_discovered_codex_threads` in `state_boot.rs`,
+    /// callers: `import_discovered_codex_threads` in `boot.rs`,
     /// which swaps an owned record into the slot via `*slot = record`,
     /// then re-stamps the slot so the SQLite
     /// delta persist picks up the row. Returns the assigned stamp,

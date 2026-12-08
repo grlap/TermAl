@@ -17,7 +17,7 @@
 //   new SSE clients and remote proxies that need a ground-truth
 //   snapshot after reconnect.
 //   Once it has emitted a cut, the broadcaster sends later cuts as a
-//   cumulative `stateDiff` from that cut (`state_broadcast_diff.rs`) for
+//   cumulative `stateDiff` from that cut (`state/broadcast_diff.rs`) for
 //   connections that opted in, plus the full snapshot only while legacy
 //   connections are counted.
 // - **Delta events** (`DeltaEvent` in `wire/delta.rs`) — narrow per-field

@@ -8,7 +8,7 @@ use crate::engram_store_transient::ENGRAM_STORE_TRANSIENT_API_CODE;
 use crate::mailbox_relay_errors::NATIVE_MAILBOX_HOME_ASSOCIATION_MISSING_CODE;
 use crate::mailbox_relay_routes::UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE;
 use crate::output_encoding::{Json, OutputLimitResponse, ResponseMutationOutcome};
-use crate::state_lock_observer::StateLockBlock;
+use crate::state::StateLockBlock;
 use crate::wire::state::ErrorResponse;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

@@ -8,7 +8,7 @@
 //    present.
 // 2. Builds the `StateInner` tree: sessions, projects, remotes,
 //    workspace layouts, preferences, orchestrator instances.
-// 3. Boot-time fixups via the helpers in `state_boot.rs`:
+// 3. Boot-time fixups via the helpers in `state/boot.rs`:
 //    `import_discovered_codex_threads` (pull in threads found on
 //    disk), `validate_projects_consistent` (abort on corruption),
 //    `normalize_local_paths` (canonicalize workdirs),
@@ -83,21 +83,17 @@ use crate::remote::RemoteRegistry;
 use crate::response_board::convert_deleted_project_response_board_tab;
 #[cfg(test)]
 use crate::state::PersistDelta;
+#[cfg(test)]
+use crate::state::StateLockObserver;
 use crate::state::{
     AppState, PersistRequest, RemoteDeltaReplayCache, StateBroadcastMailbox, StateBroadcastSenders,
-    StateInner, StateMutex, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT,
+    StateBroadcastWorker, StateInner, StateMutex, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT,
     TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT, bootstrap_default_local_state,
-    fresh_agent_readiness_cache, normalize_local_user_facing_path,
-};
-use crate::state_broadcast_worker::StateBroadcastWorker;
-use crate::state_inner::{
-    collect_persist_delta_from_shared_state_with_prompt_history_carry,
-    record_persisted_gemini_conversations, retain_unpersisted_session_changes,
-    trim_cold_transcript_candidates_from_shared_state,
+    collect_persist_delta_from_shared_state_with_prompt_history_carry, fresh_agent_readiness_cache,
+    normalize_local_user_facing_path, record_persisted_gemini_conversations,
+    retain_unpersisted_session_changes, trim_cold_transcript_candidates_from_shared_state,
     trim_persisted_session_tails_from_shared_state,
 };
-#[cfg(test)]
-use crate::state_lock_observer::StateLockObserver;
 use crate::telegram_runtime::TelegramRelayRuntime;
 use crate::test_run_phase_trace::TestRunPhaseTraces;
 #[cfg(test)]
@@ -697,7 +693,7 @@ impl AppState {
     /// transition resumer are `#[cfg(not(test))]` gated so a test
     /// AppState doesn't spawn background threads that outlive the
     /// test). Errors surface I/O / parse failures from the persisted
-    /// state file; consistency failures from `state_boot.rs` helpers
+    /// state file; consistency failures from `state/boot.rs` helpers
     /// also bubble up here. It takes no instance lock: the server
     /// enters through `AppState::new_server` (`server_instance_lock.rs`),
     /// which locks the data directory before calling it.

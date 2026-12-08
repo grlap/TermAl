@@ -3,8 +3,8 @@
 // runs only on the broadcaster thread and never reads StateInner or the
 // projection cache; its inputs are owned cuts and forwarded deltas.
 //
-// Does not own: mailbox order, coalescing or loss (`state/broadcast.rs`),
-// the worker lifetime (`state_broadcast_worker.rs`), or which connection
+// Does not own: mailbox order, coalescing or loss (`broadcast.rs`),
+// the worker lifetime (`broadcast_worker.rs`), or which connection
 // forwards which event kind (`api_sse.rs`).
 //
 // A diff is cumulative from the last cut emitted successfully. Without that
@@ -20,10 +20,10 @@ use crate::orchestrators::OrchestratorInstance;
 use crate::output_encoding::{encode_sse_json, observe_output_limit};
 #[cfg(test)]
 use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
+use crate::state::broadcast_worker::ImmutableStateSnapshot;
 use crate::state::{
     SseStreamEvent, StateBroadcastSenders, StateBroadcastWork, forward_state_broadcast_work,
 };
-use crate::state_broadcast_worker::ImmutableStateSnapshot;
 use crate::test_run_transport_projection::TestRunOverviewSnapshot;
 use crate::test_run_waits::TestRunWaitRecord;
 use crate::turns::AppPreferences;

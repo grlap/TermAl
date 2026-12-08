@@ -18,7 +18,7 @@ The pre-refactor contract treated `StateResponse` as a full app snapshot:
 - `docs/architecture.md` documents `/api/state` and SSE `state` as full state.
 - `src/wire.rs::StateResponse.sessions` is `Vec<Session>`.
 - `src/wire.rs::Session` includes `messages: Vec<Message>`.
-- `src/state_accessors.rs::snapshot_from_inner_with_agent_readiness` clones
+- `src/state/accessors.rs::snapshot_from_inner_with_agent_readiness` clones
   every visible session into `StateResponse`.
 - `ui/src/api.ts::StateResponse.sessions` is typed as `Session[]`.
 

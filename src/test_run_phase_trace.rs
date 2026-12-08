@@ -5,8 +5,7 @@
 use crate::api::api_query_rejection;
 use crate::output_encoding::Json;
 use crate::sse_broadcast::PersistDispatch;
-use crate::state::AppState;
-use crate::state_lock_observer::StateLockBlock;
+use crate::state::{AppState, StateLockBlock};
 #[cfg(test)]
 use crate::test_run_history_probe::test_history_registration_received;
 use crate::test_run_registration::test_run_diagnostic_id;

@@ -16,7 +16,7 @@
 // - **pending transitions** — orchestrators queue transitions
 //   between their child templates asynchronously;
 //   `resume_pending_orchestrator_transitions` re-fires any queued
-//   transitions at boot (see `state_boot.rs`), and
+//   transitions at boot (see `state/boot.rs`), and
 //   `accept_next_pending_orchestrator_transition` drains one at a
 //   time during normal operation.
 //

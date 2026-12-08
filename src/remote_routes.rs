@@ -76,8 +76,6 @@ use crate::remote_sync::{
 use crate::session_body_sequence::normalize_body_sequence_pair;
 use crate::state::{
     AppState, RemoteDeltaHydrationKey, RemoteDeltaReplayKey, RemoteDeltaReplayPayload,
-};
-use crate::state_accessors::{
     SESSION_TAIL_HYDRATION_MAX_MESSAGES, is_recoverable_remote_tail_miss,
 };
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};

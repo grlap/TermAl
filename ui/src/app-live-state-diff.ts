@@ -13,7 +13,7 @@
 // (`adoptStateDiff` in app-live-state.ts, beside `adoptState`), the baseline
 // writers on full and partial adoptions, EventSource wiring
 // (app-live-state-transport.ts), or the server producer
-// (src/state_broadcast_diff.rs).
+// (src/state/broadcast_diff.rs).
 //
 // New module, not split from an existing file. It sits beside
 // app-live-state-transport-events.ts, which owns the `state` and `delta`

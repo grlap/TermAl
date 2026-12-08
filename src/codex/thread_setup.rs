@@ -247,7 +247,7 @@ pub(crate) fn finish_shared_codex_thread_setup(
         // suppressing a LIVE thread, and the thing that made it hurt was clearing the
         // record's claim on it at the same time. Do not add a rollback of
         // `external_session_id` next to a suppression without re-reading
-        // `state_boot.rs`.
+        // `state/boot.rs`.
         // `import_discovered_codex_threads_reclaims_a_suppressed_thread_a_session_still_owns`
         // pins the invariant.
         let suppress_orphaned_new_thread = |thread_id: &str| {

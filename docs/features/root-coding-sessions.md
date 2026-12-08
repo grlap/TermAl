@@ -83,13 +83,13 @@ Source: [CreateSessionRequest](../../src/wire/sessions.rs#L406), `src/wire/sessi
 | Field | Accepted value and behavior |
 | --- | --- |
 | `agent` | Case-sensitive `Codex`, `Claude`, `Cursor`, `Gemini`, `OpenCode`, `Kimi`; omitted defaults to `Codex`. The lowercase CLI spellings are not JSON enum values (`src/wire/agents.rs:12`, `src/session_crud.rs:3749`). |
-| `name` | String; trimmed, with blank treated as absent. Absence generates a name (`src/session_crud.rs:3795`, `src/state_inner.rs:113`). |
+| `name` | String; trimmed, with blank treated as absent. Absence generates a name (`src/session_crud.rs:3795`, `src/state/inner_methods.rs:113`). |
 | `workdir` | String naming an existing directory; trimmed, resolved and normalized. Empty or non-directory paths fail. Use an absolute path in coordinator requests (`src/paths.rs:354`, `src/paths.rs:381`). |
 | `projectId` | String matching an existing project. With no workdir, the project's root is used. With both, a local workdir must be inside that project. With workdir alone, the host infers a containing project; without either, it uses its default workdir (`src/session_crud.rs:3775–3835`). |
-| `model` | String. TermAl trims it and treats a blank value as absent. Absence uses the app's configured default for the agent. Creation does not validate model membership in a provider catalog. OpenCode additionally limits nonblank models to 200 characters and rejects control characters (`src/session_crud.rs:1388–1398`, `src/state_inner.rs:119–120`, `src/opencode.rs:17`). |
+| `model` | String. TermAl trims it and treats a blank value as absent. Absence uses the app's configured default for the agent. Creation does not validate model membership in a provider catalog. OpenCode additionally limits nonblank models to 200 characters and rejects control characters (`src/session_crud.rs:1388–1398`, `src/state/inner_methods.rs:119–120`, `src/opencode.rs:17`). |
 
 If a Codex request omits `model`, TermAl uses the saved `defaultCodexModel`
-preference (`src/state_inner.rs:119–120`, `src/turns.rs:508–534`). When that
+preference (`src/state/inner_methods.rs:119–120`, `src/turns.rs:508–534`). When that
 preference is unset, blank or set to `default`, the built-in fallback is
 `gpt-5.4` (`src/turns.rs:539–541`, `src/wire/agents.rs:87–93`). The app-server catalog
 supplies the available model choices.
@@ -117,7 +117,7 @@ Success is **HTTP 201** with a JSON object containing `sessionId`, `session`,
 [CreateSessionResponse](../../src/wire/sessions.rs#L566)). `session` is the full session
 wire object with resolved identity, workdir, project and settings. A new local
 root is idle, with no messages, runtime or `parentDelegationId`
-(`src/state_inner.rs:157`, `src/state_inner.rs:181–253`). `revision` is the
+(`src/state/inner_methods.rs:157`, `src/state/inner_methods.rs:181–253`). `revision` is the
 client-state revision; `serverInstanceId` identifies the server lifetime. It is
 not a task revision or an admission grant.
 

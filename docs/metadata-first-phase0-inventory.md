@@ -109,7 +109,7 @@ Legend:
 | `src/session_sync.rs:116` | sync Claude effort | No | Full state today | Summary update is enough. |
 | `src/session_sync.rs:160` | sync Cursor mode | No | Full state today | Summary update is enough. |
 | `src/sse_broadcast.rs:368` | late active-turn file-change summary | Yes, appends file-change message | No | Publish message-created/file-change delta. |
-| `src/state_accessors.rs:297` | clear runtime state | No direct message write | Full state today | Verify pending request cleanup does not need transcript delta. |
+| `src/state/accessors.rs:297` | clear runtime state | No direct message write | Full state today | Verify pending request cleanup does not need transcript delta. |
 | `src/turn_dispatch.rs:418` | dispatch queued prompt | Yes, `start_turn_on_record` adds user message | No explicit delta | Send response or delta must carry user prompt; do not rely on state. |
 | `src/turn_dispatch.rs:518` | recover blocked queue with user prompt | No direct message write, queues prompt | Full state today | Pending prompt summary must be bounded. |
 | `src/turn_dispatch.rs:544` | prioritize manual dispatch | Yes, starts turn and adds user message | No explicit delta | Send response or delta must carry user prompt. |

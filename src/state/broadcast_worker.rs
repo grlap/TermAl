@@ -19,13 +19,13 @@
 use crate::SessionSequence;
 use crate::messages::session_message_count;
 use crate::session_interaction::projected_pending_prompt_identities;
+use crate::state::accessors::bounded_live_activity_summary;
+#[cfg(test)]
+use crate::state::accessors::observe_state_snapshot_projection_for_test;
+use crate::state::broadcast_diff::StateDiffProducer;
 use crate::state::{
     AppState, SessionRecord, StateBroadcastMailbox, StateBroadcastWork, StateInner,
 };
-use crate::state_accessors::bounded_live_activity_summary;
-#[cfg(test)]
-use crate::state_accessors::observe_state_snapshot_projection_for_test;
-use crate::state_broadcast_diff::StateDiffProducer;
 use crate::test_run_transport_projection::TestRunHistoryProjection;
 use crate::wire::{
     SessionStatus, StateResponse, StateSessionSummary, mirrored_delegation_child_ids,
@@ -220,7 +220,7 @@ pub(crate) struct ImmutableStateSnapshot {
     pub(crate) sessions: Vec<Arc<StateSessionSummary>>,
     pub(crate) pending_sessions: Option<PendingSessionProjection>,
     /// The full-state request generation read under StateInner when this cut
-    /// was captured (`state_broadcast_diff.rs`).
+    /// was captured (`broadcast_diff.rs`).
     pub(crate) request_generation: u64,
     #[cfg(test)]
     pub(crate) before_materialize: Option<Box<dyn FnOnce() + Send>>,

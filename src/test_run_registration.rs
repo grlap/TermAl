@@ -29,8 +29,10 @@ use crate::output_encoding::Json;
 use crate::persist::open_sqlite_state_read_connection;
 use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::sse_broadcast::PersistDispatch;
-use crate::state::{AppState, PersistRequest, StateInner, StateMutex, StateMutexGuard};
-use crate::state_lock_observer::{StateLockBlock, StateLockObserver, StateLockSpan};
+use crate::state::{
+    AppState, PersistRequest, StateInner, StateLockBlock, StateLockObserver, StateLockSpan,
+    StateMutex, StateMutexGuard,
+};
 use crate::test_run_causal_request::{
     TestRunCausalAdmission, test_run_causal_request, test_run_request_message_id,
     test_run_retained_registration,

@@ -5,13 +5,13 @@
 // longest such hold until it is taken. In production a report is queued
 // without waiting, and dropped when the queue is full, for a thread that
 // prints it; under test the default reporter does nothing. The guard
-// also tells the lock observer (state_lock_observer.rs) of its
+// also tells the lock observer (lock_observer.rs) of its
 // acquisition and release. Also the timings of file-change tracking,
 // reported the same way. New file, split from state.rs.
 
 #[cfg(test)]
-use crate::state_lock_observer::STATE_LOCK_PROCESS;
-use crate::state_lock_observer::{
+use crate::state::lock_observer::STATE_LOCK_PROCESS;
+use crate::state::lock_observer::{
     StateLockObserver, StateLockSpan, state_lock_point, state_lock_value_epoch,
 };
 #[cfg(not(test))]

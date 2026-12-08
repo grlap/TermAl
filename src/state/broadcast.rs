@@ -10,8 +10,8 @@
 use crate::output_encoding::{encode_sse_json, observe_output_limit};
 #[cfg(test)]
 use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
-use crate::state_broadcast_diff::StateDiffCounters;
-use crate::state_broadcast_worker::ImmutableStateSnapshot;
+use crate::state::broadcast_diff::StateDiffCounters;
+use crate::state::broadcast_worker::ImmutableStateSnapshot;
 #[cfg(test)]
 use crate::test_run_transport_projection::TestRunOverviewSnapshot;
 #[cfg(test)]
