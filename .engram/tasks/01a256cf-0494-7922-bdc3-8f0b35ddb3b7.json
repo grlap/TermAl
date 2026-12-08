@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed as 99b7a0256428e8a86585c61c289d0cf0d1d56f22 on origin/master. The real-handle test of the review-attempt export now measures the publication wait's budget on the file's controlled clock, which only the backoff that releases the test's own handle moves; it still opens a real handle inside staging, observes the real EPERM refusal of the first rename and asserts the publication after the release. Only scripts/export-review-attempt.test.mjs changed; the exporter and every budget, timeout and backoff value are unchanged. Review round r2 clean on the unchanged contribution; FULL test-f2f9d964-997e-4027-912b-09d6f68729bd passed on the exact landed commit; focused run on the landed commit 18/0. Independent acceptance evaluation: all three criteria passed.",
+    "completed_at": "2026-12-08T20:21:21.973566Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
