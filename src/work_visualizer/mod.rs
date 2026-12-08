@@ -3,6 +3,17 @@
 // the view reads the established store whether or not an agent session is
 // bound. Never owns integration enablement, doctor runs, binding creation,
 // tracker writes, SQLite access, or agent-turn scheduling.
+//
+// Children:
+// - types: the wire types of the Work list and the normalization of
+//   Engram's list receipt, with its required-field validation;
+// - process: the bounded transport of one Engram Work read command and
+//   the validation of the program it launches;
+// - detail: the detail and notes window of one Work item: its wire types,
+//   the read, the normalization of Engram's show receipt, and the route.
+//
+// The three children were files in src/, named work_visualizer_*.rs; this
+// file was src/work_visualizer.rs.
 
 use crate::api::{api_query_rejection, run_blocking_api};
 use crate::engram_host_adapter::{
@@ -14,8 +25,10 @@ use crate::paths::normalize_user_facing_path;
 use crate::state::{AppState, StateInner};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{ApiError, Project};
-use crate::work_visualizer_process::{run_work_read_command, validate_work_read_binary};
-use crate::work_visualizer_types::{
+#[cfg(not(test))]
+use crate::work_visualizer::process::validate_work_read_binary;
+#[cfg(not(test))]
+use crate::work_visualizer::types::{
     WorkListQuery, WorkListResponse, WorkPage, WorkSourceStatus, normalize_engram_work_page,
 };
 use anyhow::Result;
@@ -27,6 +40,19 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::{fs, io};
+
+mod detail;
+mod process;
+mod types;
+
+pub(crate) use self::detail::get_project_work_detail;
+pub(crate) use self::process::run_work_read_command;
+
+// The test tree takes the children's names through this glob. A name this
+// file imported by name would shadow the glob for it, so the two imports of
+// children's names above are for non-test builds only.
+#[cfg(test)]
+pub(crate) use self::{detail::*, process::*, types::*};
 
 /// The seat kind the host itself occupies in Engram's `{developer}/{kind}`
 /// actor grammar. Reads never assign, claim or hand off, so this identity only

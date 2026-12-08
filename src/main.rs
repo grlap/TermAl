@@ -1447,16 +1447,8 @@ use coordination_cli::*;
 mod engram_mcp_config;
 #[cfg(test)]
 use engram_mcp_config::*;
-mod work_visualizer_types;
-#[cfg(test)]
-use work_visualizer_types::*;
-mod work_visualizer_process;
-#[cfg(test)]
-use work_visualizer_process::*;
 mod work_visualizer;
 use work_visualizer::*;
-mod work_visualizer_detail;
-use work_visualizer_detail::*;
 mod work_memories;
 use work_memories::*;
 mod test_runs;

@@ -9,9 +9,9 @@ use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::ApiError;
 use crate::work_visualizer::{
     WORK_READ_PERMITS, WorkReadAbandonGuard, WorkReadLimiter, acquire_work_read_permit_from,
-    is_work_source_condition, validate_work_read_target, work_read_not_abandoned,
+    is_work_source_condition, run_work_read_command, validate_work_read_target,
+    work_read_not_abandoned,
 };
-use crate::work_visualizer_process::run_work_read_command;
 use anyhow::Result;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path as AxumPath, Query, State};
