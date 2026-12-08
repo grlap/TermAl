@@ -66,8 +66,9 @@ use crate::state::{
 use crate::turns::{
     LOCAL_REMOTE_ID, RemoteConfig, default_cursor_mode, default_gemini_approval_mode,
 };
-use crate::wire::{Agent, Author, DelegationRecord, KimiMode, Project, Session, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{
+    Agent, Author, DelegationRecord, KimiMode, Message, Project, Session, SessionStatus,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path as FsPath;
 use std::sync::Arc;

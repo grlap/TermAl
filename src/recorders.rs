@@ -54,10 +54,9 @@ use crate::runtime::{
 };
 use crate::state::AppState;
 use crate::turns::{shell_language, stamp_now};
-use crate::wire::{ApprovalDecision, Author, ChangeType, CommandStatus};
-use crate::wire_messages::{
-    InteractionRequestState, McpElicitationRequestPayload, Message, ParallelAgentProgress,
-    UserInputQuestion,
+use crate::wire::{
+    ApprovalDecision, Author, ChangeType, CommandStatus, InteractionRequestState,
+    McpElicitationRequestPayload, Message, ParallelAgentProgress, UserInputQuestion,
 };
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;

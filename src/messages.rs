@@ -28,10 +28,9 @@ use crate::turns::{
     infer_command_output_language, shell_language, short_file_name, stamp_now, summarize_error,
 };
 use crate::wire::{
-    ApprovalDecision, Author, ChangeType, CommandStatus, DeltaEvent, SessionQueueDelta,
-    SessionStatus,
+    ApprovalDecision, Author, ChangeType, CommandStatus, DeltaEvent, InteractionRequestState,
+    Message, SessionQueueDelta, SessionStatus,
 };
-use crate::wire_messages::{InteractionRequestState, Message};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -22,9 +22,9 @@ use crate::state::StateInner;
 use crate::wire::{
     ApiError, DelegationAcceptanceEvaluation, DelegationCommandResult, DelegationMode,
     DelegationRecord, DelegationResult, DelegationResultSummary, DelegationStateSummary,
-    DelegationStatus, DelegationSummary, DelegationWritePolicy, Session, public_delegation_status,
+    DelegationStatus, DelegationSummary, DelegationWritePolicy, Message, Session,
+    public_delegation_status,
 };
-use crate::wire_messages::Message;
 use anyhow::Result;
 use std::collections::BTreeSet;
 

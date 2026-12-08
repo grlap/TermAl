@@ -128,10 +128,9 @@ use crate::turns::{
     prompt_preview_text, stamp_now,
 };
 use crate::wire::{
-    Agent, ApiError, Author, DelegationRecord, DeltaEvent, GeminiApprovalMode, SendMessageRequest,
-    SessionLiveActivity, SessionStatus,
+    Agent, ApiError, Author, DelegationRecord, DeltaEvent, GeminiApprovalMode, Message,
+    MessageSource, PendingPrompt, SendMessageRequest, SessionLiveActivity, SessionStatus,
 };
-use crate::wire_messages::{Message, MessageSource, PendingPrompt};
 use anyhow::{Context, Result, anyhow, bail};
 use std::sync::{Arc, mpsc};
 use uuid::Uuid;

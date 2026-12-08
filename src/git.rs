@@ -17,10 +17,10 @@ use crate::test_temp_paths::test_temp_dir;
 #[cfg(all(windows, test))]
 use crate::test_temp_root::TestTempRoot;
 use crate::turns::infer_language_from_path;
-use crate::wire::{ApiError, ApiErrorKind};
-use crate::wire_git::{
-    GitDiffChangeType, GitDiffDocumentContent, GitDiffDocumentSide, GitDiffDocumentSideSource,
-    GitDiffRequest, GitDiffResponse, GitDiffSection, GitRepoActionResponse, GitStatusResponse,
+use crate::wire::{
+    ApiError, ApiErrorKind, GitDiffChangeType, GitDiffDocumentContent, GitDiffDocumentSide,
+    GitDiffDocumentSideSource, GitDiffRequest, GitDiffResponse, GitDiffSection,
+    GitRepoActionResponse, GitStatusResponse,
 };
 use anyhow::Result;
 use axum::http::StatusCode;

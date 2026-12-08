@@ -13,7 +13,7 @@ use crate::queued_prompt_durability::queued_prompt_has_durability_hold;
 use crate::session_interaction::{QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::turns::stamp_now;
-use crate::wire_messages::{MailboxMessageSource, MessageSource};
+use crate::wire::{MailboxMessageSource, MessageSource};
 use anyhow::{Result, anyhow};
 
 impl AppState {

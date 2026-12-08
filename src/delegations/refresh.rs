@@ -43,11 +43,8 @@ use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{
     AcceptanceEvaluationSubmission, Author, DelegationFinding, DelegationMode, DelegationRecord,
-    DelegationResult, DelegationStatus, SessionStatus, public_delegation_status,
-};
-use crate::wire_messages::{
-    Message, ParallelAgentProgress, ParallelAgentSource, ParallelAgentStatus,
-    parallel_agents_preview_text,
+    DelegationResult, DelegationStatus, Message, ParallelAgentProgress, ParallelAgentSource,
+    ParallelAgentStatus, SessionStatus, parallel_agents_preview_text, public_delegation_status,
 };
 use anyhow::{Result, anyhow};
 use std::collections::BTreeSet;

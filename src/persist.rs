@@ -47,8 +47,7 @@ use crate::persisted_state::{PersistedSessionRecord, PersistedState};
 use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
 #[cfg(all(not(windows), test))]
 use crate::test_temp_paths::{remove_test_directory, test_temp_dir};
-use crate::wire::DelegationRecord;
-use crate::wire_messages::Message;
+use crate::wire::{DelegationRecord, Message};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde_json::Value;

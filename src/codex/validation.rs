@@ -17,9 +17,8 @@
 // stays focused on the core state model rather than protocol-specific
 // request-body validators.
 
-use crate::wire::ApiError;
-use crate::wire_messages::{
-    McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
+use crate::wire::{
+    ApiError, McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
     UserInputQuestion,
 };
 use serde_json::Value;

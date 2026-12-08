@@ -1,10 +1,10 @@
 // Transcript vocabulary and interaction answers: `Author`,
 // `CommandStatus`, `ChangeType`, `ApprovalDecision`, and the requests that
 // submit an approval, user input, an MCP elicitation or a Codex app
-// request. Does not own the message types (wire_messages.rs). New file,
+// request. Does not own the message types (messages.rs). New file,
 // split from wire.rs.
 
-use crate::wire_messages::McpElicitationAction;
+use crate::wire::messages::McpElicitationAction;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

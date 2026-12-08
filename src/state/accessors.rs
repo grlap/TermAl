@@ -61,6 +61,8 @@ use crate::turns::{
     default_cursor_mode, stamp_now,
 };
 #[cfg(test)]
+use crate::wire::PendingPrompt;
+#[cfg(test)]
 use crate::wire::{
     Agent, CommandStatus, CreateSessionRequest, CursorMode, DelegationAttemptState, DelegationMode,
     DelegationRecord, DelegationStatus, DelegationWritePolicy, DeltaEvent, FullStateSnapshot,
@@ -70,8 +72,6 @@ use crate::wire::{
     SessionLiveActivity, SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
     mirrored_delegation_child_ids,
 };
-#[cfg(test)]
-use crate::wire_messages::PendingPrompt;
 #[cfg(not(test))]
 use crate::workspace_watch::run_workspace_file_watcher;
 use anyhow::{Result, anyhow};

@@ -29,8 +29,7 @@ use crate::session_runtime::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::clear_finished_unclassified_test_commands_locked;
 use crate::turns::stamp_now;
-use crate::wire::{Author, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{Author, Message, SessionStatus};
 use anyhow::Result;
 use std::path::PathBuf;
 

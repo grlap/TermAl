@@ -30,10 +30,10 @@ use crate::git::{
 use crate::output_encoding::Json;
 use crate::paths::resolve_existing_requested_path;
 use crate::state::AppState;
-use crate::wire::{ApiError, FileQuery};
-use crate::wire_git::{
-    GitCommitRequest, GitCommitResponse, GitDiffRequest, GitDiffResponse, GitFileAction,
-    GitFileActionRequest, GitRepoActionRequest, GitRepoActionResponse, GitStatusResponse,
+use crate::wire::{
+    ApiError, FileQuery, GitCommitRequest, GitCommitResponse, GitDiffRequest, GitDiffResponse,
+    GitFileAction, GitFileActionRequest, GitRepoActionRequest, GitRepoActionResponse,
+    GitStatusResponse,
 };
 use anyhow::Result;
 use axum::extract::rejection::QueryRejection;

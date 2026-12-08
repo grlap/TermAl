@@ -18,7 +18,7 @@ use crate::wire::agents::{
 use crate::wire::conversation_markers::ConversationMarker;
 use crate::wire::deserialize_nonempty_server_instance_id;
 use crate::wire::interactions::CommandStatus;
-use crate::wire_messages::{Message, PendingPrompt};
+use crate::wire::messages::{Message, PendingPrompt};
 use serde::{Deserialize, Serialize};
 
 /// Represents session.

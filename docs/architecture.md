@@ -1682,10 +1682,10 @@ termal/
 |   |
 |   |-- # Wire (DTOs)
 |   |-- wire/                # shared wire vocabulary: ApiError, Agent, enums, core types
-|   |-- wire_messages.rs     # Message enum + interaction request DTOs + parallel-agent types
-|   |-- wire_git.rs          # every Git DTO (request + response + GitDiff types)
-|   |-- wire_terminal.rs     # TerminalCommand DTOs + streaming types + tuning constants
-|   |-- wire_project_digest.rs # project digest DTOs + status/progress text formatters
+|   |   |-- messages.rs      # Message enum + interaction request DTOs + parallel-agent types
+|   |   |-- git.rs           # every Git DTO (request + response + GitDiff types)
+|   |   |-- terminal.rs      # TerminalCommand DTOs + streaming types + tuning constants
+|   |   |-- project_digest.rs # project digest DTOs + status/progress text formatters
 |   |
 |   |-- # Remote
 |   |-- remote.rs            # SSH tunnels + HTTP transport + terminal stream bridge

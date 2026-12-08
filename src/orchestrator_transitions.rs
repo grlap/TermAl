@@ -53,10 +53,9 @@ use crate::test_run::test_run_card_preview_text;
 use crate::turns::{make_preview, prompt_preview_text};
 use crate::wire::{
     Agent, Author, ClaudeApprovalMode, CodexApprovalPolicy, CommandStatus, CursorMode,
-    GeminiApprovalMode, KimiApprovalMode, OpenCodeApprovalMode, Session, SessionStatus,
-    StateSessionSummary,
+    GeminiApprovalMode, KimiApprovalMode, Message, OpenCodeApprovalMode, Session, SessionStatus,
+    StateSessionSummary, parallel_agents_preview_text,
 };
-use crate::wire_messages::{Message, parallel_agents_preview_text};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 

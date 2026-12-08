@@ -105,10 +105,9 @@ use crate::turn_lifecycle::{
 };
 use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_now};
 use crate::wire::{
-    ApiError, Author, DelegationMode, DelegationStatus, HumanPromptSelection, SessionStatus,
-    StateResponse,
+    ApiError, Author, DelegationMode, DelegationStatus, HumanPromptSelection, Message,
+    SessionStatus, StateResponse,
 };
-use crate::wire_messages::Message;
 use anyhow::Result;
 #[cfg(test)]
 use std::collections::HashMap;

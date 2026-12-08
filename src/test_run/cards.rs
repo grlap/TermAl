@@ -34,8 +34,7 @@ use crate::test_runs_disk::{
     test_run_valid_stage_name,
 };
 use crate::turns::{make_preview, stamp_now};
-use crate::wire::{Author, DeltaEvent, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{Author, DeltaEvent, Message, SessionStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};

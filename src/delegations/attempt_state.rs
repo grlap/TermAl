@@ -19,9 +19,8 @@ use crate::turns::stamp_now;
 use crate::wire::{
     ApiError, DelegationHold, DelegationHoldAction, DelegationHoldReason, DelegationRecord,
     DelegationResponse, DelegationStatus, DelegationStatusResponse, DelegationTurnDelivery,
-    DelegationTurnDeliveryState, SessionStatus, public_delegation_status,
+    DelegationTurnDeliveryState, ParallelAgentStatus, SessionStatus, public_delegation_status,
 };
-use crate::wire_messages::ParallelAgentStatus;
 use anyhow::Result;
 
 /// What a held child's queue head says about the delegation's attempt.

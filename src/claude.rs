@@ -36,10 +36,9 @@ use crate::state::{AppState, normalize_local_user_facing_path};
 use crate::turns::{
     fallback_file_diff, flatten_structured_patch, make_preview, short_file_name, summarize_error,
 };
-use crate::wire::{ChangeType, ClaudeApprovalMode, CommandStatus};
-use crate::wire_messages::{
-    ParallelAgentProgress, ParallelAgentSource, ParallelAgentStatus, UserInputQuestion,
-    UserInputQuestionOption,
+use crate::wire::{
+    ChangeType, ClaudeApprovalMode, CommandStatus, ParallelAgentProgress, ParallelAgentSource,
+    ParallelAgentStatus, UserInputQuestion, UserInputQuestionOption,
 };
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};

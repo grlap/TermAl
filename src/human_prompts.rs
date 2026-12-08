@@ -52,10 +52,9 @@ use crate::turn_dispatch::{
 };
 use crate::turns::{parse_prompt_image_attachments, stamp_now};
 use crate::wire::{
-    Agent, ApiError, DelegationRecord, ExplicitPromptOrigin, SendMessageRequest,
+    Agent, ApiError, DelegationRecord, ExplicitPromptOrigin, PendingPrompt, SendMessageRequest,
     SessionLiveActivity, SessionStatus,
 };
-use crate::wire_messages::PendingPrompt;
 use anyhow::{Result, anyhow, bail};
 #[cfg(test)]
 use std::collections::HashMap;

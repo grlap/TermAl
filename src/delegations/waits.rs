@@ -28,9 +28,9 @@ use crate::state::{AppState, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{
     ApiError, CreateDelegationWaitRequest, DelegationStatus, DelegationWaitConsumedReason,
-    DelegationWaitMode, DelegationWaitRecord, DelegationWaitResponse, DeltaEvent, SessionStatus,
+    DelegationWaitMode, DelegationWaitRecord, DelegationWaitResponse, DeltaEvent, PendingPrompt,
+    SessionStatus,
 };
-use crate::wire_messages::PendingPrompt;
 use anyhow::{Result, anyhow};
 use std::collections::BTreeSet;
 use uuid::Uuid;

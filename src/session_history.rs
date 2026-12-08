@@ -8,8 +8,7 @@ use crate::persist::{
     persisted_message_position_with_connection,
 };
 use crate::state::AppState;
-use crate::wire::{ApiError, SessionHistoryResponse};
-use crate::wire_messages::Message;
+use crate::wire::{ApiError, Message, SessionHistoryResponse};
 use anyhow::Result;
 use std::time::Duration;
 

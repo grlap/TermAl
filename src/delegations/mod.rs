@@ -25,9 +25,9 @@ use crate::session_runtime::KillableRuntime;
 use crate::state::StateInner;
 use crate::wire::{
     ApiError, DelegationHold, DelegationRecord, DelegationResult, DelegationStatus,
-    DelegationWaitConsumedReason, DelegationWaitRecord, DelegationWritePolicy, SessionStatus,
+    DelegationWaitConsumedReason, DelegationWaitRecord, DelegationWritePolicy, Message,
+    ParallelAgentProgress, SessionStatus,
 };
-use crate::wire_messages::{Message, ParallelAgentProgress};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use uuid::Uuid;

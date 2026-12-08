@@ -8,8 +8,7 @@ use crate::session_interaction::sync_pending_prompts;
 use crate::session_runtime::SessionRuntime;
 use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
-use crate::wire::SessionStatus;
-use crate::wire_messages::PendingPrompt;
+use crate::wire::{PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 

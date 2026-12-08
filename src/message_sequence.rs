@@ -1,5 +1,5 @@
 #[cfg(test)]
-use crate::wire_messages::Message;
+use crate::wire::Message;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 // Resident transcripts and session inputs share individual row values.

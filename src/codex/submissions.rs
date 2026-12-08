@@ -75,10 +75,9 @@ use crate::session_runtime::{
 };
 use crate::state::{AppState, SessionRecord};
 use crate::wire::{
-    Agent, ApiError, ApprovalDecision, CodexApprovalPolicy, DeltaEvent, SessionStatus,
-    StateResponse,
+    Agent, ApiError, ApprovalDecision, CodexApprovalPolicy, DeltaEvent, InteractionRequestState,
+    McpElicitationAction, Message, SessionStatus, StateResponse,
 };
-use crate::wire_messages::{InteractionRequestState, McpElicitationAction, Message};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;

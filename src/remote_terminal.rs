@@ -22,9 +22,8 @@ use crate::remote::{
     RemoteStreamingAuthority, RemoteStreamingResponse,
     TERMINAL_REMOTE_STREAM_READ_CANCEL_POLL_INTERVAL,
 };
-use crate::wire::{ApiError, ApiErrorKind};
-use crate::wire_terminal::{
-    TERMINAL_COMMAND_CANCEL_POLL_INTERVAL, TERMINAL_OUTPUT_MAX_BYTES,
+use crate::wire::{
+    ApiError, ApiErrorKind, TERMINAL_COMMAND_CANCEL_POLL_INTERVAL, TERMINAL_OUTPUT_MAX_BYTES,
     TERMINAL_REMOTE_SSE_PENDING_MAX_BYTES, TerminalCommandResponse, TerminalCommandStreamEvent,
     TerminalCommandStreamSender, TerminalOutputStream, TerminalOutputStreamPayload,
     TerminalStreamErrorPayload,

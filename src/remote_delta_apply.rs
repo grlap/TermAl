@@ -25,8 +25,7 @@ use crate::remote_sync::{
 };
 use crate::state::{AppState, RemoteDeltaReplayKey, SessionRecord, StateInner};
 use crate::turns::{RemoteConfig, stamp_now};
-use crate::wire::{Author, DeltaEvent};
-use crate::wire_messages::Message;
+use crate::wire::{Author, DeltaEvent, Message};
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;

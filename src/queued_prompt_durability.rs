@@ -23,8 +23,7 @@ use crate::runtime::PromptImageAttachment;
 use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::{AppState, PersistRequest, SessionRecord};
 use crate::turn_dispatch::StartedQueuedTurn;
-use crate::wire::ApiError;
-use crate::wire_messages::PendingPrompt;
+use crate::wire::{ApiError, PendingPrompt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]

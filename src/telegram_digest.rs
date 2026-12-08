@@ -25,7 +25,7 @@ use crate::telegram_state::{
     TelegramBotState, clear_telegram_project_scoped_state, log_telegram_error,
     resolve_telegram_active_project_id, telegram_active_project_id, telegram_project_is_subscribed,
 };
-use crate::wire_project_digest::{ProjectActionId, ProjectDigestResponse};
+use crate::wire::{ProjectActionId, ProjectDigestResponse};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
 

@@ -9,9 +9,9 @@ use crate::remote_ssh::encode_uri_component;
 use crate::telegram_runtime::TELEGRAM_API_BASE_URL;
 #[cfg(not(test))]
 use crate::telegram_runtime::TELEGRAM_GET_UPDATES_LIMIT;
+use crate::wire::ProjectDigestResponse;
 #[cfg(not(test))]
 use crate::wire::StateResponse;
-use crate::wire_project_digest::ProjectDigestResponse;
 use anyhow::{Context, Result, anyhow, bail};
 use axum::http::StatusCode;
 #[cfg(not(test))]
@@ -743,7 +743,7 @@ pub(crate) struct TelegramSessionFetchSession {
 /// collapses into `Other` and is ignored. The variants use the
 /// same `tag = "type"` discriminator and `lowercase` rename
 /// convention as the canonical `Message` enum in
-/// `wire_messages.rs` so this projection stays compatible without
+/// `wire/messages.rs` so this projection stays compatible without
 /// importing the full type.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]

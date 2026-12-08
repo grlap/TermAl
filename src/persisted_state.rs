@@ -102,10 +102,9 @@ use crate::test_runs::TestRunIndex;
 use crate::turns::AppPreferences;
 use crate::wire::{
     Agent, CodexApprovalPolicy, CodexNotice, CodexReasoningEffort, CodexSandboxMode, CodexState,
-    DelegationRecord, DelegationWaitRecord, Project, Session, SessionStatus,
-    WorkspaceLayoutDocument,
+    DelegationRecord, DelegationWaitRecord, Message, PendingPrompt, Project, Session,
+    SessionStatus, WorkspaceLayoutDocument,
 };
-use crate::wire_messages::{Message, PendingPrompt};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

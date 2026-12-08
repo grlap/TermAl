@@ -9,8 +9,7 @@ use crate::messages::{message_created_delta_parts_for_indices, push_message_on_r
 use crate::session_runtime::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::{make_preview, stamp_now};
-use crate::wire::{Author, CodexApprovalPolicy, CodexSandboxMode};
-use crate::wire_messages::Message;
+use crate::wire::{Author, CodexApprovalPolicy, CodexSandboxMode, Message};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::path::Path as FsPath;

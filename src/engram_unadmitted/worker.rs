@@ -29,8 +29,7 @@ use crate::messages::{global_message_index, push_message_on_record, session_mess
 use crate::state::{AppState, SessionRecord};
 use crate::turn_dispatch::ordinary_queue_dispatch_is_held;
 use crate::turns::stamp_now;
-use crate::wire::{Author, DeltaEvent};
-use crate::wire_messages::Message;
+use crate::wire::{Author, DeltaEvent, Message};
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::HashMap;

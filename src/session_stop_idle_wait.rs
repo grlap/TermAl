@@ -26,8 +26,7 @@ use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
 use crate::turns::{make_preview, stamp_now};
-use crate::wire::{ApiError, Author, SessionStatus, StateResponse};
-use crate::wire_messages::Message;
+use crate::wire::{ApiError, Author, Message, SessionStatus, StateResponse};
 
 impl AppState {
     /// Stops an Idle session that waits for delegations or test runs.

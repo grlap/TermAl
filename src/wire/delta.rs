@@ -15,10 +15,10 @@ use crate::wire::delegations::{
     DelegationWaitRecord,
 };
 use crate::wire::interactions::CommandStatus;
+use crate::wire::messages::{Message, ParallelAgentProgress, PendingPrompt};
 use crate::wire::sessions::{
     SessionStatus, StateSessionSummary, apply_mirrored_delegation_child_ids,
 };
-use crate::wire_messages::{Message, ParallelAgentProgress, PendingPrompt};
 use serde::{Deserialize, Serialize};
 
 /// Defines the delta event variants.

@@ -30,8 +30,7 @@ use crate::test_run::{TestRunCommandObservation, test_run_observation_matches_ru
 use crate::test_runs::{TestRunState, TestRunSummary, TestRunUnknownReason};
 use crate::test_runs_disk::TestRunDisk;
 use crate::turns::stamp_now;
-use crate::wire::{ApiError, SessionStatus};
-use crate::wire_messages::PendingPrompt;
+use crate::wire::{ApiError, PendingPrompt, SessionStatus};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;

@@ -48,10 +48,9 @@ use crate::state::inner::StateInner;
 use crate::state::stop::{RuntimeStopOwner, RuntimeStopOwnerKind};
 use crate::test_run::LauncherOutputOwner;
 use crate::wire::{
-    AgentCommand, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, Session,
-    SessionLiveActivity, SessionStatus,
+    AgentCommand, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, PendingPrompt,
+    Session, SessionLiveActivity, SessionStatus,
 };
-use crate::wire_messages::PendingPrompt;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};

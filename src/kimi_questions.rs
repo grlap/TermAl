@@ -5,8 +5,7 @@
 
 use crate::acp_permission_summary::truncate_acp_approval_detail;
 use crate::runtime::AcpPendingApproval;
-use crate::wire::ApiError;
-use crate::wire_messages::{UserInputQuestion, UserInputQuestionOption};
+use crate::wire::{ApiError, UserInputQuestion, UserInputQuestionOption};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};

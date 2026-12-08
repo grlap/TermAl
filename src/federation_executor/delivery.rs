@@ -31,8 +31,7 @@ use crate::session_interaction::QueuedPromptSource;
 use crate::state::{AppState, PersistRequest, SessionRecord};
 use crate::turn_dispatch::QueuedDrainOwner;
 use crate::turns::stamp_now;
-use crate::wire::{ApiError, ApiErrorKind};
-use crate::wire_messages::{MailboxMessageSource, MessageSource, PendingPrompt};
+use crate::wire::{ApiError, ApiErrorKind, MailboxMessageSource, MessageSource, PendingPrompt};
 use anyhow::Result;
 use std::sync::Arc;
 

@@ -38,7 +38,7 @@ use crate::persist::{
 };
 #[cfg(test)]
 use crate::wire::ApiError;
-use crate::wire_messages::MessageSource;
+use crate::wire::MessageSource;
 #[cfg(test)]
 use anyhow::{anyhow, bail};
 #[cfg(test)]

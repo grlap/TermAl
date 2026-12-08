@@ -16,8 +16,7 @@ use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};
 use crate::session_runtime::RuntimeToken;
 use crate::state::{AppState, FileChangeTrackingDiagnostic, PersistRequest, SessionRecord};
 use crate::turns::{LOCAL_REMOTE_ID, stamp_now};
-use crate::wire::Author;
-use crate::wire_messages::Message;
+use crate::wire::{Author, Message};
 use crate::workspace_watch::{
     WORKSPACE_PUBLICATION_ENTRIES, WORKSPACE_PUBLICATION_PATH_BYTES, bound_workspace_publication,
     merge_workspace_file_change_kind, workspace_ignored_changes,

@@ -34,10 +34,8 @@ use crate::state::AppState;
 use crate::turns::summarize_error;
 use crate::wire::{
     Agent, ApiError, ApprovalDecision, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode,
-    CursorMode, GeminiApprovalMode, SessionModelOption, SessionModelServiceTier,
-};
-use crate::wire_messages::{
-    McpElicitationRequestPayload, MessageImageAttachment, UserInputQuestion,
+    CursorMode, GeminiApprovalMode, McpElicitationRequestPayload, MessageImageAttachment,
+    SessionModelOption, SessionModelServiceTier, UserInputQuestion,
 };
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};

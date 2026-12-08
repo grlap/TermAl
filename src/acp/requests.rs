@@ -19,9 +19,8 @@ use crate::session_runtime::AcpAgent;
 use crate::state::{AppState, StateInner};
 use crate::turns::{make_preview, stamp_now};
 use crate::wire::{
-    Agent, Author, CursorMode, GeminiApprovalMode, OpenCodeApprovalMode, SessionStatus,
+    Agent, Author, CursorMode, GeminiApprovalMode, Message, OpenCodeApprovalMode, SessionStatus,
 };
-use crate::wire_messages::Message;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::sync::mpsc::Sender;

@@ -14,7 +14,7 @@ use crate::persisted_state::{
     PersistedSessionRecord, normalize_persisted_session_prompt_history,
     validate_persisted_session_fields, validate_remote_proxy_identity,
 };
-use crate::wire_messages::Message;
+use crate::wire::Message;
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashSet};

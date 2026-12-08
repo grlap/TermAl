@@ -51,11 +51,10 @@ use crate::remote_sync::{RemoteSnapshotApplyMode, apply_remote_state_if_newer_lo
 use crate::state::AppState;
 use crate::wire::{
     Agent, AgentCommandsResponse, ApiError, ApprovalDecision, CodexMcpServersResponse,
-    ExplicitPromptOrigin, InstructionSearchResponse, ResolveAgentCommandRequest,
-    ResolveAgentCommandResponse, ResumeQueueRequest, SendMessageRequest, StateResponse,
-    UpdateSessionSettingsRequest,
+    ExplicitPromptOrigin, InstructionSearchResponse, McpElicitationAction,
+    ResolveAgentCommandRequest, ResolveAgentCommandResponse, ResumeQueueRequest,
+    SendMessageRequest, StateResponse, UpdateSessionSettingsRequest,
 };
-use crate::wire_messages::McpElicitationAction;
 use anyhow::Result;
 use reqwest::Method;
 use serde_json::{Value, json};

@@ -40,8 +40,7 @@ use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::session_runtime::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
-use crate::wire::{Author, DeltaEvent, SessionLiveActivity, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{Author, DeltaEvent, Message, SessionLiveActivity, SessionStatus};
 use anyhow::{Result, anyhow};
 #[cfg(test)]
 use serde_json::Value;

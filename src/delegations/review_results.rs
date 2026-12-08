@@ -28,10 +28,9 @@ use crate::state::{AppState, StateInner, StateMutex};
 use crate::turns::stamp_now;
 use crate::wire::{
     ApiError, DelegationCommandResult, DelegationFinding, DelegationMode, DelegationRecord,
-    DelegationResult, DelegationReviewMailboxResult, DelegationStatus, SessionStatus,
-    SubmitDelegationReviewResultRequest,
+    DelegationResult, DelegationReviewMailboxResult, DelegationStatus, ParallelAgentStatus,
+    SessionStatus, SubmitDelegationReviewResultRequest,
 };
-use crate::wire_messages::ParallelAgentStatus;
 use anyhow::Result;
 use axum::http::StatusCode;
 use std::sync::Arc;

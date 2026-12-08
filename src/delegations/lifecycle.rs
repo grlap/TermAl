@@ -34,9 +34,9 @@ use crate::session_runtime::{KillableRuntime, SessionRuntime};
 use crate::state::StateInner;
 use crate::turns::stamp_now;
 use crate::wire::{
-    Author, DelegationFinding, DelegationMode, DelegationResult, DelegationStatus, SessionStatus,
+    Author, DelegationFinding, DelegationMode, DelegationResult, DelegationStatus, Message,
+    ParallelAgentStatus, SessionStatus,
 };
-use crate::wire_messages::{Message, ParallelAgentStatus};
 use std::sync::Arc;
 
 pub(super) fn delegation_lifecycle_trace_reason(

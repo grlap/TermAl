@@ -15,8 +15,7 @@ use crate::engram_unadmitted::{
 use crate::messages::push_message_on_record;
 use crate::state::{AppState, SessionRecord, StateInner, StateMutexGuard};
 use crate::turns::stamp_now;
-use crate::wire::{ApiError, Author};
-use crate::wire_messages::Message;
+use crate::wire::{ApiError, Author, Message};
 use anyhow::Result;
 use serde_json::{Value, json};
 

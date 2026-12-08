@@ -81,11 +81,10 @@ use crate::turns::{
 };
 use crate::wire::{
     Agent, ApiError, Author, CreateProjectRequest, CreateProjectResponse, CreateSessionRequest,
-    CreateSessionResponse, DeltaEvent, Project, StateResponse, UpdateAppSettingsRequest,
+    CreateSessionResponse, DeltaEvent, Message, Project, StateResponse, UpdateAppSettingsRequest,
     UpdateEngramHostSettingsRequest, UpdateProjectEngramSettingsRequest,
     VerifyProjectEngramSettingsResponse,
 };
-use crate::wire_messages::Message;
 use anyhow::Result;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path as FsPath, PathBuf};

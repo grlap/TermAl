@@ -48,8 +48,7 @@ use crate::state::{
     StateInner, normalize_local_user_facing_path, normalize_workspace_layout_paths,
 };
 use crate::turns::{LOCAL_REMOTE_ID, default_local_remote_id, stamp_now};
-use crate::wire::{Agent, Author, DelegationMode, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{Agent, Author, DelegationMode, Message, SessionStatus};
 use anyhow::{Result, anyhow};
 use chrono::Local;
 use std::collections::{BTreeSet, HashSet};

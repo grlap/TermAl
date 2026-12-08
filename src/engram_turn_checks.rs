@@ -90,8 +90,7 @@ use crate::test_run::{
 use crate::test_runs::TestRunState;
 use crate::test_runs_disk::test_run_display_path;
 use crate::turns::stamp_now;
-use crate::wire::{Agent, Author, DelegationWritePolicy, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{Agent, Author, DelegationWritePolicy, Message, SessionStatus};
 use serde::{Deserialize, Serialize};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};

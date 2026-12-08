@@ -17,9 +17,8 @@ use crate::session_runtime::SessionRuntime;
 use crate::state::{SessionRecord, StateInner};
 use crate::wire::{
     Author, DelegationCommandResult, DelegationFinding, DelegationRecord, DelegationStatus,
-    Session, SessionStatus,
+    Message, Session, SessionStatus,
 };
-use crate::wire_messages::Message;
 
 pub(crate) enum DelegationChildOutcome {
     Running,

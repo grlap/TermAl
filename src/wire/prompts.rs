@@ -2,7 +2,7 @@
 // explicit UI action declares, the human prompt selection, and resuming a
 // queue. New file, split from wire.rs.
 
-use crate::wire_messages::{MailboxMessageSource, PendingPrompt};
+use crate::wire::messages::{MailboxMessageSource, PendingPrompt};
 use serde::{Deserialize, Serialize};
 
 /// Origin declared on the explicit UI action, outside agent/mailbox payloads.

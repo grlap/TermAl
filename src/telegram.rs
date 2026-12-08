@@ -34,7 +34,7 @@ use crate::telegram_state::{
     TelegramBotState, effective_telegram_chat_id, log_telegram_error,
     resolve_telegram_active_project_id, telegram_active_project_id,
 };
-use crate::wire_project_digest::ProjectActionId;
+use crate::wire::ProjectActionId;
 use anyhow::Result;
 use std::time::Duration;
 

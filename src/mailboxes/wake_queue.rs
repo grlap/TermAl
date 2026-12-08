@@ -31,8 +31,9 @@ use crate::runtime::MailboxNotificationDelivery;
 use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::turns::stamp_now;
-use crate::wire::{Agent, ApiError, SessionStatus};
-use crate::wire_messages::{MailboxMessageSource, MessageSource, PendingPrompt};
+use crate::wire::{
+    Agent, ApiError, MailboxMessageSource, MessageSource, PendingPrompt, SessionStatus,
+};
 use anyhow::{Result, anyhow};
 
 impl AppState {

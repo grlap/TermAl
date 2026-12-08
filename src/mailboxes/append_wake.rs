@@ -9,8 +9,7 @@ use crate::mailboxes::{
 };
 use crate::runtime::DispatchTurnResult;
 use crate::state::AppState;
-use crate::wire::{ApiError, SendMessageRequest};
-use crate::wire_messages::MailboxMessageSource;
+use crate::wire::{ApiError, MailboxMessageSource, SendMessageRequest};
 use anyhow::Result;
 
 impl AppState {

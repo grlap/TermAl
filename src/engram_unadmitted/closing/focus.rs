@@ -27,8 +27,7 @@ use crate::engram_unadmitted::capture::EngramRuntimeClosingJob;
 use crate::messages::push_message_on_record;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
-use crate::wire::{ApiError, Author, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{ApiError, Author, Message, SessionStatus};
 use anyhow::Result;
 use std::path::Path as FsPath;
 

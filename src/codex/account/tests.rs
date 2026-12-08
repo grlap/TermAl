@@ -16,7 +16,7 @@ use crate::state::StateInner;
 use crate::test_temp_root::{TestTempRoot, boot_on_test_temp_root};
 use crate::turns::stamp_now;
 use crate::wire::{CodexSandboxMode, SendMessageRequest};
-use crate::wire_messages::{Message, PendingPrompt};
+use crate::wire::{Message, PendingPrompt};
 use anyhow::Context;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;

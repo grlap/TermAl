@@ -33,10 +33,9 @@ use crate::state::normalize_local_user_facing_path;
 use crate::wire::{
     Agent, ApiError, ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy,
     CodexReasoningEffort, CodexSandboxMode, CursorMode, GeminiApprovalMode, KimiApprovalMode,
-    OpenCodeApprovalMode, SendMessageAttachmentRequest, TelegramUiConfig,
+    MessageImageAttachment, OpenCodeApprovalMode, SendMessageAttachmentRequest, TelegramUiConfig,
     telegram_ui_config_is_default,
 };
-use crate::wire_messages::MessageImageAttachment;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
 use chrono::Local;

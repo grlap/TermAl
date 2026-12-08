@@ -40,10 +40,7 @@ use crate::session_runtime::{kill_child_process, wait_for_shared_child_exit_time
 use crate::turns::{log_unhandled_codex_event, short_file_name, summarize_error};
 use crate::wire::{
     ApprovalDecision, ChangeType, CodexApprovalPolicy, CodexNoticeKind, CodexNoticeLevel,
-    CommandStatus,
-};
-use crate::wire_messages::{
-    McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
+    CommandStatus, McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
     ParallelAgentProgress, UserInputQuestion,
 };
 use anyhow::{Context, Result, anyhow, bail};

@@ -104,9 +104,8 @@ use crate::state::{AppState, SessionRecord};
 use crate::turns::{codex_error_will_retry, log_unhandled_codex_event, stamp_now, summarize_error};
 use crate::wire::{
     ApprovalDecision, Author, CodexApprovalPolicy, CodexRateLimits, CodexThreadState,
-    CommandStatus, SessionStatus,
+    CommandStatus, McpElicitationAction, McpElicitationRequestPayload, Message, SessionStatus,
 };
-use crate::wire_messages::{McpElicitationAction, McpElicitationRequestPayload, Message};
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::sync::mpsc::{self, Sender};

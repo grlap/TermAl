@@ -35,8 +35,7 @@ use crate::test_run::{
 };
 use crate::test_runs_disk::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
 use crate::turns::{infer_command_output_language, shell_language, stamp_now};
-use crate::wire::{Agent, ApiError, Author, CommandStatus, SessionStatus};
-use crate::wire_messages::Message;
+use crate::wire::{Agent, ApiError, Author, CommandStatus, Message, SessionStatus};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};

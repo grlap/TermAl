@@ -9,7 +9,7 @@ use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
 use crate::test_temp_root::TestTempRoot;
 use crate::turns::stamp_now;
 use crate::wire::Agent;
-use crate::wire_messages::PendingPrompt;
+use crate::wire::PendingPrompt;
 #[cfg(test)]
 pub(crate) fn metadata_units_rollback_sql() -> String {
     include_str!("../scripts/state-metadata-units-rollback.sql")

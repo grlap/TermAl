@@ -34,9 +34,8 @@ use crate::turns::stamp_now;
 use crate::wire::{
     Agent, AgentCommand, AgentCommandKind, Author, CODEX_NOTICE_CAP, CodexApprovalPolicy,
     CodexNotice, CodexRateLimits, CodexReasoningEffort, CodexSandboxMode, CursorMode, DeltaEvent,
-    SessionModelOption,
+    Message, SessionModelOption,
 };
-use crate::wire_messages::Message;
 use anyhow::{Result, anyhow, bail};
 
 fn ensure_opencode_sync_deadline(execution_deadline: Option<std::time::Instant>) -> Result<()> {

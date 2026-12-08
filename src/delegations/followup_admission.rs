@@ -34,9 +34,8 @@ use crate::state::{AppState, SessionRecord, StateInner};
 #[cfg(test)]
 use crate::wire::DelegationStatusResponse;
 use crate::wire::{
-    ApiError, Author, DelegationMode, DelegationRecord, DelegationStatus, SessionStatus,
+    ApiError, Author, DelegationMode, DelegationRecord, DelegationStatus, Message, SessionStatus,
 };
-use crate::wire_messages::Message;
 use anyhow::{Result, bail};
 use uuid::Uuid;
 

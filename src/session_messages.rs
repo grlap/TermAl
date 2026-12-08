@@ -46,8 +46,10 @@ use crate::messages::{
 use crate::sse_broadcast::TEST_AFTER_TEXT_COMMIT;
 use crate::state::AppState;
 use crate::turns::{infer_command_output_language, make_preview, shell_language, stamp_now};
-use crate::wire::{Author, CommandStatus, DeltaEvent, SessionLiveActivity, SessionStatus};
-use crate::wire_messages::{Message, ParallelAgentProgress, parallel_agents_preview_text};
+use crate::wire::{
+    Author, CommandStatus, DeltaEvent, Message, ParallelAgentProgress, SessionLiveActivity,
+    SessionStatus, parallel_agents_preview_text,
+};
 use anyhow::{Result, anyhow};
 
 impl AppState {

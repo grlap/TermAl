@@ -6,9 +6,8 @@ use crate::delegations::bound_delegation_workspace_observations;
 use crate::state::StateInner;
 use crate::wire::{
     Author, DelegationCommandResult, DelegationMode, DelegationRecord, DelegationResult,
-    DelegationStatus, DelegationWritePolicy, SendMessageRequest, Session,
+    DelegationStatus, DelegationWritePolicy, Message, PendingPrompt, SendMessageRequest, Session,
 };
-use crate::wire_messages::{Message, PendingPrompt};
 use std::collections::BTreeSet;
 
 pub(crate) fn worker_handoff_prompt(delegation: &DelegationRecord) -> String {

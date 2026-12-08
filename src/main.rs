@@ -1696,17 +1696,6 @@ mod output_encoding;
 use output_encoding::*;
 mod output_size;
 use output_size::*;
-mod wire_git;
-#[cfg(test)]
-use wire_git::*;
-mod wire_terminal;
-#[cfg(test)]
-use wire_terminal::*;
-mod wire_project_digest;
-#[cfg(test)]
-use wire_project_digest::*;
-mod wire_messages;
-use wire_messages::*;
 mod instructions;
 #[cfg(test)]
 use instructions::*;

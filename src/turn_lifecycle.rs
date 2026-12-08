@@ -86,8 +86,7 @@ use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
 use crate::turns::{make_preview, stamp_now};
-use crate::wire::{ApprovalDecision, Author, SessionStatus};
-use crate::wire_messages::{InteractionRequestState, Message};
+use crate::wire::{ApprovalDecision, Author, InteractionRequestState, Message, SessionStatus};
 use anyhow::{Result, anyhow};
 
 pub(crate) struct EngramMcpRuntimeRevocationTarget {

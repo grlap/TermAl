@@ -32,8 +32,7 @@ use crate::session_interaction::{
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turn_dispatch::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_dispatch_is_held};
 use crate::turns::stamp_now;
-use crate::wire::{Author, SessionStatus};
-use crate::wire_messages::{Message, PendingPrompt};
+use crate::wire::{Author, Message, PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 

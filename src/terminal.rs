@@ -26,9 +26,8 @@ use crate::state::{
 use crate::terminal_test_child_temp::terminal_test_child_temp_env;
 #[cfg(windows)]
 use crate::windows_launch;
-use crate::wire::{ApiError, ApiErrorKind};
-use crate::wire_terminal::{
-    REMOTE_TERMINAL_COMMAND_TIMEOUT, TERMINAL_COMMAND_CANCEL_POLL_INTERVAL,
+use crate::wire::{
+    ApiError, ApiErrorKind, REMOTE_TERMINAL_COMMAND_TIMEOUT, TERMINAL_COMMAND_CANCEL_POLL_INTERVAL,
     TERMINAL_COMMAND_MAX_CHARS, TERMINAL_OUTPUT_MAX_BYTES, TERMINAL_OUTPUT_READER_JOIN_TIMEOUT,
     TERMINAL_STREAM_EVENT_QUEUE_CAPACITY, TERMINAL_WORKDIR_MAX_CHARS, TerminalCommandRequest,
     TerminalCommandResponse, TerminalCommandSseStream, TerminalCommandStreamEvent,

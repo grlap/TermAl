@@ -28,11 +28,11 @@ use crate::state::{AppState, StateInner};
 #[cfg(test)]
 use crate::turn_dispatch::StartedTurn;
 use crate::turns::LOCAL_REMOTE_ID;
+#[cfg(test)]
+use crate::wire::MessageSource;
 use crate::wire::{ApiError, StateResponse};
 #[cfg(test)]
 use crate::wire::{ClaudeApprovalMode, ClaudeEffortLevel, GeminiApprovalMode, SessionModelOption};
-#[cfg(test)]
-use crate::wire_messages::MessageSource;
 use anyhow::Result;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as AxumPath, State};

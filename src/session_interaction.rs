@@ -50,9 +50,9 @@ use crate::queued_prompt_durability::{
 };
 use crate::runtime::PromptImageAttachment;
 use crate::state::SessionRecord;
-use crate::wire::{Agent, AgentCommand, ApprovalDecision, CodexThreadState, SessionStatus};
-use crate::wire_messages::{
-    InteractionRequestState, McpElicitationAction, Message, MessageSource, PendingPrompt,
+use crate::wire::{
+    Agent, AgentCommand, ApprovalDecision, CodexThreadState, InteractionRequestState,
+    McpElicitationAction, Message, MessageSource, PendingPrompt, SessionStatus,
 };
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};

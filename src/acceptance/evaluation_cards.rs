@@ -20,9 +20,8 @@ use crate::state::{AppState, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{
     AcceptanceEvaluationSubmission, DelegationMode, DelegationRecord, DelegationResult,
-    DelegationStatus,
+    DelegationStatus, ParallelAgentStatus,
 };
-use crate::wire_messages::ParallelAgentStatus;
 
 const ACCEPTANCE_UNCONFIRMED_RESULT_SUMMARY: &str = "Evaluator finished with an unconfirmed submission outcome. Reconcile the retained tracker write; no evaluator verdict is confirmed.";
 pub(crate) const ACCEPTANCE_UNCONFIRMED_RESULT_FINDING: &str =

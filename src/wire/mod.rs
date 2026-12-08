@@ -31,11 +31,15 @@
 // - workspace: workspace layouts.
 // - agent_commands: agent commands and resolving one.
 // - delta: `DeltaEvent` and the queue delta it carries.
+// - messages: the `Message` enum, the interaction request shapes that
+//   travel with it, pending prompts and parallel-agent progress.
+// - git: Git requests, responses and file status shapes.
+// - terminal: terminal command requests, responses and stream events, the
+//   SSE stream that carries them and the terminal limits.
+// - project_digest: the project digest and the functions that build its
+//   status and progress text.
 //
-// Outside this module: the `Message` enum and the interaction shapes
-// (wire_messages.rs), Git requests and responses (wire_git.rs), terminal
-// command types (wire_terminal.rs) and the project digest
-// (wire_project_digest.rs).
+// The last four were files in src/, named wire_*.rs.
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -50,14 +54,18 @@ mod delegations;
 mod delta;
 mod errors;
 mod files;
+mod git;
 mod instructions;
 mod interactions;
+mod messages;
+mod project_digest;
 mod projects;
 mod prompts;
 mod sessions;
 mod settings;
 mod state;
 mod telegram;
+mod terminal;
 mod workspace;
 
 // What the rest of termal uses from the child modules.
@@ -107,6 +115,13 @@ pub(crate) use self::files::{
     DirectoryEntry, DirectoryResponse, FileQuery, FileResponse, FileSystemEntryKind,
     WriteFileRequest,
 };
+pub(crate) use self::git::{
+    GitCommitRequest, GitCommitResponse, GitDiffChangeType, GitDiffDocumentContent,
+    GitDiffDocumentSide, GitDiffDocumentSideSource, GitDiffRequest, GitDiffResponse,
+    GitDiffSection, GitFileAction, GitFileActionRequest, GitRepoActionRequest,
+    GitRepoActionResponse, GitStatusFile, GitStatusResponse, GitSubmoduleCheckout,
+    GitSubmoduleFiles, GitSubmoduleStatus,
+};
 pub(crate) use self::instructions::{
     InstructionDocumentInternal, InstructionDocumentKind, InstructionPathStep, InstructionRelation,
     InstructionRootPath, InstructionSearchGraph, InstructionSearchMatch, InstructionSearchQuery,
@@ -115,6 +130,19 @@ pub(crate) use self::instructions::{
 pub(crate) use self::interactions::{
     ApprovalDecision, ApprovalRequest, Author, ChangeType, CodexAppRequestSubmissionRequest,
     CommandStatus, McpElicitationSubmissionRequest, UserInputSubmissionRequest,
+};
+pub(crate) use self::messages::{
+    InteractionRequestState, MailboxMessageSource, McpElicitationAction, McpElicitationRequestMode,
+    McpElicitationRequestPayload, Message, MessageImageAttachment, MessageSource,
+    ParallelAgentProgress, ParallelAgentSource, ParallelAgentStatus, PendingPrompt,
+    UserInputQuestion, UserInputQuestionOption, parallel_agents_preview_text,
+};
+pub(crate) use self::project_digest::{
+    PROJECT_DIGESTS_ENABLED, ProjectActionId, ProjectApprovalTarget, ProjectDigestInputs,
+    ProjectDigestResponse, ProjectDigestSession, ProjectDigestSummary, active_project_status_text,
+    build_project_deep_link, find_latest_project_pending_approval,
+    find_latest_project_pending_nonapproval_interaction, latest_project_progress_summary,
+    normalize_project_text, project_digest_session_from_record, select_project_done_summary,
 };
 pub(crate) use self::projects::{
     CreateProjectRequest, CreateProjectResponse, PickProjectRootResponse, Project,
@@ -143,6 +171,15 @@ pub(crate) use self::telegram::{
     TelegramLifecycle, TelegramStatusResponse, TelegramTestRequest, TelegramTestResponse,
     TelegramUiConfig, UpdateTelegramConfigRequest, telegram_ui_config_is_default,
 };
+pub(crate) use self::terminal::{
+    REMOTE_TERMINAL_COMMAND_TIMEOUT, TERMINAL_COMMAND_CANCEL_POLL_INTERVAL,
+    TERMINAL_COMMAND_MAX_CHARS, TERMINAL_OUTPUT_MAX_BYTES, TERMINAL_OUTPUT_READER_JOIN_TIMEOUT,
+    TERMINAL_REMOTE_SSE_PENDING_MAX_BYTES, TERMINAL_STREAM_EVENT_QUEUE_CAPACITY,
+    TERMINAL_WORKDIR_MAX_CHARS, TerminalCommandRequest, TerminalCommandResponse,
+    TerminalCommandSseStream, TerminalCommandStreamEvent, TerminalCommandStreamSender,
+    TerminalOutputStream, TerminalOutputStreamPayload, TerminalStreamCancelGuard,
+    TerminalStreamErrorPayload,
+};
 pub(crate) use self::workspace::{
     PatchWorkspaceLabelRequest, PutWorkspaceLayoutRequest, WorkspaceLayoutDocument,
     WorkspaceLayoutResponse, WorkspaceLayoutSummary, WorkspaceLayoutsResponse,
@@ -151,7 +188,8 @@ pub(crate) use self::workspace::{
 // The test tree reaches the children's items through the crate root.
 #[cfg(test)]
 pub(crate) use self::{
-    acceptance_evaluation::*, conversation_markers::*, delegations::*, state::*, workspace::*,
+    acceptance_evaluation::*, conversation_markers::*, delegations::*, messages::*,
+    project_digest::*, state::*, workspace::*,
 };
 
 fn deserialize_nullable_marker_field<'de, D, T>(

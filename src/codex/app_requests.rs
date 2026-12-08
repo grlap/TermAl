@@ -44,10 +44,9 @@ use crate::runtime::{
 };
 use crate::state::AppState;
 use crate::turns::short_file_name;
-use crate::wire::{ChangeType, CommandStatus};
-use crate::wire_messages::{
-    McpElicitationAction, McpElicitationRequestMode, McpElicitationRequestPayload,
-    UserInputQuestion,
+use crate::wire::{
+    ChangeType, CommandStatus, McpElicitationAction, McpElicitationRequestMode,
+    McpElicitationRequestPayload, UserInputQuestion,
 };
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
