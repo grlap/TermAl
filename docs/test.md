@@ -1048,7 +1048,9 @@ The launcher's own tests (`scripts/test-launcher.test.mjs`,
 `scripts/test-launcher-lifecycle.test.mjs`) wait for the
 processes they start by events: an exit or close, a readiness message, or a
 barrier file. No deadline decides whether one passed, so a slow host makes them
-slower, not failed. A hang in any helper test is surfaced by one liveness
+slower, not failed. A fixture stage that appends to a file waits the same way
+for a process that holds the file open without write sharing, as a scanner may
+on Windows. A hang in any helper test is surfaced by one liveness
 guard, the runner's per-test timeout (`--test-timeout`, set by
 `HELPER_TEST_HANG_GUARD_MS` in `scripts/test-launcher.mjs`). It is sized as a
 hang detector, not a performance bound: 600 s, over

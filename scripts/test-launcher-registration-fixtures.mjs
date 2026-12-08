@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, join, relative } from "node:path";
 import test, { describe } from "node:test";
@@ -205,7 +205,33 @@ async function refusedLaunch(root, env, detached, workerExit, expectedReason = /
   assertNoExecution(root, runDir);
 }
 
-export function registerLauncherRegistrationTests({ repository, isolatedDetachedRepository, stage, workerExit, copiedLauncherFiles }) {
+// A child process a test starts. `firstOutput` is its first stdout chunk and
+// `ended` its exit code, each settled by an event. A child that cannot start
+// rejects both, and one that ends without output rejects `firstOutput`, so
+// neither leaves the test waiting. The test's cleanup stops the child and
+// waits until it is gone.
+function watchChild(t, name, child) {
+  const ended = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  const firstOutput = new Promise((resolve, reject) => {
+    child.stdout.once("data", (chunk) => resolve(String(chunk)));
+    ended.then((code) => reject(new Error(`${name} ended with code ${code} before it wrote to stdout`)), reject);
+  });
+  // A rejection is reported where the test awaits it, not before.
+  ended.catch(() => {});
+  firstOutput.catch(() => {});
+  // A write to a child that has gone fails here; `ended` reports the child.
+  child.stdin?.on("error", () => {});
+  t.after(async () => {
+    child.kill();
+    await ended.catch(() => {});
+  });
+  return { child, firstOutput, ended };
+}
+
+export function registerLauncherRegistrationTests({ repository, isolatedDetachedRepository, stage, appendWhenReleasedSource, workerExit, copiedLauncherFiles }) {
   async function pendingRepository(t, callback) {
     // Respect the maintained wrapper when present. A plain, filtered Node
     // invocation needs no environment prefix or writes to the OS temp folder.
@@ -248,11 +274,14 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
         const copiedPath = join(root, ".git", "source-producer.exe");
         copyFileSync(process.execPath, copiedPath);
         const binaryPath = realpathSync.native(copiedPath);
+        const copiedBytes = statSync(binaryPath).size;
         await registrationHost(async ({ url, registrations }) => {
           const programLog = join(root, ".git", "source-programs.log");
           const hosted = { ...env, TERMAL_BASE_URL: url, SOURCE_FIXTURE_PROGRAM_LOG: programLog };
+          // The producer has just run when the stage opens it; the stage
+          // waits out a process that holds it open (appendWhenReleasedSource).
           const runDir = await createRun({ root, input: "commit",
-            stages: [stage("update-producer", `require("node:fs").appendFileSync(${JSON.stringify(binaryPath)}, "updated")`)],
+            stages: [stage("update-producer", appendWhenReleasedSource(binaryPath, "updated"))],
           }, hosted);
           const result = await executeRun(runDir, hosted);
           const request = JSON.parse(readFileSync(join(runDir, "request.json"), "utf8"));
@@ -260,6 +289,7 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
           const samples = readFileSync(programLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
           assert.deepEqual(samples, [binaryPath, binaryPath, binaryPath]);
           assert.equal(result.stages[0].code, 0);
+          assert.equal(statSync(binaryPath).size, copiedBytes + "updated".length, "the stage updated the producer in place");
           assert.equal(result.state, "passed");
           assert.ok(request.sourceId);
           assert.deepEqual(result.sourceIdBefore, request.sourceId);
@@ -267,6 +297,49 @@ export function registerLauncherRegistrationTests({ repository, isolatedDetached
         }, { autoAcknowledge: true, sourceOwner: { binaryPath, sourceVersion: 1 } });
       });
     });
+
+  test("an update stage waits for a file another process holds open, then appends to it", {
+    skip: process.platform !== "win32" && "a handle opened without write sharing refuses an append only on Windows",
+  }, async (t) => {
+    await repository(t, async (root) => {
+      const path = join(root, ".git", "held-file");
+      writeFileSync(path, "base");
+      // The holder opens the file for reading and shares only reading, as a
+      // scanner may. It keeps the handle until a line arrives on its stdin.
+      const powershell = join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:/Windows",
+        "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      // A failed open ends the holder; it writes its line only with the handle.
+      const holder = watchChild(t, "the holder", spawn(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        "$ErrorActionPreference = 'Stop'; $held = [System.IO.File]::Open($env:HELD_FILE, 'Open', 'Read', 'Read'); 'held'; [Console]::In.ReadLine() | Out-Null; $held.Close()"],
+      { env: { ...process.env, HELD_FILE: path }, stdio: ["pipe", "pipe", "inherit"], windowsHide: true }));
+      await holder.firstOutput;
+      const update = watchChild(t, "the update stage", spawn(process.execPath, ["-e", appendWhenReleasedSource(path, "updated")],
+        { stdio: ["ignore", "pipe", "inherit"], windowsHide: true }));
+      // The stage's one line says its append was refused: it is waiting now.
+      assert.match(await update.firstOutput, /^held: /u);
+      assert.equal(readFileSync(path, "utf8"), "base", "nothing is appended while the holder has the file");
+      holder.child.stdin.end("\n");
+      assert.equal(await holder.ended, 0, "the holder let go by closing its handle, not by failing");
+      assert.equal(await update.ended, 0);
+      assert.equal(readFileSync(path, "utf8"), "baseupdated");
+    });
+  });
+
+  test("an update stage ends at once on an error other than a held file", async (t) => {
+    await repository(t, async (root) => {
+      const update = watchChild(t, "the update stage", spawn(process.execPath,
+        ["-e", appendWhenReleasedSource(join(root, ".git", "no-such-directory", "file"), "updated")],
+        { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }));
+      let stdout = "";
+      let stderr = "";
+      update.child.stdout.on("data", (chunk) => { stdout += chunk; });
+      update.child.stderr.on("data", (chunk) => { stderr += chunk; });
+      const code = await update.ended;
+      assert.equal(code, 1);
+      assert.equal(stdout, "", "the stage never reported a held file");
+      assert.match(stderr, /ENOENT/u);
+    });
+  });
 
   test("optional source owner provenance joins registration identity without changing legacy requests", async (t) => {
     await repository(t, async (root, env) => {

@@ -125,6 +125,29 @@ export const untilFileExistsSource = (path, owner) => [
   "}",
 ].join("\n");
 
+// A stage that appends `text` to the file at `path` once no other process
+// refuses the write. On Windows another process (a scanner) can briefly hold
+// a file that was just written or run, open without write sharing, and an
+// append then fails with EBUSY. One attempt would expect that holder to be
+// gone at the moment the stage opens the file. The stage waits for it
+// instead, as a barrier stage waits for its file: its first refusal is one
+// line on stdout, and its owner being gone is its only other exit. Only a
+// refused open is waited on: any other error, and EBUSY from the write
+// itself, ends the stage at once.
+export const appendWhenReleasedSource = (path, text, owner) => [
+  "const fs = require('node:fs');",
+  ...ownerAliveSource(owner),
+  "for (let refused = false; ; refused = true) {",
+  `  try { fs.appendFileSync(${JSON.stringify(path)}, ${JSON.stringify(text)}); break; }`,
+  "  catch (error) {",
+  "    if (error.code !== 'EBUSY' || error.syscall !== 'open') throw error;",
+  "    if (!refused) console.log('held: another process has the file open without write sharing');",
+  "    if (!ownerAlive()) process.exit(4);",
+  "    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);",
+  "  }",
+  "}",
+].join("\n");
+
 export const processGone = (pid) => {
   try {
     process.kill(pid, 0);
