@@ -565,6 +565,10 @@ fn real_process_eof_reports_the_control_process_identity_and_exit_state() {
         .expect("the fixture should complete its startup handshake")
         .process
         .id();
+    let _reap = ReapControlSessionOnDrop {
+        transport: &transport,
+        session_id: &connection.session_id,
+    };
     let eof = transport
         .request(
             &connection,
@@ -612,6 +616,10 @@ fn real_process_deadline_reports_the_running_control_process() {
         .expect("the fixture should complete its startup handshake")
         .process
         .id();
+    let _reap = ReapControlSessionOnDrop {
+        transport: &transport,
+        session_id: &connection.session_id,
+    };
     let timeout = transport
         .request(
             &connection,
@@ -702,6 +710,10 @@ fn real_process_eof_kills_the_entire_control_process_tree() {
     let original = transport
         .process_for(&connection)
         .expect("tree startup should complete before EOF");
+    let _reap = ReapControlSessionOnDrop {
+        transport: &transport,
+        session_id: &connection.session_id,
+    };
     let original_pid = original.process.id();
     let descendant = ready.wait();
     let request_transport = transport.clone();
@@ -1416,6 +1428,49 @@ fn real_process_fixture_transport(host_workdir: &FsPath) -> ProcessEngramControl
         "termal-engram-control-fixture-ready",
         DEADLOCK_GUARD,
     )
+}
+
+/// Waits, when the test that started a real control child returns or unwinds,
+/// until the control worker has reaped that child. On Windows the child runs
+/// with the fixture's temp root as its working directory, so the root can be
+/// removed only after the child has gone. Create it once `process_for` has
+/// returned the child: it is then declared after the temp root and the
+/// transport, and locals drop in reverse order, so it runs before either.
+///
+/// It asks for termination and then polls for the worker's published cleanup.
+/// The shared deadlock guard limits that polling, not the termination request
+/// before it. A cleanup that reports failure fails a test that was passing;
+/// under a test that is already unwinding it is printed instead. A
+/// termination that panics is not made safe: the transport's own drop asks
+/// again afterwards and can abort the test process, as it can without this
+/// guard.
+struct ReapControlSessionOnDrop<'a> {
+    transport: &'a ProcessEngramControlTransport,
+    session_id: &'a str,
+}
+
+impl Drop for ReapControlSessionOnDrop<'_> {
+    fn drop(&mut self) {
+        let reap = || {
+            let clock = EngramBudgetClock::Real;
+            self.transport.shutdown_session_until(
+                self.session_id,
+                &clock,
+                clock.now() + DEADLOCK_GUARD,
+            )
+        };
+        if !std::thread::panicking() {
+            reap().expect("the control fixture should be reaped before its temp root is removed");
+            return;
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(reap)) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                eprintln!("the control fixture was not reaped after the failed test: {error:?}");
+            }
+            Err(_) => eprintln!("reaping the control fixture panicked after the failed test"),
+        }
+    }
 }
 
 #[test]
