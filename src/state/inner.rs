@@ -32,11 +32,10 @@ use crate::engram_named_root::{
 use crate::engram_retained_run_settlement::EngramRetainedRunReads;
 use crate::engram_session_obligations::EngramSessionObligationLedger;
 #[cfg(test)]
-use crate::engram_source_owner::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
+use crate::engram_source::EngramBasisPlace;
 #[cfg(test)]
-use crate::engram_source_roots::EngramBasisPlace;
-use crate::engram_source_roots::EngramWorkSourceRoot;
-use crate::engram_source_sightings::EngramSourceSightingOwner;
+use crate::engram_source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
+use crate::engram_source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
 #[cfg(test)]
 use crate::engram_turn_observations::EngramSourceCapture;
 use crate::engram_verification_record::EngramVerificationRecordLook;
@@ -185,7 +184,7 @@ pub(crate) struct StateInner {
     // Tracked so an unchanged journal is omitted from delta captures.
     pub(crate) engram_import_reconciliation: PersistTracked<EngramImportReconciliationState>,
     /// The source roots agents named for claimed Engram work
-    /// (`engram_source_roots.rs`), persisted so a restart keeps them.
+    /// (`engram_source/roots.rs`), persisted so a restart keeps them.
     pub(crate) engram_work_source_roots: PersistTracked<Vec<EngramWorkSourceRoot>>,
     pub(crate) engram_named_root_journal: PersistTracked<Vec<EngramNamedRootJournal>>,
     /// Per-fixture capacity for bounded lifecycle witnesses; never persisted.

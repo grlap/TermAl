@@ -9,7 +9,7 @@
 // cancels or settles a run.
 
 use crate::declared_run_observer::DeclaredRunExecution;
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::EngramSourceId;
 use crate::engram_verification_record::TestRunVerificationRecordView;
 use crate::federation_mailbox::mailbox_reference_handle;
 use crate::paths::normalize_user_facing_path;

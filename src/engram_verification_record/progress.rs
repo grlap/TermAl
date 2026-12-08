@@ -6,7 +6,7 @@
 
 use crate::engram_capabilities::EngramVerificationRecordSupport;
 use crate::engram_host_adapter::{EngramConnectionConfig, EngramHostAdapter, sha256_hex};
-use crate::engram_source_id::EngramSourceIdDifference;
+use crate::engram_source::EngramSourceIdDifference;
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordReceipt,
 };

@@ -54,13 +54,10 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
 };
 use crate::engram_root_authority::engram_same_recovery_run;
-use crate::engram_source_command::{EngramSourcePhasePlan, EngramSourceStatus};
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_owner::{
-    engram_source_observation_with, engram_source_owner_authority_locked, engram_source_owner_run,
-};
-use crate::engram_source_roots::{
-    AcceptanceEvaluationSourceRoot, EngramWorkSourceRoot, engram_work_source_root_for_claim,
+use crate::engram_source::{
+    AcceptanceEvaluationSourceRoot, EngramSourceId, EngramSourcePhasePlan, EngramSourceStatus,
+    EngramWorkSourceRoot, engram_source_observation_with, engram_source_owner_authority_locked,
+    engram_source_owner_run, engram_work_source_root_for_claim,
 };
 use crate::engram_verification_record::{
     EngramVerificationRecordBody, EngramVerificationRecordInput, EngramVerificationRecordProgress,

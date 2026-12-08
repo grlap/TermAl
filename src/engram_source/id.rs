@@ -1,10 +1,10 @@
 // Owns the producer's complete source_id value and its closed wire admission.
-// Split from the source-command envelope adapter in engram_source_command.rs;
+// Split from the source-command envelope adapter in command.rs;
 // Also presents diagnostic differences without changing source equality.
 // Git measurement, executable trust and consumer policy remain their owners.
 
 use crate::engram_host_adapter::is_lowercase_hex;
-use crate::engram_source_command::{
+use crate::engram_source::command::{
     engram_source_before_deadline, engram_source_required_nullable,
 };
 use anyhow::{Result, bail};

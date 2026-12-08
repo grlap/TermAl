@@ -13,7 +13,7 @@ use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_words}
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramControlRequest;
 use crate::engram_launcher_stages::engram_launcher_test_stages;
-use crate::engram_source_id::{engram_source_id_change_detail, engram_source_id_differences};
+use crate::engram_source::{engram_source_id_change_detail, engram_source_id_differences};
 use crate::engram_trx_artifact::{
     EngramTrxVerdict, engram_declared_artifact_result, engram_declared_refs,
     engram_declared_summary,

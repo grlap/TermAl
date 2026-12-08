@@ -30,16 +30,13 @@ use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locke
 use crate::engram_root_authority::{
     engram_authority_work_unresolved, engram_journal_names_work, engram_same_recovery_run,
 };
-use crate::engram_source_command::{
-    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourcePhasePlan,
-    engram_source_before_deadline,
+use crate::engram_source::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourceOwnerAuthority,
+    EngramSourceOwnerPin, EngramSourcePhasePlan, engram_source_before_deadline,
+    engram_source_id_change_detail, engram_source_id_differences,
+    engram_source_owner_authority_locked, engram_source_owner_observe_with,
+    engram_source_owner_run, engram_work_source_root_for_work,
 };
-use crate::engram_source_id::{engram_source_id_change_detail, engram_source_id_differences};
-use crate::engram_source_owner::{
-    EngramSourceOwnerAuthority, EngramSourceOwnerPin, engram_source_owner_authority_locked,
-    engram_source_owner_observe_with, engram_source_owner_run,
-};
-use crate::engram_source_roots::engram_work_source_root_for_work;
 use crate::engram_turn_observations::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
 use crate::engram_verification_record::{
     EngramVerificationRecordCheck, EngramVerificationRecordCheckOutcome,

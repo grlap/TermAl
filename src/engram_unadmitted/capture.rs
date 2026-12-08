@@ -21,12 +21,12 @@ use crate::engram_observation_source::{
     engram_observation_same_source, engram_observation_source_formats_match,
 };
 use crate::engram_one_call::engram_check_command_outcome;
-use crate::engram_source_observation_protocol::{
+use crate::engram_source::{
     EngramInterTurnOccurrence, EngramMeasuredBaseline, EngramMeasuredSighting,
     EngramObservationInterval, EngramObservationPolicyBasis, EngramObservationRootBasis,
     EngramObservedSourceChange, EngramObservedTurnOutcome, EngramSourceObservationReceipt,
+    EngramTurnSourceRoot, engram_work_source_root_for_claim,
 };
-use crate::engram_source_roots::{EngramTurnSourceRoot, engram_work_source_root_for_claim};
 use crate::engram_turn_checks::EngramVerificationKind;
 use crate::engram_unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,

@@ -18,7 +18,7 @@ use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     EngramControlWorkBinding, engram_project_for_session_locked, sha256_hex,
 };
-use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_source::EngramWorkSourceRoot;
 use crate::engram_turn_checks::{
     EngramVerificationKind, collect_unassociated_launch_notices_locked,
 };

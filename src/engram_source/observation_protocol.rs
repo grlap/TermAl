@@ -22,7 +22,7 @@ use crate::engram_readiness::{
     EngramReadinessFailure, run_engram_readiness_within, validate_engram_diagnostic_identity,
     validate_engram_readiness,
 };
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::id::EngramSourceId;
 use crate::engram_unadmitted::EngramObservedCheck;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

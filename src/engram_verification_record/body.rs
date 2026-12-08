@@ -5,7 +5,7 @@
 // New file, split from engram_verification_record.rs.
 
 use crate::engram_host_adapter::EngramControlWorkBinding;
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::EngramSourceId;
 use crate::test_run::TestRunCommittedInputOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

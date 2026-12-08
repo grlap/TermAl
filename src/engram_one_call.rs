@@ -17,7 +17,7 @@
 // test line or the wording of a check's evidence
 // (`engram_check_recognition.rs`), where a check is credited
 // (`engram_check_worktree_from` in `engram_check_paths.rs`), the wording of
-// the host lines (`engram_source_roots.rs`), or the check lifecycle
+// the host lines (`engram_source/roots.rs`), or the check lifecycle
 // (`engram_turn_checks.rs`). New module: the choice of host line for a test
 // that gets no check, formerly inline in `note_engram_command_started`
 // (`engram_turn_checks.rs`), now lives here with the form's new grammar,
@@ -37,7 +37,7 @@ use crate::engram_check_recognition::{
 };
 use crate::engram_host_adapter::EngramExecutionOutcome;
 use crate::engram_launcher_stages::engram_launcher_verdict;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     EngramRemedyFacts, EngramUnconfirmedReason, engram_source_root_display,
     engram_source_root_unconfirmed_line, engram_source_root_withheld_line,
 };

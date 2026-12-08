@@ -61,13 +61,10 @@ use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
 use crate::engram_session_authority::{
     engram_child_session_authority_locked, engram_parent_session_authority_locked,
 };
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_observation_protocol::{
-    EngramInterTurnObservation, EngramObservationPolicyBasis, read_engram_observation_policy,
-};
-use crate::engram_source_roots::{
-    EngramControlSourceRootCard, EngramPendingNamingSelection, EngramSourceRootNotice,
-    EngramTurnSourceRoot,
+use crate::engram_source::{
+    EngramControlSourceRootCard, EngramInterTurnObservation, EngramObservationPolicyBasis,
+    EngramPendingNamingSelection, EngramSourceId, EngramSourceRootNotice, EngramTurnSourceRoot,
+    read_engram_observation_policy,
 };
 #[cfg(test)]
 use crate::engram_test_child_temp::engram_test_child_temp_env;
@@ -1281,7 +1278,7 @@ pub(crate) trait EngramControlTransport: Send + Sync {
 
     /// Every claim the session holds (`read_engram_held_claims_from_cli`),
     /// which a work's source root is named against and ended by
-    /// (`engram_source_roots.rs`). A transport that cannot list them fails,
+    /// (`engram_source/roots.rs`). A transport that cannot list them fails,
     /// so no root is named and none ends on its account.
     fn read_held_claims(
         &self,
@@ -2536,7 +2533,7 @@ pub(crate) struct EngramSessionState {
     pub(crate) runtime_closed_turn_ref: Option<String>,
     pub(crate) named_root: Option<EngramNamedRootState>,
     /// The new names this session gave during its current turn, one per
-    /// claim, each with that turn's grant (`engram_source_roots.rs`): while
+    /// claim, each with that turn's grant (`engram_source/roots.rs`): while
     /// the grant is still active and its turn did not open in the root, no
     /// turn has (`acceptance/named_root_sighting.rs`). In memory only.
     pub(crate) roots_named_in_turn: Vec<EngramRootNamedInTurn>,
@@ -2900,7 +2897,7 @@ pub(crate) struct EngramControlCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) next_intent: Option<EngramNextIntent>,
     /// On the checkpoint of a turn bound to claimed work: where its source
-    /// basis was taken (`engram_source_roots.rs`).
+    /// basis was taken (`engram_source/roots.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source_root: Option<EngramControlSourceRootCard>,
 }

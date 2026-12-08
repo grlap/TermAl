@@ -47,7 +47,7 @@
 //   another claim's root.
 //
 // Does not own: the inter-turn change request and its receipt
-// (src/engram_source_observation_protocol.rs), the admission of a turn
+// (src/engram_source/observation_protocol.rs), the admission of a turn
 // and its grants, the named source root (src/engram_named_root/), or the
 // registration of a test run (src/test_run/).
 //

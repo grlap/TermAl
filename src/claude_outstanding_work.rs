@@ -37,7 +37,7 @@ use crate::claude_runtime_turns::{
 use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_check_paths::{engram_path_key, engram_worktree_root};
 use crate::engram_host::{EngramHost, EngramRecorderObservation};
-use crate::engram_source_roots::EngramBasisPlace;
+use crate::engram_source::EngramBasisPlace;
 use crate::engram_unadmitted::{
     mark_runtime_observation_source_uncertain, observe_runtime_unadmitted_command,
 };

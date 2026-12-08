@@ -10,8 +10,9 @@ use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramBindingTarget, EngramControlWorkBinding,
 };
-use crate::engram_source_command::ENGRAM_SOURCE_COMMAND_BUDGET;
-use crate::engram_source_roots::{EngramTurnSourceRoot, EngramWorkSourceRoot};
+use crate::engram_source::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, EngramTurnSourceRoot, EngramWorkSourceRoot,
+};
 use crate::engram_unadmitted::lifecycle::{
     RegisteredCheckNotice, read_received_registered_check_notices_until,
     registered_settled_clean_input,

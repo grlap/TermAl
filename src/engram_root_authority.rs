@@ -32,7 +32,7 @@ use crate::engram_retained_run_settlement::{
     engram_transport_error_shows_store_damage,
 };
 use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
 };

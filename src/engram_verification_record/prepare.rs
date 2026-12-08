@@ -4,7 +4,7 @@
 // rejected body against the run's results. New file, split from
 // engram_verification_record.rs.
 
-use crate::engram_source_id::{engram_source_id_change_detail, engram_source_id_differences};
+use crate::engram_source::{engram_source_id_change_detail, engram_source_id_differences};
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordInput,
 };

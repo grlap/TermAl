@@ -4,7 +4,7 @@
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
 };
-use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_source::EngramWorkSourceRoot;
 use crate::engram_verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordRootState,
 };

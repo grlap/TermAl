@@ -11,7 +11,7 @@ use crate::engram_host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, EngramConnectionConfig, sha256_hex,
 };
 use crate::engram_remote_verification;
-use crate::engram_source_command::ENGRAM_SOURCE_JSON_LIMIT;
+use crate::engram_source::ENGRAM_SOURCE_JSON_LIMIT;
 use crate::mailbox_test_request::custody::MailboxTestSenderScope;
 use crate::mailbox_test_request::pending::{CausalPendingMetadata, CausalPendingReason};
 use crate::mailbox_test_request::{

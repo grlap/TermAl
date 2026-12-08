@@ -29,10 +29,9 @@ use crate::engram_host_adapter::{
     is_lowercase_hex, is_lowercase_sha256,
 };
 use crate::engram_named_root::EngramWorkNamingToken;
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     ACCEPTANCE_EVALUATION_AUTHORITY_IN_FLIGHT, ACCEPTANCE_EVALUATION_IN_FLIGHT_RETRIES,
-    AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot,
+    AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, EngramSourceId,
 };
 use crate::wire::{
     AcceptanceEvaluationBlockingVerdict, AcceptanceEvaluationMode,

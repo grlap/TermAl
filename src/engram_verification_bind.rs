@@ -16,7 +16,7 @@
 use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::EngramControlWorkBinding;
-use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_source::EngramWorkSourceRoot;
 use serde::{Deserialize, Serialize};
 
 /// One other held item of a batch, as the gate's launch saw it.

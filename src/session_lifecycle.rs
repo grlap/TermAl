@@ -51,14 +51,13 @@ use crate::delegations::{
 use crate::engram_control_mode::{ordinary_queue_position, session_resource_reset_in_progress};
 use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
-use crate::engram_source_observation_removal::{
-    SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED, SOURCE_OBSERVATION_DELETE_RETAINED,
+use crate::engram_source::{
+    EngramObservedTurnOutcome, SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED,
+    SOURCE_OBSERVATION_DELETE_RETAINED, finish_engram_named_root_selection_locked,
     retain_source_observation_removal_locked, runtime_observation_terminal_removal_notice,
     source_observation_removal_blocker, source_observation_removal_set,
     source_observation_terminal_removal_notice,
 };
-use crate::engram_source_roots::finish_engram_named_root_selection_locked;
 use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};
 use crate::human_queue_choices::selected_ordinary_resume_matches;

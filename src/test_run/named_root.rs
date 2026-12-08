@@ -11,7 +11,7 @@
 // (`TestRunNamedRoot`) the registration records. The held read runs off-lock;
 // the root, service and claim identity are revalidated before publication.
 // Does not own the registration itself (src/test_run/registration.rs), the
-// named-root entries and their lifecycle (src/engram_source_roots.rs), the
+// named-root entries and their lifecycle (src/engram_source/roots.rs), the
 // naming history (src/engram_root_authority.rs), or the binding of commands a
 // provider reports (`TestRunCommandOrigin::capture` in
 // src/test_run/observations.rs), which knows no worktree to compare. New
@@ -30,7 +30,7 @@ use crate::engram_named_root::{
 use crate::engram_root_authority::{
     EngramAuthorityProof, engram_same_recovery_run, engram_work_naming_proofs,
 };
-use crate::engram_source_roots::{EngramWorkSourceRoot, engram_source_root_common_dir};
+use crate::engram_source::{EngramWorkSourceRoot, engram_source_root_common_dir};
 use crate::engram_store_transient::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
 use crate::state::{AppState, StateInner};
 use crate::test_run::registration::{

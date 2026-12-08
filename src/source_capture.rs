@@ -4,7 +4,7 @@
 use crate::capture_lifetime::CaptureLifetime;
 use crate::engram_host_adapter::receive_engram_call;
 #[cfg(test)]
-use crate::engram_source_command::SourceTestClock;
+use crate::engram_source::SourceTestClock;
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -4,7 +4,7 @@
 
 use crate::capture_lifetime::check_capture_cancellation;
 use crate::engram_host_adapter::{ENGRAM_CALL_BUDGET_MS, is_lowercase_hex};
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::id::EngramSourceId;
 use crate::paths::normalize_user_facing_path;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -15,7 +15,7 @@ use std::time::Duration;
 pub(crate) const ENGRAM_SOURCE_JSON_LIMIT: usize = 1024 * 1024;
 // The same scalar configures the launcher's source process and metadata GET.
 pub(crate) const ENGRAM_SOURCE_COMMAND_BUDGET: Duration =
-    Duration::from_millis(include!("../scripts/source-id-budget-ms.json"));
+    Duration::from_millis(include!("../../scripts/source-id-budget-ms.json"));
 pub(crate) const ENGRAM_SOURCE_PROCESS_BUDGET: Duration = Duration::from_millis(
     if ENGRAM_SOURCE_COMMAND_BUDGET.as_millis() > ENGRAM_CALL_BUDGET_MS[0] as u128 {
         ENGRAM_SOURCE_COMMAND_BUDGET.as_millis() as u64 + ENGRAM_CALL_BUDGET_MS[1]

@@ -1273,12 +1273,10 @@ use engram_host_launch::*;
 mod engram_turn_observations;
 #[cfg(test)]
 use engram_turn_observations::*;
-mod engram_source_sightings;
+mod engram_source;
 #[cfg(test)]
-use engram_source_sightings::*;
-mod engram_source_observation_protocol;
-#[cfg(test)]
-use engram_source_observation_protocol::*;
+use engram_source::*;
+use engram_source::{get_session_source_owner, name_engram_source_root};
 mod engram_unadmitted;
 #[cfg(test)]
 use engram_unadmitted::*;
@@ -1290,9 +1288,6 @@ use engram_closing_job_counts::*;
 #[path = "tests/engram_closing_job_counts.rs"]
 mod closing_job_counts_tests;
 
-mod engram_source_observation_removal;
-#[cfg(test)]
-use engram_source_observation_removal::*;
 mod engram_held_claims;
 #[cfg(test)]
 use engram_held_claims::*;
@@ -1415,19 +1410,9 @@ use capture_lifetime::*;
 mod source_capture;
 #[cfg(test)]
 use source_capture::*;
-mod engram_source_id;
-#[cfg(test)]
-use engram_source_id::*;
-mod engram_source_command;
-#[cfg(test)]
-use engram_source_command::*;
-mod engram_source_owner;
-use engram_source_owner::*;
 mod engram_observation_source;
 #[cfg(test)]
 use engram_observation_source::*;
-mod engram_source_roots;
-use engram_source_roots::*;
 mod engram_naming_source;
 
 mod engram_named_root;

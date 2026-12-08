@@ -41,11 +41,10 @@ use crate::engram_named_root::{
 };
 use crate::engram_retained_run_settlement::{EngramRetainedRunReads, engram_run_retired};
 use crate::engram_session_obligations::EngramSessionObligationLedger;
-use crate::engram_source_observation_removal::{
+use crate::engram_source::{
+    EngramSourceSightingOwner, EngramWorkSourceRoot, engram_end_orphaned_work_source_roots,
     source_observation_removal_blocker, source_observation_removal_set,
 };
-use crate::engram_source_roots::{EngramWorkSourceRoot, engram_end_orphaned_work_source_roots};
-use crate::engram_source_sightings::EngramSourceSightingOwner;
 use crate::engram_unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
     EngramRuntimeObservedTurn,
@@ -906,7 +905,7 @@ impl PersistedState {
             engram_record_naming_history(&mut inner, &root.store, &root.work_id, root.generation);
         }
         // A work's source root whose naming session did not survive has
-        // nobody left who named it (`engram_source_roots.rs`). A session
+        // nobody left who named it (`engram_source/roots.rs`). A session
         // whose row was quarantined still exists: its row is kept, and it may
         // load again once repaired.
         let session_ids = inner

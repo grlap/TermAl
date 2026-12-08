@@ -11,11 +11,9 @@ use crate::engram_declared_tests::EngramDeclaredBinding;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding, sha256_hex,
 };
-use crate::engram_source_command::{
-    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourcePhasePlan,
-};
-use crate::engram_source_owner::{
-    EngramSourceOwnerAuthority, EngramSourceOwnerPin, SourceOwnerMetadataWire,
+use crate::engram_source::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourceOwnerAuthority,
+    EngramSourceOwnerPin, EngramSourcePhasePlan, SourceOwnerMetadataWire,
     engram_source_owner_authority_locked, engram_source_owner_registration_refusal,
     engram_source_owner_run, test_run_request_source_owner,
 };

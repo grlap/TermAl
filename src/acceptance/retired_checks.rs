@@ -19,9 +19,8 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
     engram_runtime_actor_identity,
 };
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_roots::{
-    AcceptanceEvaluationSourceRoot, engram_work_source_root_for_claim,
+use crate::engram_source::{
+    AcceptanceEvaluationSourceRoot, EngramSourceId, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
 };
 use crate::engram_verification_record::{

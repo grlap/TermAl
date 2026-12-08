@@ -5,12 +5,12 @@ use crate::bounded_read_process::{
 };
 use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
 use crate::engram_host_launch::{engram_host_workdir, resolve_engram_source_program};
-use crate::engram_source_command::{
+use crate::engram_source::command::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourceObservation,
     EngramSourcePhasePlan, engram_source_before_deadline, engram_source_command_args,
     engram_source_issue_now, parse_engram_source_observation,
 };
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::id::EngramSourceId;
 use crate::output_encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::{AppState, StateInner};

@@ -21,8 +21,8 @@ use crate::engram_launcher_stages::{
 use crate::engram_one_call::engram_one_call_prefix;
 use crate::engram_reported_ends::engram_reported_end_lost_to_restart_line;
 #[cfg(test)]
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_roots::engram_source_root_display;
+use crate::engram_source::EngramSourceId;
+use crate::engram_source::engram_source_root_display;
 use crate::engram_turn_checks::{
     EngramTurnCheck, engram_overlap_cause_suffix, engram_registered_run_advice,
     engram_session_command_reads_only, engram_worktrees_may_hold,

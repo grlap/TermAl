@@ -59,10 +59,9 @@ use crate::engram_reported_ends::{
     engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
     engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
 };
-use crate::engram_source_command::ENGRAM_SOURCE_COMMAND_BUDGET;
 #[cfg(test)]
-use crate::engram_source_command::SourceTestClock;
-use crate::engram_source_roots::EngramBasisPlace;
+use crate::engram_source::SourceTestClock;
+use crate::engram_source::{ENGRAM_SOURCE_COMMAND_BUDGET, EngramBasisPlace};
 use crate::engram_trx_artifact::{
     EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
 };

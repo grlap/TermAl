@@ -12,9 +12,9 @@ use crate::engram_named_root::{
 };
 use crate::engram_reported_ends::engram_carry_running_codex_checks;
 use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
-use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
-use crate::engram_source_roots::{
-    EngramTurnSourceRoot, engram_work_source_root_for_claim, settle_engram_named_predecessor_locked,
+use crate::engram_source::{
+    EngramObservedTurnOutcome, EngramTurnSourceRoot, engram_work_source_root_for_claim,
+    settle_engram_named_predecessor_locked,
 };
 use crate::engram_turn_checks::{
     engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_publish_check_notice,

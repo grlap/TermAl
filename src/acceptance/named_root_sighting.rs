@@ -5,7 +5,7 @@
 // at a cut under a named root that has no sighting there, so an evaluator
 // started then would only have its verdict refused. Does not own the rest of
 // the request (`acceptance/evaluation_api.rs`), the selection of the
-// evaluation's root (`engram_source_roots.rs`), or the final admission, which
+// evaluation's root (`engram_source/roots.rs`), or the final admission, which
 // Engram still decides when the evaluation is recorded. The read is a
 // prerequisite check only: a present sighting is not a verdict.
 
@@ -19,10 +19,9 @@ use crate::engram_host_adapter::{
     engram_project_for_session_locked,
 };
 use crate::engram_named_root::{EngramNamedRootEvent, EngramNamedRootKind};
-use crate::engram_source_id::engram_source_id_oid;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     AcceptanceEvaluationSourceRoot, ENGRAM_NAMED_ROOT_SIGHTING_PRECONDITION,
-    EngramSourceRootEvaluationNotice, engram_source_root_display,
+    EngramSourceRootEvaluationNotice, engram_source_id_oid, engram_source_root_display,
     engram_source_root_evaluation_notice_locked, engram_work_source_root_for_claim,
 };
 use crate::state::{AppState, StateInner};
@@ -346,7 +345,7 @@ pub(crate) fn acceptance_sighting_decision(
 }
 
 /// A name its session gave during a turn: the name, and the grant of the turn
-/// it was given in (`engram_source_roots.rs`). In memory only.
+/// it was given in (`engram_source/roots.rs`). In memory only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EngramRootNamedInTurn {
     pub(crate) store: EngramAuthorityStoreKey,

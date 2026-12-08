@@ -26,9 +26,9 @@ use crate::claude_turn_ownership::{
     lock_claude_turn_ownership,
 };
 use crate::engram_host::{EngramHost, EngramRecorderObservation};
-use crate::engram_source_observation_protocol::EngramObservedTurnOutcome;
-use crate::engram_source_roots::{
-    apply_engram_named_root_selection_locked, finish_engram_named_root_selection_locked,
+use crate::engram_source::{
+    EngramObservedTurnOutcome, apply_engram_named_root_selection_locked,
+    finish_engram_named_root_selection_locked,
 };
 use crate::engram_unadmitted::{
     EngramRuntimeClosingScope, adopt_runtime_observation, ordinary_runtime_observation_enabled,

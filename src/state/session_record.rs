@@ -17,7 +17,7 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramSessionState,
 };
 use crate::engram_named_root::EngramNamedRootState;
-use crate::engram_source_roots::EngramPendingNamingSelection;
+use crate::engram_source::EngramPendingNamingSelection;
 use crate::engram_unadmitted::EngramRuntimeObservedTurn;
 use crate::federation_mailbox::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;

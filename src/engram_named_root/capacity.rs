@@ -34,7 +34,7 @@ use crate::engram_named_root::release::{
 use crate::engram_retained_run_settlement::EngramNamedRootReadRefusal;
 use crate::engram_root_authority::engram_same_recovery_run;
 use crate::engram_session_authority::engram_session_reader_view_locked;
-use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_source::EngramWorkSourceRoot;
 use crate::output_encoding::Json;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;

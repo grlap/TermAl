@@ -1087,7 +1087,7 @@ item's work in a linked worktree. By default every basis above is taken on
 the session's workdir, which would measure the main checkout while the work
 happens elsewhere. The agent therefore names the item's worktree once with
 `termal_name_source_root { work, path }` (tm-5gi4 phase 2, Greg's option B;
-`src/engram_source_roots.rs`), and TermAl measures that tree instead.
+`src/engram_source/roots.rs`), and TermAl measures that tree instead.
 
 - **Who names it, and what.** Only a root session that holds a live claim on
   `work` (its id or short reference), as `engram work core held` lists it

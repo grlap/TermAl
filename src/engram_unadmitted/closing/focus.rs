@@ -19,7 +19,7 @@ use crate::engram_root_authority::{
     engram_authority_work_unresolved, engram_learn_canonical_history,
     engram_proof_keeps_acknowledged_history, engram_same_recovery_run,
 };
-use crate::engram_source_roots::{
+use crate::engram_source::{
     engram_named_selection_capture_pending, engram_turn_capture_pending,
     engram_work_source_root_for_claim,
 };

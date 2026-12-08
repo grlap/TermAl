@@ -1,6 +1,6 @@
 // The host-private named-root protocol: durable transition intents, wire
 // receipts, authoritative lifecycle reconciliation and capture provenance.
-// Path validation and the agent's naming request live in engram_source_roots.rs.
+// Path validation and the agent's naming request live in engram_source/roots.rs.
 
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_causal_failure::EngramControlProcessObservation;
@@ -23,7 +23,7 @@ use crate::engram_root_authority::{
 };
 use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
 use crate::engram_session_authority::engram_session_reader_view_locked;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
 };

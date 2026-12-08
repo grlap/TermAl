@@ -19,7 +19,7 @@ use crate::engram_named_root::{
 };
 use crate::engram_queued_admission::DeferredTurnHandoff;
 use crate::engram_readiness::{EngramReadinessLimiter, acquire_engram_readiness};
-use crate::engram_source_roots::{
+use crate::engram_source::{
     acknowledge_engram_source_root_notices_locked, refresh_engram_source_root_notices_locked,
     refresh_engram_source_root_prompt_locked,
 };

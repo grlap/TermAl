@@ -50,8 +50,8 @@ use crate::engram_root_authority::{
     retire_engram_retained_history_repair_lines_locked,
 };
 use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
-use crate::engram_source_command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
+use crate::engram_source::id::EngramSourceId;
 use crate::engram_unadmitted::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
 use crate::output_encoding::Json;
 use crate::pinned_git_read::PinnedGitRead;
@@ -79,9 +79,8 @@ use uuid::Uuid;
 /// work back to the session's workdir.
 pub(crate) const ENGRAM_WORK_SOURCE_ROOT_LIMIT: usize = 64;
 
-#[path = "engram_named_root_selection.rs"]
-mod engram_named_root_selection;
-pub(crate) use engram_named_root_selection::*;
+mod named_root_selection;
+pub(crate) use named_root_selection::*;
 
 /// One work's source root, persisted so a restart keeps it. It applies to the
 /// work's claim `claim_id` only, so a new claim on the same work does not

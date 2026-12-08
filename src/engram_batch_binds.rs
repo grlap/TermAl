@@ -8,7 +8,7 @@ use crate::engram_check_paths::engram_path_key;
 use crate::engram_check_recognition::EngramCommandExit;
 use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::{EngramTransportError, engram_project_for_session_locked};
-use crate::engram_source_roots::engram_work_source_root_for_claim;
+use crate::engram_source::engram_work_source_root_for_claim;
 use crate::engram_turn_checks::EngramTurnCheck;
 use crate::engram_verification_bind::{
     EngramBindTarget, engram_batch_not_recorded_line, engram_bind_targets_at_launch,

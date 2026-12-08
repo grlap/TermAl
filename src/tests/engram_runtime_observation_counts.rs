@@ -4,7 +4,7 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlRequest,
     EngramExecutionSourceBasis,
 };
-use crate::engram_source_observation_protocol::{
+use crate::engram_source::{
     EngramMeasuredBaseline, EngramMeasuredSighting, EngramObservationInterval,
     EngramObservationPolicyBasis, EngramObservationRootBasis, EngramObservationRootState,
     EngramObservedSourceChange,

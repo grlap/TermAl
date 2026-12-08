@@ -9,7 +9,7 @@
 //
 // Owns the observed-check type, the two request builders and the unadmitted
 // receipt validation. Does not own the inter-turn change request or its
-// receipt (`engram_source_observation_protocol.rs`), when a runtime-started
+// receipt (`engram_source/observation_protocol.rs`), when a runtime-started
 // turn is reported or how its facts are measured, persisted and recovered
 // (the runtime-started turn path), or splitting more than 16 checks into
 // standalone requests (the caller's). New module beside the protocol file,
@@ -28,16 +28,15 @@ use crate::engram_observation_source::{
     engram_observation_identity_valid, engram_observation_same_source,
     engram_observation_source_formats_match,
 };
-use crate::engram_source_command::ENGRAM_SOURCE_JSON_LIMIT;
 #[cfg(test)]
-use crate::engram_source_id::EngramSourceId;
+use crate::engram_source::EngramMeasuredBaseline;
 #[cfg(test)]
-use crate::engram_source_observation_protocol::EngramMeasuredBaseline;
-use crate::engram_source_observation_protocol::{
-    EngramInterTurnObservation, EngramInterTurnOccurrence, EngramMeasuredSighting,
-    EngramObservationAccounting, EngramObservationCausality, EngramObservationInterval,
-    EngramObservationPolicyBasis, EngramObservationRootBasis, EngramObservedSourceChange,
-    EngramSourceObservationReceipt, engram_observation_object_id,
+use crate::engram_source::EngramSourceId;
+use crate::engram_source::{
+    ENGRAM_SOURCE_JSON_LIMIT, EngramInterTurnObservation, EngramInterTurnOccurrence,
+    EngramMeasuredSighting, EngramObservationAccounting, EngramObservationCausality,
+    EngramObservationInterval, EngramObservationPolicyBasis, EngramObservationRootBasis,
+    EngramObservedSourceChange, EngramSourceObservationReceipt, engram_observation_object_id,
     validate_engram_measured_source_sighting,
 };
 use crate::engram_turn_checks::EngramVerificationKind;

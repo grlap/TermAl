@@ -88,7 +88,7 @@ pub(crate) fn read_engram_work_binding_from_cli(
 /// them under the agent's own Engram session id: the rows and how many the
 /// row limit left out. One read-only snapshot that selects no focus, stages
 /// no delivery and appends nothing. The work-binding read selects one binding
-/// from it; a work's source root (`engram_source_roots.rs`) reads the claims
+/// from it; a work's source root (`engram_source/roots.rs`) reads the claims
 /// themselves.
 pub(crate) fn read_engram_held_claims_from_cli(
     connection: &EngramConnectionConfig,

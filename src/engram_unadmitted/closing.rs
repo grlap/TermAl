@@ -10,12 +10,9 @@ use crate::engram_named_root::{
     engram_named_at_matches,
 };
 use crate::engram_observation_source::EngramObservationSourceRefusal;
-use crate::engram_source_observation_protocol::{
-    EngramMeasuredSighting, EngramObservationRootBasis,
-};
-use crate::engram_source_roots::{
-    ENGRAM_ADOPTED_PREDECESSOR_REASON, EngramBasisPlace, EngramTurnSourceRoot,
-    engram_work_source_root_for_claim,
+use crate::engram_source::{
+    ENGRAM_ADOPTED_PREDECESSOR_REASON, EngramBasisPlace, EngramMeasuredSighting,
+    EngramObservationRootBasis, EngramTurnSourceRoot, engram_work_source_root_for_claim,
 };
 use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,

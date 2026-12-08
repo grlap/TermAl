@@ -11,7 +11,7 @@ use crate::engram_check_recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_line,
     engram_program_name, engram_shell_words_as,
 };
-use crate::engram_source_roots::{EngramBasisPlace, EngramWorkSourceRoot};
+use crate::engram_source::{EngramBasisPlace, EngramWorkSourceRoot};
 use crate::engram_write_places::{EngramLostMove, engram_command_position};
 use crate::session_runtime::RuntimeToken;
 use crate::state::SessionRecord;
@@ -846,7 +846,7 @@ pub(crate) fn engram_has_unquoted_expression(line: &str) -> bool {
 
 /// Where a recognised check ran and what it is credited to: the worktree
 /// root, and the directory the command ran in. `common_dir_key` is set when
-/// the root is the turn's named source root (`engram_source_roots.rs`), whose
+/// the root is the turn's named source root (`engram_source/roots.rs`), whose
 /// snapshots are taken on exactly that path and never on an ancestor's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EngramCheckTarget {
@@ -903,7 +903,7 @@ pub(crate) fn engram_check_worktree(
 
 /// [`engram_check_worktree`], credited to `credit_root` (the root and its
 /// repository's common-directory key) when the turn's claim names a source
-/// root (`engram_source_roots.rs`): the command is still read from the
+/// root (`engram_source/roots.rs`): the command is still read from the
 /// session's `workdir`, where its runtime runs it, but it counts only when it
 /// ran in that root. `None` credits the session's own worktree.
 pub(crate) fn engram_check_worktree_in(

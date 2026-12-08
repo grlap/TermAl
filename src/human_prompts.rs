@@ -20,7 +20,7 @@ use crate::engram_mcp_config::{
     session_is_read_only_delegation_child_locked,
 };
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
 };
 use crate::human_queue_choices::HumanResumeOwner;

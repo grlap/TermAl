@@ -7,11 +7,10 @@ use crate::engram_host_adapter::{
     EngramBindingTarget, EngramExecutionSourceBasis, engram_operation_timeout,
 };
 use crate::engram_host_launch::engram_host_workdir;
-use crate::engram_source_command::{
+use crate::engram_source::{
     EngramSourcePhasePlan, engram_source_before_deadline, engram_source_now,
+    engram_source_owner_observe_with, engram_source_owner_run, engram_source_root_common_dir,
 };
-use crate::engram_source_owner::{engram_source_owner_observe_with, engram_source_owner_run};
-use crate::engram_source_roots::engram_source_root_common_dir;
 use crate::engram_turn_observations::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
 use crate::source_capture::bounded_source_capture;
 use crate::state::{AppState, StateInner};

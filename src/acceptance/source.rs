@@ -15,11 +15,10 @@ use crate::engram_host_adapter::{
     EngramConnectionConfig, EngramControlRequest, EngramTransportError,
 };
 use crate::engram_named_root::EngramSourceRootState;
-use crate::engram_source_command::{
-    ENGRAM_SOURCE_COMMAND_BUDGET, EngramSourcePhasePlan, engram_source_now,
+use crate::engram_source::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, EngramBasisPlace, EngramSourceId, EngramSourcePhasePlan,
+    engram_source_now, engram_source_root_common_dir,
 };
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_roots::{EngramBasisPlace, engram_source_root_common_dir};
 use crate::engram_unadmitted::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::source_capture::bounded_source_capture;

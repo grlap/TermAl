@@ -1,7 +1,7 @@
 // The host's side of Engram's named source roots: the worktree a session
 // names for a claim, as the host records, retains, retires and releases
 // it. Nothing here validates the path an agent names or takes its naming
-// request (engram_source_roots.rs, with engram_named_root_selection.rs).
+// request (engram_source/roots.rs, with roots/named_root_selection.rs).
 //
 // One child per responsibility:
 // - binding: the host-private named-root protocol: durable transition

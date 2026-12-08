@@ -35,7 +35,7 @@ use crate::delegations::{
     MAX_DELEGATION_MODEL_CHARS, MAX_DELEGATION_PROMPT_BYTES, MAX_DELEGATION_TITLE_CHARS,
     MAX_RUNNING_DELEGATIONS_FOR_READ_ONLY_REVIEWER, MAX_RUNNING_DELEGATIONS_PER_PARENT,
 };
-use crate::engram_source_observation_removal::SOURCE_OBSERVATION_DELETE_RETAINED;
+use crate::engram_source::SOURCE_OBSERVATION_DELETE_RETAINED;
 use crate::opencode::normalize_opencode_model;
 use crate::paths::{normalize_optional_identifier, path_contains, resolve_session_workdir};
 use crate::state::{AppState, StateInner};

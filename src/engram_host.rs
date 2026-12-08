@@ -34,7 +34,7 @@ use crate::engram_claude_interference::{
 use crate::engram_reported_ends::{
     engram_close_reported_end_carries, engram_take_stranded_reported_ends,
 };
-use crate::engram_source_roots::apply_engram_named_root_selection_locked;
+use crate::engram_source::apply_engram_named_root_selection_locked;
 use crate::engram_turn_checks::{
     engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_note_turn_started,
     engram_publish_check_notice, engram_session_worktree, engram_turn_named_root_key,

@@ -11,9 +11,9 @@ use crate::engram_host_adapter::{
     EngramExecutionSourceBasis, EngramHostAdapter, EngramTransportError, EngramTransportErrorKind,
     duration_millis,
 };
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_observation_protocol::{
-    EngramInterTurnOccurrence, EngramObservedSourceChange, EngramSourceObservationReceipt,
+use crate::engram_source::{
+    EngramInterTurnOccurrence, EngramObservedSourceChange, EngramSourceId,
+    EngramSourceObservationReceipt,
 };
 use crate::engram_store_transient::{engram_store_readiness_open_kind, engram_store_transient};
 use crate::engram_unadmitted::capture::{

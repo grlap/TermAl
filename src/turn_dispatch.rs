@@ -75,7 +75,7 @@ use crate::engram_mcp_config::{
 };
 use crate::engram_named_root::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
 };
 use crate::federation_executor::FederationExecutorLiveOwner;
@@ -776,7 +776,7 @@ impl AppState {
             runtime_prompt
         };
         // A one-time host line about where the agent's turns on claimed work
-        // are measured (`engram_source_roots.rs`): after the context fence
+        // are measured (`engram_source/roots.rs`): after the context fence
         // when one is delivered, before the prompt. It is cleared only once the
         // runtime accepts this prompt, and only if it is still the line this
         // prompt carried (`acknowledge_engram_source_root_line_delivery`), so a

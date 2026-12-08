@@ -8,7 +8,7 @@
 use crate::api_sse::{FileChangeSummaryEntry, WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
 use crate::engram_check_paths::{engram_path_key, engram_path_within};
 use crate::engram_host_adapter::EngramAuthorityStoreKey;
-use crate::engram_source_roots::EngramTurnSourceRoot;
+use crate::engram_source::EngramTurnSourceRoot;
 use crate::messages::{
     file_change_summary_title, push_active_turn_file_changes_on_record, push_message_on_record,
 };

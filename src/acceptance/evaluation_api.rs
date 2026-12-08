@@ -82,11 +82,9 @@ use crate::engram_named_root::{
 use crate::engram_root_authority::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityPhase, engram_authority_work_unresolved,
 };
-use crate::engram_source_command::{
-    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET,
-};
-use crate::engram_source_roots::{
-    AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, EngramBasisPlace,
+use crate::engram_source::{
+    AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, ENGRAM_SOURCE_COMMAND_BUDGET,
+    ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET, EngramBasisPlace,
     acceptance_evaluation_claim_named_since, acceptance_evaluation_in_flight_context_locked,
     acceptance_evaluation_naming_refusal, acceptance_evaluation_other_claim_named_since,
     acceptance_evaluation_root_change_locked, acceptance_evaluation_submission_root_refusal_locked,
@@ -1941,7 +1939,7 @@ impl AppState {
         // after the reads, on the worktree the evaluator reads: the work's
         // named source root for its held claim, or the retained task root for
         // an unheld requester after canonical sighting validation, where the
-        // evaluator child then runs (`engram_source_roots.rs`). With neither,
+        // evaluator child then runs (`engram_source/roots.rs`). With neither,
         // use the parent's workdir, which is also the child's (cwd None).
         // With no root named, the requested work's claim is kept, so
         // a root named for it later refuses the submission whatever the

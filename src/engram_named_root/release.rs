@@ -5,7 +5,7 @@
 // refusal and by a read-only route, and an explicit release of an exact
 // selection that never touches a live claim.
 // Does not own the automatic reclamation pass or its canonical proof rule
-// (reclamation.rs), naming itself (engram_source_roots.rs),
+// (reclamation.rs), naming itself (engram_source/roots.rs),
 // or producer events: a release creates none.
 // New module.
 
@@ -29,7 +29,7 @@ use crate::engram_root_authority::{
     engram_authority_manual_writer_allowed,
 };
 use crate::engram_session_authority::engram_session_reader_view_locked;
-use crate::engram_source_roots::EngramWorkSourceRoot;
+use crate::engram_source::EngramWorkSourceRoot;
 use crate::output_encoding::Json;
 use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::persisted_state::PersistedState;

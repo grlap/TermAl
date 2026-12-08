@@ -6,8 +6,7 @@ use crate::engram_check_paths::engram_exact_path_key;
 use crate::engram_host_adapter::EngramTransportError;
 #[cfg(not(windows))]
 use crate::engram_host_adapter::engram_command;
-use crate::engram_source_command::engram_source_before_deadline;
-use crate::engram_source_owner::engram_source_binary;
+use crate::engram_source::{engram_source_before_deadline, engram_source_binary};
 use crate::host_command::Command;
 #[cfg(windows)]
 use crate::paths::normalize_user_facing_path;

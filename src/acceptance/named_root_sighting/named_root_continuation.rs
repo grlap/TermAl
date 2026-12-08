@@ -15,7 +15,7 @@ use crate::engram_host_adapter::{
 use crate::engram_named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_root_authority::engram_authority_work_unresolved_reason;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
     engram_source_root_display, engram_work_source_root_for_claim,
 };

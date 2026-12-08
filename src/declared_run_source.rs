@@ -12,10 +12,9 @@ use crate::engram_declared_tests::{
 };
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_source_command::EngramSourcePhasePlan;
-use crate::engram_source_id::EngramSourceId;
-use crate::engram_source_owner::{
-    EngramSourceOwnerPin, SourceOwnerMetadataWire, engram_source_id_until,
+use crate::engram_source::{
+    EngramSourceId, EngramSourceOwnerPin, EngramSourcePhasePlan, SourceOwnerMetadataWire,
+    engram_source_id_until,
 };
 use crate::engram_trx_artifact::engram_artifact_start_image;
 use crate::pinned_git_read::{PinnedGitRead, SourceReadTimings};

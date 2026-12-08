@@ -26,7 +26,7 @@ use crate::engram_root_authority::{
     engram_root_recovery_readers, engram_same_recovery_run,
 };
 use crate::engram_session_authority::engram_session_reader_view_locked;
-use crate::engram_source_roots::{
+use crate::engram_source::{
     ENGRAM_WORK_SOURCE_ROOT_LIMIT, EngramSourceRootNotice, EngramSourceRootResponse,
     EngramWorkSourceRoot,
 };
