@@ -6,7 +6,7 @@
 use crate::acceptance::compact_acceptance_evaluation_request_result;
 use crate::delegation_mcp::arguments::{insert_optional_string, required_string};
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
-use crate::delegation_mcp_timeouts::{
+use crate::delegation_mcp::timeouts::{
     DelegationLongCall, termal_delegation_outcome_is_unknown, termal_delegation_unknown_outcome,
 };
 use anyhow::Result;

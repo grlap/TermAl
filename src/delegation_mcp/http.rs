@@ -2,7 +2,7 @@
 // transport and API error types, and the explicit safe-replay retry with
 // the clauses that mark a rejection as replayable and its backoff. Does
 // not own long-call allowances or decoding a response within a given
-// wait (src/delegation_mcp_timeouts.rs). New file, split from
+// wait (timeouts.rs). New file, split from
 // delegation_mcp.rs.
 
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;

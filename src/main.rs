@@ -1567,18 +1567,6 @@ mod coordination_instructions;
 use coordination_instructions::*;
 mod delegation_mcp;
 use delegation_mcp::*;
-mod delegation_mcp_source_root;
-#[cfg(test)]
-use delegation_mcp_source_root::*;
-mod delegation_mcp_named_root_release;
-
-mod delegation_mcp_timeouts;
-#[cfg(test)]
-use delegation_mcp_timeouts::*;
-mod delegation_mcp_durability_pending;
-#[cfg(test)]
-use delegation_mcp_durability_pending::*;
-mod delegation_mcp_unknown_outcome;
 
 mod pinned_git_read;
 #[cfg(test)]

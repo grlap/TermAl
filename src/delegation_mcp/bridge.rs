@@ -6,7 +6,7 @@
 
 use crate::delegation_mcp::agent_config::normalize_termal_http_base_url;
 use crate::delegation_mcp::arguments::required_path_identifier;
-use crate::delegation_mcp_timeouts::termal_delegation_turn_delivery_budget;
+use crate::delegation_mcp::timeouts::termal_delegation_turn_delivery_budget;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::sync::OnceLock;

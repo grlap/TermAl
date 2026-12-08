@@ -751,7 +751,7 @@ fn mcp_send_preserves_the_explicit_native_locator_without_directory_resolution()
     let target = format!("host:{}::session-2", Uuid::new_v4());
     let expected = target.clone();
     let (base_url, requests, server) =
-        crate::delegation_mcp_tests::spawn_test_mcp_http_server(1, move |request| {
+        crate::delegation_mcp::tests::spawn_test_mcp_http_server(1, move |request| {
             assert_eq!(request.method, "POST");
             assert_eq!(request.path, "/api/sessions/session-parent/mailboxes/send");
             let body: Value = serde_json::from_str(&request.body).unwrap();

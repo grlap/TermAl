@@ -13,9 +13,9 @@ use crate::acceptance::{
 };
 use crate::coordination_instructions::TERMAL_MAILBOX_GUIDANCE;
 use crate::delegation_mcp::federation::federation_status_tool_definition;
-use crate::delegation_mcp_named_root_release::named_root_release_tool_definition;
-use crate::delegation_mcp_source_root::source_root_tool_definition;
-use crate::delegation_mcp_timeouts::termal_delegation_mcp_codex_tool_timeout_secs;
+use crate::delegation_mcp::named_root_release::named_root_release_tool_definition;
+use crate::delegation_mcp::source_root::source_root_tool_definition;
+use crate::delegation_mcp::timeouts::termal_delegation_mcp_codex_tool_timeout_secs;
 use crate::mailbox_test_request::mailbox_test_request_input_schema;
 use serde_json::{Value, json};
 

@@ -683,7 +683,7 @@ async fn serialized_send_results_say_at_send_time_and_the_exact_read_says_curren
     let host_receipt = duplicate.clone();
     let (tool_output, printed) = tokio::task::spawn_blocking(move || {
         let (base_url, _, server) =
-            crate::delegation_mcp_tests::spawn_test_mcp_http_server(1, move |request| {
+            crate::delegation_mcp::tests::spawn_test_mcp_http_server(1, move |request| {
                 assert_eq!(request.path, "/api/sessions/session-parent/mailboxes/send");
                 (202, host_receipt.clone())
             });

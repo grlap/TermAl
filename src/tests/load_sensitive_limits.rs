@@ -2,7 +2,7 @@
 // derived from them must keep. The limits live in their owners
 // (engram_host_adapter.rs, engram_readiness.rs, pinned_git_read.rs,
 // engram_source_roots.rs, acceptance/evaluation_api.rs); the bridge waits in
-// delegation_mcp_timeouts.rs. Exact values belong to those owners.
+// delegation_mcp/timeouts.rs. Exact values belong to those owners.
 use super::*;
 
 #[test]

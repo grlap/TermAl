@@ -400,5 +400,4 @@ fn agent_federation_status(
 }
 
 #[cfg(test)]
-#[path = "../delegation_mcp_federation_tests.rs"]
-mod delegation_mcp_federation_tests;
+mod tests;

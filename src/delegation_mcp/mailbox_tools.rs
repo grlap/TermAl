@@ -10,7 +10,7 @@ use crate::delegation_mcp::arguments::{
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::http::TermalDelegationResponseError;
 use crate::delegation_mcp::projection::mcp_mailbox_messages;
-use crate::delegation_mcp_timeouts::{
+use crate::delegation_mcp::timeouts::{
     DelegationLongCall, termal_delegation_outcome_is_unknown, termal_delegation_unknown_outcome,
 };
 use crate::mailbox_test_request::{MailboxTestRequest, validate_mailbox_test_request};

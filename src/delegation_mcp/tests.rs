@@ -3,10 +3,10 @@
  *
  * This module owns only test support and assertions for the production bridge in
  * `src/delegation_mcp/`; it does not define runtime behavior or public APIs.
- * It intentionally lives beside that production module instead of under
- * `src/tests/`, whose files are declared through `src/tests/mod.rs`. The explicit
+ * It intentionally lives in that production module instead of under
+ * `src/tests/`, whose files are declared through `src/tests/mod.rs`. The
  * placement avoids accidental double compilation and makes the test module's
- * path unambiguous.
+ * path unambiguous. Its child modules are the files of `tests/`.
  */
 
 use super::*;
@@ -17,7 +17,7 @@ use crate::codex::{
     CODEX_CHILD_RELEASE_WAIT_TIMEOUT, CODEX_CHILD_RESULT_FENCE_TIMEOUT,
     CODEX_CHILD_UNARCHIVE_REPLY_TIMEOUT, CODEX_THREAD_RECONCILIATION_REPLY_TIMEOUT,
 };
-use crate::delegation_mcp_timeouts::{
+use crate::delegation_mcp::{
     TermalDelegationUnknownOutcome, termal_delegation_default_wait_span,
     termal_delegation_mcp_codex_tool_timeout,
 };
@@ -44,22 +44,16 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use uuid::Uuid;
 
-#[path = "delegation_spawn_brief_tests.rs"]
 mod spawn_brief;
 
-#[path = "delegation_mcp_evaluation_replay_tests.rs"]
 mod evaluation_replay;
 
-#[path = "delegation_mcp_retired_check_tests.rs"]
 mod retired_checks;
 
-#[path = "delegation_mcp_test_request_tests.rs"]
 mod test_request;
 
-#[path = "delegation_mcp_mailbox_name_tests.rs"]
 mod mailbox_names;
 
-#[path = "delegation_mcp_compact_tools_tests.rs"]
 mod compact_tools;
 
 const TEST_MCP_HTTP_ACCEPT_DEADLINE: Duration = Duration::from_secs(10);

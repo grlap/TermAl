@@ -4,15 +4,15 @@
  * Owns only assertions for `src/coordination_cli.rs`: the argument grammar,
  * exit-code classification, message-source resolution, the root-caller guard,
  * and the exact HTTP contracts the CLI forwards through the delegation MCP
- * bridge. It reuses the local HTTP fixture from `delegation_mcp_tests.rs` so
+ * bridge. It reuses the local HTTP fixture from `delegation_mcp/tests.rs` so
  * CLI and MCP behaviour are proved against the same fake backend. Declared from
- * the production module, like `delegation_mcp_tests.rs`, not from
+ * the production module, like `delegation_mcp/tests.rs`, not from
  * `src/tests/mod.rs`.
  */
 
 use super::*;
 use crate::Mode;
-use crate::delegation_mcp::delegation_mcp_tests::spawn_test_mcp_http_server;
+use crate::delegation_mcp::tests::spawn_test_mcp_http_server;
 use crate::mailbox_status_text::mailbox_send_receipt_note;
 use crate::test_temp_root::TestTempRoot;
 

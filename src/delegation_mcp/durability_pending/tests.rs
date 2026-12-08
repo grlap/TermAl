@@ -1,7 +1,7 @@
 use super::*;
-use crate::delegation_mcp::delegation_mcp_tests::spawn_test_mcp_http_server;
+use crate::delegation_mcp::termal_delegation_outcome_is_unknown;
+use crate::delegation_mcp::tests::spawn_test_mcp_http_server;
 use crate::delegation_mcp::{TermalDelegationMcpBridge, error_is_safe_replay_service_unavailable};
-use crate::delegation_mcp_timeouts::termal_delegation_outcome_is_unknown;
 
 fn pending_bridge_envelope(operation: &str, identity: Value) -> Value {
     json!({

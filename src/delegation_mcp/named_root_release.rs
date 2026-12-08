@@ -4,13 +4,13 @@
 // session, so an agent cannot name another session. Owns only the tool's text
 // and argument shaping. Does not own the release, its rules or its budget
 // (engram_named_root_capacity.rs, engram_named_root_release.rs), the
-// allowance the bridge waits the request out for (delegation_mcp_timeouts.rs),
+// allowance the bridge waits the request out for (timeouts.rs),
 // or the bridge's dispatch, caller classification and tool list
-// (delegation_mcp/, which calls both functions here).
+// (the module's other files, which call both functions here).
 // New module.
 
+use crate::delegation_mcp::timeouts::DelegationLongCall;
 use crate::delegation_mcp::{TermalDelegationMcpBridge, optional_string};
-use crate::delegation_mcp_timeouts::DelegationLongCall;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 

@@ -8,7 +8,7 @@ use crate::coordination_board::{COORDINATION_BOARD_MAX_KEY_BYTES, CoordinationBo
 use crate::delegation_mcp::arguments::{optional_nonempty_string, required_string, required_u64};
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::http::TermalDelegationResponseError;
-use crate::delegation_mcp_timeouts::termal_delegation_outcome_is_unknown;
+use crate::delegation_mcp::timeouts::termal_delegation_outcome_is_unknown;
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 

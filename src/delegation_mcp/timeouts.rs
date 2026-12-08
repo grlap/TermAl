@@ -12,10 +12,10 @@
 // Does not own the server budgets these cover (`pinned_git_read.rs`,
 // `engram_source_roots.rs`, `acceptance/evaluation_api.rs`,
 // `engram_host_adapter.rs`, the Codex child lifecycle constants), the tools
-// that make these calls (`delegation_mcp/`, `delegation_mcp_source_root.rs`),
+// that make these calls (the module's tool handlers and `source_root.rs`),
 // the bridge's ordinary request wrappers
 // and its replay classification and backoff, or the Codex config the tool
-// timeout is written into (`delegation_mcp/`). New module: the follow-up
+// timeout is written into (`agent_config.rs`). New module: the follow-up
 // allowance, the response decoder and the safe-replay POST body moved here
 // from `delegation_mcp.rs` (which was already past its size limit), each
 // taking the wait it names; the rest is new, derived from the doubled
@@ -30,12 +30,12 @@ use crate::codex::{
     CODEX_CHILD_RELEASE_WAIT_TIMEOUT, CODEX_CHILD_RESULT_FENCE_TIMEOUT,
     CODEX_CHILD_UNARCHIVE_REPLY_TIMEOUT, CODEX_THREAD_RECONCILIATION_REPLY_TIMEOUT,
 };
+use crate::delegation_mcp::durability_pending::durability_pending_for_request;
 use crate::delegation_mcp::{
     TERMAL_DELEGATION_MCP_DEFAULT_WAIT_TIMEOUT_MS, TERMAL_DELEGATION_MCP_HTTP_TIMEOUT,
     TermalDelegationApiError, TermalDelegationMcpBridge, TermalDelegationResponseError,
     TermalDelegationTransportError,
 };
-use crate::delegation_mcp_durability_pending::durability_pending_for_request;
 use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
 use crate::engram_named_root_capacity::{
     ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_FLIGHT_WAIT,

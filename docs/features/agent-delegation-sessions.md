@@ -117,7 +117,7 @@ read, which may start at the deadline, and the result read when that read
 finds the delegation finished, 30 seconds each. So the tool timeout, the
 longest of these plus the margin, is always at least 365 seconds. The long
 calls and their budgets are one list in the bridge
-(`delegation_mcp_timeouts.rs`), which both the allowances and the tool
+(`delegation_mcp/timeouts.rs`), which both the allowances and the tool
 timeout come from; the tool timeout also takes in the default wait.
 
 Codex's clock runs from the call, not from when the bridge starts it, and the

@@ -215,5 +215,4 @@ pub(crate) fn mcp_json_rpc_durability_pending_error(
 }
 
 #[cfg(test)]
-#[path = "delegation_mcp_durability_pending_tests.rs"]
-mod delegation_mcp_durability_pending_tests;
+mod tests;

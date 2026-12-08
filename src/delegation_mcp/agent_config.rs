@@ -6,7 +6,7 @@
 // policy. Does not own which session gets which configuration
 // (session_config.rs). New file, split from delegation_mcp.rs.
 
-use crate::delegation_mcp_timeouts::termal_delegation_mcp_codex_tool_timeout_secs;
+use crate::delegation_mcp::timeouts::termal_delegation_mcp_codex_tool_timeout_secs;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Value, json};

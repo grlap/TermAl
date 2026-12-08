@@ -16,11 +16,11 @@ use crate::delegation_mcp::agent_config::{
 use crate::delegation_mcp::arguments::required_string;
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::caller::{tool_requires_delegation_child, tool_requires_root_session};
-use crate::delegation_mcp::http::TermalDelegationApiError;
-use crate::delegation_mcp_durability_pending::{
+use crate::delegation_mcp::durability_pending::{
     TermalDurabilityPendingError, mcp_json_rpc_durability_pending_error,
 };
-use crate::delegation_mcp_unknown_outcome::{
+use crate::delegation_mcp::http::TermalDelegationApiError;
+use crate::delegation_mcp::unknown_outcome::{
     mailbox_unknown_outcome_envelope, mcp_json_rpc_unknown_outcome_error,
 };
 use anyhow::{Context, Result, anyhow, bail};

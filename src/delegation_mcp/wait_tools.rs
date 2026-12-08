@@ -8,7 +8,7 @@ use crate::delegation_mcp::arguments::{
     required_path_identifier_array, required_string,
 };
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
-use crate::delegation_mcp_timeouts::termal_delegation_wait_poll_sleep;
+use crate::delegation_mcp::timeouts::termal_delegation_wait_poll_sleep;
 use crate::test_run_remote_waits::remote_test_run_reference;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};

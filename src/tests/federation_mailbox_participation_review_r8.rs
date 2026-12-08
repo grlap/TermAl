@@ -43,7 +43,7 @@ fn qualified_bridge_listing_preserves_metadata_without_cross_host_or_ambiguous_m
     let directory = json!({"participants":[caller,local,collision,exact,ambiguous,child],"unavailableHosts":[]});
     let expected_path = format!("/api/sessions/{caller_id}/mailboxes/directory?includeRole=true");
     let (base_url, requests, server) =
-        crate::delegation_mcp_tests::spawn_test_mcp_http_server(2, move |request| {
+        crate::delegation_mcp::tests::spawn_test_mcp_http_server(2, move |request| {
             assert_eq!(request.method, "GET");
             if request.path == "/api/state" {
                 (200, snapshot.clone())
@@ -349,7 +349,7 @@ fn offline_bridge_listing(status: u16) {
         {"id":"session-child","name":"Child","parentDelegationId":"delegation-x"},
         {"id":"session-proxy","name":"Projection","remoteId":"remote-x"}],"delegations":[]});
     let (base_url, _, server) =
-        crate::delegation_mcp_tests::spawn_test_mcp_http_server(4, move |request| {
+        crate::delegation_mcp::tests::spawn_test_mcp_http_server(4, move |request| {
             if request.path == "/api/state" {
                 (200, state.clone())
             } else {
@@ -414,7 +414,7 @@ fn offline_bridge_listing(status: u16) {
     assert_eq!(local["preview"], "Existing local work");
     assert_eq!(local["projectId"], "project-local");
     let (base_url, _, server) =
-        crate::delegation_mcp_tests::spawn_test_mcp_http_server(1, |request| {
+        crate::delegation_mcp::tests::spawn_test_mcp_http_server(1, |request| {
             assert_eq!(request.path, "/api/sessions/session-parent/mailboxes/send");
             let body: Value = serde_json::from_str(&request.body).unwrap();
             assert_eq!(body["targetSessionId"], "session-local");
@@ -682,7 +682,7 @@ fn native_address_review_sibling_listing_preserves_canonical_domain_target() {
     let rows = serde_json::to_value(vec![caller, central, sibling]).unwrap();
     let posted = Arc::new(std::sync::Mutex::new(None));
     let captured = posted.clone();
-    let (base_url, _, server) = crate::delegation_mcp_tests::spawn_test_mcp_http_server(
+    let (base_url, _, server) = crate::delegation_mcp::tests::spawn_test_mcp_http_server(
         3,
         move |request| {
             if request.path == "/api/state" {

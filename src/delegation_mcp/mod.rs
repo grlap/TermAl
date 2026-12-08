@@ -8,9 +8,11 @@
 // This file is the module's parent: it declares the child modules, one per
 // area, and re-exports what the rest of termal names. Seventeen children
 // are split from the former single delegation_mcp.rs; projection and
-// federation were sibling files of it. Under cfg(test) the parent also
-// holds the imports the module's test tree (delegation_mcp_tests.rs)
-// takes from its scope.
+// federation were sibling files of it, and so were source_root,
+// named_root_release, timeouts, durability_pending and unknown_outcome,
+// named delegation_mcp_*.rs. Under cfg(test) the parent also holds the
+// imports the module's test tree (tests.rs and tests/) takes from its
+// scope.
 //
 // Children:
 // - capability: the delegation operations outside workspace mutation
@@ -31,15 +33,16 @@
 //   session_tools, board_tools: the tool handlers, by area.
 // - projection: model-facing projections of responses.
 // - federation: the federation status tool.
+// - source_root, named_root_release: the source-root and
+//   named-root-release tools.
+// - timeouts: long-call allowances, and decoding a response or replaying
+//   a POST within a given wait.
+// - durability_pending, unknown_outcome: the typed renderings of a
+//   post-enqueue deadline and of a mailbox call left unknown.
 //
-// Outside this module, on the same bridge: the source-root and
-// named-root-release tools (delegation_mcp_source_root.rs,
-// delegation_mcp_named_root_release.rs), the acceptance evaluation replay
-// tool (acceptance/evaluation_replay.rs), domain mailbox participants
-// (federation_mailbox_bridge.rs), long-call allowances
-// (delegation_mcp_timeouts.rs) and the durability-pending and
-// unknown-outcome renderings (delegation_mcp_durability_pending.rs,
-// delegation_mcp_unknown_outcome.rs).
+// Outside this module, on the same bridge: the acceptance evaluation
+// replay tool (acceptance/evaluation_replay.rs) and domain mailbox
+// participants (federation_mailbox_bridge.rs).
 
 #[cfg(test)]
 use crate::Mode;
@@ -50,13 +53,6 @@ use crate::acceptance::{
 };
 #[cfg(test)]
 use crate::coordination_instructions::TERMAL_MAILBOX_GUIDANCE;
-#[cfg(test)]
-use crate::delegation_mcp_durability_pending::TermalDurabilityPendingError;
-#[cfg(test)]
-use crate::delegation_mcp_timeouts::{
-    DelegationLongCall, termal_delegation_outcome_is_unknown,
-    termal_delegation_turn_delivery_budget,
-};
 #[cfg(test)]
 use crate::wire::{Agent, DelegationWritePolicy};
 #[cfg(test)]
@@ -83,15 +79,20 @@ mod caller;
 mod capability;
 mod compact_tools;
 mod delegation_tools;
+mod durability_pending;
 mod federation;
 mod http;
 mod mailbox_tools;
+mod named_root_release;
 mod projection;
 mod serve;
 mod session_config;
 mod session_tools;
+mod source_root;
 mod spawn;
+mod timeouts;
 mod tool_list;
+mod unknown_outcome;
 mod wait_tools;
 
 // What the rest of termal uses from the child modules.
@@ -118,6 +119,9 @@ pub(crate) use self::serve::{
     mcp_json_rpc_result, mcp_tool_text_result, parse_delegation_mcp_mode_args,
     run_delegation_mcp_bridge_with_options,
 };
+pub(crate) use self::timeouts::{
+    DelegationLongCall, termal_delegation_outcome_is_unknown, termal_delegation_unknown_outcome,
+};
 pub(crate) use self::tool_list::{
     TERMAL_SUBMIT_REVIEW_RESULT_QUALIFIED_TOOL_NAME, TERMAL_SUBMIT_REVIEW_RESULT_TOOL_NAME,
 };
@@ -129,12 +133,12 @@ pub(crate) use self::wait_tools::TERMAL_DELEGATION_MCP_DEFAULT_WAIT_TIMEOUT_MS;
 pub(crate) use self::projection::compact_mcp_spawn_result;
 #[cfg(test)]
 pub(crate) use self::{
-    agent_config::*, caller::*, compact_tools::*, http::*, mailbox_tools::*, serve::*, tool_list::*,
+    agent_config::*, caller::*, compact_tools::*, durability_pending::*, http::*, mailbox_tools::*,
+    serve::*, source_root::*, timeouts::*, tool_list::*,
 };
 // Items only the module's own test tree names, pub(super) in their child.
 #[cfg(test)]
 use self::spawn::*;
 
 #[cfg(test)]
-#[path = "../delegation_mcp_tests.rs"]
-pub(crate) mod delegation_mcp_tests;
+pub(crate) mod tests;

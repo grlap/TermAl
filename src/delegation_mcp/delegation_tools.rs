@@ -5,7 +5,7 @@
 
 use crate::delegation_mcp::arguments::{required_path_identifier, required_string, required_u64};
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
-use crate::delegation_mcp_timeouts::DelegationLongCall;
+use crate::delegation_mcp::timeouts::DelegationLongCall;
 use crate::remote_ssh::encode_uri_component;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
