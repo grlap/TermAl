@@ -1239,9 +1239,9 @@ use engram_host_adapter::*;
 mod engram_store_transient;
 #[cfg(test)]
 use engram_store_transient::*;
-mod engram_control_non_application;
+mod engram_control;
 #[cfg(test)]
-use engram_control_non_application::*;
+use engram_control::*;
 mod engram_session_authority;
 #[cfg(test)]
 use engram_session_authority::*;
@@ -1326,11 +1326,7 @@ use engram_write_places::*;
 mod engram_check_toolchain;
 #[cfg(test)]
 use engram_check_toolchain::*;
-mod engram_control_stderr;
 
-mod engram_control_transport;
-#[cfg(test)]
-use engram_control_transport::*;
 mod engram_readiness;
 use engram_readiness::*;
 #[cfg(test)]

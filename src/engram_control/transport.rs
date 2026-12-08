@@ -14,7 +14,7 @@ use crate::acceptance::{
     encode_engram_control_request, engram_control_response_frame_limit,
 };
 use crate::engram_budget::EngramBudgetClock;
-use crate::engram_control_stderr::{
+use crate::engram_control::stderr::{
     EngramControlStderr, EngramControlStderrObservation, read_engram_control_stderr,
 };
 use crate::engram_held_claims::{

@@ -2,8 +2,7 @@
 // Owns redaction and attribution, not retry policy or authority settlement.
 // Extracted alongside the failure boundaries in engram_host_adapter.rs.
 
-use crate::engram_control_non_application::EngramInvocationApplication;
-use crate::engram_control_transport::EngramControlProcessEvidence;
+use crate::engram_control::{EngramControlProcessEvidence, EngramInvocationApplication};
 use crate::engram_host_adapter::{
     EngramControlRequest, EngramTransportError, EngramTransportErrorKind,
 };

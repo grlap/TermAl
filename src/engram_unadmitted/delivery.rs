@@ -5,7 +5,7 @@
 // readback, never a turn's critical path.
 // New module beside capture.rs.
 
-use crate::engram_control_non_application::EngramInvocationApplication;
+use crate::engram_control::EngramInvocationApplication;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlRequest,
     EngramExecutionSourceBasis, EngramHostAdapter, EngramTransportError, EngramTransportErrorKind,

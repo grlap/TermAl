@@ -3,7 +3,7 @@
 // Owns: protocol serialization, the `EngramControlTransport` seam and its test
 // doubles and deadline-bounded work-service calls.
 // Does not own: the persistent per-session `engram control` process transport
-// (`engram_control_transport.rs`), TermAl's dispatch/termination policy,
+// (`engram_control/transport.rs`), TermAl's dispatch/termination policy,
 // project settings routes, transcript mutation, or delegation lifecycle. Those
 // call this seam only after releasing the global state mutex.
 
@@ -22,9 +22,7 @@ use crate::engram_causal_failure::EngramRemoteApplication;
 use crate::engram_causal_failure::{EngramCausalFailure, engram_causal_unpublished};
 use crate::engram_check_paths::EngramShellDirectory;
 use crate::engram_connection_reset::EngramProjectResetClaim;
-use crate::engram_control_transport::{
-    EngramControlProcessEvidence, ProcessEngramControlTransport,
-};
+use crate::engram_control::{EngramControlProcessEvidence, ProcessEngramControlTransport};
 #[cfg(test)]
 use crate::engram_doctor_deadline_test_seam::{
     test_engram_doctor_deadline_state, test_engram_doctor_fixture_armed_deadline,
@@ -1002,13 +1000,13 @@ pub(crate) struct EngramTransportError {
     pub(crate) process_never_started: bool,
     /// The control transport failed before it handed any byte of this
     /// call's request frame to the control worker, the only writer to the
-    /// process (`engram_control_transport.rs`). The request provably never
+    /// process (`engram_control/transport.rs`). The request provably never
     /// reached Engram, so its remote application is "not started"; unlike
     /// `process_never_started` it says nothing about control availability,
     /// so an exhausted budget or a worker race stays a hold.
     pub(crate) request_never_sent: bool,
     /// The control sidecar this failure was observed on, when the transport
-    /// saw one (`engram_control_transport.rs`); `None` is never filled in.
+    /// saw one (`engram_control/transport.rs`); `None` is never filled in.
     pub(crate) control_process: Option<EngramControlProcessEvidence>,
 }
 
