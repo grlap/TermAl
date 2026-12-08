@@ -1,0 +1,31 @@
+{
+  "id": "01a256b6-d8a2-74a0-a58c-b3fd25ccdd67",
+  "external_ref": null,
+  "title": "Move the work_visualizer_* files under their parent module, src/work_visualizer/",
+  "outcome": "Eighteenth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). main.rs declares four modules of one family one by one: work_visualizer (the Work read boundary), work_visualizer_types, work_visualizer_process and work_visualizer_detail. src/work_visualizer.rs becomes the parent src/work_visualizer/mod.rs, and the three others become its private children types, process and detail. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: src/work_memories.rs and the test files of src/tests/. Based on the workspace_watch move (w-4c8e741d2f38).",
+  "acceptance": [
+    "src/work_visualizer.rs is src/work_visualizer/mod.rs, and the three work_visualizer_*.rs files main.rs declared are its private children types, process and detail in src/work_visualizer/; main.rs no longer declares or globs them and declares only the parent; the parent declares its children and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

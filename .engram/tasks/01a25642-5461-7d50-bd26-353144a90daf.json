@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The five federation_prompt_*.rs files are the private children of src/federation_prompt/ (mod.rs declares them and re-exports by name the 5 names production code outside takes; 26 top-level names hidden and listed in the commit message). Landed as a4de7da454014c59acb66b65ecfd06d748ad62dc on origin/master after a clean review pair (r2) and FULL test-5f2f9a86-0842-49bb-89d5-ee5ea2ba6195 PASS on the exact commit; closure check test-a5e24b1d-a86b-4b78-bdca-f76e13925221 33/0/0; independent evaluation delegation-242be6d1-be34-4b73-87f3-1e8cd2f1c8da passed all 3 criteria. Evidence note 4f0144e627554f229263ab3e13d7aef5.",
+    "completed_at": "2026-12-08T17:31:35.314606600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
