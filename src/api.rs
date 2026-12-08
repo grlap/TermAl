@@ -14,8 +14,9 @@ turn normalization layer lives in turns.rs.
 
 use crate::acp::set_acp_turn_active;
 use crate::engram_control_mode::session_resource_reset_in_progress;
-use crate::engram_named_root_binding::engram_turn_root_capture_explained_locked;
-use crate::engram_named_root_reclamation::acknowledge_engram_root_retirements_locked;
+use crate::engram_named_root::{
+    acknowledge_engram_root_retirements_locked, engram_turn_root_capture_explained_locked,
+};
 use crate::engram_queued_admission::DeferredTurnHandoff;
 use crate::engram_readiness::{EngramReadinessLimiter, acquire_engram_readiness};
 use crate::engram_source_roots::{

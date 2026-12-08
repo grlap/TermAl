@@ -24,7 +24,7 @@ use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
     EngramControlWorkBinding,
 };
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::{
     EngramNamedRootState, EngramWorkNamingHistory, engram_named_at_matches,
 };
 use crate::engram_root_authority::{

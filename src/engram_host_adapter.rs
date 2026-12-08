@@ -42,13 +42,13 @@ use crate::engram_mcp_config::{
     ENGRAM_ACTOR_CONTEXT_ENV, ENGRAM_ACTOR_ID_ENV, ENGRAM_HOME_ENV, ENGRAM_SESSION_ID_ENV,
 };
 #[cfg(test)]
-use crate::engram_named_root_binding::count_engram_binding_target_build;
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::TestEngramNamedRoots;
+#[cfg(test)]
+use crate::engram_named_root::count_engram_binding_target_build;
+use crate::engram_named_root::{
     EngramNamedRootEndReason, EngramNamedRootKind, EngramNamedRootState, EngramRootReadFence,
     EngramSourceRootState,
 };
-#[cfg(test)]
-use crate::engram_named_root_test_transport::TestEngramNamedRoots;
 use crate::engram_readiness::{run_engram_readiness, validate_engram_readiness};
 #[cfg(test)]
 use crate::engram_readiness_test_seam::{

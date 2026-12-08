@@ -24,7 +24,7 @@ use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
     EngramTransportErrorKind,
 };
-use crate::engram_named_root_binding::engram_work_naming_change;
+use crate::engram_named_root::engram_work_naming_change;
 use crate::engram_source_roots::{
     AcceptanceEvaluationSourceClaim, acceptance_evaluation_claim_named_since,
     acceptance_evaluation_other_claim_named_since,

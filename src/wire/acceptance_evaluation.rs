@@ -9,7 +9,7 @@ use crate::acceptance::{
     deserialize_acceptance_optional_source_id,
 };
 use crate::engram_host_adapter::EngramAuthorityStoreKey;
-use crate::engram_named_root_binding::EngramWorkNamingToken;
+use crate::engram_named_root::EngramWorkNamingToken;
 use crate::engram_source_id::EngramSourceId;
 use crate::engram_source_roots::{AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot};
 use serde::{Deserialize, Serialize};

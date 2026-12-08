@@ -28,7 +28,7 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramCliOutput, EngramConnectionConfig, EngramTransportError,
     is_lowercase_hex, is_lowercase_sha256,
 };
-use crate::engram_named_root_binding::EngramWorkNamingToken;
+use crate::engram_named_root::EngramWorkNamingToken;
 use crate::engram_source_id::EngramSourceId;
 use crate::engram_source_roots::{
     ACCEPTANCE_EVALUATION_AUTHORITY_IN_FLIGHT, ACCEPTANCE_EVALUATION_IN_FLIGHT_RETRIES,

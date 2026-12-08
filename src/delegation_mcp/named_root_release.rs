@@ -3,7 +3,7 @@
 // `POST /api/sessions/{id}/engram-named-root-release` as the serving
 // session, so an agent cannot name another session. Owns only the tool's text
 // and argument shaping. Does not own the release, its rules or its budget
-// (engram_named_root_capacity.rs, engram_named_root_release.rs), the
+// (engram_named_root/capacity.rs, engram_named_root/release.rs), the
 // allowance the bridge waits the request out for (timeouts.rs),
 // or the bridge's dispatch, caller classification and tool list
 // (the module's other files, which call both functions here).
@@ -47,7 +47,7 @@ impl TermalDelegationMcpBridge {
     }
 }
 
-/// `termal_release_named_root` (engram_named_root_capacity.rs).
+/// `termal_release_named_root` (engram_named_root/capacity.rs).
 pub(crate) fn named_root_release_tool_definition() -> Value {
     json!({
         "name": "termal_release_named_root",

@@ -23,7 +23,7 @@ use crate::engram_host_adapter::{
     EngramTransportError,
 };
 #[cfg(test)]
-use crate::engram_named_root_binding::EngramSourceRootState;
+use crate::engram_named_root::EngramSourceRootState;
 use crate::engram_observation_source::{
     engram_observation_identity_valid, engram_observation_same_source,
     engram_observation_source_formats_match,

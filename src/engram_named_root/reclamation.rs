@@ -6,15 +6,15 @@ use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::binding::{
     EngramNamedRootReadResponse, EngramNamedRootState, EngramRootRetirement,
     engram_named_root_read_obsoletes, engram_root_journal,
 };
-use crate::engram_named_root_capacity::{
+use crate::engram_named_root::capacity::{
     engram_named_root_retire_claim_journal_locked, engram_named_root_session_present,
     engram_root_claim_retirement_reason,
 };
-use crate::engram_named_root_release::{
+use crate::engram_named_root::release::{
     engram_named_root_claim_holder, engram_named_root_own_session_authorized,
     engram_named_root_session_held_claim, engram_named_root_status_line,
     engram_named_root_status_locked, engram_named_root_unacknowledged_releases,
@@ -73,11 +73,11 @@ pub(crate) struct EngramRootReclamationSchedule {
     /// one each and never more than the named-root capacity: diagnostic only.
     pub(crate) attempts: Vec<EngramRootPassAttempt>,
     /// Claims whose canonical read Engram refused as no longer their run's
-    /// claim (engram_named_root_capacity.rs): runtime only, so a restart
+    /// claim (capacity.rs): runtime only, so a restart
     /// reads them again before any disposition.
     pub(crate) refused_claims: Vec<(EngramAuthorityStoreKey, String)>,
     /// Roots the disposition pass examined and kept, until when it leaves
-    /// them alone (engram_named_root_capacity.rs).
+    /// them alone (capacity.rs).
     pub(crate) disposition_cooldowns: Vec<(EngramWorkSourceRoot, std::time::Instant)>,
 }
 
@@ -212,9 +212,8 @@ pub(crate) fn engram_root_pass_attempt_text(
     })
 }
 
-#[path = "engram_root_reclamation_snapshot.rs"]
-mod engram_root_reclamation_snapshot;
-pub(crate) use engram_root_reclamation_snapshot::*;
+mod snapshot;
+pub(crate) use snapshot::*;
 
 #[cfg(test)]
 thread_local! {
@@ -698,7 +697,7 @@ pub(crate) fn engram_retire_exact_root_locked(
     proof: &EngramNamedRootReadResponse,
 ) {
     // A run fact first; otherwise the read claim's own state
-    // (engram_named_root_capacity.rs) may show the claim closed, judging a
+    // (capacity.rs) may show the claim closed, judging a
     // lapse only while no session holds a binding for it.
     let naming_session_present = engram_named_root_session_present(inner, &root.named_by_session);
     // A naming session kept aside at restore may still hold the claim, and
@@ -822,7 +821,7 @@ impl AppState {
         #[cfg(test)]
         engram_root_reclamation_planning_boundary("selected", &plan);
         // A disposition that is due runs in the same flight even when no
-        // canonical read is planned (engram_named_root_capacity.rs).
+        // canonical read is planned (capacity.rs).
         if plan.is_empty() && !snapshot.disposition_due(now) {
             return "no eligible reclamation pass was scheduled";
         }
@@ -925,7 +924,7 @@ impl AppState {
         }
         // Inside the same flight: legacy and claim-refused roots by their
         // recorded rule, reading an item's tracker lifecycle through the Work
-        // host reader when it decides (engram_named_root_capacity.rs).
+        // host reader when it decides (capacity.rs).
         // Its budget runs from this pass's start, so the whole flight stays
         // within a release's wait for it.
         self.run_engram_named_root_disposition_pass(started, &|root| {
@@ -1030,7 +1029,7 @@ impl AppState {
         let scheduled = self.schedule_engram_root_reclamation(true);
         let now = self.engram_budget_clock().now();
         let inner = self.inner.lock().expect("state mutex poisoned");
-        // One row per retained root (engram_named_root_release.rs), so an
+        // One row per retained root (release.rs), so an
         // operator can route an own-clear or an audited release.
         let retained = engram_named_root_status_locked(&inner, now)
             .iter()

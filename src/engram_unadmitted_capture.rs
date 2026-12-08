@@ -16,9 +16,7 @@ use crate::engram_host_adapter::{
     EngramControlWorkBinding, EngramExecutionOutcome, EngramExecutionSourceBasis,
     EngramTransportError, describe_engram_work_binding,
 };
-use crate::engram_named_root_binding::{
-    EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
-};
+use crate::engram_named_root::{EngramNamedRootState, EngramRootCapture, EngramSourceRootState};
 use crate::engram_observation_source::{
     engram_observation_same_source, engram_observation_source_formats_match,
 };

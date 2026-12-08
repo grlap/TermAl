@@ -3,7 +3,7 @@
 // does not delete artifacts, mint credit, poll work or introduce an archive.
 
 use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramControlWorkBinding};
-use crate::engram_named_root_binding::EngramNamedRootReadResponse;
+use crate::engram_named_root::EngramNamedRootReadResponse;
 use crate::engram_verification_record::TestRunVerificationAck;
 use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::sse_broadcast::PersistDispatch;

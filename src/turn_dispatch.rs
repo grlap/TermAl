@@ -73,7 +73,7 @@ use crate::engram_mcp_config::{
     engram_mcp_runtime_config_for_session_locked, is_local_root_claude_locked,
     session_is_acceptance_evaluator_child_locked, session_is_read_only_delegation_child_locked,
 };
-use crate::engram_named_root_release::mark_stale_other_claim_holders_unheld_locked;
+use crate::engram_named_root::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source_roots::{
     engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,

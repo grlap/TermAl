@@ -5,7 +5,7 @@
 // refusal and by a read-only route, and an explicit release of an exact
 // selection that never touches a live claim.
 // Does not own the automatic reclamation pass or its canonical proof rule
-// (engram_named_root_reclamation.rs), naming itself (engram_source_roots.rs),
+// (reclamation.rs), naming itself (engram_source_roots.rs),
 // or producer events: a release creates none.
 // New module.
 
@@ -13,13 +13,13 @@ use crate::api::{api_json_rejection, run_blocking_api};
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
-use crate::engram_named_root_binding::engram_root_journal;
-use crate::engram_named_root_capacity::{
+use crate::engram_named_root::binding::engram_root_journal;
+use crate::engram_named_root::capacity::{
     ENGRAM_NAMED_ROOT_OWN_ROUTE, ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET,
     engram_named_root_disposition_text, engram_named_root_release_missing_fields,
     engram_named_root_run_retired,
 };
-use crate::engram_named_root_reclamation::{
+use crate::engram_named_root::reclamation::{
     EngramRootReclamationRoute, engram_named_root_current_owner, engram_named_root_retired_by,
     engram_root_pass_attempt_text, engram_root_reclamation_emit,
     engram_root_reclamation_idle_owner, engram_root_reclamation_reader_exists,
@@ -1293,7 +1293,7 @@ impl AppState {
 
     /// `release_engram_named_root`, where `own_session` is set when the
     /// caller is the root's naming session releasing its own root
-    /// (engram_named_root_capacity.rs): its own turn does not hold the
+    /// (capacity.rs): its own turn does not hold the
     /// release back, and the audit records route `own`. Every release takes
     /// the single reclamation flight first, so it never races the automatic
     /// pass. A proven refusal is a conflict; an enqueued fence deadline is

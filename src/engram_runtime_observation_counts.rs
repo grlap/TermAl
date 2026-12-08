@@ -4,7 +4,7 @@
 
 use crate::api::run_blocking_api;
 use crate::engram_host_adapter::{EngramControlWorkBinding, EngramTransportError};
-use crate::engram_named_root_binding::EngramNamedRootState;
+use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_source_roots::engram_named_predecessor_status;
 use crate::engram_unadmitted_delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,

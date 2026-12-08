@@ -25,9 +25,10 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramHostAdapter, EngramRetiredWorkAuthorityGrant,
 };
 use crate::engram_import_reconciliation::EngramImportReconciliationState;
-use crate::engram_named_root_binding::{EngramNamedRootJournal, EngramWorkNamingHistory};
-use crate::engram_named_root_reclamation::EngramRootReclamationSchedule;
-use crate::engram_named_root_release::EngramNamedRootReleaseAudit;
+use crate::engram_named_root::{
+    EngramNamedRootJournal, EngramNamedRootReleaseAudit, EngramRootReclamationSchedule,
+    EngramWorkNamingHistory,
+};
 use crate::engram_retained_run_settlement::EngramRetainedRunReads;
 use crate::engram_session_obligations::EngramSessionObligationLedger;
 #[cfg(test)]
@@ -192,7 +193,7 @@ pub(crate) struct StateInner {
     pub(crate) test_engram_named_root_journal_limit: Option<usize>,
     pub(crate) engram_work_naming_history: PersistTracked<Vec<EngramWorkNamingHistory>>,
     /// The operator releases of retained named roots, newest last
-    /// (`engram_named_root_release.rs`), persisted as their audit.
+    /// (`engram_named_root/release.rs`), persisted as their audit.
     pub(crate) engram_named_root_release_audit: PersistTracked<Vec<EngramNamedRootReleaseAudit>>,
     pub(crate) engram_source_sightings: PersistTracked<Vec<EngramSourceSightingOwner>>,
     pub(crate) engram_root_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,

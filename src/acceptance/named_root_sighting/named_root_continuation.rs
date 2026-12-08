@@ -12,9 +12,7 @@ use crate::engram_control_mode::{
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
 };
-use crate::engram_named_root_binding::{
-    EngramNamedRootState, engram_root_capture_explained_locked,
-};
+use crate::engram_named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_root_authority::engram_authority_work_unresolved_reason;
 use crate::engram_source_roots::{

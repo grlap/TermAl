@@ -6,7 +6,7 @@ use super::engram_work_source_root_for_claim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
 };
-use crate::engram_named_root_binding::EngramNamedRootState;
+use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_root_authority::engram_authority_work_unresolved;
 use crate::engram_unadmitted_capture::{EngramRuntimeClosingJob, EngramRuntimeClosingScope};
 use crate::engram_unadmitted_delivery::{

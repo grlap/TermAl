@@ -12,7 +12,7 @@ use crate::engram_host_adapter::{
 use crate::engram_host_adapter::{
     EngramControlErrorBody, EngramControlRequest, EngramTransportErrorKind,
 };
-use crate::engram_named_root_binding::{EngramNamedRootReadPosition, EngramSourceRootState};
+use crate::engram_named_root::{EngramNamedRootReadPosition, EngramSourceRootState};
 use crate::engram_observation_source::engram_observation_stored_identity_valid;
 #[cfg(test)]
 use crate::engram_observation_source::{

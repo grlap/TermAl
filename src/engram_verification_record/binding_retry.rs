@@ -5,7 +5,7 @@ use crate::engram_budget::EngramBudgetClock;
 use crate::engram_host_adapter::{
     EngramConnectionConfig, EngramControlRequest, EngramTransportErrorKind, parse_engram_result,
 };
-use crate::engram_named_root_binding::{EngramNamedRootReadResponse, EngramNamedRootState};
+use crate::engram_named_root::{EngramNamedRootReadResponse, EngramNamedRootState};
 use crate::engram_verification_record::progress::{
     EngramVerificationRecordFrozen, EngramVerificationRecordLink, EngramVerificationRecordPending,
     EngramVerificationRecordRoute, EngramVerificationRecordStep, TestRunVerificationAck,

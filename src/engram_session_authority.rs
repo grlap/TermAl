@@ -11,7 +11,7 @@
 // and delegation chain, project reset access, local remote, disabled reason,
 // control enabled, binary path and home present) and the reader view. Does
 // not own building the transport target (the builders), what reclamation
-// does with an eligible reader (engram_named_root_reclamation.rs), or any
+// does with an eligible reader (engram_named_root/reclamation.rs), or any
 // comparison of a reader's connection, which still needs a full target. New
 // module, split from the builders' shared prefix in engram_host_adapter.rs.
 

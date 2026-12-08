@@ -5,7 +5,7 @@
 
 use crate::engram_held_claims::{EngramBindingPreference, select_engram_held_binding};
 use crate::engram_host_adapter::{EngramControlRequest, EngramTransportError, parse_engram_result};
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::{
     EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
     engram_named_at_matches,
 };

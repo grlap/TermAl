@@ -1,5 +1,5 @@
 // Owns the regressions for the named-root capacity rules
-// (src/engram_named_root_capacity.rs): a root whose claim Engram shows
+// (src/engram_named_root/capacity.rs): a root whose claim Engram shows
 // closed is retired canonically, a live claim's root never is; legacy and
 // claim-refused roots are disposed of by a recorded automatic rule; a naming
 // session releases its own root mid-turn; and a release under a running pass

@@ -50,7 +50,7 @@ use crate::engram_host_adapter::{
     EngramSessionState, sha256_hex,
 };
 use crate::engram_launcher_stages::engram_launcher_output_ran_no_stage;
-use crate::engram_named_root_binding::{EngramRootCapture, engram_turn_root_capture_locked};
+use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locked};
 use crate::engram_one_call::{
     EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
     engram_uncredited_test_line,

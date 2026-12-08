@@ -74,7 +74,7 @@ use crate::engram_host_adapter::{
     run_engram_cli_command_with_lock_retry, run_engram_json_command_with_lock_retry,
 };
 use crate::engram_host_launch::engram_host_workdir;
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::{
     EngramNamedRootKind, EngramRootCapture, EngramRootRetirement, EngramWorkNamingBound,
     EngramWorkNamingChange, EngramWorkNamingToken, engram_root_capture_locked, engram_root_journal,
     engram_work_authority_transition_in_flight, engram_work_naming_change,

@@ -1,5 +1,5 @@
 // Owns the regressions for the operator view of the global named-root table
-// and its audited release (src/engram_named_root_release.rs): every retained
+// and its audited release (src/engram_named_root/release.rs): every retained
 // root names its naming session, claim binding, run association, reclamation
 // status and last known run state, in the capacity refusal and the read-only
 // view; a release frees exactly one stale root and never a live claim's.

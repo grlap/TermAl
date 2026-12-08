@@ -5,17 +5,16 @@
 // the bounded background reads at host startup and at turn opening, and the
 // naming's report of runs that stay retained. Does not own the canonical read
 // or the recovery batch (engram_root_authority.rs) or the naming history itself
-// (engram_named_root_binding.rs). New module.
+// (engram_named_root/binding.rs). New module.
 
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramTransportError,
     EngramTransportErrorKind, engram_project_for_session_locked,
 };
-use crate::engram_named_root_binding::{
-    EngramNamedRootEvent, EngramNamedRootJournal, EngramNamedRootState, EngramRootReconciliation,
-    EngramRootRetirement, EngramWorkNamingHistory,
+use crate::engram_named_root::{
+    EngramNamedRootEvent, EngramNamedRootJournal, EngramNamedRootState, EngramRootReaderSnapshot,
+    EngramRootReconciliation, EngramRootRetirement, EngramWorkNamingHistory,
 };
-use crate::engram_named_root_reclamation::EngramRootReaderSnapshot;
 use crate::engram_root_authority::{
     EngramAuthorityPhase, engram_retain_recovery_run, engram_root_recovery_readers,
     engram_same_recovery_run,

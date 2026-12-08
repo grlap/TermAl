@@ -9,10 +9,10 @@ use crate::engram_host_adapter::{
     EngramControlRequest, EngramControlWorkBinding, EngramExecutionSourceBasis,
     EngramTransportError, engram_project_for_session_locked, parse_engram_result,
 };
-use crate::engram_named_root_journal::{
+use crate::engram_named_root::journal::{
     engram_compact_root_journal, engram_compact_root_journal_with_census,
 };
-use crate::engram_named_root_reclamation::EngramNamedRootRetirementNotice;
+use crate::engram_named_root::reclamation::EngramNamedRootRetirementNotice;
 use crate::engram_retained_run_settlement::EngramRetiredRecoveryRun;
 use crate::engram_root_authority::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAcknowledgedRootGuard, EngramAuthorityPhase,
@@ -93,7 +93,7 @@ pub(crate) struct EngramNamedRootReadResponse {
     pub(crate) named_root: EngramNamedRootState,
     pub(crate) latest_event: Option<EngramNamedRootReadEvent>,
     pub(crate) read_cut: EngramNamedRootReadPosition,
-    /// The read claim's own state (engram_named_root_capacity.rs). Older
+    /// The read claim's own state (capacity.rs). Older
     /// Engram builds do not send it; its absence proves nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) claim: Option<EngramNamedRootReadClaim>,

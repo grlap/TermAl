@@ -41,7 +41,7 @@ use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramSessionState;
-use crate::engram_named_root_binding::{EngramRootRetirement, engram_root_journal};
+use crate::engram_named_root::{EngramRootRetirement, engram_root_journal};
 use crate::engram_retained_run_settlement::engram_run_retired;
 use crate::engram_source_observation_removal::source_observation_removal_set;
 use crate::engram_source_roots::engram_end_orphaned_work_source_roots;

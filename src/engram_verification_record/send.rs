@@ -9,7 +9,7 @@ use crate::engram_host_adapter::{
     EngramEffect, EngramExecutionObservationInput, EngramExecutionOutcome,
     EngramExecutionSourceBasis, EngramTransportErrorKind, parse_engram_result, sha256_hex,
 };
-use crate::engram_named_root_binding::EngramSourceRootState;
+use crate::engram_named_root::EngramSourceRootState;
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordCheckKind,
     EngramVerificationRecordCheckOutcome, EngramVerificationRecordInput,

@@ -7,7 +7,7 @@ use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_declared_tests::EngramDeclaredBinding;
 use crate::engram_host::EngramRecorderObservation;
 use crate::engram_host_adapter::{EngramExecutionOutcome, engram_project_for_session_locked};
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::{
     EngramRootCapture, engram_root_capture_locked, engram_turn_root_capture_locked,
 };
 use crate::engram_reported_ends::engram_carry_running_codex_checks;

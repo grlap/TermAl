@@ -14,7 +14,7 @@ use crate::engram_host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramCliOutput,
     EngramConnectionConfig, EngramControlRequest, EngramTransportError,
 };
-use crate::engram_named_root_binding::EngramSourceRootState;
+use crate::engram_named_root::EngramSourceRootState;
 use crate::engram_source_command::{
     ENGRAM_SOURCE_COMMAND_BUDGET, EngramSourcePhasePlan, engram_source_now,
 };

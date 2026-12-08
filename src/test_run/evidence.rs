@@ -7,7 +7,7 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionObservationInput,
     EngramExecutionOutcome, EngramExecutionSourceBasis,
 };
-use crate::engram_named_root_binding::EngramNamedRootReadResponse;
+use crate::engram_named_root::EngramNamedRootReadResponse;
 use crate::state::{AppState, StateInner};
 use crate::test_run::history_store::TestRunLifecycleKey;
 #[cfg(test)]

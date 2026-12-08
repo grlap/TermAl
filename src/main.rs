@@ -1465,11 +1465,13 @@ mod engram_source_roots;
 use engram_source_roots::*;
 mod engram_naming_source;
 
-mod engram_named_root_binding;
+mod engram_named_root;
 #[cfg(test)]
-use engram_named_root_binding::*;
-mod engram_named_root_journal;
-use engram_named_root_journal::*;
+use engram_named_root::*;
+use engram_named_root::{
+    get_engram_root_journal_diagnostics, list_engram_named_roots, release_engram_named_root,
+    release_own_engram_named_root_route,
+};
 mod engram_root_capture_reason;
 #[cfg(test)]
 use engram_root_capture_reason::*;
@@ -1479,17 +1481,6 @@ use engram_root_authority::*;
 mod engram_retained_run_settlement;
 #[cfg(test)]
 use engram_retained_run_settlement::*;
-mod engram_named_root_reclamation;
-#[cfg(test)]
-use engram_named_root_reclamation::*;
-mod engram_named_root_release;
-use engram_named_root_release::*;
-mod engram_named_root_capacity;
-use engram_named_root_capacity::*;
-#[cfg(test)]
-mod engram_named_root_test_transport;
-#[cfg(test)]
-use engram_named_root_test_transport::*;
 mod bounded_read_cleanup;
 #[cfg(test)]
 use bounded_read_cleanup::*;

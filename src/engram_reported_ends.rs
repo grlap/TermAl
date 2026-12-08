@@ -49,7 +49,7 @@ use crate::engram_launcher_stages::engram_focused_stage_line_missing;
 use crate::engram_launcher_stages::{
     engram_launcher_output_ran_no_stage, engram_launcher_output_test_stages,
 };
-use crate::engram_named_root_binding::EngramRootCapture;
+use crate::engram_named_root::EngramRootCapture;
 use crate::engram_trx_artifact::engram_declared_result;
 use crate::engram_turn_checks::{
     EngramBasisCapture, EngramCapture, EngramTurnCheck, EngramTurnCheckEnd, EngramVerificationKind,

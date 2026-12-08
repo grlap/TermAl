@@ -37,10 +37,8 @@ use crate::delegation_mcp::{
     TermalDelegationTransportError,
 };
 use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
-use crate::engram_named_root_capacity::{
+use crate::engram_named_root::{
     ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_FLIGHT_WAIT,
-};
-use crate::engram_named_root_release::{
     ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET,
 };
 use crate::engram_source_roots::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;

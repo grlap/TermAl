@@ -5,7 +5,7 @@
 use super::{runtime_observation_same_root, runtime_observation_scope_changed};
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramControlRequest, EngramTransportError, parse_engram_result};
-use crate::engram_named_root_binding::EngramNamedRootReadResponse;
+use crate::engram_named_root::EngramNamedRootReadResponse;
 use crate::engram_root_authority::engram_authority_work_unresolved;
 use crate::engram_unadmitted_capture::{
     EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,

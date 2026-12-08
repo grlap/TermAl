@@ -32,20 +32,15 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramExecutionSourceBasis, EngramSessionState,
     engram_project_for_session_locked,
 };
-use crate::engram_named_root_binding::{
-    EngramAcknowledgedRootBinding, EngramNamedRootEndReason, EngramNamedRootEvent,
-    EngramNamedRootKind, EngramNamedRootState, EngramRootIntentAssociation, EngramRootReadFence,
-    EngramRootRetirement, EngramWorkNamingChange, EngramWorkNamingToken, engram_named_at_matches,
-    engram_root_event_matches_state, engram_root_journal, engram_root_retirement_for_state,
-    engram_work_naming_change,
-};
-use crate::engram_named_root_reclamation::{
-    ENGRAM_ROOT_RECLAMATION_INTERVAL, engram_completed_own_root_clear_locked,
-    engram_named_root_capacity, engram_root_pass_attempt_text,
-};
-use crate::engram_named_root_release::{
-    engram_named_root_association, engram_named_root_own_session_authorized,
-    engram_named_root_reclamation_text, mark_stale_other_claim_holders_unheld_locked,
+use crate::engram_named_root::{
+    ENGRAM_ROOT_RECLAMATION_INTERVAL, EngramAcknowledgedRootBinding, EngramNamedRootEndReason,
+    EngramNamedRootEvent, EngramNamedRootKind, EngramNamedRootState, EngramRootIntentAssociation,
+    EngramRootReadFence, EngramRootRetirement, EngramWorkNamingChange, EngramWorkNamingToken,
+    engram_completed_own_root_clear_locked, engram_named_at_matches, engram_named_root_association,
+    engram_named_root_capacity, engram_named_root_own_session_authorized,
+    engram_named_root_reclamation_text, engram_root_event_matches_state, engram_root_journal,
+    engram_root_pass_attempt_text, engram_root_retirement_for_state, engram_work_naming_change,
+    mark_stale_other_claim_holders_unheld_locked,
 };
 use crate::engram_one_call::{engram_one_call_offered_up_front, engram_one_call_reads};
 use crate::engram_retained_run_settlement::engram_retained_runs_notice_locked;
@@ -886,7 +881,7 @@ pub(crate) fn acceptance_evaluation_root_changed_locked(
 }
 
 /// What an in-flight refusal adds once the automatic pass has attempted the
-/// same-binding root (engram_named_root_reclamation.rs). Diagnostic only:
+/// same-binding root (engram_named_root/reclamation.rs). Diagnostic only:
 /// it changes no classification, status code, retry count, wait or deadline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AcceptanceEvaluationInFlightContext {

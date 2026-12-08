@@ -4,7 +4,7 @@
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramExecutionSourceBasis;
-use crate::engram_named_root_binding::{EngramNamedRootState, EngramSourceRootState};
+use crate::engram_named_root::{EngramNamedRootState, EngramSourceRootState};
 use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
 use crate::engram_unadmitted_capture::{EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope};
 use crate::engram_unadmitted_lifecycle::RegisteredCheckNotice;

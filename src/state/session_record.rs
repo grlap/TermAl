@@ -16,7 +16,7 @@ use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramSessionState,
 };
-use crate::engram_named_root_binding::EngramNamedRootState;
+use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_source_roots::EngramPendingNamingSelection;
 use crate::engram_unadmitted_capture::EngramRuntimeObservedTurn;
 use crate::federation_mailbox::FederationMailboxBinding;

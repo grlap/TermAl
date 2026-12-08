@@ -6,9 +6,7 @@
 
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramExecutionSourceBasis};
-use crate::engram_named_root_binding::{
-    EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
-};
+use crate::engram_named_root::{EngramNamedRootState, EngramRootCapture, EngramSourceRootState};
 use crate::engram_source_id::EngramSourceId;
 use crate::engram_source_roots::EngramBasisPlace;
 use crate::engram_unadmitted_capture::{

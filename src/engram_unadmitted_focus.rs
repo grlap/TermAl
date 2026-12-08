@@ -10,12 +10,11 @@ use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::{
     EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding, parse_engram_result,
 };
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::{
     EngramNamedRootKind, EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture,
     EngramSourceRootState, engram_named_at_matches, engram_root_capture_explained_locked,
-    engram_root_journal,
+    engram_root_journal, mark_stale_other_claim_holders_unheld_locked,
 };
-use crate::engram_named_root_release::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram_root_authority::{
     engram_authority_work_unresolved, engram_learn_canonical_history,
     engram_proof_keeps_acknowledged_history, engram_same_recovery_run,

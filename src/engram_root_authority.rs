@@ -8,28 +8,22 @@ use crate::engram_host_adapter::{
     parse_engram_result,
 };
 #[cfg(test)]
-use crate::engram_named_root_binding::TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ;
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ;
+#[cfg(test)]
+use crate::engram_named_root::engram_root_reclamation_planning_boundary;
+use crate::engram_named_root::{
     EngramNamedRootJournal, EngramNamedRootKind, EngramNamedRootReadPosition,
     EngramNamedRootReadResponse, EngramNamedRootReceipt, EngramNamedRootState,
-    EngramRootReconciliation, EngramRootRetirement, EngramWorkNamingHistory,
-    engram_named_at_matches, engram_root_journal,
-};
-use crate::engram_named_root_capacity::{
-    engram_named_root_read_refusal_closes_claim, engram_named_root_record_refused_claim_locked,
-    engram_named_root_session_present, engram_root_claim_retirement_reason,
-};
-use crate::engram_named_root_journal::engram_compact_root_journal;
-#[cfg(test)]
-use crate::engram_named_root_reclamation::engram_root_reclamation_planning_boundary;
-use crate::engram_named_root_reclamation::{
     EngramReclamationSession, EngramRootReaderSnapshot, EngramRootReclamationRoute,
+    EngramRootReconciliation, EngramRootRetirement, EngramWorkNamingHistory,
+    engram_compact_root_journal, engram_named_at_matches, engram_named_root_claim_holder,
     engram_named_root_current_binding, engram_named_root_current_owner,
-    engram_publish_root_retirements_locked, engram_retire_exact_root_locked,
+    engram_named_root_read_refusal_closes_claim, engram_named_root_record_refused_claim_locked,
+    engram_named_root_session_present, engram_publish_root_retirements_locked,
+    engram_retire_exact_root_locked, engram_root_claim_retirement_reason, engram_root_journal,
     engram_root_reclamation_emit, engram_root_reclamation_route_current,
     engram_root_retirement_reason,
 };
-use crate::engram_named_root_release::engram_named_root_claim_holder;
 use crate::engram_retained_run_settlement::{
     ENGRAM_STORE_INTEGRITY_ALARM, EngramNamedRootReadRefusal, EngramRetainedRunConsole,
     engram_named_root_read_refusal, engram_recovery_run_held_locked,
@@ -1446,7 +1440,7 @@ impl AppState {
             };
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             // Engram refusing the read because a newer claim replaced this one
-            // is the disposition pass's proof (engram_named_root_capacity.rs).
+            // is the disposition pass's proof (engram_named_root/capacity.rs).
             if result
                 .as_ref()
                 .err()

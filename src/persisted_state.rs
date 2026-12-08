@@ -33,13 +33,11 @@ use crate::engram_host_adapter::{
     EngramHostAdapter, EngramRetiredWorkAuthorityGrant, EngramSessionState,
 };
 use crate::engram_import_reconciliation::EngramImportReconciliationState;
-use crate::engram_named_root_binding::{
-    EngramNamedRootEndReason, EngramNamedRootJournal, EngramWorkNamingHistory,
-    engram_queue_root_cleanup, engram_record_naming_history, engram_root_journal,
-};
-use crate::engram_named_root_reclamation::EngramRootReclamationSchedule;
-use crate::engram_named_root_release::{
-    EngramNamedRootReleaseAudit, EngramNamedRootReleasePhase, EngramNamedRootReleaseRoute,
+use crate::engram_named_root::{
+    EngramNamedRootEndReason, EngramNamedRootJournal, EngramNamedRootReleaseAudit,
+    EngramNamedRootReleasePhase, EngramNamedRootReleaseRoute, EngramRootReclamationSchedule,
+    EngramWorkNamingHistory, engram_queue_root_cleanup, engram_record_naming_history,
+    engram_root_journal,
 };
 use crate::engram_retained_run_settlement::{EngramRetainedRunReads, engram_run_retired};
 use crate::engram_session_obligations::EngramSessionObligationLedger;

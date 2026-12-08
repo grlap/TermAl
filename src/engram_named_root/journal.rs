@@ -1,10 +1,10 @@
 // Owns named-root journal retention, compaction and bounded host-memory counts.
 // Does not own naming authority, lifecycle reads, publication or retry custody.
-// Retention was split out of engram_named_root_binding.rs.
+// Retention was split out of binding.rs.
 
 use crate::api::run_blocking_api;
 use crate::engram_host_adapter::EngramAuthorityStoreKey;
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::binding::{
     EngramNamedRootJournal, EngramNamedRootKind, engram_named_root_journal_limit,
 };
 use crate::engram_turn_checks::EngramBasisCapture;

@@ -1,7 +1,7 @@
 // Opt-in ordinary work-service model for scripted host tests. It independently
 // checks named-root generation, immutable retries and observation receipts.
 
-use super::*;
+use crate::*;
 #[derive(Default)]
 pub(crate) struct TestEngramNamedRoots {
     pub(crate) bindings: BTreeMap<String, String>,

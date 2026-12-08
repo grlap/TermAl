@@ -8,21 +8,21 @@
 // even mid-turn; and a release under writer contention waits a bounded time
 // or answers definitively that nothing was applied.
 // Does not own the status view or the operator release itself
-// (engram_named_root_release.rs), the automatic pass and its canonical
-// proof rule (engram_named_root_reclamation.rs), or the canonical authority
+// (release.rs), the automatic pass and its canonical
+// proof rule (reclamation.rs), or the canonical authority
 // (engram_root_authority.rs).
 // New module.
 
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::engram_host_adapter::{ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey};
-use crate::engram_named_root_binding::{
+use crate::engram_named_root::binding::{
     EngramNamedRootReadResponse, EngramRootRetirement, engram_root_journal,
 };
-use crate::engram_named_root_reclamation::{
+use crate::engram_named_root::reclamation::{
     ENGRAM_ROOT_RECLAMATION_BUDGET, ENGRAM_ROOT_RECLAMATION_COOLDOWN, EngramRootReclamationFlight,
     engram_root_reclamation_emit,
 };
-use crate::engram_named_root_release::{
+use crate::engram_named_root::release::{
     ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET, EngramNamedRootReleaseAudit,
     EngramNamedRootReleaseRequest, EngramNamedRootReleaseResponse, EngramNamedRootReleaseRoute,
     engram_named_root_association, engram_named_root_audit_owned_by_session,

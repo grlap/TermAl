@@ -12,7 +12,7 @@ use super::{
 };
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramControlWorkBinding};
-use crate::engram_named_root_release::EngramNamedRootReleaseRoute;
+use crate::engram_named_root::release::EngramNamedRootReleaseRoute;
 use crate::engram_root_authority::engram_same_recovery_run;
 use crate::engram_source_roots::EngramWorkSourceRoot;
 use crate::state::StateInner;

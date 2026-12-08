@@ -18,7 +18,7 @@ use crate::engram_host_adapter::{
     EngramControlRequest, EngramProjectSettings, EngramSessionState,
     engram_project_for_session_locked,
 };
-use crate::engram_named_root_binding::{EngramNamedRootEvent, EngramNamedRootKind};
+use crate::engram_named_root::{EngramNamedRootEvent, EngramNamedRootKind};
 use crate::engram_source_id::engram_source_id_oid;
 use crate::engram_source_roots::{
     AcceptanceEvaluationSourceRoot, ENGRAM_NAMED_ROOT_SIGHTING_PRECONDITION,
