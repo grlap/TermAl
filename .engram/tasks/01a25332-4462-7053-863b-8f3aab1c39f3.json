@@ -1,0 +1,32 @@
+{
+  "id": "01a25332-4462-7053-863b-8f3aab1c39f3",
+  "external_ref": null,
+  "title": "Split src/state.rs (3,390 lines) into a parent module and child modules by area, changing no behaviour",
+  "outcome": "Greg, 2026-12-07 in session-22633: \"nastepna rzecz, ktora boli to rozmiary plikow, delegations.rs...\" and then \"ok, pracuj bez pytania\". After src/delegations.rs (w-9a81fc827379), src/mailboxes.rs (w-373f6d08b21c), src/wire.rs (w-e3fa3176bd13), src/engram_verification_record.rs (w-5188ddda804d), src/delegation_mcp.rs (w-5da4c5cb1840), src/codex.rs (w-ca5a8d7cf922) and src/acp.rs (w-09b43c346d4a), all landed, src/state.rs (3,390 lines at 9e80e241a) is the next production file on master that a verbatim move can bring under 1,000 lines per file without dividing an impl block (85 top-level units; the longest is about 400 lines). The file is the state core: the state mutex with its hold diagnostics, the state broadcast mailbox and senders (with an inline test module), the remote delta replay cache, the persist delta types, the AppState struct, readiness and stop-option types and constants, bootstrap and path normalisation helpers, the Engram project reset fences, the StateInner struct with its constructor impl, the SessionRecord struct with its impl, and a few Codex value helpers. It becomes src/state/mod.rs plus private child modules, one per area. Items move verbatim; the parent re-exports what production code in the rest of termal names today, so existing `crate::state::` paths and the crate root's glob keep resolving; names that outside the module only tests use are re-exported under cfg(test). Visibility widens only where a sibling child now needs a formerly file-private item, and only to the module. Behaviour, constants and the persisted shape are unchanged. The existing sibling files src/state_*.rs are not part of this piece.",
+  "acceptance": [
+    "The contents of src/state.rs live in src/state/mod.rs and child modules grouped by area, and no source file of the module is longer than 1,000 lines",
+    "Every moved item keeps its body, signature and attributes; declared visibility changes only by pub(super) on formerly file-private items, methods and fields that a sibling child module now uses or that tests reach through the parent, each named in the commit message. Production code outside the module names nothing it could not name before; every pub(crate) name that is no longer re-exported for production is named in the commit message and is used by no production code outside the module",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "file-size",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

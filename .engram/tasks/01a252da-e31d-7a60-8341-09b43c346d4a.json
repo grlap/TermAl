@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/acp.rs (3,317 lines) is split into src/acp/mod.rs and eleven private child modules by area (spawn, prompt, session_setup, config_refresh, gemini_guards, messages, requests, notifications, session_update, tool_calls, json_rpc); the longest file has 549 lines. Items moved verbatim; thirteen functions and one field became pub(super) for sibling use; the parent re-exports the 22 names production code outside uses and the children whole under cfg(test). Landed as 9e80e241ac246cded572f302bb44fd10957c1282 on origin/master (confirmed 2026-12-08T00:58:27Z, pushed_at unknown) after three review rounds (round 3: 0 Medium or higher; two Low header wordings recorded in w-312947b8b691) and the Merger's FULL gate test-2acc9ea3-5635-4ab3-b930-d79775ed2671 PASS; post-landing focused run test-9d722f31-6357-4267-8f12-f0c896578935 PASS in the named root; independent acceptance evaluation delegation-26997a52-0647-4228-8076-fa704ec2b3ce passed all 3 criteria. Release binary installed 01:01:50Z; the host was not restarted.",
+    "completed_at": "2026-12-08T01:08:28.012034500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
