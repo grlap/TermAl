@@ -3,8 +3,8 @@
 // Uses existing process-tree ownership, a process deadline and bounded EOF grace.
 
 #[cfg(not(windows))]
-use crate::bounded_read_process::bounded_read_command;
-use crate::bounded_read_process::{BoundedReadCommand, run_engram_bounded_read_command};
+use crate::bounded_read::bounded_read_command;
+use crate::bounded_read::{BoundedReadCommand, run_engram_bounded_read_command};
 #[cfg(not(windows))]
 use crate::engram_host_adapter::apply_engram_connection_environment;
 use crate::engram_host_adapter::{ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramConnectionConfig};

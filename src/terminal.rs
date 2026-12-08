@@ -999,7 +999,7 @@ impl TerminalProcessTree {
                 // leader still in the middle of exiting. That alone confirms
                 // nothing: it is accepted only once the leader is seen to
                 // have exited, within a bounded look, and the group must then
-                // be absent after the reap (`bounded_read_cleanup.rs` applies
+                // be absent after the reap (`bounded_read/cleanup.rs` applies
                 // the same rule). Nothing is signalled after that look, so
                 // the group id is only ever observed from then on.
                 Some(libc::EPERM) if terminal_leader_exit_observed(process) => {

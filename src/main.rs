@@ -1408,15 +1408,9 @@ use engram_root_authority::*;
 mod engram_retained_run_settlement;
 #[cfg(test)]
 use engram_retained_run_settlement::*;
-mod bounded_read_cleanup;
+mod bounded_read;
 #[cfg(test)]
-use bounded_read_cleanup::*;
-mod bounded_read_retained;
-#[cfg(test)]
-use bounded_read_retained::*;
-mod bounded_read_process;
-#[cfg(test)]
-use bounded_read_process::*;
+use bounded_read::*;
 mod acceptance;
 use acceptance::*;
 mod coordination_cli;

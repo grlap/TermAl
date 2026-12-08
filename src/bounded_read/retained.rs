@@ -1,6 +1,6 @@
 // Owns bounded diagnostic retention of unresolved finite-read child handles.
 // Does not wait, signal, retry, expose an API, or grant command admission.
-// Split from the cleanup boundary in bounded_read_cleanup.rs.
+// Split from the cleanup boundary in cleanup.rs.
 
 #[cfg(not(windows))]
 use crate::capture_lifetime::{CaptureCancellation, current_capture_cancellation};

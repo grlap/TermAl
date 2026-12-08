@@ -3,11 +3,11 @@
 // command construction or response parsing. Shared by pinned Git and other host-owned reads.
 
 #[cfg(not(windows))]
-use crate::bounded_read_cleanup::{
+use crate::bounded_read::cleanup::{
     UnixBoundedReadGroup, admit_bounded_read_group, finish_bounded_read_group,
 };
 #[cfg(not(windows))]
-use crate::bounded_read_retained::{
+use crate::bounded_read::retained::{
     BoundedReadReapState, remove_reaped_bounded_read, retain_unresolved_bounded_read,
 };
 use crate::capture_lifetime::{

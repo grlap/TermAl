@@ -1,7 +1,7 @@
 // Pinned, bounded Git reads for source admission, declared runs and ignore queries.
 // The transport, timing and diagnostics come from the former schema-1 checker.
 
-use crate::bounded_read_process::{BoundedReadCommand, run_bounded_read_command};
+use crate::bounded_read::{BoundedReadCommand, run_bounded_read_command};
 use crate::capture_lifetime::{capture_deadline, check_capture_cancellation};
 use crate::source_capture::SourceBasisRefusal;
 use anyhow::{Context, Result, anyhow, bail};

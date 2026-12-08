@@ -1,11 +1,11 @@
 // Owns the finite read worker's injectable group-signal/reap/probe boundary.
 // Does not own terminal commands, authority, or Windows Job Object cleanup.
-// Extracted from bounded_read_process.rs; the worker remains the sole waiter.
+// Extracted from process.rs; the worker remains the sole waiter.
 
 #[cfg(not(windows))]
-use crate::bounded_read_process::read_child_has_exited;
+use crate::bounded_read::process::read_child_has_exited;
 #[cfg(not(windows))]
-use crate::bounded_read_retained::{BoundedReadReapState, retain_unresolved_bounded_read};
+use crate::bounded_read::retained::{BoundedReadReapState, retain_unresolved_bounded_read};
 #[cfg(any(not(windows), test))]
 use anyhow::{Result, anyhow};
 #[cfg(not(windows))]

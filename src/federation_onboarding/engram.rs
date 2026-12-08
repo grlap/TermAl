@@ -2,7 +2,7 @@
 // Does not implement Engram checks or interpret task-sync authority. New O1
 // boundary; commands are configured only by the local operator, never over L1.
 
-use crate::bounded_read_process::run_bounded_read_command;
+use crate::bounded_read::run_bounded_read_command;
 use crate::federation_onboarding::record::{
     FederationEngramOnboardingOutcome, FederationEngramProbeStatus, FederationEngramProbeSummary,
 };

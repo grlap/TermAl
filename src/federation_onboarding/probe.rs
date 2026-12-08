@@ -1,8 +1,8 @@
 // Owns fixed local identity/platform measurements in an isolated probe session.
 // Does not execute peer commands, install tools or operate user sessions. New O1
-// probes reuse bounded_read_process.rs for finite child ownership and reaping.
+// probes reuse bounded_read/process.rs for finite child ownership and reaping.
 
-use crate::bounded_read_process::run_bounded_read_command;
+use crate::bounded_read::run_bounded_read_command;
 use crate::federation_image_identity::{
     FederationImageObservation, FederationProcessImage, capture_federation_process_image,
 };

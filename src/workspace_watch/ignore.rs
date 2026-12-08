@@ -3,7 +3,7 @@
 // Queries are batched per workdir, off the watcher callback and StateInner.
 
 use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
-use crate::bounded_read_process::run_bounded_read_input;
+use crate::bounded_read::run_bounded_read_input;
 use crate::engram_check_paths::engram_path_key;
 use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};
 use crate::pinned_git_read::{PinnedGitRead, SOURCE_READ_TIMEOUT};

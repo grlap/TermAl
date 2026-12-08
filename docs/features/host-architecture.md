@@ -1322,7 +1322,7 @@ runtime.
 
 These are policies over common primitives, not one timeout or pipe strategy
 applied everywhere. A pure extraction preserves the behavior in
-`src/bounded_read_process.rs::run_bounded_read_windows_with_setup`,
+`src/bounded_read/process.rs::run_bounded_read_windows_with_setup`,
 `src/terminal.rs::run_terminal_shell_command_with_timeout_and_stream` and the
 runtime adapters.
 
