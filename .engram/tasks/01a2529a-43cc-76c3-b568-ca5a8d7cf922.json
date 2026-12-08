@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/codex.rs (3,657 lines) is split into src/codex/mod.rs and eleven private child modules (spawn, runtime_process, stdin_watchdog, responses, prompt, thread_setup, setup_slot, start_turn, turn_started, thread_routing, failures); the longest file is 839 lines. The 74 items moved verbatim; pub(super) was added to nine items and two methods that a sibling child uses; the parent re-exports the 20 names production code outside uses and globs nine children under cfg(test); 20 pub(crate) names are no longer re-exported for production. Landed as b6b18f4d5032cecf3702a82d4b95df05eb847167 on origin/master (confirmed 2026-12-07T23:23:02Z by the Merger, pushed_at unknown; release binary installed 23:25:53Z, host not restarted). Review pair round 2 clean; FULL gate test-d578eb55-a77f-4163-9d56-ccf0381e27e3 PASS on the exact commit; post-landing focused test-7cc7e793-e321-4d34-a189-0f0116320ffb PASS; acceptance evaluation by delegation-506dc97a-0646-4dbb-b58f-5fae37aa7e26: 3 of 3 criteria passed. Unfixed pre-existing Low findings and one Note are tracked as w-312947b8b691.",
+    "completed_at": "2026-12-07T23:32:23.743650100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

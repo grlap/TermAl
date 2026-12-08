@@ -1,0 +1,32 @@
+{
+  "id": "01a252da-e31d-7a60-8341-09b43c346d4a",
+  "external_ref": null,
+  "title": "Split src/acp.rs (3,317 lines) into a parent module and child modules by area, changing no behaviour",
+  "outcome": "Greg, 2026-12-07 in session-22633: \"nastepna rzecz, ktora boli to rozmiary plikow, delegations.rs...\" and then \"ok, pracuj bez pytania\". After src/delegations.rs (w-9a81fc827379), src/mailboxes.rs (w-373f6d08b21c), src/wire.rs (w-e3fa3176bd13), src/engram_verification_record.rs (w-5188ddda804d), src/delegation_mcp.rs (w-5da4c5cb1840) and src/codex.rs (w-ca5a8d7cf922), all landed, src/acp.rs (3,317 lines at b6b18f4d5) is the next production file on master that a verbatim move can bring under 1,000 lines per file without dividing an impl block (its longest item is the 379-line spawn_acp_runtime_with_environment; the larger files evaluation_api.rs, engram_source_roots.rs, engram_turn_checks.rs and turn_dispatch.rs each hold one function or impl block longer than 1,000 lines and need their own pieces; state.rs follows). The file is the ACP runtime implementation for Gemini, Cursor, OpenCode and Kimi: spawning the runtime and its handshake, the prompt and cancel commands, the Gemini deferral and refresh-budget types, the session config refresh, session preparation and configuration, inbound message, request and notification handling, session updates and tool-call summaries, permission options, and the JSON-RPC request plumbing. It becomes src/acp/mod.rs plus private child modules, one per area. Items move verbatim; the parent re-exports what production code in the rest of termal names today, so the crate root's glob keeps resolving; names that outside the module only tests use are re-exported under cfg(test). Visibility widens only where a sibling child now needs a formerly file-private item, and only to the module. Behaviour, protocol text and timing constants are unchanged.",
+  "acceptance": [
+    "The contents of src/acp.rs live in src/acp/mod.rs and child modules grouped by area, and no source file of the module is longer than 1,000 lines",
+    "Every moved item keeps its body, signature and attributes; declared visibility changes only by pub(super) on formerly file-private items, methods and fields that a sibling child module now uses or that tests reach through the parent, each named in the commit message. Production code outside the module names nothing it could not name before; every pub(crate) name that is no longer re-exported for production is named in the commit message and is used by no production code outside the module",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "file-size",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
