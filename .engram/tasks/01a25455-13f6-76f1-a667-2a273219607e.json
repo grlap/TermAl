@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The five sibling files of src/mailboxes/ and the module's test files are folded into the module. Landed on origin/master as f01c16b7a664c76b08772f22615485e82b26258e (the candidate itself; review r3 adopted by byte-equal raw listing of the contribution). Landing gate: FULL test-237a734b-6062-473e-98d1-ae72d984bf1c PASS. Focused check on the landed commit: test-9fbd6816-4eba-4b08-ac44-1f8056026f6c PASS 80/0/0. Independent acceptance evaluation: 3 of 3 criteria passed. Release binary installed; the running host uses it after Greg's restart.",
+    "completed_at": "2026-12-08T11:41:54.673077800Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
