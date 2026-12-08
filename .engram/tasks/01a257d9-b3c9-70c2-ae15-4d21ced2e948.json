@@ -1,0 +1,29 @@
+{
+  "id": "01a257d9-b3c9-70c2-ae15-4d21ced2e948",
+  "external_ref": null,
+  "title": "bounded_read: three imports under cfg(not(windows)) name items defined under cfg(unix)",
+  "outcome": "The imports between the bounded read files and the items they name are compiled under the same condition, so the crate's cfg conditions are consistent on every target, including one that is neither Windows nor unix. Today termal is built for Windows and unix only, so nothing fails; this is an inconsistency of conditions, not a failure seen in a build.",
+  "acceptance": [
+    "Each use statement between the bounded read process, cleanup and retained files is compiled under a condition that implies the condition of every item it names.",
+    "The binary and its tests compile on Windows and on Linux."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 4,
+  "labels": [
+    "bounded-read",
+    "cfg",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/federation_journal.rs is now src/federation_journal/mod.rs with the private children cursor, rows and scan (formerly src/federation_journal_*.rs); main.rs declares only the parent. Behaviour unchanged. Landed on origin/master as 56a2031c214773336127f44b314c2730b3bd07d6 (tree 8a13958235f68a0f432823e5da38c4718cc4ab6a) by the Merger; FULL gate test-22d98e6c-bf1c-487f-bd7f-78a006242ab2 PASS 6/6 on the landed commit; focused check on the landed commit test-3a220011-4f4e-41f4-a8a4-c531270626f0 PASS 26/0/0 (record 90f93790d10f4d2f8f2dc67cb57ed983); closure evidence f6f29803c0964214b31674795bac44e8; independent acceptance evaluation delegation-d3d54681-2e75-465d-8420-5e84ec7ef0ac passed 3/3.",
+    "completed_at": "2026-12-08T22:50:44.376138600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
