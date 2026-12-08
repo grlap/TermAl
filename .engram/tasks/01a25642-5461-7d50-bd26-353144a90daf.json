@@ -1,0 +1,31 @@
+{
+  "id": "01a25642-5461-7d50-bd26-353144a90daf",
+  "external_ref": null,
+  "title": "Give the federation_prompt_* files a parent module of their own, src/federation_prompt/",
+  "outcome": "Fourteenth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The five federation_prompt_*.rs files that main.rs declares one by one (policy, policy_current, policy_rpc, admission, operator) become the private children of one module, src/federation_prompt/, named without the prefix. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: the other federation_*.rs and remote_prompt_*.rs families and the test files of src/tests/. Based on the federation_delivery module (w-ed922c558031).",
+  "acceptance": [
+    "The five federation_prompt_*.rs files main.rs declared are the private children of the new module src/federation_prompt/; main.rs no longer declares or globs them and declares only the parent; the parent declares its children and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
