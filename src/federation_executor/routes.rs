@@ -2,10 +2,10 @@
 // A canceled HTTP waiter cannot release the blocking storage worker's permit.
 
 use crate::api::run_blocking_api;
-use crate::federation_executor_activation::FederationExecutorReceiveGuard;
-use crate::federation_executor_authority::FederationExecutorAuthority;
-use crate::federation_executor_journal::FederationExecutorOperation;
-use crate::federation_executor_protocol::{
+use crate::federation_executor::activation::FederationExecutorReceiveGuard;
+use crate::federation_executor::authority::FederationExecutorAuthority;
+use crate::federation_executor::journal::FederationExecutorOperation;
+use crate::federation_executor::protocol::{
     FEDERATION_EXECUTOR_WAKE_ROUTE, FederationExecutorWakeRequest,
 };
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};

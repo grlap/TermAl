@@ -2,15 +2,15 @@
 // Storage waits run off the state lock; the final provider enqueue rechecks
 // native identity under the same lock that arbitrates Stop and runtime tokens.
 
-use crate::federation_executor_authority::{
+use crate::federation_executor::authority::{
     FederationExecutorAuthority, federation_executor_operation_retired,
     federation_executor_target_locked,
 };
-use crate::federation_executor_journal::{
+use crate::federation_executor::journal::{
     FederationExecutorEvidence, FederationExecutorOperation, FederationExecutorProcessedKind,
     FederationExecutorRecord,
 };
-use crate::federation_executor_protocol::FederationExecutorWake;
+use crate::federation_executor::protocol::FederationExecutorWake;
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox_protocol::FederationMailboxBinding;
 use crate::federation_rpc::federation_transport_unavailable;

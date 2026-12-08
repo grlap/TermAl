@@ -1,7 +1,7 @@
 // Owns the boot-local stopping fence and outstanding blocking receive work.
 // Dropping an HTTP waiter does not cancel a transaction or release its credit.
 
-use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::federation_executor::drain::FederationExecutorWakeSignal;
 use crate::mailboxes::{MailboxStoreErrorKind, mailbox_api_error, mailbox_store_error};
 use crate::wire::ApiError;
 use anyhow::Result;

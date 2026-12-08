@@ -3,15 +3,15 @@
 // cloning it or waiting for session persistence/provider work.
 
 use crate::api::run_blocking_api;
-use crate::federation_executor_authority::federation_executor_operation_retired;
-use crate::federation_executor_delivery::{
+use crate::federation_executor::authority::federation_executor_operation_retired;
+use crate::federation_executor::delivery::{
     federation_executor_association_retired, federation_executor_hand_off_in_flight,
 };
-use crate::federation_executor_drain::FederationExecutorLiveActivation;
-use crate::federation_executor_journal::{
+use crate::federation_executor::drain::FederationExecutorLiveActivation;
+use crate::federation_executor::journal::{
     FederationExecutorOperation, FederationExecutorRecord, federation_executor_read,
 };
-use crate::federation_executor_lifecycle::FederationExecutorActivationClaim;
+use crate::federation_executor::lifecycle::FederationExecutorActivationClaim;
 use crate::federation_mailbox_authority::FederationMailboxAdmission;
 use crate::state::AppState;
 use crate::wire::ApiErrorKind;

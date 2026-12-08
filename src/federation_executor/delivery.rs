@@ -3,19 +3,19 @@
 
 use crate::api::deliver_turn_dispatch;
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::federation_executor_authority::{
+use crate::federation_executor::authority::{
     FederationExecutorAuthority, federation_executor_operation_retired,
     federation_executor_target_locked,
 };
-use crate::federation_executor_drain::{
+use crate::federation_executor::drain::{
     FederationExecutorLiveActivation, FederationExecutorWakeSignal,
 };
 #[cfg(test)]
-use crate::federation_executor_journal::federation_executor_test_cut;
-use crate::federation_executor_journal::{
+use crate::federation_executor::journal::federation_executor_test_cut;
+use crate::federation_executor::journal::{
     FederationExecutorEvidence, FederationExecutorOperation, federation_executor_read,
 };
-use crate::federation_executor_protocol::FederationExecutorWake;
+use crate::federation_executor::protocol::FederationExecutorWake;
 use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{mailbox_api_error, mailbox_notification_text};

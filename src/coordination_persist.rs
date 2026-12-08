@@ -15,8 +15,9 @@ refuses that floor before reading or retrying the pinned wakes.
 */
 
 use crate::federation_delivery_schema::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
-use crate::federation_executor_outcomes::FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL;
-use crate::federation_executor_schema::FEDERATION_EXECUTOR_SCHEMA_SQL;
+use crate::federation_executor::{
+    FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL, FEDERATION_EXECUTOR_SCHEMA_SQL,
+};
 #[cfg(test)]
 use crate::host_command::Command;
 use crate::mailbox_relay::{

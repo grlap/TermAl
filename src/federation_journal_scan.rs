@@ -2,10 +2,10 @@
 // Neither projection nor classification advances the producer's scan cache.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_executor_mirrors::federation_executor_reserved_prefix;
-use crate::federation_executor_reservations::{
+use crate::federation_executor::{
     FEDERATION_EXECUTOR_RESERVATION_WINDOW, FederationExecutorReservationCache,
     FederationExecutorReservationDomain, federation_executor_reservation_domain_locked,
+    federation_executor_reserved_prefix,
 };
 use crate::federation_identity::{FederationHostIdentity, FederationRole};
 use crate::federation_journal_cursor::{

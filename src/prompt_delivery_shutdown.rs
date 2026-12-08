@@ -1,7 +1,7 @@
 // Returns a carrier still owned by the caller to a dormant queue at host
 // shutdown. Durable unknown effect evidence never becomes replay permission.
 
-use crate::federation_executor_journal::federation_executor_read;
+use crate::federation_executor::federation_executor_read;
 use crate::messages::{cached_message_index_on_record, global_message_index};
 use crate::prompt_delivery::{
     PromptDeliveryDisposition, PromptRuntimeWrite, retire_queued_prompt, sync_prompt_delivery_view,

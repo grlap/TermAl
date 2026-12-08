@@ -7,11 +7,11 @@
 // Does not own any route, authentication or binding policy: each caller
 // gates its own use (the central's authenticated outcome query, or a local
 // diagnostic read), and keeps its own response contract. Does not own the
-// journal (federation_executor_journal.rs) or delivery (federation_executor_
-// delivery.rs). New file.
+// journal (journal.rs) or delivery
+// (delivery.rs). New file.
 
-use crate::federation_executor_authority::federation_executor_target_locked;
-use crate::federation_executor_journal::{FederationExecutorOperation, federation_executor_read};
+use crate::federation_executor::authority::federation_executor_target_locked;
+use crate::federation_executor::journal::{FederationExecutorOperation, federation_executor_read};
 use crate::prompt_delivery::PromptDeliveryDisposition;
 use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::AppState;

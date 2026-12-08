@@ -39,9 +39,10 @@ use crate::claude_turn_ownership::claude_frame_is_top_level;
 use crate::engram_control_mode::ordinary_queue_position;
 use crate::engram_host_adapter::sha256_hex;
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::federation_executor_authority::federation_executor_target_locked;
-use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
-use crate::federation_executor_journal::FederationExecutorOperation;
+use crate::federation_executor::{
+    FederationExecutorHandoffIdentity, FederationExecutorOperation,
+    federation_executor_target_locked,
+};
 use crate::persist_fence::{
     PersistFence, PersistFenceError, PersistFenceResult, PersistFenceTarget,
 };

@@ -3,17 +3,17 @@
 // for the mirror in one transaction; it never changes the append receipt.
 
 #[cfg(test)]
-use crate::federation_executor_journal::federation_executor_test_cut;
-use crate::federation_executor_journal::{
+use crate::federation_executor::journal::federation_executor_test_cut;
+use crate::federation_executor::journal::{
     FEDERATION_EXECUTOR_MAX_BYTES, FEDERATION_EXECUTOR_MAX_COUNT, FederationExecutorOperation,
     federation_executor_admit, federation_executor_conflict, federation_executor_read,
 };
-use crate::federation_executor_outcomes::{
+use crate::federation_executor::outcomes::{
     federation_executor_outcome_cause, seed_federation_executor_outcome,
 };
-use crate::federation_executor_protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
-use crate::federation_executor_reservations::FederationExecutorReservationCache;
-use crate::federation_executor_routes::FederationExecutorReceipt;
+use crate::federation_executor::protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
+use crate::federation_executor::reservations::FederationExecutorReservationCache;
+use crate::federation_executor::routes::FederationExecutorReceipt;
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
 use crate::federation_mailbox_authority::FederationMailboxAdmission;
 use crate::federation_mailbox_identity::{

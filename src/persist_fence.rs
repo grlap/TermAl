@@ -17,7 +17,7 @@ use crate::engram_root_authority::EngramAuthorityImage;
 use crate::engram_source_observation_removal::source_observation_removal_content;
 use crate::engram_source_sightings::EngramSourceSightingOwner;
 use crate::federation_entrypoints_protocol::FederationBindingsFence;
-use crate::federation_executor_journal::FederationExecutorOperation;
+use crate::federation_executor::FederationExecutorOperation;
 use crate::gemini::GeminiConversationState;
 use crate::persist::{
     PersistCheckpointMirrorLedgerMismatch, PersistTranscriptBaseline,

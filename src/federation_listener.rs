@@ -2,8 +2,7 @@
 // Does not mount local APIs or grant mailbox/session authority. New, not a split.
 
 use crate::federation_entrypoints_binding::serve_federation_binding_command;
-use crate::federation_executor_outcomes::federation_executor_outcome_routes;
-use crate::federation_executor_routes::federation_executor_routes;
+use crate::federation_executor::{federation_executor_outcome_routes, federation_executor_routes};
 use crate::federation_http_authenticate::federation_authenticate_message;
 use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationChannel, FederationLinkLease, federation_stale_link,

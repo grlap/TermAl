@@ -3,7 +3,7 @@
 
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_executor_reservations::{
+use crate::federation_executor::{
     FederationExecutorReservationCache, federation_executor_reservation_domain_locked,
 };
 use crate::federation_mailbox_authority::FederationMailboxAuthority;

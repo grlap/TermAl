@@ -1,19 +1,19 @@
 // Owns: the remote wake OUTCOME that central learns from the receiver. The
 // satellite answers an authenticated outcome query read-only, from its own
 // journal and the root's queue and delivery state
-// (federation_executor_operation_view.rs). Central's wake drain owner runs one
+// (operation_view.rs). Central's wake drain owner runs one
 // polling pass at a time, in its own task off the dispatch path, over settled
 // remote wakes, with backoff and a bounded age and attempt count, and keeps the
 // latest verified answer in its own table. Message details show
 // that answer; with none, the wake is pending, never "not woken".
 // Does not own the immutable domain append receipt, the immutable central
-// ownership mirror (federation_executor_mirrors.rs) or the receiver's journal,
+// ownership mirror (mirrors.rs) or the receiver's journal,
 // all of which are unchanged. New file.
 
 use crate::api::run_blocking_api;
-use crate::federation_executor_journal::{FederationExecutorOperation, federation_executor_read};
-use crate::federation_executor_mirrors::FederationExecutorMirrorAuthority;
-use crate::federation_executor_operation_view::FederationExecutorOperationView;
+use crate::federation_executor::journal::{FederationExecutorOperation, federation_executor_read};
+use crate::federation_executor::mirrors::FederationExecutorMirrorAuthority;
+use crate::federation_executor::operation_view::FederationExecutorOperationView;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};

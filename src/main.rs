@@ -1030,55 +1030,17 @@ use federation_mailbox_reads::*;
 mod federation_delivery_schema;
 #[cfg(test)]
 use federation_delivery_schema::*;
-mod federation_executor_schema;
+mod federation_executor;
+use federation_executor::get_federation_executor_operation;
 #[cfg(test)]
-use federation_executor_schema::*;
-mod federation_executor_journal;
-#[cfg(test)]
-use federation_executor_journal::*;
+use federation_executor::*;
 mod remote_prompt_storage_schema;
 #[cfg(test)]
 use remote_prompt_storage_schema::*;
 mod remote_prompt_journal;
 #[cfg(test)]
 use remote_prompt_journal::*;
-mod federation_executor_reservations;
-#[cfg(test)]
-use federation_executor_reservations::*;
-mod federation_executor_mirrors;
-#[cfg(test)]
-use federation_executor_mirrors::*;
-mod federation_executor_drain;
-#[cfg(test)]
-use federation_executor_drain::*;
-mod federation_executor_lifecycle;
 
-mod federation_executor_activation;
-#[cfg(test)]
-use federation_executor_activation::*;
-mod federation_executor_protocol;
-#[cfg(test)]
-use federation_executor_protocol::*;
-mod federation_executor_authority;
-#[cfg(test)]
-use federation_executor_authority::*;
-mod federation_executor_delivery;
-
-mod federation_executor_effects;
-#[cfg(test)]
-use federation_executor_effects::*;
-mod federation_executor_routes;
-#[cfg(test)]
-use federation_executor_routes::*;
-mod federation_executor_recovery;
-#[cfg(test)]
-use federation_executor_recovery::*;
-mod federation_executor_operation_view;
-#[cfg(test)]
-use federation_executor_operation_view::*;
-mod federation_executor_outcomes;
-#[cfg(test)]
-use federation_executor_outcomes::*;
 mod federation_delivery;
 #[cfg(test)]
 use federation_delivery::*;
@@ -1224,8 +1186,6 @@ mod federation_journal_scan;
 
 mod federation_journal;
 use federation_journal::*;
-mod federation_executor_observation;
-use federation_executor_observation::*;
 mod federation_placement;
 #[cfg(test)]
 use federation_placement::*;

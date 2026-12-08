@@ -25,7 +25,7 @@ use crate::codex::{
     spawn_shared_codex_completed_turn_cleanup_worker,
 };
 use crate::engram_source_roots::EngramOpeningPrompt;
-use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
+use crate::federation_executor::FederationExecutorHandoffIdentity;
 use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
 use crate::kimi_read_only::KimiReadOnlyObservations;
 use crate::prompt_delivery::CodexPromptReceipt;

@@ -7,7 +7,7 @@
 // remain reserved for a later caller, with item-scoped dead-code allowances.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_executor_reservations::FederationExecutorReservationCache;
+use crate::federation_executor::reservations::FederationExecutorReservationCache;
 use crate::mailboxes::{
     MailboxStore, MailboxStoreErrorKind, begin_mailbox_write, mailbox_store_error,
 };

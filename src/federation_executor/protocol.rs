@@ -2,8 +2,8 @@
 // Link incarnations authorize an invocation; they are never application keys.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_executor_journal::FederationExecutorOperation;
-use crate::federation_executor_routes::FederationExecutorReceipt;
+use crate::federation_executor::journal::FederationExecutorOperation;
+use crate::federation_executor::routes::FederationExecutorReceipt;
 use crate::federation_identity::{FederationHostIdentity, FederationSessionIdentity};
 use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
 use crate::federation_mailbox_protocol::FederationMailboxBinding;

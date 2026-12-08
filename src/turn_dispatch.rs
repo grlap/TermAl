@@ -78,7 +78,7 @@ use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source_roots::{
     engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
 };
-use crate::federation_executor_delivery::FederationExecutorLiveOwner;
+use crate::federation_executor::FederationExecutorLiveOwner;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 #[cfg(test)]
 use crate::human_prompts::run_test_human_drain_capture_hook;

@@ -5,7 +5,7 @@
 // checks neither acquire authority nor install bindings or schedule work.
 
 use crate::api::run_blocking_api;
-use crate::federation_executor_authority::federation_satellite_central_current_locked;
+use crate::federation_executor::federation_satellite_central_current_locked;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
     FederationPeerSnapshot, FederationRole, FederationSessionIdentity, FederationSettings,

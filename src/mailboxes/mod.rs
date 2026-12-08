@@ -22,7 +22,7 @@ after that worker shuts down.
 // (tests.rs, `use super::*`) take from this file's scope.
 
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::federation_executor_reservations::FederationExecutorReservationCache;
+use crate::federation_executor::FederationExecutorReservationCache;
 use crate::federation_mailbox_local_history::NativeMailboxRouteMiss;
 use crate::federation_mailbox_reads::{FederationMailboxClientRead, FederationMailboxReadCache};
 use crate::mailbox_relay::{

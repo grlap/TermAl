@@ -1,8 +1,8 @@
 // A process-local scan cache, never new durable authority. Storage retains
 // every obligation and receipt; rebuilding this cache cannot grant a send.
 
-use crate::federation_executor_mirrors::federation_executor_reserved_prefix;
-use crate::federation_executor_protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
+use crate::federation_executor::mirrors::federation_executor_reserved_prefix;
+use crate::federation_executor::protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
 use crate::federation_identity::FederationHostIdentity;
 use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
 use crate::federation_mailbox_protocol::FederationMailboxBinding;

@@ -5,8 +5,9 @@ use crate::engram_control_mode::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
 };
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::federation_executor_authority::federation_satellite_central_current_locked;
-use crate::federation_executor_drain::FederationExecutorWakeSignal;
+use crate::federation_executor::{
+    FederationExecutorWakeSignal, federation_satellite_central_current_locked,
+};
 use crate::federation_identity::{
     FederationMembershipState, FederationPeerSnapshot, FederationRole,
 };

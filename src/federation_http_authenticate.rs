@@ -8,8 +8,9 @@ use crate::federation_crypto::{
     federation_verify_mac,
 };
 use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
-use crate::federation_executor_outcomes::FEDERATION_EXECUTOR_OUTCOME_ROUTE;
-use crate::federation_executor_protocol::FEDERATION_EXECUTOR_WAKE_ROUTE;
+use crate::federation_executor::{
+    FEDERATION_EXECUTOR_OUTCOME_ROUTE, FEDERATION_EXECUTOR_WAKE_ROUTE,
+};
 use crate::federation_http_mac::{
     federation_check_request_headers, federation_http_representation, federation_mac_header,
     federation_parse_mac, federation_response_representation,

@@ -2,13 +2,13 @@
 // durable operation; transport reconnection never mints application identity.
 
 use crate::api::run_blocking_api;
-use crate::federation_executor_activation::FederationExecutorActivationWork;
+use crate::federation_executor::activation::FederationExecutorActivationWork;
 #[cfg(test)]
-use crate::federation_executor_lifecycle::FederationExecutorLifecycleHook;
-use crate::federation_executor_mirrors::FederationExecutorMirrorAuthority;
-use crate::federation_executor_protocol::FederationExecutorWakeRequest;
-use crate::federation_executor_reservations::FEDERATION_EXECUTOR_RESERVATION_WINDOW;
-use crate::federation_executor_routes::FederationExecutorReceipt;
+use crate::federation_executor::lifecycle::FederationExecutorLifecycleHook;
+use crate::federation_executor::mirrors::FederationExecutorMirrorAuthority;
+use crate::federation_executor::protocol::FederationExecutorWakeRequest;
+use crate::federation_executor::reservations::FEDERATION_EXECUTOR_RESERVATION_WINDOW;
+use crate::federation_executor::routes::FederationExecutorReceipt;
 use crate::federation_mailbox_identity::federation_mailbox_central_checked;
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::mailboxes::{MailboxStoreError, MailboxStoreErrorKind, mailbox_api_error};

@@ -23,8 +23,9 @@ use crate::engram_source_roots::{
     refresh_engram_source_root_prompt_locked,
 };
 use crate::engram_unadmitted_lifecycle::mark_runtime_observation_source_uncertain;
-use crate::federation_executor_authority::federation_executor_target_locked;
-use crate::federation_executor_effects::FederationExecutorHandoffIdentity;
+use crate::federation_executor::{
+    FederationExecutorHandoffIdentity, federation_executor_target_locked,
+};
 use crate::git::{
     load_git_status_for_repo_root, normalize_git_workdir_path, resolve_git_repo_root,
 };

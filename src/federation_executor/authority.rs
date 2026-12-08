@@ -1,7 +1,7 @@
 // Owns satellite commit/effect guards over an existing native placement binding.
 // No caller can install a binding, choose another executor or adopt a proxy id.
 
-use crate::federation_executor_journal::{
+use crate::federation_executor::journal::{
     FederationExecutorOperation, federation_executor_conflict,
 };
 use crate::federation_identity::{
