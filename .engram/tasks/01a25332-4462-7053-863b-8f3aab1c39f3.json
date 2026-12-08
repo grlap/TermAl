@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/state.rs (3,390 lines) is split into src/state/mod.rs and twelve private child modules (app_state, inner, session_record, mutex, broadcast, remote_delta_replay, persist_delta, readiness, stop, normalize, reset_fences, codex_fork); longest file session_record.rs 740 lines. Items moved verbatim with no visibility change; twelve pub(crate) names are no longer nameable by production code outside the module. Landed as 565e0ace9dbd860ac91b9c2e32e7b35ba8aa737b on origin/master (Merger note fc777b7b40824ef081107ae4392dbf6e, confirmed 2026-12-08T02:22:31Z, pushed_at unknown); FULL test-e8da60e6-a237-44dd-bd7e-0b7344f1c16d PASS; clean round-2 review pair; post-landing focused test-3abea2bc-55b5-4716-ac03-6c59aeed008f PASS; independent acceptance evaluation delegation-f83d6460-1922-4935-a5b9-417c26fedfc3 passed 3/3. Evidence note 1c69ed9429504adaad1dfebc9c707429. Comment-accuracy leftovers recorded on w-312947b8b691.",
+    "completed_at": "2026-12-08T02:30:58.419553100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
