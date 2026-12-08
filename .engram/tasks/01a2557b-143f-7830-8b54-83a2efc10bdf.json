@@ -5,7 +5,7 @@
   "outcome": "Ninth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The nine federation_onboarding_*.rs files of src/ (protocol, record, store, archive, probe, engram, routes, verify, api), which main.rs declares one by one, become private children of a new module src/federation_onboarding/, named without the prefix. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope, as separate pieces: the other federation_*.rs families and the test files of src/tests/ named federation_onboarding*.rs. Based on the federation_executor module (w-ec105f47a844).",
   "acceptance": [
     "The nine federation_onboarding_*.rs files are private children of the new module src/federation_onboarding/; main.rs no longer declares or globs them and declares only the parent; the parent declares them and re-exports by name what production code outside the module takes from them.",
-    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
     "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
   ],
   "acceptance_bindings": [],
@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The nine federation_onboarding_*.rs files are private children of src/federation_onboarding/; main.rs declares only the parent, which re-exports by name the nine names production code outside takes. Landed as e8782dd564bb5d9665287b0b5d581d75a6dcdd5f on origin/master (FULL test-a9403119-c4f7-493a-8baf-3a61ac0c3cc7 PASS; exact binary installed). Criterion 2 carries the wording the Coordinator concurred on (revision 3; revision 2 was a mistaken placeholder, corrected within a minute and never evaluated). Independent evaluation passed 3/3.",
+    "completed_at": "2026-12-08T14:52:51.035304100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
