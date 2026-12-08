@@ -11,7 +11,7 @@ use crate::acceptance::{
     AcceptanceEvaluatorDefaults, EngramEvaluationCheckpoint, EngramNamedRootContinuation,
     EngramNamedRootSettledKey, EngramRootNamedInTurn,
 };
-use crate::declared_run_observer::DeclaredRunTurn;
+use crate::declared_run::DeclaredRunTurn;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_capabilities::{
     EngramConnectionCapabilities, EngramVerificationRecordSupport, engram_reply_supports_host_work,

@@ -10,7 +10,7 @@ use crate::claude_outstanding_work::{
     ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance,
 };
 use crate::claude_runtime_turns::unmediated_claude_turn_hides_observations;
-use crate::declared_run_source::{
+use crate::declared_run::source::{
     DeclaredRunFirstTool, DeclaredRunSnapshot, DeclaredRunSource, declared_run_snapshot_with_owner,
     declared_run_source,
 };
@@ -68,9 +68,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fs, io};
 use uuid::Uuid;
-
-#[path = "declared_run_task_end.rs"]
-mod declared_run_task_end;
 
 // The owner may use 60 s to capture source. Opening also reserves the existing
 // margin for local declaration/preimage and publication stages;

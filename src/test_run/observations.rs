@@ -7,7 +7,7 @@ use crate::claude_outstanding_work::{
     ClaudeObservationDisposition, ClaudeWorkOrigin, EngramObservationProvenance,
     claude_observation_disposition,
 };
-use crate::declared_run_observer::DeclaredRunReservation;
+use crate::declared_run::DeclaredRunReservation;
 use crate::engram_check_paths::{engram_check_worktree_from, engram_launcher_observation_worktree};
 use crate::engram_check_recognition::{
     EngramCheckCommand, EngramCommandExit, engram_is_launch_only_focused_command,

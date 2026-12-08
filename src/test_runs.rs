@@ -8,7 +8,7 @@
 // (`test_runs_disk.rs`) or HTTP (`test_runs_api.rs`), and never starts,
 // cancels or settles a run.
 
-use crate::declared_run_observer::DeclaredRunExecution;
+use crate::declared_run::DeclaredRunExecution;
 use crate::engram_source::EngramSourceId;
 use crate::engram_verification_record::TestRunVerificationRecordView;
 use crate::federation_mailbox::mailbox_reference_handle;

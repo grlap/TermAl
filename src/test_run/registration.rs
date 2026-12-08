@@ -5,7 +5,7 @@
 
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::declared_run_observer::{DeclaredRunReservation, DeclaredRunTerminal};
+use crate::declared_run::{DeclaredRunReservation, DeclaredRunTerminal};
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_declared_tests::EngramDeclaredBinding;
 use crate::engram_host_adapter::{

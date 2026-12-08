@@ -14,7 +14,7 @@ use crate::acceptance::{
 use crate::claude_outstanding_work::ClaudeOrphanedWork;
 use crate::cold_transcript::ColdTranscriptState;
 #[cfg(test)]
-use crate::declared_run_source::{DeclaredRunSnapshot, DeclaredRunSource};
+use crate::declared_run::{DeclaredRunSnapshot, DeclaredRunSource};
 use crate::delegations::{
     DelegationInventoryState, FollowupAdmissionReservation, ReviewPacketRetentionFailure,
 };

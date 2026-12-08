@@ -1425,12 +1425,9 @@ use work_memories::*;
 mod test_runs;
 #[cfg(test)]
 use test_runs::*;
-mod declared_run_source;
+mod declared_run;
 #[cfg(test)]
-use declared_run_source::*;
-mod declared_run_observer;
-#[cfg(test)]
-use declared_run_observer::*;
+use declared_run::*;
 mod native_test_completion;
 
 mod coordination_causal_completion_ready;

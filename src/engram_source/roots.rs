@@ -19,7 +19,7 @@ use crate::acceptance::{
 };
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::capture_lifetime::CaptureLifetime;
-use crate::declared_run_observer::declared_run_opening_notice;
+use crate::declared_run::declared_run_opening_notice;
 use crate::delegations::MAX_DELEGATION_CWD_CHARS;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_carried_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
