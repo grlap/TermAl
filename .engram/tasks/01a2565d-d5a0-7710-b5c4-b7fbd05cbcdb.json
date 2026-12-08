@@ -1,0 +1,31 @@
+{
+  "id": "01a2565d-d5a0-7710-b5c4-b7fbd05cbcdb",
+  "external_ref": null,
+  "title": "Give the engram_unadmitted_* files a parent module of their own, src/engram_unadmitted/",
+  "outcome": "Fifteenth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The seven engram_unadmitted_*.rs files of src/ become one module, src/engram_unadmitted/, named without the prefix. Six are declared by main.rs one by one (observation, capture, closing, delivery, worker, lifecycle) and become the parent's private children. The seventh, focus, is declared by closing through #[path] and stays closing's child, in closing's own directory. Four files outside the prefix that only closing or lifecycle declare through #[path] move with their declarer, into its directory, and lose the engram_ prefix: engram_adopted_predecessor under closing; engram_registered_check_notices, engram_registered_closing_baseline and engram_received_check_notice under lifecycle. main.rs declares only the parent; the parent declares the six children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Files above 1,000 lines (observation, worker) move whole; splitting them is separate work, recorded as exceptions. Out of scope: the engram_source_*.rs family and the other engram_*.rs files, and the test files of src/tests/. Based on the federation_prompt module (w-353144a90daf).",
+  "acceptance": [
+    "The seven engram_unadmitted_*.rs files and the four files only closing or lifecycle declared are in the new module src/engram_unadmitted/: six as its private children, and five as children of closing or lifecycle, which declared them before; main.rs no longer declares or globs them and declares only the parent; the parent declares its children and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
