@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed as 605e6e643336d9f9c3d674dc6a45f1d0ed72c6d2 on origin/master. Three real-process control transport tests (the deadline test and two EOF tests) now create a ReapControlSessionOnDrop after process_for returns the child; it drops before the transport and the temp root and waits, limited by the shared deadlock guard, until the control worker has published the child's cleanup, so the fixture's working directory is released before the temp root is removed. Only src/tests/engram_control_transport.rs changed. FULL test-ef41e01b-f90e-4706-9d5c-69c87bb0c6ac passed on the exact commit; focused control_transport runs on the landed commit pass 21/0 with 0 remaining temp entries under the temp guard. Independent acceptance evaluation: both criteria passed.",
+    "completed_at": "2026-12-08T19:57:35.261871700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
