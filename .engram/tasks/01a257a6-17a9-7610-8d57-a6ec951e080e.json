@@ -1,0 +1,31 @@
+{
+  "id": "01a257a6-17a9-7610-8d57-a6ec951e080e",
+  "external_ref": null,
+  "title": "Move the wire_* files under their parent module, src/wire/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). src/wire/ is the module of the wire contract, and its header lists four files as outside it: wire_messages.rs (the Message enum and the interaction shapes), wire_git.rs (Git requests and responses), wire_terminal.rs (terminal command types) and wire_project_digest.rs (the project digest). main.rs declares the four one by one. They become the private children messages, git, terminal and project_digest of src/wire/; main.rs keeps declaring only the parent, and the parent re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: narrowing what the existing children re-export, splitting any of the four, and the dependencies the wire module has on the rest of termal. Based on the engram_control module (w-0aa5d5906083, candidate 8e40885b).",
+  "acceptance": [
+    "wire_messages.rs, wire_git.rs, wire_terminal.rs and wire_project_digest.rs are in src/wire/ as its private children messages, git, terminal and project_digest; main.rs no longer declares or globs them; the parent declares them and re-exports by name what production code outside the module takes from them; the parent's header lists them as children and no longer as files outside the module.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

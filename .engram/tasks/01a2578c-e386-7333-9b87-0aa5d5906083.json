@@ -1,0 +1,31 @@
+{
+  "id": "01a2578c-e386-7333-9b87-0aa5d5906083",
+  "external_ref": null,
+  "title": "Give the engram control process files a parent module of their own, src/engram_control/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). Three of the four engram_control_*.rs files of src/ are about Engram's persistent control process: engram_control_transport (the cached `engram control` child per session and its frame exchange), engram_control_stderr (the bounded capture of that child's stderr, used by transport only) and engram_control_non_application (whether a failed invocation's reply certifies that nothing was applied). They become one module, src/engram_control/, named without the prefix, as its private children; main.rs comes to declare only the parent, and the parent re-exports by name what the rest of termal takes from them. The fourth file, engram_control_mode.rs, is the ordinary queue's selection and Resume and is not part of the control process despite its name: it stays where it is, recorded as an exception; giving it a truer name is separate work. Behaviour does not change. Out of scope: the test files of src/tests/ beyond the paths they name, engram_host_adapter.rs beyond its import and the comments that name the moved file, and docs/features/host-architecture.md, which describes the backend at an earlier commit and keeps that commit's file names. Based on the federation_entrypoints module (w-d43c366c7817, candidate f2005131).",
+  "acceptance": [
+    "engram_control_transport.rs, engram_control_stderr.rs and engram_control_non_application.rs are in the new module src/engram_control/, named without the prefix, as its private children; main.rs no longer declares or globs them and declares only the parent, with the glob of it that the tests need; the parent declares its children and re-exports by name what production code outside the module takes from them; engram_control_mode.rs is unchanged and stays declared by main.rs.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

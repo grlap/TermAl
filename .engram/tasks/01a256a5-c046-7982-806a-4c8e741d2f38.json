@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "src/workspace_watch.rs is src/workspace_watch/mod.rs and its three #[path] children are observation, pending and ignore in that directory, declared by name; re-exports and main.rs unchanged, no name hidden or newly nameable, behaviour unchanged. Reviewed as 53db3a9e (round 4 clean), landed by the Merger's unchanged carry as e36c3f57d985807f7bbfbd87079fb08b1ddc8a53 on origin/master with FULL test-dabe09fb-db45-4fa8-b7df-95c96d4901a1 PASS; focused check test-795b9ec2-9eca-4413-bc22-36417f8aee49 PASS 117/0/2 at the landed commit in the named root; independent acceptance evaluation passed 3 of 3 criteria.",
+    "completed_at": "2026-12-08T21:25:47.577008900Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,31 @@
+{
+  "id": "01a2579e-2443-74d3-a59a-32af3daec711",
+  "external_ref": null,
+  "title": "Central: the FULL gate's vitest stage ended with exit 0xC0000005 (node access violation) mid-run, no test failed, no report",
+  "outcome": "The cause of the node process ending with STATUS_ACCESS_VIOLATION during the vitest stage of a FULL gate on Central is established, or the failure is shown not to recur; a recurrence is recorded here with its run id. The gate's verdict for that run stays FAIL.",
+  "acceptance": [
+    "The cause of the vitest stage's exit 3221225477 (0xC0000005) is established from evidence and corrected, or the item is closed with the recorded reason after enough later FULL runs without a recurrence.",
+    "Every recurrence found before closing is recorded on this item with its run id, host, concurrent load and the files in flight."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "central-host",
+    "environment",
+    "gate-failure",
+    "runner",
+    "vitest"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
