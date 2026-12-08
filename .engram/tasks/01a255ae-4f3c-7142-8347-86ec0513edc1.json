@@ -1,0 +1,31 @@
+{
+  "id": "01a255ae-4f3c-7142-8347-86ec0513edc1",
+  "external_ref": null,
+  "title": "Give the federation_mailbox_* files a parent module of their own, src/federation_mailbox/",
+  "outcome": "Tenth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The twenty-two federation_mailbox_*.rs files of src/ (alias, authority, bindings, bridge, catalog, directory, discovery, errors, identity, local_history, namespace, operations, participation, participation_rpc, protocol, reads, reference_routes, references, routes, rpc, store, wake_worker), which main.rs declares one by one, become private children of a new module src/federation_mailbox/, named without the prefix. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope, as separate pieces: the other federation_*.rs families and the test files of src/tests/ named federation_mailbox*.rs. Based on the federation_onboarding module (w-83a2efc10bdf).",
+  "acceptance": [
+    "The twenty-two federation_mailbox_*.rs files are private children of the new module src/federation_mailbox/; main.rs no longer declares or globs them and declares only the parent; the parent declares them and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

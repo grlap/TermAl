@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The ten mailbox_relay_*.rs files of src/ are now the private children of one parent module, src/mailbox_relay/, under their names without the prefix; behaviour is unchanged (whole files moved, only use paths and re-exports changed). Landed as 02e4602b8abb502b71cda5b23c947a044565632c on origin/master; FULL test-5a737aa4-8448-49e4-8611-92612400b549 PASS 6/6 on the exact landed commit; independent acceptance evaluation a7d5ef024afe4f82a882e8ca6fdc64ab 3/3 pass. The earlier FULL test-0dc6d508 failed in node-helper-tests on an unrelated Windows EBUSY in a launcher fixture; it is kept and tracked on the existing launcher-test bug.",
+    "completed_at": "2026-12-08T12:39:59.733134600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
