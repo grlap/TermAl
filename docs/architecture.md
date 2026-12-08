@@ -1708,7 +1708,7 @@ termal/
 |   |-- terminal.rs          # terminal run/stream, process-tree lifecycle, output buffer
 |   |-- windows_launch.rs    # typed native launch, retained handles and separate job lease
 |   |-- workspace_queries.rs # workspace layout CRUD + agent command listing
-|   |-- workspace_watch.rs   # workspace file watcher threads
+|   |-- workspace_watch/     # workspace file watcher threads
 |   |-- telegram_runtime.rs  # Telegram relay lifecycle and environment config
 |   |-- telegram_state.rs    # Telegram relay persisted state and redaction
 |   |-- telegram_clients.rs  # Telegram/TermAl API clients and wire DTOs

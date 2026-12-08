@@ -1,7 +1,7 @@
 // Split out of src/sse_broadcast.rs (record_active_turn_file_changes).
 // Owns watcher attribution: freeze owners under StateInner, resolve paths
-// off-lock, then consume each capture once. Does not own watcher dedup or
-// engram workspace_files_changed, which remain in src/workspace_watch.rs.
+// off-lock, then consume each capture once. Does not own watcher dedup,
+// which remains in src/workspace_watch/.
 // No durable queue or filesystem authority is introduced. Publication anchors
 // live only as long as the turn or its captures.
 

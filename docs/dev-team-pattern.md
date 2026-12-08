@@ -357,10 +357,13 @@ condition→action table. `class` is `routine` only until tm-uwx.3.
    This update does not assert the current status of (a) or (b).
    Item (c) is **completed**: the workspace watcher ignores coordination
    writes (`.collab/`, `.beads/`).
-   `is_ignored_workspace_file_event_path` in `src/workspace_watch.rs` keeps
-   these paths out of turn attribution; the
+   The ignore rule is in `workspace_file_event_classification` in
+   `src/workspace_watch/mod.rs`, which the watcher applies before turn
+   attribution; the
    `workspace_watcher_ignores_internal_beads_and_collaboration_metadata`
-   test in `src/tests/file_changes.rs` preserves that behavior.
+   test in `src/tests/file_changes.rs` checks the rule through the
+   test-only helper `is_ignored_workspace_file_event_path`, which repeats
+   the function's ignore condition.
 
 ### 7.4 Scorecard
 

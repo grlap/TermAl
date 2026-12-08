@@ -32,7 +32,7 @@
 // `delta_events`) so a test can watch one kind alone; production has none.
 //
 // There is also a separate channel — `file_events` — for file-system
-// watch notifications (see `workspace_watch.rs`). These are not tied
+// watch notifications (see `workspace_watch/`). These are not tied
 // to the revision counter and fire independently whenever a watched
 // path changes; they exist so the UI's workspace tree can repaint
 // without waiting for a full state refresh, and because file-change
@@ -787,7 +787,7 @@ impl AppState {
     /// Returns a receiver on the `file_events` broadcast channel
     /// (JSON-serialized `WorkspaceFileChangeEvent` batches). Fires
     /// independently of the revision counter — driven by the
-    /// workspace file watcher in `workspace_watch.rs`.
+    /// workspace file watcher in `workspace_watch/`.
     pub(crate) fn subscribe_file_events(&self) -> broadcast::Receiver<String> {
         self.file_events.subscribe()
     }

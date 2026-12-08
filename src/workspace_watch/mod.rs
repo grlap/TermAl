@@ -13,6 +13,19 @@
 //
 // Extracted from state.rs into its own module so state.rs
 // stays focused on the core state model.
+//
+// Children:
+// - observation: drains a coalesced watcher batch: classifies and filters
+//   its changes and hands what is left to turn attribution and to the
+//   bounded UI publication;
+// - pending: the callback-owned dirty paths, one component trie shared by
+//   every scope, where overflow widens a notification, and the live watch
+//   roots;
+// - ignore: asks Git which of the supplied notification paths are ignored,
+//   batched per workdir, and filters a publication by the answer.
+//
+// The three children were files in src/, named workspace_watch_*.rs; this
+// file was src/workspace_watch.rs.
 
 use crate::api::file_metadata_mtime_ms;
 use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
@@ -32,14 +45,11 @@ use std::sync::{Arc, mpsc};
 #[cfg(not(test))]
 use std::time::Duration;
 
-#[path = "workspace_watch_observation.rs"]
-mod workspace_watch_observation;
-#[path = "workspace_watch_pending.rs"]
-mod workspace_watch_pending;
-pub(crate) use workspace_watch_pending::*;
-#[path = "workspace_watch_ignore.rs"]
-mod workspace_watch_ignore;
-pub(crate) use workspace_watch_ignore::*;
+mod observation;
+mod pending;
+pub(crate) use pending::*;
+mod ignore;
+pub(crate) use ignore::*;
 
 // Display/transport limits are independent of the pending generation's
 // storage budget.
