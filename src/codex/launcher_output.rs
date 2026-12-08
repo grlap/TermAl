@@ -1,7 +1,7 @@
 // Bounded, transient RUN-locator ingress for a previously observed
 // launcher. Native thread/turn/item routing and the original check supply
 // identity; output never starts/ends a check or supplies verification credit.
-// All artifact/path validation stays in test_run_artifacts.rs.
+// All artifact/path validation stays in test_run/artifacts.rs.
 
 use crate::api::run_blocking_api;
 use crate::claude_outstanding_work::EngramObservationProvenance;
@@ -28,12 +28,11 @@ use crate::messages::{insert_message_on_record, message_index_on_record};
 use crate::runtime::{CodexTurnState, SharedCodexSessionState, SharedCodexThreadMap};
 use crate::session_runtime::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, StateInner};
-use crate::test_run_artifacts::is_canonical_test_run_id;
-use crate::test_run_observations::{
-    LauncherOutputOwner, TestRunCommandOrigin, test_run_runtime_identity,
+use crate::test_run::{
+    LauncherOutputOwner, TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCommandOrigin,
+    current_typed_launch_turn, is_canonical_test_run_id, stale_typed_launch,
+    test_run_runtime_identity,
 };
-use crate::test_run_registration::TEST_RUN_REGISTRATION_DURABILITY_BUDGET;
-use crate::test_run_typed_launch::{current_typed_launch_turn, stale_typed_launch};
 use crate::test_runs_disk::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
 use crate::turns::{infer_command_output_language, shell_language, stamp_now};
 use crate::wire::{Agent, ApiError, Author, CommandStatus, SessionStatus};

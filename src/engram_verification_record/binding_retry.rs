@@ -14,7 +14,7 @@ use crate::engram_verification_record::send::engram_verification_record_send_rep
 use crate::engram_verification_record::tick::ENGRAM_VERIFICATION_RECORD_TICK_BUDGET;
 use crate::persist_fence::PersistFenceTarget;
 use crate::state::{AppState, StateInner};
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use anyhow::Result;
 
 impl AppState {

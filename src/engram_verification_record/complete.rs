@@ -25,7 +25,7 @@ use crate::engram_verification_record::view::test_run_registration_live_or_retai
 use crate::persist::open_sqlite_history_snapshot_with_busy_timeout;
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
 use crate::state::{AppState, PersistRequest};
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 use std::time::Duration;

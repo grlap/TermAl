@@ -3,7 +3,7 @@
 // they do not settle runs, own notifications, or discard history or evidence.
 
 use crate::state::StateInner;
-use crate::test_run_compaction::{test_run_summary_ids, test_run_waited_ids};
+use crate::test_run::compaction::{test_run_summary_ids, test_run_waited_ids};
 use crate::test_runs::{TestRunState, TestRunSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};

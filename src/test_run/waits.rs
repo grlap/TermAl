@@ -12,7 +12,7 @@
 //
 // Does not own: the index (test_runs.rs, whose rescan thread refreshes waits
 // after each scan and exempts their runs from retention), delegation waits
-// (delegations/waits.rs, not widened), the card (test_run_cards.rs), or the
+// (delegations/waits.rs, not widened), the card (cards.rs), or the
 // waiting indicator (ui/).
 //
 // New module, not split from another file.
@@ -30,13 +30,13 @@ use crate::engram_verification_record::{
 };
 use crate::paths::normalize_optional_identifier;
 use crate::state::{AppState, StateInner};
-use crate::test_run_cards::{
+use crate::test_run::cards::{
     TestRunCardFailure, TestRunCardFailurePhase, TestRunCardFailureRead, TestRunCardUnknownReason,
     test_run_card_cut, test_run_failure_read,
 };
-use crate::test_run_observations::test_run_observation_summary;
-use crate::test_run_registration::{TestRunRegistration, test_run_matching_registration};
-use crate::test_run_remote_waits::{
+use crate::test_run::observations::test_run_observation_summary;
+use crate::test_run::registration::{TestRunRegistration, test_run_matching_registration};
+use crate::test_run::remote_waits::{
     RemoteTestRunWaitLabel, remote_test_run_reference, remote_test_run_wait_label,
     remote_test_run_wait_section, remote_test_run_wait_verdict,
 };
@@ -69,12 +69,10 @@ const TEST_RUN_WAIT_MANDATORY_MAX_BYTES: usize = 48 * 1024;
 pub(crate) const TEST_RUN_WAIT_PROMPT_MAX_BYTES: usize = 64 * 1024;
 /// One run's failure excerpt, at most.
 pub(crate) const TEST_RUN_WAIT_EXCERPT_MAX_BYTES: usize = 8 * 1024;
-#[path = "test_run_wait_observations.rs"]
-mod test_run_wait_observations;
-pub(crate) use test_run_wait_observations::*;
-#[path = "test_run_wait_records.rs"]
-mod test_run_wait_records;
-use test_run_wait_records::*;
+mod wait_observations;
+pub(crate) use wait_observations::*;
+mod wait_records;
+use wait_records::*;
 /// How long registration waits for the forced rescan when an id is unknown.
 #[cfg(not(test))]
 const TEST_RUN_WAIT_FORCED_RESCAN_BOUND: Duration = Duration::from_secs(1);
@@ -123,7 +121,7 @@ pub(crate) struct TestRunWaitRegistrationProgress {
     /// The wait resumed on this run's verdict while the run's Engram
     /// verification record was still open. The wait stays only to resume
     /// again, naming that record, when it settles, is refused or is left
-    /// pending (test_run_wait_records.rs).
+    /// pending (waits/wait_records.rs).
     #[serde(default)]
     pub(crate) record_follow_up: bool,
     /// Runtime only: the producer's look sequence when this run was marked
@@ -135,12 +133,12 @@ pub(crate) struct TestRunWaitRegistrationProgress {
     pub(crate) record_follow_up_after: u64,
     /// Runtime only: the place of the producer look this run's wait is
     /// deferring for, set when it first deferred. The wait waits for that one
-    /// look only, then decides from what it published (test_run_wait_records.rs).
+    /// look only, then decides from what it published (waits/wait_records.rs).
     #[serde(skip)]
     pub(crate) record_deferred_for: Option<u64>,
     /// The wait deferred once for this run's producer look in flight. It
     /// never defers again for a later look of this run, across a restart too
-    /// (test_run_wait_records.rs).
+    /// (waits/wait_records.rs).
     #[serde(default)]
     pub(crate) record_deferred: bool,
 }
@@ -584,7 +582,7 @@ fn test_run_wait_failure<'a>(
 /// excerpt gets min(8 KiB, (64 KiB minus everything else) / number of runs).
 /// `UNKNOWN` is never phrased as a pass. `verdicts` are the runs' verdicts
 /// (`test_run_wait_verdicts`), in registration order. `records` names each
-/// recorded run's verification record (test_run_wait_records.rs).
+/// recorded run's verification record (waits/wait_records.rs).
 pub(crate) fn build_test_run_wait_prompt(
     wait: &TestRunWaitRecord,
     summaries: &[Option<&TestRunSummary>],
@@ -1486,7 +1484,7 @@ impl AppState {
                 // A bound run the index dropped because its files could not
                 // be read, its directory still there, is unknown for that
                 // reason, not as one gone from the index: such a run is not
-                // followed for its record (test_run_wait_records.rs).
+                // followed for its record (waits/wait_records.rs).
                 for (index, label) in wait.runs.iter().enumerate() {
                     if verdicts[index]
                         == Some(TestRunWaitVerdict::Unknown(

@@ -1,6 +1,6 @@
 // Owns targeted registration-path admission, independent of history size.
 // Does not discover runs, index artifacts, or grant verification credit.
-// Split from test_run_registration.rs's global allowed-directory scan.
+// Split from registration.rs's global allowed-directory scan.
 
 use std::fs;
 use std::path::Path as FsPath;

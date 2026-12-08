@@ -82,7 +82,7 @@ use crate::session_interaction::{
 use crate::session_runtime::kill_child_process;
 use crate::session_runtime::{DeferredStopCallback, KillableRuntime, RuntimeToken, SessionRuntime};
 use crate::state::{AppState, RuntimeStopOwnerKind, SessionRecord, StateInner, StopSessionOptions};
-use crate::test_run_waits::{
+use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
 use crate::turns::{make_preview, stamp_now};

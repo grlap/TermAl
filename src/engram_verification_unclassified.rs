@@ -11,7 +11,7 @@ use crate::engram_verification_record::{
     engram_verification_record_progress, engram_verification_record_set_progress,
 };
 use crate::state::AppState;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use std::path::Path as FsPath;
 use std::{fs, io};
 
@@ -148,7 +148,7 @@ impl AppState {
                 return false;
             }
             // When it became final, for a run wait on a run the index has not
-            // listed (test_run_waits.rs).
+            // listed (test_run/waits.rs).
             let generation = inner.test_run_scan_generation;
             inner
                 .test_run_record_final_at_scan

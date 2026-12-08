@@ -23,8 +23,8 @@ use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter}
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner};
 #[cfg(test)]
-use crate::test_run_history_probe::TEST_HISTORY_EXCERPT;
-use crate::test_run_phase_trace::TestRunTracePersistence;
+use crate::test_run::history_probe::TEST_HISTORY_EXCERPT;
+use crate::test_run::phase_trace::TestRunTracePersistence;
 use crate::test_runs::{
     TestRunEntry, TestRunPreset, TestRunStageState, TestRunStageSummary, TestRunState,
     TestRunUnknownReason,
@@ -327,7 +327,7 @@ pub(crate) fn test_run_card_failure(run_dir: &FsPath) -> TestRunCardFailureRead 
 }
 
 /// `test_run_card_failure` with the diagnostics cut to `max_excerpt` bytes:
-/// a run wait's resume prompt allows more than a card (test_run_waits.rs).
+/// a run wait's resume prompt allows more than a card (waits.rs).
 pub(crate) fn test_run_failure_read(
     run_dir: &FsPath,
     max_excerpt: usize,

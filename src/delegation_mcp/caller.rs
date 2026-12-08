@@ -209,7 +209,7 @@ impl TermalDelegationMcpBridge {
 /// Peer and board tools operate on arbitrary root-session coordination state,
 /// so they are restricted to root callers and hidden from / rejected for
 /// delegation children. So is the run wait: the backend accepts it from root
-/// sessions only (test_run_waits.rs).
+/// sessions only (test_run/waits.rs).
 pub(super) fn tool_requires_root_session(name: &str) -> bool {
     matches!(
         name,

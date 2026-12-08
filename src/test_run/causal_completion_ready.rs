@@ -11,11 +11,11 @@ use crate::mailbox_relay::{
 };
 use crate::mailboxes::mailbox_api_error;
 use crate::state::AppState;
-use crate::test_run_causal_completion::TestRunCausalKey;
-use crate::test_run_causal_completion_batch::{
+use crate::test_run::causal_completion::TestRunCausalKey;
+use crate::test_run::causal_completion_batch::{
     CAUSAL_COMPLETION_BATCH, CausalTestCompletionDelivery, CausalTestCompletionPlan,
 };
-use crate::test_run_causal_completion_notify::CausalReadyNotification;
+use crate::test_run::causal_completion_notify::CausalReadyNotification;
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

@@ -15,10 +15,10 @@ use crate::mailbox_test_request::{
 use crate::mailboxes::{MailboxAppendReceipt, MailboxStore, mailbox_api_error};
 use crate::native_test_completion;
 use crate::state::AppState;
-use crate::test_run_causal_completion::{
+use crate::test_run::causal_completion::{
     CausalTestCompletionReply, CausalTestCompletionSelector, TestRunCausalKey,
 };
-use crate::test_run_causal_completion_scan::{
+use crate::test_run::causal_completion_scan::{
     CausalPendingRead, causal_test_completion_plan_from_row,
 };
 use crate::wire::ApiError;

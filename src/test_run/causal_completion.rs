@@ -18,11 +18,11 @@ use crate::persist::{
 };
 use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::state::AppState;
-use crate::test_run_causal_request::{test_run_causal_request, test_run_retained_registration};
-use crate::test_run_compaction::TestRunCompacted;
-use crate::test_run_observations::TestRunCommandObservation;
-use crate::test_run_registration::TestRunRegistration;
-use crate::test_run_typed_launch::typed_registration_matches_observation;
+use crate::test_run::causal_request::{test_run_causal_request, test_run_retained_registration};
+use crate::test_run::compaction::TestRunCompacted;
+use crate::test_run::observations::TestRunCommandObservation;
+use crate::test_run::registration::TestRunRegistration;
+use crate::test_run::typed_launch::typed_registration_matches_observation;
 use crate::wire::ApiError;
 use anyhow::Result;
 use rusqlite::OptionalExtension;

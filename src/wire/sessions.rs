@@ -9,7 +9,7 @@ use crate::MessageSequence;
 use crate::gemini::GeminiReasoning;
 use crate::orchestrators::is_false;
 use crate::prompt_delivery::{PromptDeliveryView, ProviderHandoffHistoryView, ProviderHandoffView};
-use crate::test_run_transport_projection::SessionTestRunActivitySnapshot;
+use crate::test_run::SessionTestRunActivitySnapshot;
 use crate::wire::agents::{
     Agent, ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy, CodexReasoningEffort,
     CodexSandboxMode, CodexThreadState, CursorMode, GeminiApprovalMode, KimiApprovalMode, KimiMode,

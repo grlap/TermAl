@@ -26,7 +26,7 @@
 use crate::api_sse::FileChangeSummaryEntry;
 use crate::engram_host_adapter::EngramControlCard;
 use crate::persisted_state::session_flag_is_false;
-use crate::test_run_cards::{TestRunCardSnapshot, test_run_card_preview_text};
+use crate::test_run::{TestRunCardSnapshot, test_run_card_preview_text};
 use crate::turns::{make_preview, prompt_preview_text};
 use crate::wire::{ApprovalDecision, Author, ChangeType, CommandStatus};
 use serde::{Deserialize, Serialize};
@@ -381,7 +381,7 @@ pub(crate) enum Message {
         agents: Vec<ParallelAgentProgress>,
     },
     /// A test run as a specialized tool execution, created and updated in
-    /// place by the host from the test-run index (`test_run_cards.rs`).
+    /// place by the host from the test-run index (`test_run/cards.rs`).
     #[serde(rename = "testRun")]
     TestRun {
         id: String,

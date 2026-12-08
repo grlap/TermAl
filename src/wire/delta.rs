@@ -2,9 +2,10 @@
 // not own the types its variants carry. New file, split from wire.rs.
 
 use crate::orchestrators::OrchestratorInstance;
-use crate::test_run_cards::TestRunCardSnapshot;
-use crate::test_run_transport_projection::{TestRunActivitiesSnapshot, TestRunOverviewSnapshot};
-use crate::test_run_waits::{TestRunWaitConsumedReason, TestRunWaitRecord};
+use crate::test_run::{
+    TestRunActivitiesSnapshot, TestRunCardSnapshot, TestRunOverviewSnapshot,
+    TestRunWaitConsumedReason, TestRunWaitRecord,
+};
 use crate::test_runs::TestRunSummary;
 use crate::wire::codex::CodexState;
 use crate::wire::conversation_markers::ConversationMarker;
@@ -342,7 +343,7 @@ pub(crate) enum DeltaEvent {
         #[serde(skip)]
         internal: Option<Box<DeltaEvent>>,
     },
-    /// A run wait was registered (`test_run_waits.rs`).
+    /// A run wait was registered (`test_run/waits.rs`).
     TestRunWaitCreated {
         revision: u64,
         #[serde(default)]

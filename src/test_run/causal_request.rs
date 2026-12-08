@@ -14,11 +14,11 @@ use crate::mailbox_test_request::{
 };
 use crate::mailboxes::{MailboxMessage, mailbox_api_error};
 use crate::state::{AppState, StateInner};
-use crate::test_run_named_root::test_run_request_is_committed_input;
-use crate::test_run_registration::{
+use crate::test_run::named_root::test_run_request_is_committed_input;
+use crate::test_run::registration::{
     TestRunCausalBinding, TestRunRegistration, test_run_typed_launch_stamp,
 };
-use crate::test_run_typed_launch::{TypedLauncherEvidence, current_typed_launch_turn};
+use crate::test_run::typed_launch::{TypedLauncherEvidence, current_typed_launch_turn};
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde_json::Value;

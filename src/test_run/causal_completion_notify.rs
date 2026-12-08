@@ -8,13 +8,13 @@ use crate::mailbox_relay::{MailboxRelayOperation, mailbox_relay_peer_current_loc
 use crate::mailbox_test_request::MailboxTestMode;
 use crate::native_test_completion;
 use crate::state::AppState;
-use crate::test_run_causal_completion::{CausalTestCompletionSelector, DurableNativeTestRun};
-use crate::test_run_causal_completion_batch::CAUSAL_COMPLETION_BATCH;
-use crate::test_run_causal_completion_ready::{
+use crate::test_run::causal_completion::{CausalTestCompletionSelector, DurableNativeTestRun};
+use crate::test_run::causal_completion_batch::CAUSAL_COMPLETION_BATCH;
+use crate::test_run::causal_completion_ready::{
     CAUSAL_READY_QUEUE_LIMIT, CausalTestCompletionReadyHint,
 };
-use crate::test_run_causal_request::{test_run_causal_request, test_run_retained_registration};
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::causal_request::{test_run_causal_request, test_run_retained_registration};
+use crate::test_run::registration::TestRunRegistration;
 use anyhow::Result;
 use serde_json::Value;
 use std::time::Duration;

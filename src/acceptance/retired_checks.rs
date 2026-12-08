@@ -31,8 +31,7 @@ use crate::engram_verification_record::{
 };
 use crate::persist_fence::PersistFenceTarget;
 use crate::state::{AppState, StateInner, StateMutex};
-use crate::test_run_compaction::{test_run_compact_is_installed, test_run_indexed_ids};
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::{TestRunRegistration, test_run_compact_is_installed, test_run_indexed_ids};
 use crate::test_runs_disk::{TestRunJson, test_run_read_json};
 use crate::wire::ApiError;
 use anyhow::Result;

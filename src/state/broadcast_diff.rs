@@ -25,8 +25,7 @@ use crate::state::broadcast_worker::ImmutableStateSnapshot;
 use crate::state::{
     SseStreamEvent, StateBroadcastSenders, StateBroadcastWork, forward_state_broadcast_work,
 };
-use crate::test_run_transport_projection::TestRunOverviewSnapshot;
-use crate::test_run_waits::TestRunWaitRecord;
+use crate::test_run::{TestRunOverviewSnapshot, TestRunWaitRecord};
 use crate::turns::AppPreferences;
 use crate::wire::{
     AgentReadiness, CodexState, DelegationStateSummary, DelegationWaitRecord, DeltaEvent, Project,

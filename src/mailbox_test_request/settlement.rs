@@ -20,8 +20,7 @@ use crate::mailbox_test_request::{
 };
 use crate::mailboxes::{MailboxAppendReceipt, MailboxStore};
 use crate::native_test_completion;
-use crate::test_run_causal_completion::CausalTestCompletionSelector;
-use crate::test_run_causal_completion_batch::CausalTestCompletionDelivery;
+use crate::test_run::{CausalTestCompletionDelivery, CausalTestCompletionSelector};
 use crate::wire::ApiError;
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};

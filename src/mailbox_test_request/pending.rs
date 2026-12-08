@@ -5,8 +5,7 @@ use crate::mailbox_test_request::settlement::{
     CAUSAL_SETTLEMENT_MAX_BYTES, project_causal_admission_checks,
 };
 use crate::mailboxes::MailboxStore;
-use crate::test_run_causal_completion::CausalTestCompletionSelector;
-use crate::test_run_causal_completion_batch::CausalTestCompletionPlan;
+use crate::test_run::{CausalTestCompletionPlan, CausalTestCompletionSelector};
 use anyhow::{Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};

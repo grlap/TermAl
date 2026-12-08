@@ -9,8 +9,8 @@ use crate::mailbox_relay::{
     MailboxRelayOperation, MailboxRelayRequest,
 };
 use crate::mailboxes::{MailboxMessage, MailboxReadResponse};
-use crate::test_run_compaction::TestRunCompacted;
-use crate::test_run_registration::{TestRunNativeOrigin, TestRunRegistration};
+use crate::test_run::TestRunCompacted;
+use crate::test_run::{TestRunNativeOrigin, TestRunRegistration};
 
 fn legacy_origin_bytes() -> String {
     concat!(

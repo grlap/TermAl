@@ -3,7 +3,7 @@
 // a run wait (slice 2), and an indexed run's raw results.json bytes with
 // their digest (a diagnostic read, never credit). Owns request parsing and the index
 // lookups. Does not own reading run directories (`test_runs_disk.rs`), the
-// index itself (`test_runs.rs`) or run waits (`test_run_waits.rs`), and never
+// index itself (`test_runs.rs`) or run waits (`test_run/waits.rs`), and never
 // starts, cancels or reruns a run.
 
 use crate::api::{api_json_rejection, api_query_rejection, run_blocking_api};
@@ -14,16 +14,13 @@ use crate::engram_verification_record::{
 };
 use crate::output_encoding::Json;
 use crate::state::AppState;
-use crate::test_run_compaction::{
-    TestRunCompacted, test_run_compact_is_installed, test_run_compacted_summary,
-    test_run_history_from_projection, test_run_summary_ids,
+use crate::test_run::{
+    CreateTestRunWaitRequest, TestRunCompacted, TestRunRegistrationDiagnostics,
+    TestRunWaitResponse, test_run_compact_is_installed, test_run_compacted_summary,
+    test_run_diagnostic_id, test_run_enrich_artifact_summary, test_run_exact_query,
+    test_run_history_from_projection, test_run_native_completion_refusal_for_detail,
+    test_run_needs_attention, test_run_summaries_locked, test_run_summary_ids,
 };
-use crate::test_run_exact_query::test_run_exact_query;
-use crate::test_run_native_completion::test_run_native_completion_refusal_for_detail;
-use crate::test_run_observations::{test_run_enrich_artifact_summary, test_run_summaries_locked};
-use crate::test_run_overview::test_run_needs_attention;
-use crate::test_run_registration::{TestRunRegistrationDiagnostics, test_run_diagnostic_id};
-use crate::test_run_waits::{CreateTestRunWaitRequest, TestRunWaitResponse};
 use crate::test_runs::{
     TestRunDetail, TestRunDetailResponse, TestRunListResponse, TestRunLogTail, TestRunState,
     TestRunSummary, TestRunUnknownReason,

@@ -10,7 +10,7 @@
 // credit or the prompt queue: it reads the first two and enqueues through the
 // queued prompt durability hold. It never lands, pushes, installs or runs a
 // command: an offer only wakes its owner, and only an acceptance of the exact
-// offer lets that owner act. New module beside test_run_waits.rs and
+// offer lets that owner act. New module beside test_run/waits.rs and
 // queued_prompt_durability.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
@@ -26,7 +26,7 @@ use crate::queued_prompt_durability::{
 };
 use crate::session_interaction::record_has_archived_codex_thread;
 use crate::state::{AppState, SessionRecord, StateInner};
-use crate::test_run_observations::{TestRunCommandObservation, test_run_observation_matches_run};
+use crate::test_run::{TestRunCommandObservation, test_run_observation_matches_run};
 use crate::test_runs::{TestRunState, TestRunSummary, TestRunUnknownReason};
 use crate::test_runs_disk::TestRunDisk;
 use crate::turns::stamp_now;

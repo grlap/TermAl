@@ -45,7 +45,7 @@ use crate::output_encoding::{
     output_budget_bytes, output_encoding_api_error, output_limit_sse_event,
 };
 use crate::state::{AppState, NativeSseStreamEvent, SseStreamEvent, StateBroadcastSenders};
-use crate::test_run_transport_projection::TestRunOverviewSnapshot;
+use crate::test_run::TestRunOverviewSnapshot;
 use crate::turns::AppPreferences;
 use crate::wire::{ApiError, ApiErrorKind, CodexState, StateResponse};
 use crate::workspace_watch::WorkspacePublicationSummary;

@@ -14,7 +14,7 @@ use crate::engram_verification_record::progress::{
 };
 use crate::engram_verification_unclassified::unclassified_verification_detail;
 use crate::state::AppState;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use std::time::Duration;
 
 /// Stored as the final receipt reason. This run has no launcher mirror to repair.

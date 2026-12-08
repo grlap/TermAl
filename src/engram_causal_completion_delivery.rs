@@ -14,7 +14,7 @@ use crate::mailbox_test_request::{
 #[cfg(test)]
 use crate::mailboxes::mailbox_api_error;
 use crate::state::AppState;
-use crate::test_run_causal_completion_batch::CausalTestCompletionDelivery;
+use crate::test_run::CausalTestCompletionDelivery;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::sync::atomic::Ordering;

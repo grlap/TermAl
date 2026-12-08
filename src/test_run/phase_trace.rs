@@ -1,14 +1,14 @@
 // Owns bounded, memory-only timing observations for registration and rescans.
 // Does not decide admission, durability, index contents, or test credit.
-// Split from test_run_registration.rs's console-only diagnostics.
+// Split from registration.rs's console-only diagnostics.
 
 use crate::api::api_query_rejection;
 use crate::output_encoding::Json;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, StateLockBlock};
 #[cfg(test)]
-use crate::test_run_history_probe::test_history_registration_received;
-use crate::test_run_registration::test_run_diagnostic_id;
+use crate::test_run::history_probe::test_history_registration_received;
+use crate::test_run::registration::test_run_diagnostic_id;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::extract::rejection::QueryRejection;

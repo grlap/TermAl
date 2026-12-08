@@ -26,7 +26,7 @@ use crate::state::broadcast_diff::StateDiffProducer;
 use crate::state::{
     AppState, SessionRecord, StateBroadcastMailbox, StateBroadcastWork, StateInner,
 };
-use crate::test_run_transport_projection::TestRunHistoryProjection;
+use crate::test_run::TestRunHistoryProjection;
 use crate::wire::{
     SessionStatus, StateResponse, StateSessionSummary, mirrored_delegation_child_ids,
 };

@@ -50,12 +50,10 @@ use crate::state::app_state::AppState;
 use crate::state::broadcast_worker::StateProjectionCache;
 use crate::state::lock_observer::next_state_lock_epoch;
 use crate::state::reset_fences::EngramProjectResetFences;
-use crate::test_run_cards::TestRunCardRef;
-use crate::test_run_history_store::{
-    TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
+use crate::test_run::{
+    RemoteTestRunFacts, TestRunCardRef, TestRunCompactedStore, TestRunObservationStore,
+    TestRunRegistrationStore, TestRunWaitRecord,
 };
-use crate::test_run_remote_waits::RemoteTestRunFacts;
-use crate::test_run_waits::TestRunWaitRecord;
 use crate::test_runs::TestRunIndex;
 use crate::turns::{AppPreferences, default_local_remote_id};
 #[cfg(test)]
@@ -378,7 +376,7 @@ pub(crate) struct StateInner {
     /// rescan in `test_runs.rs`. Memory only: disk stays the record.
     pub(crate) test_runs: TestRunIndex,
     // Retained history with maintained candidate indexes
-    // (test_run_history_store.rs); mutations go through their helpers.
+    // (test_run/history_store.rs); mutations go through their helpers.
     pub(crate) test_run_registrations: TestRunRegistrationStore,
     // Live markers for acknowledged notes whose exact registration update
     // has not been confirmed durable. Loaded registrations are already durable.
@@ -404,7 +402,7 @@ pub(crate) struct StateInner {
     /// takes, counted up as each look begins and before it reads a file. A
     /// run wait notes it when it marks a run, and counts a look that found no
     /// record only from a look begun at or after that place
-    /// (test_run_wait_records.rs).
+    /// (test_run/waits/wait_records.rs).
     pub(crate) test_run_look_sequence: u64,
     /// Process-local: set to `true` after post-listen boot has materialized
     /// unread mailbox wakes and restart-recovery prompts so named-root
@@ -424,23 +422,23 @@ pub(crate) struct StateInner {
     /// Process-local: run id to `test_run_scan_generation` when the run's
     /// verification record became final. A run wait takes the verdict of a run
     /// the index has not listed from its final record once a full rescan
-    /// begun after that has completed (test_run_waits.rs). A restarted host
+    /// begun after that has completed (test_run/waits.rs). A restarted host
     /// counts from its first rescans.
     pub(crate) test_run_record_final_at_scan: HashMap<String, u64>,
     /// Process-local: runs whose record body a producer look of this process
     /// froze (ready to send, or held with its receipt), so a send of it may be
     /// in flight from memory. A run wait follows such a run's record even when
     /// its verdict is unknown, as when its directory was removed
-    /// (test_run_wait_records.rs).
+    /// (test_run/waits/wait_records.rs).
     pub(crate) test_run_record_bodies_built: HashSet<String>,
     /// Process-local: run id to the place of a producer look that has begun
     /// but not yet published what it came to. A run wait's first resume
     /// waits for it before deciding whether a record of the run may be in
-    /// flight (test_run_wait_records.rs).
+    /// flight (test_run/waits/wait_records.rs).
     pub(crate) test_run_record_looks_in_flight: HashMap<String, u64>,
     /// Process-local: run id to the place of the latest producer look that
     /// published what it came to. A run wait that deferred for a look in
-    /// flight decides once that look has published (test_run_wait_records.rs).
+    /// flight decides once that look has published (test_run/waits/wait_records.rs).
     pub(crate) test_run_record_look_published: HashMap<String, u64>,
     /// Process-local: settled runs whose Settled state file beside the run
     /// (the launcher summary's copy) could not be written; the producer's
@@ -448,13 +446,13 @@ pub(crate) struct StateInner {
     /// so a copy left behind before a restart is repaired too.
     pub(crate) test_run_unmirrored_settlements: BTreeSet<String>,
     /// When this host first ran with test-run cards; runs that started
-    /// earlier never get one (`test_run_cards.rs`). Persisted, never derived
+    /// earlier never get one (`test_run/cards.rs`). Persisted, never derived
     /// from "now" again once stored.
     pub(crate) test_run_cards_epoch: Option<String>,
     /// Each run's card, by run id: the owner session and message. Persisted;
     /// the transcript stays the render source.
     pub(crate) test_run_cards: PersistTracked<BTreeMap<String, TestRunCardRef>>,
-    /// Pending run waits (`test_run_waits.rs`). Persisted; a wait exists only
+    /// Pending run waits (`test_run/waits.rs`). Persisted; a wait exists only
     /// while pending.
     pub(crate) test_run_waits: PersistTracked<Vec<TestRunWaitRecord>>,
     /// Authenticated origin facts, independent of transient destination waits.

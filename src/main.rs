@@ -1008,12 +1008,10 @@ use mailbox_relay::*;
 mod mailbox_test_request;
 #[cfg(test)]
 use mailbox_test_request::*;
-mod test_run_causal_request;
+mod test_run;
 #[cfg(test)]
-use test_run_causal_request::*;
-mod test_run_typed_launch;
-#[cfg(test)]
-use test_run_typed_launch::*;
+use test_run::*;
+use test_run::{get_test_run_phase_traces, register_session_test_run};
 mod federation_durability_diagnostics;
 
 mod federation_link_diagnostics;
@@ -1523,8 +1521,6 @@ use work_memories::*;
 mod test_runs;
 #[cfg(test)]
 use test_runs::*;
-mod test_run_registration;
-use test_run_registration::*;
 mod declared_run_source;
 #[cfg(test)]
 use declared_run_source::*;
@@ -1533,73 +1529,14 @@ mod declared_run_observer;
 use declared_run_observer::*;
 mod native_test_completion;
 
-mod test_run_native_completion;
-#[cfg(test)]
-use test_run_native_completion::*;
-mod test_run_causal_completion;
-#[cfg(test)]
-use test_run_causal_completion::*;
-mod test_run_causal_completion_scan;
-
-mod test_run_causal_completion_batch;
-#[cfg(test)]
-use test_run_causal_completion_batch::*;
 mod coordination_causal_completion_ready;
-
-mod test_run_causal_completion_ready;
-#[cfg(test)]
-use test_run_causal_completion_ready::*;
-mod test_run_causal_completion_notify;
 
 mod engram_causal_completion_delivery;
 #[cfg(test)]
 use engram_causal_completion_delivery::*;
-mod test_run_named_root;
-#[cfg(test)]
-use test_run_named_root::*;
-mod test_run_registration_target;
-#[cfg(test)]
-use test_run_registration_target::*;
-mod test_run_exact_query;
-#[cfg(test)]
-use test_run_exact_query::*;
-mod test_run_phase_trace;
-use test_run_phase_trace::*;
-#[cfg(test)]
-mod test_run_history_probe;
-#[cfg(test)]
-use test_run_history_probe::*;
-mod test_run_history_store;
-#[cfg(test)]
-use test_run_history_store::TestRunLifecycleKey;
-#[cfg(test)]
-use test_run_history_store::{
-    SkipContractGuardForTiming, TEST_HISTORY_INDEX_MAINTENANCE, contract_guard_skipped,
-};
-mod test_run_observations;
-#[cfg(test)]
-use test_run_observations::*;
-mod test_run_overview;
-#[cfg(test)]
-use test_run_overview::*;
-mod test_run_transport_projection;
-#[cfg(test)]
-use test_run_transport_projection::*;
-mod test_run_evidence;
-#[cfg(test)]
-use test_run_evidence::*;
-mod test_run_artifacts;
-#[cfg(test)]
-use test_run_artifacts::*;
-mod test_run_compaction;
-#[cfg(test)]
-use test_run_compaction::*;
 mod test_runs_disk;
 #[cfg(test)]
 use test_runs_disk::*;
-mod test_run_committed_input;
-#[cfg(test)]
-use test_run_committed_input::*;
 mod engram_capabilities;
 #[cfg(test)]
 use engram_capabilities::*;
@@ -1613,15 +1550,6 @@ mod engram_remote_verification;
 
 mod test_runs_api;
 use test_runs_api::*;
-mod test_run_cards;
-#[cfg(test)]
-use test_run_cards::*;
-mod test_run_waits;
-#[cfg(test)]
-use test_run_waits::*;
-mod test_run_remote_waits;
-#[cfg(test)]
-use test_run_remote_waits::*;
 mod session_runtime;
 #[cfg(test)]
 use session_runtime::*;

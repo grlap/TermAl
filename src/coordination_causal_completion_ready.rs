@@ -1,13 +1,12 @@
 // Exact original-key reads for completion-ready scheduling. Reuses the pending
-// decoder from test_run_causal_completion_scan.rs; owns no new custody or rows.
+// decoder from test_run/causal_completion_scan.rs; owns no new custody or rows.
 
 use crate::mailbox_relay::{MailboxRelayPrincipal, mailbox_relay_store_id};
 use crate::mailbox_test_request::{CausalPendingMetadata, CausalPendingRow};
 use crate::mailboxes::MailboxStore;
-use crate::test_run_causal_completion::TestRunCausalKey;
-use crate::test_run_causal_completion_batch::CausalTestCompletionPlan;
-use crate::test_run_causal_completion_scan::{
-    CausalPendingRead, causal_test_completion_plan_from_row,
+use crate::test_run::{
+    CausalPendingRead, CausalTestCompletionPlan, TestRunCausalKey,
+    causal_test_completion_plan_from_row,
 };
 use anyhow::{Result, anyhow};
 pub(crate) enum CausalReadyPlan {

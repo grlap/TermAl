@@ -13,7 +13,7 @@ use crate::federation_mailbox::federation_mailbox_central_checked;
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::mailboxes::{MailboxStoreError, MailboxStoreErrorKind, mailbox_api_error};
 use crate::state::AppState;
-use crate::test_run_causal_completion_ready::CausalCompletionReadyQueue;
+use crate::test_run::CausalCompletionReadyQueue;
 use crate::wire::ApiError;
 use anyhow::Result;
 use std::collections::BTreeMap;

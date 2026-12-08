@@ -2,7 +2,7 @@
 // (`"input": "commit"` in its request) is pinned to, taken from the named
 // source root the run's worktree is, not from the launching session's current
 // binding (which under turn-gated control OFF is stale or absent); other runs
-// keep the session's binding (src/test_run_registration.rs). Owns the
+// keep the session's binding (src/test_run/registration.rs). Owns the
 // request's input-kind test, the run worktree's comparison keys, the choice
 // of the one named root the launching session currently holds for that worktree
 // in the registration's authority store (its original namer is immutable), the
@@ -10,12 +10,12 @@
 // current held-claim read, and the pinned root
 // (`TestRunNamedRoot`) the registration records. The held read runs off-lock;
 // the root, service and claim identity are revalidated before publication.
-// Does not own the registration itself (src/test_run_registration.rs), the
+// Does not own the registration itself (src/test_run/registration.rs), the
 // named-root entries and their lifecycle (src/engram_source_roots.rs), the
 // naming history (src/engram_root_authority.rs), or the binding of commands a
 // provider reports (`TestRunCommandOrigin::capture` in
-// src/test_run_observations.rs), which knows no worktree to compare. New
-// module, split beside src/test_run_registration.rs to keep it from growing.
+// src/test_run/observations.rs), which knows no worktree to compare. New
+// module, split beside src/test_run/registration.rs to keep it from growing.
 
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_check_paths::engram_exact_path_key;
@@ -33,7 +33,7 @@ use crate::engram_root_authority::{
 use crate::engram_source_roots::{EngramWorkSourceRoot, engram_source_root_common_dir};
 use crate::engram_store_transient::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
 use crate::state::{AppState, StateInner};
-use crate::test_run_registration::{
+use crate::test_run::registration::{
     TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registration_remaining,
 };
 use crate::turns::LOCAL_REMOTE_ID;

@@ -1,7 +1,7 @@
-// Provider-to-launcher artifact association beside test_run_observations.rs.
+// Provider-to-launcher artifact association beside observations.rs.
 // Owns bounded validation of the original tool's explicit locator, retention
 // of exactly associated terminal facts, and launch-only uncertainty projection.
-// Provider lifecycle monitoring stays in test_run_observations.rs. Does not
+// Provider lifecycle monitoring stays in observations.rs. Does not
 // guess by PID/time/command similarity, scan processes, mint verification or
 // final host proof, or manufacture a launcher registration ACK.
 
@@ -12,11 +12,11 @@ use crate::engram_check_recognition::{engram_focused_launcher, engram_observed_f
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
 use crate::state::{AppState, StateInner};
-use crate::test_run_native_completion::{
+use crate::test_run::native_completion::{
     TestRunNativeCompletionFact, TestRunNativeCompletionPhase, TestRunNativeCompletionRefusal,
     TestRunNativeCompletionRefusalCode, test_run_native_completion_from_settlement,
 };
-use crate::test_run_observations::{
+use crate::test_run::observations::{
     LauncherOutputOwner, TestRunCommandObservation, TestRunObservedArtifact,
     test_run_observation_matches_run, test_run_runtime_identity,
 };

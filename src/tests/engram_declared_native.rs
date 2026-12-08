@@ -3185,7 +3185,7 @@ fn a_native_look_while_its_terminal_results_are_published_finds_no_record_yet() 
     };
     state.prepare_engram_verification_record(&registration);
     // That look finds no record; only a run wait that marked the run before
-    // it began could count it (test_run_wait_records.rs).
+    // it began could count it (test_run/waits/wait_records.rs).
     assert!(
         matches!(
             look(state),

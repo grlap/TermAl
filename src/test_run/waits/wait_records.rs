@@ -8,10 +8,10 @@
 // Does not own: sending or settling records (engram_verification_record/),
 // the settled-record line a session's next prompt carries
 // (engram_received_check_notice.rs), the first resume's verdicts and
-// budgets (test_run_waits.rs), or the queue and dispatch of resumes.
+// budgets (test_run/waits.rs), or the queue and dispatch of resumes.
 //
-// New file, a child module of test_run_waits.rs beside
-// test_run_wait_observations.rs.
+// New file, a child module of test_run/waits.rs beside
+// wait_observations.rs.
 
 use super::{
     TEST_RUN_WAIT_PROMPT_MAX_BYTES, TestRunWaitRecord, TestRunWaitRegistrationUnknownReason,
@@ -27,9 +27,9 @@ use crate::engram_verification_record::{
     verification_binding_retry_detail,
 };
 use crate::state::StateInner;
-use crate::test_run_cards::{TestRunCardUnknownReason, test_run_card_cut};
-use crate::test_run_committed_input::TestRunCommittedInput;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::cards::{TestRunCardUnknownReason, test_run_card_cut};
+use crate::test_run::committed_input::TestRunCommittedInput;
+use crate::test_run::registration::TestRunRegistration;
 use crate::test_runs::{TestRunState, TestRunSummary};
 use crate::test_runs_disk::{TestRunJson, test_run_read_json};
 use serde_json::Value;

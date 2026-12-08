@@ -8,7 +8,7 @@ use crate::engram_verification_record::progress::{
     EngramVerificationRecordPending, EngramVerificationRecordPrepared,
 };
 use crate::state::{AppState, StateInner};
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 
 /// Keeps `look` as the run's latest look, under the state lock.
 fn store_engram_verification_record_look_locked(
@@ -40,7 +40,7 @@ pub(crate) enum EngramVerificationRecordLook {
     /// finished may only have read it mid-publication. `begun` is the look's
     /// place in `StateInner::test_run_look_sequence`, taken before it read
     /// any file, so that a run wait counts only a look begun after it marked
-    /// the run (test_run_wait_records.rs).
+    /// the run (test_run/waits/wait_records.rs).
     NoRecord { begun: u64 },
 }
 

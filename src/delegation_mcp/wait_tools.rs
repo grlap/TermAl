@@ -9,7 +9,7 @@ use crate::delegation_mcp::arguments::{
 };
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::timeouts::termal_delegation_wait_poll_sleep;
-use crate::test_run_remote_waits::remote_test_run_reference;
+use crate::test_run::remote_test_run_reference;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::time::Duration;

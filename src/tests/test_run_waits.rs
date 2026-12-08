@@ -6,7 +6,7 @@
 //! restart, retention and the wire shape. Liveness is injected so no test
 //! depends on a real process's pid.
 //!
-//! Owns these tests only. New module alongside src/test_run_waits.rs.
+//! Owns these tests only. New module alongside src/test_run/waits.rs.
 
 use super::*;
 

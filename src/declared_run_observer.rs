@@ -51,18 +51,13 @@ use crate::pinned_git_read::{SOURCE_READ_TIMEOUT, SourceReadTimings};
 use crate::session_runtime::RuntimeToken;
 use crate::source_capture::bounded_source_capture;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
-use crate::test_run_named_root::{
-    TestRunNamedRoot, TestRunWorktreeKeys, test_run_named_root_fence,
-    test_run_registration_named_binding, test_run_worktree_keys,
-};
-use crate::test_run_observations::{TestRunCommandOrigin, test_run_runtime_identity};
-use crate::test_run_registration::{
-    RegisterTestRunRequest, TEST_RUN_REGISTRATION_DURABILITY_BUDGET,
-    TestRunRegistrationDiagnostics, test_run_registration_deadline, test_run_registration_identity,
-    test_run_timestamp,
-};
-use crate::test_run_registration_target::{
-    test_run_registration_relative_parent, test_run_registration_target,
+use crate::test_run::{
+    RegisterTestRunRequest, TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCommandOrigin,
+    TestRunNamedRoot, TestRunRegistrationDiagnostics, TestRunWorktreeKeys,
+    test_run_named_root_fence, test_run_registration_deadline, test_run_registration_identity,
+    test_run_registration_named_binding, test_run_registration_relative_parent,
+    test_run_registration_target, test_run_runtime_identity, test_run_timestamp,
+    test_run_worktree_keys,
 };
 use crate::test_runs_disk::{test_run_display_path, test_runs_git_common_dir};
 use crate::turns::LOCAL_REMOTE_ID;

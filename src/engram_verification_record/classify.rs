@@ -17,7 +17,7 @@ use crate::engram_verification_record::body::{
     EngramVerificationRecordMode,
 };
 use crate::engram_verification_record::build::engram_verification_record_mode;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use crate::test_runs_disk::{test_run_argv, test_run_str, test_run_valid_stage_name};
 use anyhow::Result;
 use serde_json::Value;

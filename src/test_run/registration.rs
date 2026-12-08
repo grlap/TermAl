@@ -33,25 +33,25 @@ use crate::state::{
     AppState, PersistRequest, StateInner, StateLockBlock, StateLockObserver, StateLockSpan,
     StateMutex, StateMutexGuard,
 };
-use crate::test_run_causal_request::{
+use crate::test_run::causal_request::{
     TestRunCausalAdmission, test_run_causal_request, test_run_request_message_id,
     test_run_retained_registration,
 };
-use crate::test_run_compaction::test_run_compact_is_installed;
-use crate::test_run_named_root::{
+use crate::test_run::compaction::test_run_compact_is_installed;
+use crate::test_run::named_root::{
     TestRunCurrentNamedBinding, TestRunNamedRoot, test_run_request_is_committed_input,
     test_run_worktree_keys,
 };
-use crate::test_run_native_completion::{TestRunNativeCompletion, TestRunNativeCompletionRefusal};
+use crate::test_run::native_completion::{TestRunNativeCompletion, TestRunNativeCompletionRefusal};
 #[cfg(test)]
-use crate::test_run_observations::TEST_TEST_RUN_ASSOCIATION_VISITS;
-use crate::test_run_observations::{
+use crate::test_run::observations::TEST_TEST_RUN_ASSOCIATION_VISITS;
+use crate::test_run::observations::{
     TestRunCommandObservation, TestRunProjectionSource, test_run_final_unbound_valid,
     test_run_projection_carried_matches,
 };
-use crate::test_run_phase_trace::TestRunPhaseTrace;
-use crate::test_run_registration_target::test_run_registration_target;
-use crate::test_run_typed_launch::{
+use crate::test_run::phase_trace::TestRunPhaseTrace;
+use crate::test_run::registration_target::test_run_registration_target;
+use crate::test_run::typed_launch::{
     current_typed_launch_turn, typed_registration_matches_observation,
 };
 use crate::test_runs::{TestRunPreset, TestRunState, TestRunSummary, TestRunUnknownReason};
@@ -153,7 +153,7 @@ pub(crate) struct TestRunRegistration {
     // Captured by the host, never accepted from the launcher's payload. For
     // an ordinary committed-input run: the claim of the one root the
     // launching session currently holds for this worktree, including a
-    // retained name from its prior holder (src/test_run_named_root.rs),
+    // retained name from its prior holder (src/test_run/named_root.rs),
     // never the session's current binding; for any other run: the session's
     // binding at registration, as before.
     pub(crate) work_binding: Option<EngramControlWorkBinding>,
@@ -747,7 +747,7 @@ pub(crate) fn test_run_registration_identity(request: &Value) -> Result<String, 
         .map(|name| (name, request.get(name).cloned().unwrap_or(Value::Null)))
         .collect();
     // The input kind decides where a registration's binding comes from
-    // (src/test_run_named_root.rs), so it is immutable too. It is hashed as
+    // (src/test_run/named_root.rs), so it is immutable too. It is hashed as
     // its own key only when the request names one: a request without it
     // hashes to exactly the bytes it always did, and no such object holds
     // an `input` key, so the two cannot collide.

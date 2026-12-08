@@ -17,7 +17,7 @@ use crate::mailbox_test_request::{
 };
 use crate::mailboxes::{MailboxStore, mailbox_api_error};
 use crate::state::{AppState, StateInner};
-use crate::test_run_named_root::test_run_held_claim_owns_name;
+use crate::test_run::test_run_held_claim_owns_name;
 use crate::wire::ApiError;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};

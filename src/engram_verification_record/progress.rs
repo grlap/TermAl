@@ -11,8 +11,7 @@ use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordReceipt,
 };
 use crate::engram_verification_record::build::engram_verification_record_text;
-use crate::test_run_committed_input::TestRunCommittedInputOutcome;
-use crate::test_run_observations::TestRunCommandObservation;
+use crate::test_run::{TestRunCommandObservation, TestRunCommittedInputOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;

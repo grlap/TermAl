@@ -95,7 +95,7 @@ use crate::state::{
     trim_persisted_session_tails_from_shared_state,
 };
 use crate::telegram_runtime::TelegramRelayRuntime;
-use crate::test_run_phase_trace::TestRunPhaseTraces;
+use crate::test_run::TestRunPhaseTraces;
 #[cfg(test)]
 use crate::test_temp_root::test_boot_temp_root;
 use anyhow::{Context, Result, anyhow};

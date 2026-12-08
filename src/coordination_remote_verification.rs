@@ -8,7 +8,7 @@ use crate::mailbox_test_request::{
     CausalTestSettlement, mailbox_test_payload_from_row, mailbox_test_scope_from_row,
 };
 use crate::mailboxes::MailboxAppendReceipt;
-use crate::test_run_causal_completion::CausalTestCompletionSelector;
+use crate::test_run::CausalTestCompletionSelector;
 use anyhow::{Result, anyhow};
 use std::collections::BTreeSet;
 pub(crate) const MAILBOX_TEST_REQUEST_SETTLEMENT_SCHEMA_SQL: &str = "

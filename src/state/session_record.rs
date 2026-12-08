@@ -46,7 +46,7 @@ use crate::shared_codex_profile::SharedCodexProfile;
 #[cfg(doc)]
 use crate::state::inner::StateInner;
 use crate::state::stop::{RuntimeStopOwner, RuntimeStopOwnerKind};
-use crate::test_run_observations::LauncherOutputOwner;
+use crate::test_run::LauncherOutputOwner;
 use crate::wire::{
     AgentCommand, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, Session,
     SessionLiveActivity, SessionStatus,

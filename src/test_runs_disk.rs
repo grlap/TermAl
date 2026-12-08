@@ -15,11 +15,11 @@ use crate::engram_source_command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_J
 use crate::engram_source_id::EngramSourceId;
 use crate::native_test_completion;
 use crate::paths::normalize_user_facing_path;
-use crate::test_run_committed_input::TestRunCommittedInput;
 #[cfg(test)]
-use crate::test_run_history_probe::TEST_HISTORY_PARSED;
-use crate::test_run_native_completion::test_run_native_input;
-use crate::test_run_registration::test_run_registration_identity;
+use crate::test_run::TEST_HISTORY_PARSED;
+use crate::test_run::{
+    TestRunCommittedInput, test_run_native_input, test_run_registration_identity,
+};
 use crate::test_runs::{
     TestRunDetail, TestRunDiagnostics, TestRunLogTail, TestRunPreflight, TestRunPreset,
     TestRunStageDetail, TestRunStageState, TestRunStageSummary, TestRunState,

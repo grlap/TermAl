@@ -6,7 +6,7 @@
 
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_source_id::EngramSourceId;
-use crate::test_run_committed_input::TestRunCommittedInputOutcome;
+use crate::test_run::TestRunCommittedInputOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

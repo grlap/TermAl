@@ -95,7 +95,7 @@ use crate::state::{
     AppState, RuntimeStopOwnerKind, SESSION_NOT_RUNNING_CONFLICT_MESSAGE, SessionRecord,
     StateInner, StopSessionOptions,
 };
-use crate::test_run_waits::{
+use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
 use crate::turn_dispatch::{QueuedResumeIntent, StartedQueuedTurn};

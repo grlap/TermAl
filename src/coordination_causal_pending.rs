@@ -5,9 +5,7 @@ use crate::mailbox_relay::mailbox_relay_store_id;
 use crate::mailbox_test_request::{
     CausalPendingReason, CausalPendingRow, CausalPendingState, next_causal_pending_order,
 };
-use crate::test_run_causal_completion_scan::{
-    CausalPendingRead, causal_test_completion_plan_from_row,
-};
+use crate::test_run::{CausalPendingRead, causal_test_completion_plan_from_row};
 use anyhow::{Result, bail};
 use std::collections::BTreeSet;
 pub(crate) const MAILBOX_CAUSAL_PENDING_SCHEMA_SQL: &str = "

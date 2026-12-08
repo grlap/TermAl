@@ -19,7 +19,7 @@ use crate::federation_ssh_settlement::FederationOsAccount;
 use crate::federation_worker_observation::FederationWorkerReporter;
 use crate::mailbox_relay::MailboxRelayWakeWorker;
 use crate::state::AppState;
-use crate::test_run_remote_waits::RemoteTestRunWaitRecovery;
+use crate::test_run::RemoteTestRunWaitRecovery;
 use crate::wire::ApiErrorKind;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

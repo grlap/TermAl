@@ -24,8 +24,7 @@ use crate::engram_verification_record::{
 };
 use crate::session_runtime::RuntimeToken;
 use crate::state::{AppState, StateInner};
-use crate::test_run_exact_query::test_run_registered_disk_matches;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::{TestRunRegistration, test_run_registered_disk_matches};
 use crate::test_runs::TestRunState;
 use crate::test_runs_disk::{TestRunDisk, test_run_path_key};
 use anyhow::Result;

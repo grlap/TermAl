@@ -4,7 +4,7 @@
 
 use crate::engram_verification_record::progress::TestRunVerificationAck;
 use crate::engram_verification_unclassified::EngramLocalRefusalPresentation;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 

@@ -11,8 +11,7 @@ use crate::mailboxes::{
     MAX_MAILBOX_METADATA_BYTES, MailboxAppendInput, MailboxSummary, mailbox_api_error,
     validate_mailbox_append_input,
 };
-use crate::test_run_causal_completion::CausalTestCompletionSelector;
-use crate::test_run_causal_completion_ready::CausalTestCompletionReadyHint;
+use crate::test_run::{CausalTestCompletionReadyHint, CausalTestCompletionSelector};
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

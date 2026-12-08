@@ -16,7 +16,7 @@ use crate::persisted_state::PersistedSessionRecord;
 use crate::session_history::LocalSessionTailWindow;
 use crate::session_runtime::SessionRuntime;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
-use crate::test_run_cards::TestRunCardRef;
+use crate::test_run::TestRunCardRef;
 use crate::wire::{ApiError, DelegationRecord, SessionStatus};
 use anyhow::{Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};

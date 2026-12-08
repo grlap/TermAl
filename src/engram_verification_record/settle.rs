@@ -2,7 +2,7 @@
 // receipt: the send step and acknowledgment kept on the registration, the
 // route of the initiating session's connection, matching a run's own
 // launch observation, and handing the receipt's records to the shared
-// association settlement (src/test_run_evidence.rs). New file, split from
+// association settlement (src/test_run/evidence.rs). New file, split from
 // engram_verification_record.rs.
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
@@ -19,9 +19,10 @@ use crate::engram_verification_record::progress::{
 use crate::engram_verification_record::send::engram_verification_record_producers;
 use crate::engram_verification_record::tick::ENGRAM_VERIFICATION_RECORD_TICK_BUDGET;
 use crate::state::{AppState, StateInner};
-use crate::test_run_evidence::TestRunEvidenceAssociation;
-use crate::test_run_observations::{TestRunCommandObservation, test_run_runtime_identity};
-use crate::test_run_registration::{TestRunCausalBinding, TestRunRegistration};
+use crate::test_run::{
+    TestRunCausalBinding, TestRunCommandObservation, TestRunEvidenceAssociation,
+    TestRunRegistration, test_run_runtime_identity,
+};
 use crate::test_runs_disk::test_run_path_key;
 use crate::wire::SessionStatus;
 use std::collections::{BTreeMap, HashMap};
@@ -227,14 +228,14 @@ impl AppState {
             TestRunVerificationAck::Received { .. } | TestRunVerificationAck::BindingRetry { .. }
         ) {
             // When it became final, for a run wait on a run the index has not
-            // listed (test_run_waits.rs).
+            // listed (test_run/waits.rs).
             let generation = inner.test_run_scan_generation;
             inner
                 .test_run_record_final_at_scan
                 .entry(registration.run_id.clone())
                 .or_insert(generation);
             // A received record held the run against compaction
-            // (test_run_compaction.rs): select again now that it is final.
+            // (test_run/compaction.rs): select again now that it is final.
             inner.test_runs.compaction_examined_revision = None;
         }
         inner

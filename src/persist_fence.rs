@@ -32,12 +32,12 @@ use crate::prompt_delivery::PromptDeliveryDisposition;
 use crate::queued_prompt_durability::queued_prompt_durability_persisted_content;
 use crate::remote_prompt_primary::RemotePromptPrimaryAssociation;
 use crate::state::{PersistDelta, PersistRequest, SessionRecord};
-use crate::test_run_compaction::TestRunCompacted;
 #[cfg(test)]
-use crate::test_run_history_probe::TEST_HISTORY_COMMITTED;
-use crate::test_run_observations::TestRunCommandObservation;
-use crate::test_run_registration::TestRunRegistration;
-use crate::test_run_typed_launch::typed_registration_pair_is_durable;
+use crate::test_run::TEST_HISTORY_COMMITTED;
+use crate::test_run::{
+    TestRunCommandObservation, TestRunCompacted, TestRunRegistration,
+    typed_registration_pair_is_durable,
+};
 use crate::wire::{DelegationRecord, DelegationWaitRecord};
 use anyhow::{Context, Result};
 use rusqlite::OptionalExtension;
@@ -129,7 +129,7 @@ pub(crate) enum PersistFenceTarget {
     Delegation(Box<DelegationRecord>),
     WaitRegistration(DelegationWaitRecord),
     /// The test-run card epoch, which must be durable before any card is
-    /// created (`test_run_cards.rs`).
+    /// created (`test_run/cards.rs`).
     TestRunCardsEpoch(String),
     TestRunRegistration(TestRunRegistration),
     /// Verification replay custody requires the registration in committed SQLite.

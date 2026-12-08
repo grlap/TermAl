@@ -5,8 +5,7 @@
 
 use crate::orchestrators::OrchestratorInstance;
 use crate::queue_pause_reason::QueuePauseReason;
-use crate::test_run_transport_projection::TestRunOverviewSnapshot;
-use crate::test_run_waits::TestRunWaitRecord;
+use crate::test_run::{TestRunOverviewSnapshot, TestRunWaitRecord};
 use crate::turns::AppPreferences;
 use crate::wire::agents::Agent;
 use crate::wire::codex::CodexState;

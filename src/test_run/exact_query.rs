@@ -3,9 +3,9 @@
 // Split from test_runs_api.rs so native filesystem checks stay off the state lock.
 
 use crate::state::AppState;
-use crate::test_run_compaction::test_run_unavailable_artifact;
-use crate::test_run_observations::test_run_enrich_artifact_summary;
-use crate::test_run_registration::{
+use crate::test_run::compaction::test_run_unavailable_artifact;
+use crate::test_run::observations::test_run_enrich_artifact_summary;
+use crate::test_run::registration::{
     TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registered_fallback,
     test_run_registration_view,
 };

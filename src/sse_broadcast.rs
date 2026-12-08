@@ -80,7 +80,7 @@ use crate::state::{
     AppState, NativeSseStreamEvent, PersistRequest, SessionRecord, SseStreamEvent,
     StateBroadcastWork, StateInner, forward_state_broadcast_work,
 };
-use crate::test_run_transport_projection::{
+use crate::test_run::{
     TestRunActivitiesSnapshot, TestRunHistoryProjection, TestRunOverviewSnapshot,
 };
 use crate::wire::{DeltaEvent, StateResponse, StateSessionSummary};

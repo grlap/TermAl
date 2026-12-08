@@ -19,7 +19,7 @@ use crate::engram_source_owner::{
 };
 use crate::engram_trx_artifact::engram_artifact_start_image;
 use crate::pinned_git_read::{PinnedGitRead, SourceReadTimings};
-use crate::test_run_registration::test_run_timestamp;
+use crate::test_run::test_run_timestamp;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::fs;

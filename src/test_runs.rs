@@ -15,33 +15,23 @@ use crate::federation_mailbox::mailbox_reference_handle;
 use crate::paths::normalize_user_facing_path;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
 use crate::state::{AppState, StateInner};
-use crate::test_run_cards::{
-    TestRunCardFailureRead, TestRunFirstSight, test_run_card_failure, test_run_card_is_resident,
-};
-use crate::test_run_committed_input::TestRunCommittedInput;
-use crate::test_run_compaction::{
-    TestRunCompacted, TestRunCompactionPersistence, TestRunHistory,
+#[cfg(test)]
+use crate::test_run::TEST_HISTORY_SCAN_READY;
+#[cfg(test)]
+use crate::test_run::TEST_TEST_RUN_INDEX_FINDS;
+use crate::test_run::{
+    TestRunCardFailureRead, TestRunCommandObservation, TestRunCommittedInput, TestRunCompacted,
+    TestRunCompactionPersistence, TestRunFirstSight, TestRunHistory,
+    TestRunNativeCompletionRefusal, TestRunObservationCursors, TestRunObservationPersistence,
+    TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource, TestRunRegistrationView,
+    TestRunRescanTrace, TestRunUnclassifiedCommand, TypedTestLaunchTurn,
+    test_run_artifact_fallback, test_run_card_failure, test_run_card_is_resident,
     test_run_compact_artifact_matches, test_run_compact_is_installed, test_run_compacted_summary,
-    test_run_minimal_summary,
+    test_run_enrich_artifact_summary, test_run_enrich_artifact_summary_from_observations,
+    test_run_matching_registration, test_run_minimal_summary, test_run_observation_summary,
+    test_run_project_entries, test_run_registration_view_from_observations,
+    test_run_summaries_locked,
 };
-#[cfg(test)]
-use crate::test_run_history_probe::TEST_HISTORY_SCAN_READY;
-use crate::test_run_native_completion::TestRunNativeCompletionRefusal;
-#[cfg(test)]
-use crate::test_run_observations::TEST_TEST_RUN_INDEX_FINDS;
-use crate::test_run_observations::{
-    TestRunCommandObservation, TestRunObservationCursors, TestRunObservationPersistence,
-    TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource,
-    TestRunUnclassifiedCommand, test_run_artifact_fallback, test_run_enrich_artifact_summary,
-    test_run_enrich_artifact_summary_from_observations, test_run_observation_summary,
-    test_run_project_entries, test_run_summaries_locked,
-};
-use crate::test_run_phase_trace::TestRunRescanTrace;
-use crate::test_run_registration::{
-    TestRunRegistrationView, test_run_matching_registration,
-    test_run_registration_view_from_observations,
-};
-use crate::test_run_typed_launch::TypedTestLaunchTurn;
 use crate::test_runs_api::serialize_test_run_detail_summary;
 #[cfg(test)]
 use crate::test_runs_disk::TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE;
@@ -223,7 +213,7 @@ pub(crate) struct TestRunDetail {
     pub(crate) before: Option<String>,
     pub(crate) after: Option<String>,
     pub(crate) limitations: Option<String>,
-    /// Only what results.json's `input` records (src/test_run_committed_input.rs).
+    /// Only what results.json's `input` records (src/test_run/committed_input.rs).
     pub(crate) committed_input: Option<TestRunCommittedInput>,
     /// The run's Engram verification record as the host itself holds it
     /// (src/engram_verification_record/view.rs), not the state file beside the run.
@@ -828,7 +818,7 @@ pub(crate) struct TestRunIndex {
     pub(crate) rescan: Arc<Mutex<()>>,
     /// When this host process first saw each indexed run, which decides
     /// whether a run already terminal then still gets a card
-    /// (`test_run_cards.rs`).
+    /// (`test_run/cards.rs`).
     pub(crate) first_sight: HashMap<String, TestRunFirstSight>,
     /// Whether the card epoch is durable, so cards may be created.
     pub(crate) cards_enabled: bool,

@@ -13,8 +13,8 @@ use crate::mailbox_relay::{
 use crate::native_test_completion;
 use crate::persist::{open_sqlite_state_read_connection, read_metadata_for_fence};
 use crate::state::{AppState, StateInner};
-use crate::test_run_registration::TestRunNativeOrigin;
-use crate::test_run_waits::{
+use crate::test_run::registration::TestRunNativeOrigin;
+use crate::test_run::waits::{
     TestRunWaitRecord, TestRunWaitRegistrationProgress, TestRunWaitRunLabel, TestRunWaitVerdict,
     test_run_wait_verdict_label,
 };

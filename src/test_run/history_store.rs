@@ -9,11 +9,11 @@
 // from another.
 use crate::engram_host_adapter::EngramAuthorityStoreKey;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
-use crate::test_run_causal_completion::{TestRunCausalKey, test_run_causal_key};
-use crate::test_run_compaction::TestRunCompacted;
-use crate::test_run_evidence::TestRunEvidenceAssociation;
-use crate::test_run_observations::TestRunCommandObservation;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::causal_completion::{TestRunCausalKey, test_run_causal_key};
+use crate::test_run::compaction::TestRunCompacted;
+use crate::test_run::evidence::TestRunEvidenceAssociation;
+use crate::test_run::observations::TestRunCommandObservation;
+use crate::test_run::registration::TestRunRegistration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
@@ -21,7 +21,7 @@ use std::ops::Deref;
 // memberships are removed or added), for zero-maintenance witnesses.
 #[cfg(test)]
 thread_local! {
-    pub(super) static TEST_HISTORY_INDEX_MAINTENANCE: std::cell::Cell<usize> =
+    pub(crate) static TEST_HISTORY_INDEX_MAINTENANCE: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     // Off by default: every test enforces the update_unindexed_fields
     // contract unless a timing witness holds SkipContractGuardForTiming.
@@ -32,13 +32,13 @@ thread_local! {
 /// contract guard so a timing measures the production path, and restores
 /// the previous setting on drop, including during a panic.
 #[cfg(test)]
-pub(super) struct SkipContractGuardForTiming {
+pub(crate) struct SkipContractGuardForTiming {
     previous: bool,
 }
 
 #[cfg(test)]
 impl SkipContractGuardForTiming {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             previous: TEST_SKIP_CONTRACT_GUARD.with(|skip| skip.replace(true)),
         }
@@ -53,7 +53,7 @@ impl Drop for SkipContractGuardForTiming {
 }
 
 #[cfg(test)]
-pub(super) fn contract_guard_skipped() -> bool {
+pub(crate) fn contract_guard_skipped() -> bool {
     TEST_SKIP_CONTRACT_GUARD.with(std::cell::Cell::get)
 }
 
@@ -63,7 +63,7 @@ fn count_maintenance() {
 }
 
 /// Keeps an index equal to the rows it was built from.
-pub(super) trait RowIndex<V>: Default {
+pub(crate) trait RowIndex<V>: Default {
     fn add(&mut self, key: &str, row: &V);
     fn remove(&mut self, key: &str, row: &V);
 }
@@ -96,7 +96,7 @@ where
 /// A history map whose derived index always equals its rows. The rows are
 /// private: there is no DerefMut and no mutable iterator, so every mutation
 /// goes through a helper that maintains the index.
-pub(super) struct IndexedRows<V, I> {
+pub(crate) struct IndexedRows<V, I> {
     rows: PersistTracked<BTreeMap<String, V>>,
     index: I,
 }
@@ -110,11 +110,11 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
         Self { rows, index }
     }
 
-    pub(super) fn index(&self) -> &I {
+    pub(crate) fn index(&self) -> &I {
         &self.index
     }
 
-    pub(super) fn stamp(&self) -> PersistMetadataStamp {
+    pub(crate) fn stamp(&self) -> PersistMetadataStamp {
         self.rows.stamp()
     }
 
@@ -124,7 +124,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
         &mut self.rows
     }
 
-    pub(super) fn insert(&mut self, key: String, row: V) -> Option<V> {
+    pub(crate) fn insert(&mut self, key: String, row: V) -> Option<V> {
         count_maintenance();
         if let Some(previous) = self.rows.get(&key) {
             self.index.remove(&key, previous);
@@ -133,7 +133,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
         self.rows_mut().insert(key, row)
     }
 
-    pub(super) fn remove(&mut self, key: &str) -> Option<V> {
+    pub(crate) fn remove(&mut self, key: &str) -> Option<V> {
         let removed = self.rows_mut().remove(key)?;
         count_maintenance();
         self.index.remove(key, &removed);
@@ -142,7 +142,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
 
     /// Mutates one row and reindexes it under its actual map key. The
     /// closure cannot keep the borrow: its result may not reference the row.
-    pub(super) fn update<R>(&mut self, key: &str, change: impl FnOnce(&mut V) -> R) -> Option<R> {
+    pub(crate) fn update<R>(&mut self, key: &str, change: impl FnOnce(&mut V) -> R) -> Option<R> {
         // Borrow the two fields separately; the rows' borrow stamps them.
         let rows: &mut BTreeMap<String, V> = &mut self.rows;
         let row = rows.get_mut(key)?;
@@ -170,7 +170,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     /// confirmed cursor). Test
     /// builds rebuild the row's memberships before and after and panic
     /// on any difference.
-    pub(super) fn update_unindexed_fields<R>(
+    pub(crate) fn update_unindexed_fields<R>(
         &mut self,
         key: &str,
         change: impl FnOnce(&mut V) -> R,
@@ -202,7 +202,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     }
 
     #[cfg(test)]
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&str, &V) -> bool) {
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str, &V) -> bool) {
         // Stamp even when nothing is dropped, as the map's own retain did.
         self.rows_mut();
         let dropped: Vec<String> = self
@@ -217,14 +217,14 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     }
 
     #[cfg(test)]
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.rows_mut().clear();
         self.index = I::default();
     }
 
     /// Rebuilds the index from scratch, for test-only consistency oracles.
     #[cfg(test)]
-    pub(super) fn rebuilt_index(&self) -> I {
+    pub(crate) fn rebuilt_index(&self) -> I {
         let mut index = I::default();
         for (key, row) in self.rows.iter() {
             index.add(key, row);
@@ -236,7 +236,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     /// the index and puts its current fields back when dropped, so the
     /// index equals the rows again once the guard is gone.
     #[cfg(test)]
-    pub(super) fn get_mut(&mut self, key: &str) -> Option<RowGuard<'_, V, I>> {
+    pub(crate) fn get_mut(&mut self, key: &str) -> Option<RowGuard<'_, V, I>> {
         let row = self.rows.get(key)?;
         count_maintenance();
         self.index.remove(key, row);
@@ -248,7 +248,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
 
     /// Test-only mutation of every row, each reindexed.
     #[cfg(test)]
-    pub(super) fn for_each_mut(&mut self, mut change: impl FnMut(&mut V)) {
+    pub(crate) fn for_each_mut(&mut self, mut change: impl FnMut(&mut V)) {
         let keys: Vec<String> = self.rows.keys().cloned().collect();
         for key in keys {
             self.update(&key, &mut change);
@@ -257,7 +257,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
 }
 
 #[cfg(test)]
-pub(super) struct RowGuard<'a, V, I: RowIndex<V>> {
+pub(crate) struct RowGuard<'a, V, I: RowIndex<V>> {
     store: &'a mut IndexedRows<V, I>,
     key: String,
 }
@@ -361,7 +361,7 @@ impl<V: std::fmt::Debug, I> std::fmt::Debug for IndexedRows<V, I> {
 /// The exact lifecycle a revalidation read authorizes: store plus the
 /// binding's root execution, work, run and claim.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct TestRunLifecycleKey {
+pub(crate) struct TestRunLifecycleKey {
     store: EngramAuthorityStoreKey,
     root_execution_id: String,
     work_id: String,
@@ -370,7 +370,7 @@ pub(super) struct TestRunLifecycleKey {
 }
 
 impl TestRunLifecycleKey {
-    pub(super) fn new(
+    pub(crate) fn new(
         store: &EngramAuthorityStoreKey,
         root_execution_id: &str,
         work_id: &str,
@@ -399,7 +399,7 @@ impl TestRunLifecycleKey {
 
 /// The bucket a reported check's association scan narrows to: owner,
 /// grant and tool. Fingerprint, start time and worktree stay predicates.
-pub(super) type TestRunCheckBucket = (Option<String>, Option<String>, String);
+pub(crate) type TestRunCheckBucket = (Option<String>, Option<String>, String);
 
 fn check_bucket(row: &TestRunCommandObservation) -> TestRunCheckBucket {
     (
@@ -411,7 +411,7 @@ fn check_bucket(row: &TestRunCommandObservation) -> TestRunCheckBucket {
 
 /// Candidate indexes over live observations, keyed by actual map key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct TestRunObservationIndex {
+pub(crate) struct TestRunObservationIndex {
     lifecycle: BTreeMap<TestRunLifecycleKey, BTreeSet<String>>,
     producer: BTreeMap<String, BTreeSet<String>>,
     check: BTreeMap<TestRunCheckBucket, BTreeSet<String>>,
@@ -478,31 +478,31 @@ impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
 }
 
 impl TestRunObservationIndex {
-    pub(super) fn lifecycle(&self, key: &TestRunLifecycleKey) -> impl Iterator<Item = &String> {
+    pub(crate) fn lifecycle(&self, key: &TestRunLifecycleKey) -> impl Iterator<Item = &String> {
         members(&self.lifecycle, key)
     }
-    pub(super) fn producer(&self, observation_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn producer(&self, observation_id: &str) -> impl Iterator<Item = &String> {
         members(&self.producer, observation_id)
     }
-    pub(super) fn check(&self, bucket: &TestRunCheckBucket) -> impl Iterator<Item = &String> {
+    pub(crate) fn check(&self, bucket: &TestRunCheckBucket) -> impl Iterator<Item = &String> {
         members(&self.check, bucket)
     }
-    pub(super) fn summary_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn summary_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.summary_run, run_id)
     }
-    pub(super) fn artifact_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn artifact_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.artifact_run, run_id)
     }
 
-    pub(super) fn unfinished_artifact_runs(&self) -> impl Iterator<Item = &String> {
+    pub(crate) fn unfinished_artifact_runs(&self) -> impl Iterator<Item = &String> {
         self.unfinished_artifact_run.keys()
     }
 
-    pub(super) fn unfinished_artifact_rows(&self, run_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn unfinished_artifact_rows(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.unfinished_artifact_run, run_id)
     }
 
-    pub(super) fn monitored_after(&self, after: Option<&str>) -> impl Iterator<Item = &String> {
+    pub(crate) fn monitored_after(&self, after: Option<&str>) -> impl Iterator<Item = &String> {
         use std::ops::Bound::{Excluded, Unbounded};
         self.monitored
             .range::<str, _>((after.map_or(Unbounded, Excluded), Unbounded))
@@ -511,7 +511,7 @@ impl TestRunObservationIndex {
 
 /// Candidate indexes over compacted proofs, keyed by actual map key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct TestRunCompactedIndex {
+pub(crate) struct TestRunCompactedIndex {
     causal: BTreeMap<TestRunCausalKey, BTreeSet<String>>,
     lifecycle: BTreeMap<TestRunLifecycleKey, BTreeSet<String>>,
     summary_run: BTreeMap<String, BTreeSet<String>>,
@@ -555,23 +555,23 @@ impl RowIndex<TestRunCompacted> for TestRunCompactedIndex {
 }
 
 impl TestRunCompactedIndex {
-    pub(super) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
+    pub(crate) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
         members(&self.causal, key)
     }
-    pub(super) fn lifecycle(&self, key: &TestRunLifecycleKey) -> impl Iterator<Item = &String> {
+    pub(crate) fn lifecycle(&self, key: &TestRunLifecycleKey) -> impl Iterator<Item = &String> {
         members(&self.lifecycle, key)
     }
-    pub(super) fn summary_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn summary_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.summary_run, run_id)
     }
-    pub(super) fn execution(&self, execution_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn execution(&self, execution_id: &str) -> impl Iterator<Item = &String> {
         members(&self.execution, execution_id)
     }
 }
 
 /// Registration map keys by the run id each registration carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct TestRunRegistrationIndex {
+pub(crate) struct TestRunRegistrationIndex {
     causal: BTreeMap<TestRunCausalKey, BTreeSet<String>>,
     run: BTreeMap<String, BTreeSet<String>>,
     pending_native_run: BTreeSet<String>,
@@ -606,21 +606,21 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
 }
 
 impl TestRunRegistrationIndex {
-    pub(super) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
+    pub(crate) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
         members(&self.causal, key)
     }
-    pub(super) fn run(&self, run_id: &str) -> impl Iterator<Item = &String> {
+    pub(crate) fn run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.run, run_id)
     }
 
     // Retention finds the registration by the artifact run's actual map key.
-    pub(super) fn pending_native_runs(&self) -> impl Iterator<Item = &String> {
+    pub(crate) fn pending_native_runs(&self) -> impl Iterator<Item = &String> {
         self.pending_native_run.iter()
     }
 }
 
-pub(super) type TestRunObservationStore =
+pub(crate) type TestRunObservationStore =
     IndexedRows<TestRunCommandObservation, TestRunObservationIndex>;
-pub(super) type TestRunCompactedStore = IndexedRows<TestRunCompacted, TestRunCompactedIndex>;
-pub(super) type TestRunRegistrationStore =
+pub(crate) type TestRunCompactedStore = IndexedRows<TestRunCompacted, TestRunCompactedIndex>;
+pub(crate) type TestRunRegistrationStore =
     IndexedRows<TestRunRegistration, TestRunRegistrationIndex>;

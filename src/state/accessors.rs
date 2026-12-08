@@ -51,9 +51,7 @@ use crate::state::broadcast::filter_state_response_native_only;
 use crate::state::{AppState, SessionRecord, StateInner, collect_workspace_layout_summaries};
 #[cfg(test)]
 use crate::state::{TestApiPhaseObservation, TestApiPhaseTimer};
-use crate::test_run_transport_projection::{
-    SessionTestRunActivitySnapshot, TestRunOverviewSnapshot,
-};
+use crate::test_run::{SessionTestRunActivitySnapshot, TestRunOverviewSnapshot};
 #[cfg(test)]
 use crate::test_temp_root::TestTempRoot;
 use crate::turns::{RemoteConfig, default_claude_approval_mode};

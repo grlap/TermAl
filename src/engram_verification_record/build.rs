@@ -37,9 +37,10 @@ use crate::engram_verification_record::classify::{
 use crate::engram_verification_record::progress::{
     TestRunVerificationAck, engram_verification_record_digest_answers,
 };
-use crate::test_run_committed_input::{TestRunCommittedInput, TestRunCommittedInputOutcome};
-use crate::test_run_named_root::test_run_request_is_committed_input;
-use crate::test_run_registration::{TestRunRegistration, test_run_registration_identity};
+use crate::test_run::{
+    TestRunCommittedInput, TestRunCommittedInputOutcome, TestRunRegistration,
+    test_run_registration_identity, test_run_request_is_committed_input,
+};
 use crate::test_runs::TestRunStageState;
 use crate::test_runs_disk::{
     test_run_argv, test_run_results_are_terminal, test_run_source_endpoints, test_run_source_id,

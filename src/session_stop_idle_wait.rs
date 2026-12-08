@@ -9,7 +9,7 @@
 //
 // Does not own: Stop of a running session and its runtime interrupt
 // (`session_lifecycle.rs`), wait settling
-// (`delegations/waits.rs`, `test_run_waits.rs`), or the explicit Resume
+// (`delegations/waits.rs`, `test_run/waits.rs`), or the explicit Resume
 // (`session_lifecycle.rs`). An Idle session with no pending wait is left to
 // the caller, which still refuses it as not running.
 //
@@ -22,7 +22,7 @@ use crate::messages::{
 };
 use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::{AppState, SessionRecord};
-use crate::test_run_waits::{
+use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
 use crate::turns::{make_preview, stamp_now};

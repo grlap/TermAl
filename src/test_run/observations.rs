@@ -26,16 +26,16 @@ use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter}
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
-use crate::test_run_artifacts::test_run_observation_launch_unconfirmed;
-use crate::test_run_compaction::{
+use crate::test_run::artifacts::test_run_observation_launch_unconfirmed;
+use crate::test_run::compaction::{
     TestRunCompacted, test_run_compact_is_installed, test_run_compact_is_installed_with,
     test_run_compacted_summary, test_run_indexed_ids, test_run_unavailable_artifact,
 };
-use crate::test_run_evidence::{
+use crate::test_run::evidence::{
     TestRunEvidenceAssociation, test_run_evidence_impact, test_run_source_summary,
 };
-use crate::test_run_native_completion::TestRunNativeCompletionRefusal;
-use crate::test_run_registration::{
+use crate::test_run::native_completion::TestRunNativeCompletionRefusal;
+use crate::test_run::registration::{
     TestRunRegistrationView, test_run_registered_fallback_from_observations,
     test_run_registration_view_from_observations, test_run_terminal_digest_matches,
     test_run_timestamp,
@@ -55,14 +55,11 @@ use std::path::Path as FsPath;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[path = "test_run_projection.rs"]
-mod test_run_projection;
-pub(crate) use test_run_projection::*;
-#[path = "test_run_declared_settlement.rs"]
-mod test_run_declared_settlement;
+mod projection;
+pub(crate) use projection::*;
+mod declared_settlement;
 
-#[path = "test_run_untraced_declared.rs"]
-mod test_run_untraced_declared;
+mod untraced_declared;
 
 #[cfg(test)]
 thread_local! {

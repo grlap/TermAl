@@ -1,6 +1,6 @@
 // The TermAl sender of Engram's `verification_record` operation for a
 // registered, bound, ordinary committed-input launcher run (`"input":
-// "commit"` in its request; src/test_run_named_root.rs).
+// "commit"` in its request; src/test_run/named_root.rs).
 //
 // Owns: which registered runs emit (bound to a named root's claim, request
 // input "commit", terminal results, a coherent committed-input record with a
@@ -19,7 +19,7 @@
 // (`TestRunVerificationAck`, which the state file beside the run only
 // mirrors) and never sent for again; handing its
 // records to the shared association settlement
-// (`settle_test_run_producer_records_locked` in src/test_run_evidence.rs) as
+// (`settle_test_run_producer_records_locked` in src/test_run/evidence.rs) as
 // its second source, and marking the record settled only once they reached
 // the run's own launch observation and that write is read back durable; and
 // the frozen body checked on every read-back against the record rebuilt from
@@ -29,8 +29,8 @@
 // (`EngramVerificationRecordCursor`), with its in-memory per-run backoff.
 //
 // Does not own: registration, binding or the named root
-// (src/test_run_registration.rs, src/test_run_named_root.rs); the launcher's
-// committed-input classification (src/test_run_committed_input.rs,
+// (src/test_run/registration.rs, src/test_run/named_root.rs); the launcher's
+// committed-input classification (src/test_run/committed_input.rs,
 // scripts/test-launcher.mjs); command recognition and the check fingerprint
 // (src/engram_check_recognition.rs via `EngramHost::check_fingerprint`); the
 // control transport and its capability reading (src/engram_host_adapter.rs,

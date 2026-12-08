@@ -9,7 +9,7 @@ use crate::engram_host_adapter::sha256_hex;
 use crate::engram_trx_artifact::{EngramTrxVerdict, engram_declared_artifact_result};
 use crate::session_runtime::RuntimeToken;
 use crate::state::AppState;
-use crate::test_run_observations::test_run_runtime_identity;
+use crate::test_run::test_run_runtime_identity;
 use crate::test_runs::TestRunState;
 
 impl AppState {

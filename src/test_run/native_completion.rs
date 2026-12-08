@@ -5,11 +5,11 @@
 use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::native_test_completion;
 use crate::state::StateInner;
-use crate::test_run_committed_input::{TestRunCommittedInput, test_run_commit_id_valid};
-use crate::test_run_compaction::test_run_compact_is_installed;
-use crate::test_run_observations::{TestRunCommandObservation, test_run_observation_matches_run};
-use crate::test_run_registration::{TestRunRegistration, test_run_matching_registration};
-use crate::test_run_typed_launch::typed_registration_matches_observation;
+use crate::test_run::committed_input::{TestRunCommittedInput, test_run_commit_id_valid};
+use crate::test_run::compaction::test_run_compact_is_installed;
+use crate::test_run::observations::{TestRunCommandObservation, test_run_observation_matches_run};
+use crate::test_run::registration::{TestRunRegistration, test_run_matching_registration};
+use crate::test_run::typed_launch::typed_registration_matches_observation;
 use crate::test_runs::{TestRunEntry, TestRunPreset, TestRunState, TestRunSummary};
 use crate::test_runs_disk::test_run_source_id;
 use anyhow::Result;

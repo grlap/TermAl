@@ -10,7 +10,7 @@ use crate::runtime::{
 };
 use crate::session_runtime::RuntimeToken;
 use crate::state::AppState;
-use crate::test_run_registration::TEST_RUN_REGISTRATION_DURABILITY_BUDGET;
+use crate::test_run::TEST_RUN_REGISTRATION_DURABILITY_BUDGET;
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::Arc;

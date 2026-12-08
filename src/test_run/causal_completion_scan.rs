@@ -6,8 +6,8 @@ use crate::mailbox_test_request::{
     mailbox_test_scope_from_row,
 };
 use crate::mailboxes::MailboxAppendReceipt;
-use crate::test_run_causal_completion::CausalTestCompletionSelector;
-use crate::test_run_causal_completion_batch::CausalTestCompletionPlan;
+use crate::test_run::causal_completion::CausalTestCompletionSelector;
+use crate::test_run::causal_completion_batch::CausalTestCompletionPlan;
 pub(crate) enum CausalPendingRead {
     Ready(CausalTestCompletionPlan),
     Waiting(CausalPendingReason),

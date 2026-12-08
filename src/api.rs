@@ -54,7 +54,7 @@ use crate::state::{
     AppState, SESSION_HISTORY_PAGE_MAX_MESSAGES, SESSION_TAIL_DEFAULT_MESSAGES,
     SESSION_TAIL_HYDRATION_MAX_MESSAGES,
 };
-use crate::test_run_typed_launch::TypedTestLaunchTurn;
+use crate::test_run::TypedTestLaunchTurn;
 use crate::turn_dispatch::CodexServiceTierPreparation;
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};
 use crate::wire::{

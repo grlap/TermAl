@@ -1,15 +1,15 @@
 // Immutable inputs for the existing test-run projection. A scan materializes
 // summaries off-lock, then validates these exact inputs at its commit cut.
 // This is disposable work, not a cache; unstamped mutations are compared too.
-// A child module of test_run_observations.rs, beside its borrowed projection owner.
+// A child module of test_run/observations.rs, beside its borrowed projection owner.
 // Session bodies, runtime state and persistence waiters are not summary inputs.
 
 use super::{TestRunCommandObservation, TestRunProjection};
 use crate::persist::{PersistMetadataStamp, PersistTracked};
 use crate::state::StateInner;
-use crate::test_run_compaction::TestRunCompacted;
-use crate::test_run_overview::test_run_attention_ids;
-use crate::test_run_registration::{TestRunRegistration, test_run_terminal_digest_matches};
+use crate::test_run::compaction::TestRunCompacted;
+use crate::test_run::overview::test_run_attention_ids;
+use crate::test_run::registration::{TestRunRegistration, test_run_terminal_digest_matches};
 use crate::test_runs::{
     TestRunEntry, TestRunIndex, TestRunScanned, test_run_summary_from_observations,
 };

@@ -16,7 +16,7 @@ pub(crate) enum Author {
     You,
     Assistant,
     /// Written by TermAl itself, not by the user or the agent: the test-run
-    /// card (`test_run_cards.rs`).
+    /// card (`test_run/cards.rs`).
     System,
 }
 

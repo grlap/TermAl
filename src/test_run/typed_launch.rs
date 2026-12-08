@@ -19,15 +19,15 @@ use crate::mailboxes::mailbox_api_error;
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session_runtime::RuntimeToken;
 use crate::state::{AppState, StateInner};
-use crate::test_run_causal_completion::read_native_completion_unit;
+use crate::test_run::causal_completion::read_native_completion_unit;
 #[cfg(test)]
-use crate::test_run_causal_request::TestRunCausalAdmission;
-use crate::test_run_compaction::TestRunCompacted;
-use crate::test_run_named_root::test_run_request_is_committed_input;
-use crate::test_run_observations::{
+use crate::test_run::causal_request::TestRunCausalAdmission;
+use crate::test_run::compaction::TestRunCompacted;
+use crate::test_run::named_root::test_run_request_is_committed_input;
+use crate::test_run::observations::{
     TestRunCommandObservation, TestRunCommandOrigin, TestRunObservedArtifact,
 };
-use crate::test_run_registration::{
+use crate::test_run::registration::{
     TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCausalBinding, TestRunRegistration,
 };
 use crate::test_runs::TestRunStageState;
@@ -384,7 +384,7 @@ pub(crate) fn typed_full_helper_args() -> &'static [Value] {
     }
     static ARGS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(|| {
         let plan: HelperPlan =
-            serde_json::from_str(include_str!("../scripts/test-launcher-helper-plan.json"))
+            serde_json::from_str(include_str!("../../scripts/test-launcher-helper-plan.json"))
                 .expect("checked-in launcher helper plan");
         let mut args = vec![
             json!("--test"),

@@ -4,7 +4,7 @@
 //! retention exemption, the durable epoch, and the wire shape. Liveness is
 //! injected so no test depends on a real process's pid.
 //!
-//! Owns these tests only. New module alongside src/test_run_cards.rs.
+//! Owns these tests only. New module alongside src/test_run/cards.rs.
 
 use super::*;
 

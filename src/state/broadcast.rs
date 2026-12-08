@@ -13,7 +13,7 @@ use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
 use crate::state::broadcast_diff::StateDiffCounters;
 use crate::state::broadcast_worker::ImmutableStateSnapshot;
 #[cfg(test)]
-use crate::test_run_transport_projection::TestRunOverviewSnapshot;
+use crate::test_run::TestRunOverviewSnapshot;
 #[cfg(test)]
 use crate::turns::AppPreferences;
 #[cfg(test)]

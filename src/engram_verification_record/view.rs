@@ -10,7 +10,7 @@ use crate::engram_verification_record::progress::{
     EngramVerificationBindingRefusal, TestRunVerificationAck,
 };
 use crate::state::StateInner;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use crate::test_runs::TestRunSummary;
 use crate::wire::ApiError;
 use anyhow::Result;

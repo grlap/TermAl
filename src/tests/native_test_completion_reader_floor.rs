@@ -18,7 +18,7 @@ use crate::persist_import_reconciliation::{
     engram_import_reconciliation_units, read_engram_import_reconciliation_state,
 };
 use crate::state::StateInner;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::TestRunRegistration;
 use crate::test_temp_root::TestTempRoot;
 use serde_json::json;
 use std::sync::Arc;

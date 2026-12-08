@@ -8,7 +8,7 @@
 use crate::messages::{SESSION_IN_MEMORY_MESSAGE_LIMIT, session_message_count};
 use crate::remote_ssh::encode_uri_component;
 use crate::state::SessionRecord;
-use crate::test_run_cards::test_run_card_preview_text;
+use crate::test_run::test_run_card_preview_text;
 use crate::turns::{make_preview, prompt_preview_text};
 use crate::wire::{ApiError, ApprovalDecision, Author, CommandStatus, Project, SessionStatus};
 use crate::wire_git::GitStatusResponse;

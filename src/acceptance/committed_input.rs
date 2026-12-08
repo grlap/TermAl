@@ -32,9 +32,9 @@
 // capture; evaluation submission rechecks that full identity. Does not own the
 // sighting preflight (src/acceptance/named_root_sighting.rs); the rest of the
 // evaluation request (src/acceptance/evaluation_api.rs); the registration and
-// its pinned binding (src/test_run_registration.rs,
-// src/test_run_named_root.rs); the committed-input record
-// (src/test_run_committed_input.rs); or the verification record's sender and
+// its pinned binding (src/test_run/registration.rs,
+// src/test_run/named_root.rs); the committed-input record
+// (src/test_run/committed_input.rs); or the verification record's sender and
 // its files (src/engram_verification_record/), which it only reads. It
 // grants no verdict. New module, declared beside
 // src/acceptance/named_root_sighting.rs.
@@ -73,14 +73,11 @@ use crate::engram_verification_record::{
     verification_binding_retry_detail,
 };
 use crate::state::{AppState, StateInner};
-use crate::test_run_committed_input::{
-    TestRunCommittedInput, TestRunCommittedInputOutcome, test_run_commit_id_valid,
+use crate::test_run::{
+    TestRunCommittedInput, TestRunCommittedInputOutcome, TestRunNamedRoot, TestRunRegistration,
+    test_run_commit_id_valid, test_run_compact_is_installed, test_run_compact_is_installed_with,
+    test_run_indexed_ids, test_run_registration_identity,
 };
-use crate::test_run_compaction::{
-    test_run_compact_is_installed, test_run_compact_is_installed_with, test_run_indexed_ids,
-};
-use crate::test_run_named_root::TestRunNamedRoot;
-use crate::test_run_registration::{TestRunRegistration, test_run_registration_identity};
 use crate::test_runs::TestRunState;
 use crate::test_runs_disk::{
     TestRunJson, test_run_read_json, test_run_source_endpoints, test_run_terminal_state,

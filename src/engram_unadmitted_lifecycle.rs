@@ -27,7 +27,7 @@ use crate::file_event_attribution::freeze_active_turn_file_change_scope;
 use crate::messages::{push_message_on_record, session_message_count};
 use crate::session_runtime::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, SessionRecord, StateInner};
-use crate::test_run_observations::clear_finished_unclassified_test_commands_locked;
+use crate::test_run::clear_finished_unclassified_test_commands_locked;
 use crate::turns::stamp_now;
 use crate::wire::{Author, SessionStatus};
 use crate::wire_messages::Message;

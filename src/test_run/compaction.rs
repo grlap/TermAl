@@ -8,20 +8,20 @@ use crate::engram_verification_record::TestRunVerificationAck;
 use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner};
-use crate::test_run_evidence::test_run_lifecycle_binding_matches;
-use crate::test_run_history_store::TestRunLifecycleKey;
+use crate::test_run::evidence::test_run_lifecycle_binding_matches;
+use crate::test_run::history_store::TestRunLifecycleKey;
 #[cfg(test)]
-use crate::test_run_observations::TEST_TEST_RUN_INDEXED_CANDIDATES;
+use crate::test_run::observations::TEST_TEST_RUN_INDEXED_CANDIDATES;
 #[cfg(test)]
-use crate::test_run_observations::TEST_TEST_RUN_WAIT_VISITS;
+use crate::test_run::observations::TEST_TEST_RUN_WAIT_VISITS;
 #[cfg(test)]
-use crate::test_run_observations::test_run_summaries_locked;
-use crate::test_run_observations::{
+use crate::test_run::observations::test_run_summaries_locked;
+use crate::test_run::observations::{
     TestRunCommandObservation, TestRunProjectionSource, test_run_compaction_summary,
     test_run_full_summaries_locked, test_run_observation_risk,
 };
-use crate::test_run_phase_trace::TestRunTracePersistence;
-use crate::test_run_registration::TestRunRegistration;
+use crate::test_run::phase_trace::TestRunTracePersistence;
+use crate::test_run::registration::TestRunRegistration;
 use crate::test_runs::{
     TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunIndex, TestRunState, TestRunSummary,
     TestRunUnknownReason,

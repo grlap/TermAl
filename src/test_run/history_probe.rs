@@ -2,7 +2,7 @@
 // Does not replace parsing, persistence, admission, or scan serialization.
 // Split from the measured registration, disk-reader and scanner call sites.
 
-use super::*;
+use crate::*;
 pub(crate) type TestHistoryParsed = Box<dyn FnMut(&FsPath, &str)>;
 pub(crate) type TestHistoryExcerpt = Box<dyn FnMut(&FsPath, &TestRunCardFailureRead)>;
 pub(crate) type TestHistoryCommitted = Box<dyn FnMut(&PersistDelta)>;

@@ -30,11 +30,10 @@ use crate::engram_verification_record::receipt::{
 };
 use crate::engram_verification_record::settle::engram_verification_record_row_matches;
 use crate::state::AppState;
-use crate::test_run_committed_input::TestRunCommittedInput;
-use crate::test_run_compaction::test_run_compact_is_installed;
-use crate::test_run_named_root::test_run_request_is_committed_input;
-use crate::test_run_registration::{
-    TestRunRegistration, test_run_registration_identity, test_run_terminal_digest_matches,
+use crate::test_run::{
+    TestRunCommittedInput, TestRunRegistration, test_run_compact_is_installed,
+    test_run_registration_identity, test_run_request_is_committed_input,
+    test_run_terminal_digest_matches,
 };
 use crate::test_runs::TestRunState;
 use crate::test_runs_disk::{TEST_RUN_JSON_MAX_BYTES, TestRunJson, test_run_read_json};
@@ -43,7 +42,7 @@ use std::path::{Path as FsPath, PathBuf};
 use std::{fs, io};
 
 /// Whether a registration is bound the way a committed-input registration is
-/// (src/test_run_named_root.rs): a claim, its named root and its store.
+/// (src/test_run/named_root.rs): a claim, its named root and its store.
 pub(crate) fn engram_verification_record_registration_bound(
     registration: &TestRunRegistration,
 ) -> bool {
