@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Filtered host-to-host state and SSE exchange (`?nativeOnly=1`) to natively owned sessions and orchestrators (`remote_id.is_none()`), isolated the peer SSE channel and local-UI-only mirror commits to prevent bidirectional echo loops, added mixed-version ingress filtering and quiescence, verified pre-fix two-host duplicate reproduction and SQLite recovery preserving the native proxy/transcript/markers/project references, landed 7e517b854938a67bba236ab6bbd9cf584ce99c33 on origin/master with settled Windows FULL PASS and exact-tree binary installation, and passed all 4 independent acceptance criteria (fe17db1c6bf0484ea8a2bdc0926f5929).",
+    "completed_at": "2026-12-08T08:15:42.860045400Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

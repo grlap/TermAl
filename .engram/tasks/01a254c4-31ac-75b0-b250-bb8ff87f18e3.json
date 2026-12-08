@@ -1,0 +1,30 @@
+{
+  "id": "01a254c4-31ac-75b0-b250-bb8ff87f18e3",
+  "external_ref": null,
+  "title": "Launcher recovery test \"an admitted worker that cannot save its terminal result…\" races its own fixture stage against the launcher's start-of-stage saves",
+  "outcome": "scripts/test-launcher-recovery.test.mjs:646 (\"an admitted worker that cannot save its terminal result sends one UNKNOWN notice under its own key\") passes or fails by timing. Its fixture stage turns results.json into a directory in two steps, fs.rmSync(results) then fs.mkdirSync(results), while the launcher worker is still saving results.json for that stage's start (scripts/test-launcher.mjs: onOwner and onStart each call save(resultPath, result) after the stage's command was spawned). When such a save lands between the two steps the file exists again, mkdirSync throws EEXIST, the stage fails with exit 1, results.json stays a file, the worker saves an ordinary FAIL result and sends the ordinary notice, and the assertion at :674 on the ':runner-error' key fails. The test must reach its intended state (results.json is a directory, every later save fails) whatever the order of the launcher's saves and the stage's steps, with no dependence on elapsed time or load.",
+  "acceptance": [
+    "The fixture stage of the test at scripts/test-launcher-recovery.test.mjs:646 ends with results.json a directory whatever the order of the launcher's start-of-stage saves and the stage's own steps; the test asserts the same UNKNOWN notice, key and body as before and contains no elapsed-time condition.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "flaky-test",
+    "full-gate",
+    "test-launcher",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

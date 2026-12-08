@@ -16,12 +16,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a24da2-9476-7631-9894-b8ffe9c8e570",
+  "disposal_reason": "Implemented directly in landed origin/master commit 7e517b854938a67bba236ab6bbd9cf584ce99c33 under w-b8ffe9c8e570 (seal ff9c7d012a0b4b7a86534a6cda67a1b3) via independent std::panic::catch_unwind wrappers in ShutdownAppStateOnDrop::drop; verified 0 findings by Codex + Claude (Round 7) and settled Windows FULL PASS test-2e910dc3-967b-40ed-b67e-640786e20295.",
   "completion": null
 }
