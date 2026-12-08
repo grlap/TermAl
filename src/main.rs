@@ -1851,15 +1851,6 @@ mod mailbox_acknowledged_wake;
 mod mailbox_continuation_coverage;
 #[cfg(test)]
 use mailbox_continuation_coverage::*;
-mod delegation_review_results;
-#[cfg(test)]
-use delegation_review_results::*;
-mod delegation_review_attempts;
-#[cfg(test)]
-use delegation_review_attempts::*;
-mod delegation_review_custody;
-#[cfg(test)]
-use delegation_review_custody::*;
 mod coordination_board;
 #[cfg(test)]
 use coordination_board::*;
@@ -1960,30 +1951,10 @@ mod cold_transcript;
 #[cfg(test)]
 use cold_transcript::*;
 mod delegations;
+use delegations::delegation_inventory_http_guard;
 #[cfg(test)]
 use delegations::*;
-mod delegation_inventory;
-use delegation_inventory::*;
-mod delegation_worker;
-#[cfg(test)]
-use delegation_worker::*;
-mod delegation_worker_handoff;
-#[cfg(test)]
-use delegation_worker_handoff::*;
-mod delegation_worktree_location;
 
-mod delegation_worktree_owner;
-#[cfg(test)]
-use delegation_worktree_owner::*;
-mod delegation_attempt_state;
-#[cfg(test)]
-use delegation_attempt_state::*;
-mod delegation_followup_admission;
-#[cfg(test)]
-use delegation_followup_admission::*;
-mod delegation_result_parser;
-#[cfg(test)]
-use delegation_result_parser::*;
 mod ids;
 
 mod app_boot;

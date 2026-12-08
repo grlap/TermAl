@@ -23,7 +23,7 @@ use crate::claude_outstanding_work::ClaudeOutstandingWork;
 use crate::codex::{CodexTerminalArchive, restore_codex_terminal_archive_barrier};
 use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination_instructions::SessionRoleNoticeState;
-use crate::delegation_inventory::DelegationInventoryState;
+use crate::delegations::DelegationInventoryState;
 use crate::engram_batch_binds::engram_batch_member_lost_line;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_carried_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};

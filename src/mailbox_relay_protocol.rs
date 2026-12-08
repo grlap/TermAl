@@ -1,7 +1,7 @@
 // Native cross-host routine-mail identities and immutable conversation ownership.
 // Does not enroll sessions, dispatch prompts, perform I/O, or store message bodies.
 
-use crate::delegation_review_results::reserved_delegation_review_message;
+use crate::delegations::reserved_delegation_review_message;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_identity::{
     FederationHostIdentity, FederationPeerSnapshot, validate_federation_reference,

@@ -2,7 +2,7 @@
 // Does not choose an authority or maintain a satellite replica. New adapters
 // reuse mailboxes/ transactions, deduplication, issuance, and cursor CAS.
 
-use crate::delegation_review_results::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
+use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::federation_mailbox_authority::FederationMailboxAuthority;
 use crate::federation_mailbox_protocol::FederationMailboxParticipant;
 use crate::mailbox_current_status::attach_mailbox_message_current_status;

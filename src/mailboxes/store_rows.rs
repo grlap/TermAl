@@ -4,7 +4,7 @@
 // the message preview. Does not own a whole operation. New file, split
 // from mailboxes.rs.
 
-use crate::delegation_review_results::{
+use crate::delegations::{
     DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, reserved_delegation_review_message,
 };
 use crate::mailbox_status_text::mailbox_wake_state_sentence;

@@ -2,10 +2,10 @@
 // A candidate MAC proves authorship; only the publication proof grants custody.
 
 #[cfg(test)]
-use crate::delegation_review_attempts::TEST_REVIEW_CUSTODY_AFTER_CONFIRM_COMMIT;
+use crate::delegations::review_attempts::TEST_REVIEW_CUSTODY_AFTER_CONFIRM_COMMIT;
 #[cfg(test)]
-use crate::delegation_review_attempts::TEST_REVIEW_CUSTODY_AFTER_NEUTRALIZE_COMMIT;
-use crate::delegation_review_attempts::{
+use crate::delegations::review_attempts::TEST_REVIEW_CUSTODY_AFTER_NEUTRALIZE_COMMIT;
+use crate::delegations::review_attempts::{
     MAX_RETAINED_REVIEW_ATTEMPTS, REVIEW_ATTEMPT_KEY_PREFIX, REVIEW_ATTEMPT_TOPIC,
     ReviewAttemptSnapshot, SignedReviewAttempt, review_attempt_corrupt, review_attempt_key,
     review_attempt_mac, validate_review_snapshot,

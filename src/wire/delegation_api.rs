@@ -4,10 +4,9 @@
 // Does not own the record and result types (delegations.rs). New file,
 // split from wire.rs.
 
-use crate::delegation_review_attempts::{ReviewAttemptProvenance, ReviewAttemptReadState};
 use crate::delegations::{
-    default_delegation_result_output_page_bytes, delegation_result_for_policy,
-    delegation_result_for_record,
+    ReviewAttemptProvenance, ReviewAttemptReadState, default_delegation_result_output_page_bytes,
+    delegation_result_for_policy, delegation_result_for_record,
 };
 use crate::wire::acceptance_evaluation::DelegationAcceptanceEvaluation;
 use crate::wire::agents::Agent;

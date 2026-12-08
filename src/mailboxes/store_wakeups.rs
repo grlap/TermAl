@@ -3,7 +3,7 @@
 // delivery's boundary) and the wakeups of a session for a recovery kind.
 // Does not own queueing them (wake_queue.rs). New file, split from mailboxes.rs.
 
-use crate::delegation_review_results::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
+use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::mailboxes::{MailboxStore, MailboxUnreadWakeup, MailboxWakeupRecovery};
 use anyhow::{Context, Result, anyhow};
 

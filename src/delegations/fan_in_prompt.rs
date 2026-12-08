@@ -5,7 +5,7 @@
 // delegations.rs.
 
 use crate::acceptance::acceptance_evaluation_outcome_line;
-use crate::delegation_attempt_state::{
+use crate::delegations::attempt_state::{
     delegation_current_hold, delegation_hold_reason_label, delegation_wait_hold_section,
 };
 use crate::delegations::read::{

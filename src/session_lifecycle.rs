@@ -40,12 +40,12 @@
 
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
 use crate::codex::retain_followup_archive_compensation_locked;
-use crate::delegation_followup_admission::reconcile_removed_followup_prompt_with_submission_locked;
 use crate::delegations::{
     DelegationWaitRefresh, DetachedDelegationChildRuntime,
     consume_delegation_waits_for_stopped_parent_locked,
     detach_terminal_delegation_child_runtime_locked,
-    reconcile_delegations_for_removed_session_locked, refresh_delegation_waits_locked,
+    reconcile_delegations_for_removed_session_locked,
+    reconcile_removed_followup_prompt_with_submission_locked, refresh_delegation_waits_locked,
     strip_parent_card_delta,
 };
 use crate::engram_control_mode::{ordinary_queue_position, session_resource_reset_in_progress};

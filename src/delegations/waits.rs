@@ -5,13 +5,13 @@
 // New file, split from delegations.rs.
 
 use crate::api::deliver_turn_dispatch;
-use crate::delegation_attempt_state::{
+use crate::delegations::attempt_state::{
     DelegationAttemptChange, delegation_hold_is_live, sync_delegation_attempt_state_locked,
 };
-use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
 use crate::delegations::fan_in_prompt::{
     build_delegation_wait_resume_prompt_with_availability, limit_delegation_wait_resume_prompt,
 };
+use crate::delegations::followup_admission::delegation_followup_awaits_first_turn;
 use crate::delegations::lifecycle::delegation_is_terminal;
 use crate::delegations::read::delegation_original_output_availability_in_state;
 use crate::delegations::result_view::non_empty_trimmed;

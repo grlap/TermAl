@@ -15,9 +15,9 @@ use crate::claude_outstanding_work::ClaudeOrphanedWork;
 use crate::cold_transcript::ColdTranscriptState;
 #[cfg(test)]
 use crate::declared_run_source::{DeclaredRunSnapshot, DeclaredRunSource};
-use crate::delegation_followup_admission::FollowupAdmissionReservation;
-use crate::delegation_inventory::DelegationInventoryState;
-use crate::delegation_review_attempts::ReviewPacketRetentionFailure;
+use crate::delegations::{
+    DelegationInventoryState, FollowupAdmissionReservation, ReviewPacketRetentionFailure,
+};
 use crate::engram_budget::EngramBudgetClock;
 #[cfg(test)]
 use crate::engram_declared_tests::EngramDeclaredBinding;

@@ -4,7 +4,6 @@
 // taken from the child or shaped for a client (child_outcome.rs,
 // result_view.rs). New file, split from delegations.rs.
 
-use crate::delegation_result_parser::is_delegation_stop_marker;
 #[cfg(test)]
 use crate::delegations::TEST_RESULT_OUTPUT_AFTER_WINDOW_CHECK;
 use crate::delegations::child_outcome::{
@@ -19,6 +18,7 @@ use crate::delegations::lifecycle::{
     delegation_is_terminal, detach_terminal_delegation_child_runtime_locked,
 };
 use crate::delegations::refresh::refresh_delegation_from_child_locked;
+use crate::delegations::result_parser::is_delegation_stop_marker;
 use crate::delegations::result_view::{
     delegation_record_for_client_in_state, delegation_result_for_record_in_state,
     delegation_result_output_page, delegation_summary_from_record,

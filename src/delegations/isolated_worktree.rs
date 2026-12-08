@@ -1,17 +1,17 @@
 // The isolated Git worktree of a writable delegation child: where it goes,
 // creating it, carrying the parent's patch into it, and removing it when
 // creation fails. Does not own the worktree's location rules
-// (delegation_worktree_location.rs) or its owner record
-// (delegation_worktree_owner.rs). New file, split from delegations.rs.
+// (worktree_location.rs) or its owner record
+// (worktree_owner.rs). New file, split from delegations.rs.
 
-use crate::delegation_worker::prepare_committed_worker_worktree_with_common_dir;
-use crate::delegation_worktree_location::{
+use crate::delegations::MAX_ISOLATED_WORKTREE_PATCH_BYTES;
+use crate::delegations::create::validate_delegation_cwd_input;
+use crate::delegations::worker::prepare_committed_worker_worktree_with_common_dir;
+use crate::delegations::worktree_location::{
     DELEGATION_WORKTREES_DIR, delegation_worktree_folder_name, ensure_isolated_worktree_ignored,
     isolated_worktree_relative_path, refuse_worktree_beyond_git_path_limit_with_common_dir,
 };
-use crate::delegation_worktree_owner::record_delegation_worktree_owner;
-use crate::delegations::MAX_ISOLATED_WORKTREE_PATCH_BYTES;
-use crate::delegations::create::validate_delegation_cwd_input;
+use crate::delegations::worktree_owner::record_delegation_worktree_owner;
 use crate::git::{extract_git_command_error, git_command, resolve_git_repo_root_and_common_dir};
 use crate::paths::{
     canonicalize_path_with_existing_ancestor, normalize_user_facing_path, resolve_requested_path,
@@ -181,7 +181,7 @@ pub(crate) fn prepare_isolated_delegation_worktree(
 /// the requested path. Either way it lies strictly inside the source
 /// repository, outside its `.git`, in a directory Git ignores, so the parent's
 /// status and dirty-state capture never see it
-/// (delegation_worktree_location.rs).
+/// (worktree_location.rs).
 fn resolve_isolated_worktree_root(
     path: Option<&str>,
     source_repo_root: &FsPath,

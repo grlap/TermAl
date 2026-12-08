@@ -3,7 +3,7 @@
 // is waiting; stored control history supplies no admission or retry authority.
 
 use crate::api::TurnDispatchDeliveryOutcome;
-use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
+use crate::delegations::followup_admission::delegation_followup_awaits_first_turn;
 use crate::delegations::{
     DelegationLifecycleDelta, DetachedDelegationChildRuntime,
     delegation_record_for_client_in_state, delegation_running_detail_locked,

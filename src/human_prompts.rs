@@ -4,11 +4,10 @@
 
 use crate::acceptance::acceptance_evaluation_followup_admission_locked;
 use crate::api::deliver_turn_dispatch;
-use crate::delegation_followup_admission::reserved_followup_is_admissible_locked;
-use crate::delegation_worker_handoff::worker_queued_followup_expanded_text;
 use crate::delegations::{
     DELEGATION_NO_LONGER_STARTABLE_MESSAGE, delegated_child_dispatch_is_blocked_locked,
-    validate_delegation_followup_child_locked,
+    reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
+    worker_queued_followup_expanded_text,
 };
 use crate::engram_control_mode::{
     ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,

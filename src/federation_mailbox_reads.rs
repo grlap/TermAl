@@ -1,7 +1,7 @@
 // Owns bounded process-local frozen pages and exact-boundary receipt issuance.
 // A pending page grants no acknowledgement authority and survives no restart.
 
-use crate::delegation_review_results::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
+use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_executor_reservations::{
     FederationExecutorReservationCache, federation_executor_reservation_domain_locked,

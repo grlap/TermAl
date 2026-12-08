@@ -79,7 +79,7 @@ retain their own covering refresh when an ignored ancestor absorbs their facts.
 | Git status | `panels/GitStatusPanel.tsx` is not a file-event consumer. It reads Git status on its existing focus/visibility and ten-second polling schedule; Git diff previews above consume notifications. |
 | File tree | `panels/FileSystemPanel.tsx`, same root predicate: refresh Git decorations and expanded directory entries. |
 | Turn attribution | `file_event_attribution.rs`: match overlap and ignore policy with the captured source root/workdir off-lock, then revalidate ownership; bound retained samples and preserve covering markers across generations. A global marker keeps its coverage when workdir and source root differ. |
-| Delegation workspace observations | `delegations/result_view.rs` and `delegation_worker_handoff.rs` derive informational path lists from these filtered, bounded turn summaries. Writes to Git-ignored paths are absent; samples and covering markers are not an exhaustive list of writes. |
+| Delegation workspace observations | `delegations/result_view.rs` and `delegations/worker_handoff.rs` derive informational path lists from these filtered, bounded turn summaries. Writes to Git-ignored paths are absent; samples and covering markers are not an exhaustive list of writes. |
 | SSE recovery | `api_sse.rs`: a lagged file-event receiver gets a global subtree invalidation. `workspace-file-events.ts` keeps that marker through UI buffering, replacing older exact hints it covers. |
 
 The opt-in Linux memory comparison measures the combined removal of scope

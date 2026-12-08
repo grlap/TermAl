@@ -1,8 +1,8 @@
 // Owns the record of which delegation created an isolated worktree, and the
 // refusal of a follow-up whose worktree is gone or is no longer the one that
 // delegation created. Does not own where a worktree may live
-// (delegation_worktree_location.rs), worktree creation or the dirty-state
-// copy (delegations/isolated_worktree.rs), or removing a worktree: TermAl
+// (worktree_location.rs), worktree creation or the dirty-state
+// copy (isolated_worktree.rs), or removing a worktree: TermAl
 // removes none; a worktree is removed by hand once its work is integrated or
 // discarded.
 // Carved out of unlanded work on inspecting and removing ended worktrees
@@ -10,10 +10,8 @@
 // follow-up refusal were kept.
 
 use crate::bounded_file_read::file_metadata_is_reparse;
-use crate::delegation_worktree_location::DELEGATION_WORKTREE_DETAIL_MAX_CHARS;
-use crate::delegations::{
-    delegation_git_boundary, find_parent_delegation_index_locked, truncate_chars,
-};
+use crate::delegations::worktree_location::DELEGATION_WORKTREE_DETAIL_MAX_CHARS;
+use crate::delegations::{find_parent_delegation_index_locked, git_boundary, truncate_chars};
 use crate::paths::normalize_path_best_effort;
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, DelegationRecord, DelegationWritePolicy};
@@ -48,7 +46,7 @@ fn delegation_worktree_exact_line(path: &FsPath) -> io::Result<Option<String>> {
     if !regular(&fs::symlink_metadata(path)?) {
         return Ok(None);
     }
-    let file = delegation_git_boundary::open_metadata_entry(path)?;
+    let file = git_boundary::open_metadata_entry(path)?;
     if !regular(&file.metadata()?) {
         return Ok(None);
     }
@@ -148,7 +146,7 @@ pub(crate) enum DelegationWorktreeOwner {
 /// regular file, so a HEAD stored as a link (core.preferSymlinkRefs) is
 /// refused.
 fn delegation_worktree_link(worktree: &FsPath) -> io::Result<Option<PathBuf>> {
-    use delegation_git_boundary::metadata_line;
+    use git_boundary::metadata_line;
     let marker = worktree.join(".git");
     let Some(admin) = delegation_worktree_admin_dir(worktree)? else {
         return Ok(None);
@@ -192,7 +190,7 @@ pub(crate) fn delegation_worktree_owner(worktree: &FsPath) -> DelegationWorktree
         Ok(None) => return DelegationWorktreeOwner::Missing,
         Err(err) => return classify(err),
     };
-    match delegation_git_boundary::metadata_line(&admin.join(DELEGATION_WORKTREE_OWNER_FILE)) {
+    match git_boundary::metadata_line(&admin.join(DELEGATION_WORKTREE_OWNER_FILE)) {
         Ok(Some(owner)) => DelegationWorktreeOwner::Recorded(owner),
         Ok(None) => DelegationWorktreeOwner::Missing,
         Err(err) => classify(err),

@@ -37,7 +37,7 @@ until atomic publication; independent routes can already serve. See
 behavior during that interval.
 
 Follow-ups reserve a terminal result before restoring a Codex thread and re-arm
-at the prompt's start/queue commit. `delegation_followup_admission.rs` owns this
+at the prompt's start/queue commit. `delegations/followup_admission.rs` owns this
 transaction, wait-consumption rollback and typed startup-failure settlement;
 `turn_dispatch.rs` owns queue promotion, and `codex/delegation_release.rs` owns
 archive execution and retry barriers. No archive wait holds the shared state lock.
@@ -1617,9 +1617,9 @@ termal/
 |   |-- # Durable coordination
 |   |-- coordination_persist.rs # current coordination.sqlite schema init + validation
 |   |-- mailboxes/           # durable edge-triggered peer messages + cursors
-|   |-- delegation_review_results.rs # typed review validation, projection + recovery
-|   |-- delegation_review_attempts.rs # retained terminal cuts + explicit immutable result selection
-|   |-- delegation_review_custody.rs # bounded authenticated mailbox slots + publication CAS
+|   |-- delegations/review_results.rs # typed review validation, projection + recovery
+|   |-- delegations/review_attempts.rs # retained terminal cuts + explicit immutable result selection
+|   |-- delegations/review_custody.rs # bounded authenticated mailbox slots + publication CAS
 |   |-- coordination_board.rs # level-triggered project facts + CAS/idempotency
 |   |-- board_routes.rs      # authorized board list/get/set HTTP handlers
 |   |-- delegation_mcp/      # parent-scoped delegation, mailbox, and board MCP bridge

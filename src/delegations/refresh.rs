@@ -11,15 +11,12 @@ use crate::acceptance::{
     refresh_recorded_acceptance_result_locked,
 };
 use crate::codex::trace_shared_codex_event;
-use crate::delegation_attempt_state::{
+use crate::delegations::attempt_state::{
     DelegationAttemptChange, clear_delegation_attempt_presentation,
     delegation_attempt_delta_locked, delegation_current_hold, sync_delegation_attempt_state_locked,
 };
-use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
-use crate::delegation_review_results::{
-    post_submission_transport_error, terminalize_submitted_review_result_locked,
-};
 use crate::delegations::child_outcome::{DelegationChildOutcome, delegation_child_outcome};
+use crate::delegations::followup_admission::delegation_followup_awaits_first_turn;
 use crate::delegations::lifecycle::{
     delegation_is_terminal, delegation_lifecycle_trace_reason,
     detach_terminal_delegation_child_runtime_locked, killable_runtime_shared_codex_session_id,
@@ -29,6 +26,9 @@ use crate::delegations::lifecycle::{
 use crate::delegations::result_view::{
     compact_delegation_public_summary, delegation_write_policy_label,
     record_delegation_workspace_observations,
+};
+use crate::delegations::review_results::{
+    post_submission_transport_error, terminalize_submitted_review_result_locked,
 };
 use crate::delegations::waits::refresh_delegation_waits_for_delegation_locked;
 use crate::delegations::{

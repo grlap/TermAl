@@ -2,12 +2,12 @@
 // task, the write policy's instructions, the reviewer's result protocol,
 // the per-agent notes and the Codex sandbox mode of the write policy.
 // Does not own the acceptance evaluator's brief or the worker's handoff
-// prompt (delegation_worker_handoff.rs). New file, split from
+// prompt (worker_handoff.rs). New file, split from
 // delegations.rs.
 
-use crate::delegation_worker::configure_worker_prompt_settings;
-use crate::delegation_worker_handoff::worker_handoff_prompt;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
+use crate::delegations::worker::configure_worker_prompt_settings;
+use crate::delegations::worker_handoff::worker_handoff_prompt;
 use crate::state::SessionRecord;
 use crate::wire::{
     Agent, ClaudeApprovalMode, CodexApprovalPolicy, CodexSandboxMode, CursorMode, DelegationMode,

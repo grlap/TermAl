@@ -16,7 +16,6 @@ use crate::acceptance::{
     next_acceptance_attempt_sequence,
 };
 use crate::api::TurnDispatchDeliveryOutcome;
-use crate::delegation_worker::validate_worker_write_policy;
 #[cfg(test)]
 use crate::delegations::TEST_CANCEL_DELEGATION_BEFORE_START_PROMPT;
 use crate::delegations::isolated_worktree::{
@@ -30,6 +29,7 @@ use crate::delegations::prompt::{
 };
 use crate::delegations::refresh::add_parent_delegation_card_locked;
 use crate::delegations::result_view::delegation_summary_from_record;
+use crate::delegations::worker::validate_worker_write_policy;
 use crate::delegations::{
     DELEGATION_NO_LONGER_STARTABLE_MESSAGE, MAX_DELEGATION_CWD_CHARS, MAX_DELEGATION_DEPTH,
     MAX_DELEGATION_MODEL_CHARS, MAX_DELEGATION_PROMPT_BYTES, MAX_DELEGATION_TITLE_CHARS,

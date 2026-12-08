@@ -2,13 +2,22 @@
 // policy. The child remains a normal session; this layer owns parent cards,
 // lifecycle/result metadata, compact `/api/state` summaries, result parsing,
 // read-only guard integration, queue cleanup, isolated worktree preparation,
-// and delegation SSE deltas. It does not remote-forward delegation creation or
-// implement shared-worktree policies. Workers use fresh committed-base worktrees.
+// and delegation SSE deltas. It also owns the startup inventory, an
+// attempt's queue state and its Resume, follow-up admission, the structured
+// review-result protocol with its retained attempts and custody records, a
+// worker's admission and result handoff, and where an isolated worktree may
+// live and which delegation created it. It does not remote-forward
+// delegation creation or implement shared-worktree policies. Workers use
+// fresh committed-base worktrees.
 //
 // This file is the module's parent. It keeps what several areas share: the
 // limits, the delta and wait types, the record index helpers, and the
 // marker, message and test-hook constants. Each area lives in a child
-// module, split from the former single delegations.rs.
+// module. Fourteen of them are split from the former single delegations.rs.
+// The other twelve were files beside it, named delegation_*.rs:
+// attempt_state, followup_admission, git_boundary, inventory, result_parser,
+// review_attempts, review_custody, review_results, worker, worker_handoff,
+// worktree_location and worktree_owner.
 
 use crate::codex::CodexDelegationReleaseTicket;
 use crate::paths::normalize_optional_identifier;
@@ -23,10 +32,14 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod attempt_state;
 mod child_outcome;
 mod create;
 mod fan_in_prompt;
 mod followup;
+mod followup_admission;
+mod git_boundary;
+mod inventory;
 mod isolated_worktree;
 mod lifecycle;
 mod prompt;
@@ -34,9 +47,17 @@ mod publish;
 mod read;
 mod read_only_gate;
 mod refresh;
+mod result_parser;
 mod result_view;
+mod review_attempts;
+mod review_custody;
+mod review_results;
 mod start;
 mod waits;
+mod worker;
+mod worker_handoff;
+mod worktree_location;
+mod worktree_owner;
 
 // What the rest of termal uses from the child modules.
 pub(crate) use self::child_outcome::{
@@ -48,6 +69,17 @@ pub(crate) use self::child_outcome::{
 pub(crate) use self::create::validate_delegation_cwd_input;
 pub(crate) use self::fan_in_prompt::delegation_status_label;
 pub(crate) use self::followup::validate_delegation_followup_child_locked;
+pub(crate) use self::followup_admission::{
+    FollowupAdmissionReservation, QueuedFollowupStartFailure,
+    annotate_queued_followup_start_failure,
+    reconcile_removed_followup_prompt_with_submission_locked,
+    reserved_followup_is_admissible_locked,
+};
+pub(crate) use self::inventory::{
+    DelegationInventoryState, delegation_inventory_file_identity, delegation_inventory_fingerprint,
+    delegation_inventory_hash_row, delegation_inventory_http_guard,
+    verify_delegation_inventory_source,
+};
 #[cfg(windows)]
 pub(crate) use self::isolated_worktree::git_repo_output;
 pub(crate) use self::isolated_worktree::{
@@ -83,21 +115,28 @@ pub(crate) use self::result_view::{
     record_delegation_workspace_observations, truncate_chars, truncate_to_byte_limit_with_marker,
     validate_delegation_result_output_page,
 };
+pub(crate) use self::review_attempts::{
+    ReviewAttemptProvenance, ReviewAttemptReadState, ReviewPacketRetentionFailure,
+};
+pub(crate) use self::review_results::{
+    DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+    reserved_delegation_review_message,
+};
 pub(crate) use self::waits::{
     DelegationWaitParentEligibility, consume_delegation_waits_for_stopped_parent_locked,
     delegation_wait_parent_eligibility_locked, queue_delegation_wait_resume_locked,
     refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
 };
+pub(crate) use self::worker_handoff::worker_queued_followup_expanded_text;
 
 // The test tree reaches the children's items through the crate root.
 #[cfg(test)]
 pub(crate) use self::{
-    child_outcome::*, create::*, fan_in_prompt::*, isolated_worktree::*, lifecycle::*, prompt::*,
-    read_only_gate::*, refresh::*, result_view::*, waits::*,
+    attempt_state::*, child_outcome::*, create::*, fan_in_prompt::*, followup_admission::*,
+    isolated_worktree::*, lifecycle::*, prompt::*, read_only_gate::*, refresh::*, result_parser::*,
+    result_view::*, review_attempts::*, review_custody::*, review_results::*, waits::*, worker::*,
+    worker_handoff::*, worktree_owner::*,
 };
-
-#[path = "../delegation_git_boundary.rs"]
-pub(crate) mod delegation_git_boundary;
 
 // Keep prompts bounded because they are embedded into child-agent startup input.
 // Keep in sync with `MAX_DELEGATION_PROMPT_BYTES` in

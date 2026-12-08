@@ -8,7 +8,7 @@
 
 use crate::acceptance::acceptance_evaluation_submit_authority_locked;
 use crate::delegation_mcp::DelegationControlPlaneCapability;
-use crate::delegations::delegation_git_boundary;
+use crate::delegations::git_boundary;
 use crate::delegations::lifecycle::delegation_is_terminal;
 use crate::paths::{normalize_optional_identifier, normalize_path_best_effort, path_contains};
 use crate::state::{AppState, StateInner};
@@ -419,7 +419,7 @@ fn nested_independent_git_tree(outer: &FsPath, inner: &FsPath) -> bool {
             // Only a linked worktree is a tree of its own. A submodule or a
             // nested repository is part of the tree that contains it.
             Ok(metadata) if metadata.is_file() => {
-                return delegation_git_boundary::is_valid(directory, false).unwrap_or(false)
+                return git_boundary::is_valid(directory, false).unwrap_or(false)
                     && linked_worktree_git_dir(directory)
                         .is_some_and(|git_dir| git_dir.join("commondir").is_file());
             }
@@ -462,7 +462,7 @@ fn delegation_approval_scope_matches(scope: &DelegationWriteScope, workdir: Opti
     {
         match fs::metadata(directory.join(".git")) {
             Ok(metadata) if metadata.is_file() || metadata.is_dir() => {
-                return match delegation_git_boundary::is_valid(directory, metadata.is_dir()) {
+                return match git_boundary::is_valid(directory, metadata.is_dir()) {
                     Ok(valid) => !valid,
                     Err(err) => {
                         eprintln!("delegation approval Git boundary validation failed: {err}");

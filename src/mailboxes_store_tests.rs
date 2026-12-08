@@ -13,7 +13,7 @@ use crate::coordination_persist::{
     ensure_sqlite_coordination_schema, validate_coordination_schema_version,
     validate_current_coordination_schema,
 };
-use crate::delegation_review_results::DELEGATION_REVIEW_RESULT_TOPIC;
+use crate::delegations::DELEGATION_REVIEW_RESULT_TOPIC;
 use crate::federation_delivery_schema::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
 use crate::federation_link::federation_stale_link;
 use crate::mailbox_relay_routes::{

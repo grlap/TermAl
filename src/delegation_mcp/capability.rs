@@ -14,7 +14,7 @@ use crate::delegation_mcp::agent_config::TERMAL_DELEGATION_MCP_SERVER_NAME;
 use crate::delegation_mcp::tool_list::{
     TERMAL_SUBMIT_REVIEW_RESULT_QUALIFIED_TOOL_NAME, TERMAL_SUBMIT_REVIEW_RESULT_TOOL_DESCRIPTION,
 };
-use crate::delegation_review_results::DELEGATION_REVIEW_RESULT_SCHEMA_VERSION;
+use crate::delegations::DELEGATION_REVIEW_RESULT_SCHEMA_VERSION;
 use crate::wire_messages::{McpElicitationRequestMode, McpElicitationRequestPayload};
 use serde_json::Value;
 

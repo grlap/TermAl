@@ -2,10 +2,10 @@
 // of the child's current turn (its last assistant message, or an earlier one
 // of that turn when the runtime appended text after the packet) and the
 // child's authoritative output. Does not own parsing the packet
-// (delegation_result_parser.rs) or shaping the result for a client
+// (result_parser.rs) or shaping the result for a client
 // (result_view.rs). New file, split from delegations.rs.
 
-use crate::delegation_result_parser::{
+use crate::delegations::result_parser::{
     is_delegation_stop_marker, parse_delegation_result_packet,
     synthesize_delegation_result_from_assistant_output,
 };

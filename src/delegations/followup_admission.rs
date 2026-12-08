@@ -9,14 +9,14 @@
 
 use crate::codex::retain_followup_archive_compensation_locked;
 #[cfg(test)]
-use crate::delegation_review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT;
+use crate::delegations::review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT;
 #[cfg(test)]
-use crate::delegation_review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT_ADOPTION;
-use crate::delegation_review_attempts::{
+use crate::delegations::review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT_ADOPTION;
+use crate::delegations::review_attempts::{
     ReviewAttemptSnapshot, review_attempt_corrupt, review_snapshot_matches_before_prompt,
     review_snapshot_matches_inner,
 };
-use crate::delegation_worker_handoff::apply_worker_handoff_expanded_text;
+use crate::delegations::worker_handoff::apply_worker_handoff_expanded_text;
 use crate::delegations::{
     DelegationLifecycleDelta, DelegationWaitRefresh, DetachedDelegationChildRuntime,
     FOLLOWUP_CANCELED_BEFORE_START_SUMMARY, delegation_is_terminal,

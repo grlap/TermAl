@@ -1,27 +1,20 @@
 // Cancelling a delegation and sending a follow-up turn to its child.
 // Owns: the cancel and follow-up requests and the follow-up child's
 // validation. Does not own follow-up admission rules
-// (delegation_followup_admission.rs) or the terminal marking they lead to
+// (followup_admission.rs) or the terminal marking they lead to
 // (lifecycle.rs). New file, split from delegations.rs.
 
 use crate::acceptance::acceptance_evaluation_followup_admission_with_origin_locked;
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
 use crate::codex::retain_followup_archive_compensation_locked;
-use crate::delegation_attempt_state::{
+use crate::delegations::attempt_state::{
     delegation_current_hold, delegation_hold_actions_label, delegation_hold_reason_label,
 };
-use crate::delegation_followup_admission::{
+use crate::delegations::find_parent_delegation_index_locked;
+use crate::delegations::followup_admission::{
     DelegationFollowupAdmission, FollowupAdmissionReservation, codex_followup_may_restore_record,
     delegation_followup_awaits_first_turn, delegation_last_user_prompt_id_locked,
 };
-#[cfg(test)]
-use crate::delegation_review_attempts::TEST_REVIEW_BEFORE_FOLLOWUP_RESERVATION;
-use crate::delegation_review_attempts::{
-    MAX_RETAINED_REVIEW_ATTEMPTS, review_snapshot_matches_inner,
-};
-use crate::delegation_worker_handoff::worker_followup_request;
-use crate::delegation_worktree_owner::confirm_followup_worktree_locked;
-use crate::delegations::find_parent_delegation_index_locked;
 use crate::delegations::lifecycle::{
     delegation_is_terminal, detach_terminal_delegation_child_runtime_locked,
     mark_delegation_canceled_with_options_and_submission_locked,
@@ -30,7 +23,14 @@ use crate::delegations::refresh::{
     delegation_child_cancel_reason_locked, refresh_delegation_from_child_locked,
 };
 use crate::delegations::result_view::delegation_record_for_client_in_state;
+#[cfg(test)]
+use crate::delegations::review_attempts::TEST_REVIEW_BEFORE_FOLLOWUP_RESERVATION;
+use crate::delegations::review_attempts::{
+    MAX_RETAINED_REVIEW_ATTEMPTS, review_snapshot_matches_inner,
+};
 use crate::delegations::waits::refresh_delegation_waits_locked;
+use crate::delegations::worker_handoff::worker_followup_request;
+use crate::delegations::worktree_owner::confirm_followup_worktree_locked;
 use crate::engram_source_observation_removal::SOURCE_OBSERVATION_DELETE_RETAINED;
 use crate::runtime::DispatchTurnResult;
 use crate::state::{AppState, StateInner, StopSessionOptions};

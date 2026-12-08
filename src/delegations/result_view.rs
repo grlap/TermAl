@@ -4,8 +4,7 @@
 // result from the child (child_outcome.rs). New file, split from
 // delegations.rs.
 
-use crate::delegation_attempt_state::delegation_current_hold;
-use crate::delegation_worker_handoff::record_worker_handoff;
+use crate::delegations::attempt_state::delegation_current_hold;
 use crate::delegations::read::{
     OriginalOutputAvailability, delegation_is_legacy_canceled_with_unconfirmed_attribution,
     delegation_is_legacy_failed_reviewer_with_unconfirmed_attribution,
@@ -13,6 +12,7 @@ use crate::delegations::read::{
     delegation_original_output_availability_in_state_before_prompt,
     delegation_uses_transcript_completeness_provenance,
 };
+use crate::delegations::worker_handoff::record_worker_handoff;
 use crate::delegations::{
     DEFAULT_DELEGATION_RESULT_OUTPUT_PAGE_BYTES, MAX_DELEGATION_PUBLIC_SUMMARY_CHARS,
     MAX_DELEGATION_RESULT_OUTPUT_PAGE_BYTES, MAX_DELEGATION_RESULT_SUMMARY_CHARS,

@@ -17,7 +17,7 @@
 // transitions back to `Idle`. `dispatch_next_queued_turn` is the drain
 // callback invoked by `finish_turn_ok` / `mark_turn_error` / similar
 // Failed first-follow-up starts carry typed attempt identity to the
-// delegation_followup_admission settlement hook. Both the off-lock wrapper
+// delegations/followup_admission.rs settlement hook. Both the off-lock wrapper
 // and direct locked callers must settle that error after releasing state.
 // from `turn_lifecycle.rs`. Persisted mailbox and user queues without an
 // interrupted turn remain dormant after process restart: the next user prompt,
@@ -55,15 +55,12 @@ use crate::codex::{CODEX_MODEL_DISCOVERY_TIMEOUT, spawn_codex_runtime_owned_by};
 use crate::coordination_instructions::{
     InFlightSessionRoleNotice, PendingClaudeRoleHookTurn, format_session_role_notice,
 };
-use crate::delegation_followup_admission::{
-    QueuedFollowupStartFailure, annotate_queued_followup_start_failure,
-    reserved_followup_is_admissible_locked,
-};
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
-use crate::delegation_worker_handoff::worker_queued_followup_expanded_text;
 use crate::delegations::{
-    DELEGATION_NO_LONGER_STARTABLE_MESSAGE, delegated_child_dispatch_is_blocked_locked,
-    validate_delegation_followup_child_locked,
+    DELEGATION_NO_LONGER_STARTABLE_MESSAGE, QueuedFollowupStartFailure,
+    annotate_queued_followup_start_failure, delegated_child_dispatch_is_blocked_locked,
+    reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
+    worker_queued_followup_expanded_text,
 };
 use crate::engram_control_mode::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,

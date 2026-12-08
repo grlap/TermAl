@@ -1,12 +1,12 @@
 // Immutable terminal custody under the existing delegated-review mailbox owner.
 // Submission envelopes remain untouched. No primary history vector or new store.
 
-use crate::delegation_review_custody::{
+use crate::delegations::review_custody::{
     REVIEW_CUSTODY_SLOT_KIND, ReviewCustodySlot, ReviewPublicationProof, decode_review_slots,
     decode_review_slots_with_chain, decode_review_value, encode_review_value, review_candidate_id,
     review_capacity_error, review_publication_head, review_slot_rows_on,
 };
-use crate::delegation_review_results::{
+use crate::delegations::review_results::{
     DELEGATION_REVIEW_RESULT_SCHEMA_VERSION, delegation_result_from_review_envelope,
     delegation_review_result_idempotency_key, validated_review_submission_envelope,
 };
