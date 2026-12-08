@@ -5,7 +5,7 @@
 use crate::engram_budget::EngramBudgetClock;
 use crate::federation_basis::FederationTransportBasis;
 use crate::federation_bounds::FederationRpcBound;
-use crate::federation_control_settings::FederationControlSettings;
+use crate::federation_control::FederationControlSettings;
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_security_context::FederationSecurityContext;
 use crate::state::{AppState, StateInner};

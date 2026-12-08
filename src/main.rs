@@ -1122,9 +1122,9 @@ mod federation_attestation_status;
 mod federation_worker_observation;
 #[cfg(test)]
 use federation_worker_observation::*;
-mod federation_control_settings;
+mod federation_control;
 #[cfg(test)]
-use federation_control_settings::*;
+use federation_control::*;
 mod federation_security_install;
 #[cfg(test)]
 use federation_security_install::*;
@@ -1134,9 +1134,6 @@ use federation_attestation::*;
 mod federation_attestation_budget;
 #[cfg(test)]
 use federation_attestation_budget::*;
-mod federation_control_heartbeat;
-#[cfg(test)]
-use federation_control_heartbeat::*;
 mod federation_stdio_control;
 #[cfg(test)]
 use federation_stdio_control::*;
@@ -1183,9 +1180,6 @@ use federation_ssh_settlement::*;
 mod federation_credential_read;
 #[cfg(test)]
 use federation_credential_read::*;
-mod federation_control_clock;
-#[cfg(test)]
-use federation_control_clock::*;
 mod federation_recovery;
 #[cfg(test)]
 use federation_recovery::*;

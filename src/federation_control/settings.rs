@@ -4,7 +4,7 @@
 use crate::federation_attestation_budget::{
     FEDERATION_ATTEST_TIMEOUT, FEDERATION_LINK_STARTUP_TIMEOUT,
 };
-use crate::federation_control_clock::FederationControlClock;
+use crate::federation_control::clock::FederationControlClock;
 use crate::federation_crypto::FederationControlFrameFailure;
 #[cfg(test)]
 use crate::federation_http_authenticate::FederationDeadlineExpiry;

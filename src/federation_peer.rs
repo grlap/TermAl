@@ -4,7 +4,7 @@
 use crate::disable_socket_inheritance;
 use crate::federation_basis::FederationTransportBasis;
 use crate::federation_bounds::FederationBackoff;
-use crate::federation_control_settings::FederationControlSettings;
+use crate::federation_control::FederationControlSettings;
 use crate::federation_credential_read::{
     FederationCredentialRead, FederationCredentialResult, federation_validate_credential_basis,
 };

@@ -2,7 +2,7 @@
 // Does not grant membership or select peers from payloads. Split from federation_listener.rs.
 
 use crate::api::run_blocking_api;
-use crate::federation_control_settings::FederationControlSettings;
+use crate::federation_control::FederationControlSettings;
 use crate::federation_crypto::{
     FEDERATION_FRAME_LIMIT, FEDERATION_MAC_HEADER, federation_auth_refused, federation_mac,
     federation_verify_mac,

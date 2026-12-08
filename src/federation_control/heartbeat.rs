@@ -2,7 +2,7 @@
 // Does not carry commands or refresh liveness from RPCs. New A1 control FSM.
 
 use crate::federation_attestation::federation_attest_satellite;
-use crate::federation_control_settings::FederationControlEnd;
+use crate::federation_control::settings::FederationControlEnd;
 use crate::federation_crypto::{
     federation_auth_refused, federation_control_read_frame, federation_control_write_frame,
     federation_decode, federation_encode, federation_mac, federation_random, federation_verify_mac,

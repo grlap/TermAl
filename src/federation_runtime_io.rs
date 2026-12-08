@@ -4,7 +4,7 @@
 use crate::federation_attestation_budget::{
     FEDERATION_ATTEST_TIMEOUT, FEDERATION_LINK_STARTUP_TIMEOUT, federation_timeout_from_env,
 };
-use crate::federation_control_clock::FederationControlClock;
+use crate::federation_control::FederationControlClock;
 use crate::federation_credentials::{
     FederationTransportCredentials, resolve_federation_credentials,
 };

@@ -5,7 +5,7 @@ use crate::federation_attestation_budget::{
     federation_attest_central_started, federation_attestation_error,
 };
 use crate::federation_bounds::FederationBackoff;
-use crate::federation_control_heartbeat::federation_control_central;
+use crate::federation_control::federation_control_central;
 use crate::federation_credential_read::federation_credential_read_stopped;
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::federation_stale_link;

@@ -2,7 +2,7 @@
 // Does not settle application intents or retry with fresh keys. Split from federation_rpc.rs.
 
 use crate::api::run_blocking_api;
-use crate::federation_control_clock::FederationControlClock;
+use crate::federation_control::FederationControlClock;
 use crate::federation_crypto::{
     FEDERATION_MAC_HEADER, federation_auth_refused, federation_mac, federation_verify_mac,
 };
