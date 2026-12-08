@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The six remote_prompt_*.rs files are now the module src/remote_prompt/ (authority and protocol as pub(crate) children, journal, primary, projection and storage_schema private with by-name re-exports); main.rs declares only the parent. Behaviour unchanged. Landed on origin/master as ed1de8bc4813bc9986fdd69025c2bd6661532f63 (tree db6beccee75912eba92561f3ff2ba21df186d8d1) by the Merger; FULL gate test-a44fa513-1449-4bd6-95d7-36ecaa589826 PASS 6/6 on the landed commit; focused check on the landed commit test-1d012a48-c81a-4e8f-a2b6-41fba736e297 PASS 373/0/1 (record 15eea6bddfd3418286122b9cd0a48e78); closure evidence dd8cf80377624424b3068e99fe50f6df; independent acceptance evaluation delegation-94f132e0-808f-4cde-8f6e-8248290318f9 passed 3/3.",
+    "completed_at": "2026-12-08T23:23:30.402892800Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
