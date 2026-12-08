@@ -2,7 +2,7 @@
 // Each request owns at most one admission; no nested full-domain sweep.
 
 use crate::api::run_blocking_api;
-use crate::federation_entrypoints_protocol::{
+use crate::federation_entrypoints::{
     federation_binding_unknown_outcome, federation_entrypoint_peer,
     federation_validate_binding_install,
 };

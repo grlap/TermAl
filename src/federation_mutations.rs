@@ -2,9 +2,7 @@
 // Split from federation_registry.rs while implementing the new domain foundation.
 
 use crate::engram_budget::EngramBudgetClock;
-use crate::federation_entrypoints_protocol::{
-    FederationBindingsFence, FederationNativeBindingFence,
-};
+use crate::federation_entrypoints::{FederationBindingsFence, FederationNativeBindingFence};
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
     FederationSettings,

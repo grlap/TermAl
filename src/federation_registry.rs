@@ -3,7 +3,7 @@
 // New foundation; durable writes reuse the existing state persist worker.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_entrypoints_protocol::FederationBindingInstallIntent;
+use crate::federation_entrypoints::FederationBindingInstallIntent;
 use crate::federation_identity::{
     FederationHostIdentity, FederationMembershipState, FederationSshEndpoint,
     validate_federation_reference,

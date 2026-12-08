@@ -1026,15 +1026,12 @@ mod remote_prompt;
 #[cfg(test)]
 use remote_prompt::*;
 
-mod federation_entrypoints_protocol;
+mod federation_entrypoints;
 #[cfg(test)]
-use federation_entrypoints_protocol::*;
-mod federation_entrypoints_activation;
-use federation_entrypoints_activation::*;
-mod federation_entrypoints_binding;
-
-mod federation_entrypoints_placement;
-use federation_entrypoints_placement::*;
+use federation_entrypoints::*;
+use federation_entrypoints::{
+    activate_federation_satellite_route, reserve_federation_mailbox_placement_route,
+};
 
 mod federation_native_binding_proof;
 #[cfg(test)]

@@ -3,7 +3,7 @@
 // directory.rs while adding central mailbox participation.
 
 use crate::engram_budget::EngramBudgetClock;
-use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
+use crate::federation_entrypoints::federation_binding_unknown_outcome;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole, FederationSessionIdentity,
 };

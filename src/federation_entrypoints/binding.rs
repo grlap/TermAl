@@ -2,7 +2,7 @@
 // PREPARE and the existing native-binding proof cannot create an association.
 
 use crate::api::run_blocking_api;
-use crate::federation_entrypoints_protocol::{
+use crate::federation_entrypoints::protocol::{
     FederationBindingCommand, FederationBindingInstalled, FederationBindingPreparation,
     federation_binding_unknown_outcome, federation_validate_binding_install,
 };

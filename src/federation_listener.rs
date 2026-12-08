@@ -1,7 +1,7 @@
 // Owns the per-pair loopback router and authenticated caller context.
 // Does not mount local APIs or grant mailbox/session authority. New, not a split.
 
-use crate::federation_entrypoints_binding::serve_federation_binding_command;
+use crate::federation_entrypoints::serve_federation_binding_command;
 use crate::federation_executor::{federation_executor_outcome_routes, federation_executor_routes};
 use crate::federation_http_authenticate::federation_authenticate_message;
 use crate::federation_link::{

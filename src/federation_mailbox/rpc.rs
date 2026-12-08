@@ -3,7 +3,7 @@
 // federation_rpc.rs and federation_runtime.rs for central mailbox routing.
 
 use crate::federation_crypto::FEDERATION_FRAME_LIMIT;
-use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
+use crate::federation_entrypoints::federation_binding_unknown_outcome;
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::errors::federation_mailbox_read_advice;
 use crate::federation_mailbox::protocol::FEDERATION_MAILBOX_RESPONSE_BYTES;

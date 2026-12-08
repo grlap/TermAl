@@ -6,7 +6,7 @@ use crate::federation_control_clock::FederationControlClock;
 use crate::federation_crypto::{
     FEDERATION_MAC_HEADER, federation_auth_refused, federation_mac, federation_verify_mac,
 };
-use crate::federation_entrypoints_protocol::federation_binding_rpc_error;
+use crate::federation_entrypoints::federation_binding_rpc_error;
 use crate::federation_executor::{
     FEDERATION_EXECUTOR_OUTCOME_ROUTE, FEDERATION_EXECUTOR_WAKE_ROUTE,
 };

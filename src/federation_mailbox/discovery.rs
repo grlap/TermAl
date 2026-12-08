@@ -3,7 +3,7 @@
 
 use crate::api::run_blocking_api;
 use crate::engram_budget::EngramBudgetClock;
-use crate::federation_entrypoints_protocol::federation_entrypoint_peer;
+use crate::federation_entrypoints::federation_entrypoint_peer;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
 };

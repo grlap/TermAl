@@ -15,7 +15,7 @@ use crate::engram_named_root::{
 };
 use crate::engram_root_authority::EngramAuthorityImage;
 use crate::engram_source::{EngramSourceSightingOwner, source_observation_removal_content};
-use crate::federation_entrypoints_protocol::FederationBindingsFence;
+use crate::federation_entrypoints::FederationBindingsFence;
 use crate::federation_executor::FederationExecutorOperation;
 use crate::gemini::GeminiConversationState;
 use crate::persist::{

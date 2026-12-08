@@ -2,7 +2,7 @@
 // recovers its immutable install intent before considering a new PREPARE.
 
 use crate::api::run_blocking_api;
-use crate::federation_entrypoints_protocol::{
+use crate::federation_entrypoints::protocol::{
     FederationBindingCommand, FederationBindingInstallIntent, FederationBindingInstalled,
     FederationBindingPreparation, FederationPlacementRequest, federation_entrypoint_peer,
     federation_entrypoint_verified,

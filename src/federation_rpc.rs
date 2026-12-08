@@ -1,7 +1,7 @@
 // Owns bounded machine-to-machine federation HTTP, not routing or mailbox state.
 // New async transport beside remote.rs; it never forwards through a browser.
 
-use crate::federation_entrypoints_protocol::FederationBindingCommand;
+use crate::federation_entrypoints::FederationBindingCommand;
 use crate::federation_executor::{FederationExecutorOutcomeRequest, FederationExecutorWakeRequest};
 use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationChannel, FederationLinkLease, federation_stale_link,

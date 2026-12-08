@@ -4,7 +4,7 @@
 use crate::api::run_blocking_api;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_entrypoints_protocol::FederationBindingInstallIntent;
+use crate::federation_entrypoints::FederationBindingInstallIntent;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
     FederationPeerSnapshot, FederationRole, FederationSettings,
