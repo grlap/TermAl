@@ -3,7 +3,7 @@
 
 use crate::federation_identity::{FederationMembershipState, FederationPeerSnapshot};
 use crate::federation_link::federation_stale_link;
-use crate::federation_onboarding_record::FederationQualifiedProbe;
+use crate::federation_onboarding::FederationQualifiedProbe;
 use crate::federation_placement::FederationPlacementState;
 use crate::federation_registry::{FederationPeerRecord, FederationState};
 use crate::wire::ApiError;

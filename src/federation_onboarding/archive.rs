@@ -1,8 +1,8 @@
 // Owns bounded retirement evidence for isolated onboarding probes.
 // Does not stop children, infer their success or authorize old wake replay.
-// Split from federation_onboarding_store.rs for fenced recovery after epoch changes.
+// Split from store.rs for fenced recovery after epoch changes.
 
-use crate::federation_onboarding_protocol::{
+use crate::federation_onboarding::protocol::{
     FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
     FederationProbeWakeState,
 };

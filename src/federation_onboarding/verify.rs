@@ -7,16 +7,16 @@ use crate::federation_image_identity::FederationImageObservation;
 use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationLinkLease, federation_stale_link,
 };
-use crate::federation_onboarding_protocol::{
+use crate::federation_onboarding::protocol::{
     FederationOnboardingIdentity, FederationOnboardingRpc, FederationProbeRequest,
     FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
     FederationProbeWakeState, FederationReverseProbe,
 };
-use crate::federation_onboarding_record::{
+use crate::federation_onboarding::record::{
     FEDERATION_ONBOARDING_CHECKS, FederationEngramOnboardingOutcome, FederationOnboardingCheck,
     FederationOnboardingOutcome, FederationOnboardingReport, FederationQualifiedProbe,
 };
-use crate::federation_onboarding_store::validate_federation_probe_id;
+use crate::federation_onboarding::store::validate_federation_probe_id;
 use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationPeerRecord};
 use crate::federation_requalification::federation_requalification_finish;
 use crate::federation_rpc::{

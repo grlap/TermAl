@@ -1,6 +1,6 @@
 // Owns immutable process-image capture and lazy running-image diagnostics.
 // Does not install/restart binaries or identify an image by a later pathname.
-// Split from federation_onboarding_probe.rs after the replacement-image regression.
+// Split from federation_onboarding/probe.rs after the replacement-image regression.
 
 use crate::federation_registry::FederationExecutionProfile;
 use serde::{Deserialize, Serialize};

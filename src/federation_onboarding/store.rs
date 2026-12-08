@@ -4,15 +4,15 @@
 
 use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
 use crate::federation_link::federation_stale_link;
-use crate::federation_onboarding_archive::{
+use crate::federation_onboarding::archive::{
     FederationRetiredProbe, observe_retired_federation_wake, retire_federation_probe,
 };
-use crate::federation_onboarding_engram::FederationEngramProbeCommand;
-use crate::federation_onboarding_protocol::{
+use crate::federation_onboarding::engram::FederationEngramProbeCommand;
+use crate::federation_onboarding::protocol::{
     FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
     FederationProbeWakeState,
 };
-use crate::federation_onboarding_record::FederationOnboardingReport;
+use crate::federation_onboarding::record::FederationOnboardingReport;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

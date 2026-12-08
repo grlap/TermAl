@@ -10,7 +10,7 @@ use crate::federation_listener::FederationAuthorityCheck;
 use crate::federation_mailbox_participation::FederationParticipationCommand;
 use crate::federation_mailbox_protocol::FederationMailboxRequest;
 use crate::federation_native_binding_proof::FederationNativeBindingRequest;
-use crate::federation_onboarding_protocol::FederationOnboardingRpc;
+use crate::federation_onboarding::FederationOnboardingRpc;
 use crate::federation_prompt_policy_rpc::FederationPromptPolicyRequest;
 use crate::federation_protocol::FederationHealth;
 use crate::mailbox_relay::MailboxRelayRequest;

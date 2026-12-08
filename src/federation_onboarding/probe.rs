@@ -7,11 +7,11 @@ use crate::federation_image_identity::{
     FederationImageObservation, FederationProcessImage, capture_federation_process_image,
 };
 use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
-use crate::federation_onboarding_engram::{
+use crate::federation_onboarding::engram::{
     FederationEngramProbeCommand, run_federation_engram_probe,
 };
-use crate::federation_onboarding_protocol::FederationPlatformProbe;
-use crate::federation_onboarding_record::FederationEngramOnboardingOutcome;
+use crate::federation_onboarding::protocol::FederationPlatformProbe;
+use crate::federation_onboarding::record::FederationEngramOnboardingOutcome;
 use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationExecutionProfile};
 #[cfg(not(windows))]
 use crate::host_command::Command;

@@ -7,14 +7,14 @@ use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationLinkLease, federation_stale_link,
 };
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
-use crate::federation_onboarding_probe::FederationOnboardingIo;
-use crate::federation_onboarding_protocol::{
+use crate::federation_onboarding::probe::FederationOnboardingIo;
+use crate::federation_onboarding::protocol::{
     FederationOnboardingIdentity, FederationOnboardingRpc, FederationProbeRequest,
     FederationProbeSession, FederationProbeWakeOutcome, FederationProbeWakeRequest,
     FederationProbeWakeState, FederationReverseProbe,
 };
-use crate::federation_onboarding_record::FederationEngramOnboardingOutcome;
-use crate::federation_onboarding_store::validate_federation_probe_id;
+use crate::federation_onboarding::record::FederationEngramOnboardingOutcome;
+use crate::federation_onboarding::store::validate_federation_probe_id;
 use crate::federation_registry::FEDERATION_PROFILE_SCHEMA_VERSION;
 use crate::federation_rpc::{
     FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,

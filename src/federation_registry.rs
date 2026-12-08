@@ -10,7 +10,7 @@ use crate::federation_identity::{
 };
 use crate::federation_mailbox_protocol::FederationMailboxParticipant;
 use crate::federation_mailbox_references::FederationMailboxReference;
-use crate::federation_onboarding_store::FederationOnboardingData;
+use crate::federation_onboarding::FederationOnboardingData;
 use crate::federation_placement::FederationPlacement;
 use crate::federation_prompt_policy::FederationPromptPermissions;
 use crate::federation_requalification::FederationRequalification;

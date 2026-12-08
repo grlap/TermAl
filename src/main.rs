@@ -1136,36 +1136,19 @@ use federation_prompt_operator::*;
 mod remote_prompt_projection;
 #[cfg(test)]
 use remote_prompt_projection::*;
-mod federation_onboarding_record;
+mod federation_onboarding;
 #[cfg(test)]
-use federation_onboarding_record::*;
-mod federation_onboarding_protocol;
-#[cfg(test)]
-use federation_onboarding_protocol::*;
-mod federation_onboarding_store;
+use federation_onboarding::*;
+use federation_onboarding::{
+    enroll_federation_satellite, get_federation_onboarding_report,
+    verify_federation_satellite_route,
+};
 
-mod federation_onboarding_archive;
-#[cfg(test)]
-use federation_onboarding_archive::*;
-mod federation_onboarding_probe;
-#[cfg(test)]
-use federation_onboarding_probe::*;
 mod federation_image_identity;
 use federation_image_identity::*;
-mod federation_onboarding_engram;
-#[cfg(test)]
-use federation_onboarding_engram::*;
-mod federation_onboarding_routes;
-#[cfg(test)]
-use federation_onboarding_routes::*;
-mod federation_onboarding_verify;
-#[cfg(test)]
-use federation_onboarding_verify::*;
 mod federation_requalification;
 #[cfg(test)]
 use federation_requalification::*;
-mod federation_onboarding_api;
-use federation_onboarding_api::*;
 mod federation_snapshots;
 #[cfg(test)]
 use federation_snapshots::*;

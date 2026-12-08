@@ -4,7 +4,7 @@
 
 use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
 use crate::federation_image_identity::FederationImageObservation;
-use crate::federation_onboarding_store::validate_federation_probe_id;
+use crate::federation_onboarding::store::validate_federation_probe_id;
 use crate::federation_registry::FederationVerificationChecks;
 use crate::wire::ApiError;
 use anyhow::Result;

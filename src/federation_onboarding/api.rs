@@ -2,10 +2,10 @@
 // Does not expose control actions through L1 or activate satellites implicitly.
 // New O1 handlers composed into main.rs's existing local API router.
 
-use crate::federation_onboarding_archive::retire_federation_probe;
-use crate::federation_onboarding_engram::FederationEngramProbeCommand;
-use crate::federation_onboarding_record::FederationOnboardingReport;
-use crate::federation_onboarding_verify::verify_federation_satellite;
+use crate::federation_onboarding::archive::retire_federation_probe;
+use crate::federation_onboarding::engram::FederationEngramProbeCommand;
+use crate::federation_onboarding::record::FederationOnboardingReport;
+use crate::federation_onboarding::verify::verify_federation_satellite;
 use crate::federation_registry::FederationPeerRecord;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::federation_snapshots::federation_snapshot_locked;

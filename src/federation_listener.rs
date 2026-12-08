@@ -10,7 +10,7 @@ use crate::federation_link::{
 use crate::federation_mailbox_participation_rpc::serve_federation_participation;
 use crate::federation_mailbox_routes::federation_mailbox_routes;
 use crate::federation_native_binding_proof::serve_federation_native_binding;
-use crate::federation_onboarding_routes::federation_onboarding_routes;
+use crate::federation_onboarding::federation_onboarding_routes;
 use crate::federation_protocol::FederationHealth;
 use crate::host_utilization;
 use crate::mailbox_relay::{MailboxRelayPhaseTrace, mailbox_relay_rpc_routes};

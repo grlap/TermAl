@@ -3,7 +3,7 @@
 // boundary; commands are configured only by the local operator, never over L1.
 
 use crate::bounded_read_process::run_bounded_read_command;
-use crate::federation_onboarding_record::{
+use crate::federation_onboarding::record::{
     FederationEngramOnboardingOutcome, FederationEngramProbeStatus, FederationEngramProbeSummary,
 };
 #[cfg(not(windows))]
