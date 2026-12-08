@@ -1,0 +1,31 @@
+{
+  "id": "01a257c1-ddc4-7f83-befd-e6cb721ea59e",
+  "external_ref": null,
+  "title": "Give the bounded_read_* files a parent module of their own, src/bounded_read/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). Three files of src/ are the shared finite read-command transport, none in a module of its own: bounded_read_process.rs (the child and its process group, bounded pipe observation), bounded_read_cleanup.rs (the worker's group-signal, reap and probe boundary) and bounded_read_retained.rs (bounded diagnostic retention of unresolved child handles). main.rs declares the three one by one. They become the private children process, cleanup and retained of a new module src/bounded_read/; main.rs declares only the parent, and the parent re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: the test files of src/tests/ named bounded_read_*.rs, splitting process.rs, and the transport's dependencies on engram_host_adapter, host_command and terminal. Based on the wire move (w-a6ec951e080e, candidate 27884e5a).",
+  "acceptance": [
+    "bounded_read_process.rs, bounded_read_cleanup.rs and bounded_read_retained.rs are in a new module src/bounded_read/ as its private children process, cleanup and retained; main.rs no longer declares or globs them and declares only the parent; the parent declares its children, re-exports by name what production code outside the module takes from them, and its header says what the module and each child own.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

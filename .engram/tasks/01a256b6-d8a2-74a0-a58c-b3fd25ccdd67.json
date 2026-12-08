@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The work_visualizer family is a module: src/work_visualizer.rs is src/work_visualizer/mod.rs and work_visualizer_{types,process,detail}.rs are its private children types, process and detail; main.rs declares only the parent, which re-exports by name the two names production code outside takes (get_project_work_detail, run_work_read_command). Landed on origin/master as a63aa8f7c3f176e4b38da900f2ee81ac1f53af93 (tree 33db1721c8d30de648147ecc01b4086b10e17d87), the Merger's clean carry of the reviewed candidate 5d083ef618f72d0491e50f863617f48a529a43f6; the landed delta is byte-equal to the reviewed 11-path listing. pushed_at is unknown: the push reported a connection reset and the exact remote commit was confirmed by ls-remote (confirmed_at approximately 2026-12-08T21:59Z, the Merger's note 84b57941eb524a85aa6d9dc1a195accd); for that reason no structured landing time is given. Gate: FULL test-42870d05-36e8-4f6d-ab3f-2573ca2bb9d7 PASS 6/6 on the landed commit; the earlier FULL test-0d338fb0 failed in vitest with process exit 0xC0000005 and is tracked as w-32af3daec711, cause open. Review pair r1 clean (manifest 3627f7e616cf4875a2ce7c337c53d1d1). Focused check in the named root on the landed commit: test-f43a314e-494f-4666-b9d8-5ada44b8278f PASS 29/0/0, record e41147c8611f4f298d0466d4dba05f4d. Closure evidence e0cbceef9a3f440cb3193bd8d4b2b267; independent evaluation delegation-53d74a30-6519-40a3-ac42-f5b019d5b7e7, 3/3 passed.",
+    "completed_at": "2026-12-08T22:19:04.331057300Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
