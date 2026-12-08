@@ -3,11 +3,11 @@
 // Every mutation uses the shared coordination writer before taking state locks.
 
 #[cfg(test)]
-use crate::federation_delivery::federation_delivery_test_cut;
-use crate::federation_delivery::{
+use crate::federation_delivery::identity::federation_delivery_test_cut;
+use crate::federation_delivery::identity::{
     FederationDelivery, FederationDeliveryIdentity, federation_delivery_conflict,
 };
-use crate::federation_delivery_replay::FederationDeliveryTerminalState;
+use crate::federation_delivery::replay::FederationDeliveryTerminalState;
 use crate::federation_mailbox::native_sender_has_relay_intent;
 use crate::mailboxes::{
     MailboxAppendReceipt, MailboxStore, MailboxStoreErrorKind, begin_mailbox_write,

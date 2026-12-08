@@ -1016,9 +1016,13 @@ mod federation_durability_diagnostics;
 
 mod federation_link_diagnostics;
 
-mod federation_delivery_schema;
+mod federation_delivery;
 #[cfg(test)]
-use federation_delivery_schema::*;
+use federation_delivery::*;
+use federation_delivery::{
+    cancel_federation_intent_route, gc_federation_intent_route, get_federation_intent_route,
+    prepare_federation_intent_route, retry_federation_intent_route,
+};
 mod federation_executor;
 use federation_executor::get_federation_executor_operation;
 #[cfg(test)]
@@ -1029,18 +1033,6 @@ use remote_prompt_storage_schema::*;
 mod remote_prompt_journal;
 #[cfg(test)]
 use remote_prompt_journal::*;
-
-mod federation_delivery;
-#[cfg(test)]
-use federation_delivery::*;
-mod federation_delivery_replay;
-#[cfg(test)]
-use federation_delivery_replay::*;
-mod federation_delivery_intents;
-#[cfg(test)]
-use federation_delivery_intents::*;
-mod federation_delivery_routes;
-use federation_delivery_routes::*;
 
 mod federation_entrypoints_protocol;
 #[cfg(test)]

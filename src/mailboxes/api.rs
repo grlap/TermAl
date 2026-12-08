@@ -5,7 +5,7 @@
 // the handlers call. New file, split from mailboxes.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::federation_delivery_routes::SendMailboxApiRequest;
+use crate::federation_delivery::SendMailboxApiRequest;
 use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
 use crate::federation_mailbox::{
     FederationMailboxOperation, NativeMailboxNamespace, OriginalMailboxLookup,

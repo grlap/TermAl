@@ -2,7 +2,7 @@
 // Does not authorize a new append from an old receipt or interpret lost links
 // as retirement. SQLite admission precedes the commit-adjacent state guard.
 
-use crate::federation_delivery::{FederationDelivery, federation_delivery_conflict};
+use crate::federation_delivery::identity::{FederationDelivery, federation_delivery_conflict};
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
 use crate::federation_mailbox::{
     FederationMailboxAuthority, FederationMailboxBinding, FederationMailboxParticipant,

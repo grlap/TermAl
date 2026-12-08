@@ -3,12 +3,12 @@
 // The native creation remains the local owner even while federation is held.
 
 use crate::api::run_blocking_api;
-use crate::federation_delivery::{FederationDelivery, federation_delivery_conflict};
-use crate::federation_delivery_intents::{
+use crate::federation_delivery::identity::{FederationDelivery, federation_delivery_conflict};
+use crate::federation_delivery::intents::{
     FederationIntent, federation_delivery_local_refusal, federation_delivery_settlement_error,
     federation_delivery_unsupported, federation_intent_for_owner, federation_intent_read,
 };
-use crate::federation_delivery_replay::{
+use crate::federation_delivery::replay::{
     FederationDeliveryOutcome, FederationDeliveryTerminal, FederationDeliveryTerminalState,
 };
 use crate::federation_identity::{

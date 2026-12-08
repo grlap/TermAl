@@ -2,9 +2,9 @@
 // Does not relay requests or drain the durable remote wake obligations. New
 // application layer over the qualified directory and existing mailbox store.
 
-use crate::federation_delivery::{FederationDelivery, settle_routing_only_mailbox_delivery};
-use crate::federation_delivery_replay::{
-    FederationDeliveryTerminal, FederationDeliveryTerminalState,
+use crate::federation_delivery::{
+    FederationDelivery, FederationDeliveryTerminal, FederationDeliveryTerminalState,
+    settle_routing_only_mailbox_delivery,
 };
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
 use crate::federation_link::FederationLinkLease;

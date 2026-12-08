@@ -4,7 +4,7 @@
 
 use crate::api::run_blocking_api;
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_delivery_routes::FederationDeliveryCapability;
+use crate::federation_delivery::FederationDeliveryCapability;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
