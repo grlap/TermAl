@@ -1,0 +1,31 @@
+{
+  "id": "01a2567e-a998-7161-99f9-c0e625d36fd7",
+  "external_ref": null,
+  "title": "Give the engram_source_* files a parent module of their own, src/engram_source/",
+  "outcome": "Sixteenth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The seven engram_source_*.rs files of src/ become one module, src/engram_source/, named without the prefix: id, command and owner (the producer's source_id, the command contract that carries it and the configured program that supplies it), roots (the work's named source root), and observation_protocol, observation_removal and sightings (the source observations). main.rs declares the seven one by one and they become the parent's private children. engram_named_root_selection.rs, which only roots declares through #[path], moves with its declarer into roots' own directory and loses the engram_ prefix. main.rs declares only the parent; the parent declares the seven children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Files above 1,000 lines (roots, observation_protocol) move whole; splitting them, and any regrouping of the seven by responsibility, is separate work, recorded as exceptions. Out of scope: engram_observation_source.rs, engram_naming_source.rs and the other engram_*.rs files, and the test files of src/tests/. Based on the engram_unadmitted module (w-b7fbd05cbcdb).",
+  "acceptance": [
+    "The seven engram_source_*.rs files and engram_named_root_selection.rs, which only roots declared, are in the new module src/engram_source/: seven as its private children, and one as the child of roots, which declared it before; main.rs no longer declares or globs them and declares only the parent; the parent declares its children and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

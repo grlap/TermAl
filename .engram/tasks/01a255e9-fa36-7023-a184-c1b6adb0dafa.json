@@ -5,7 +5,7 @@
   "outcome": "Twelfth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The engram_named_root_*.rs files that main.rs declares one by one (binding, capacity, journal, reclamation, release and, under cfg(test), test_transport) become the private children of one module, src/engram_named_root/, named without the prefix. engram_root_reclamation_snapshot.rs, which reclamation declares through #[path], stays reclamation's child, in its own directory. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Files above 1,000 lines (binding, release, reclamation) move whole; splitting them is separate work, recorded as exceptions. Out of scope: engram_named_root_selection.rs, which engram_source_roots.rs declares through #[path] and which belongs to that file's family; and the test files of src/tests/. Based on the test_run module (w-a510acb02215).",
   "acceptance": [
     "The engram_named_root_*.rs files main.rs declared (binding, capacity, journal, reclamation, release, test_transport) are the private children of the new module src/engram_named_root/, and reclamation's #[path] child is in reclamation's own directory; main.rs no longer declares or globs them and declares only the parent; the parent declares its children and re-exports by name what production code outside the module takes from them.",
-    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
     "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
   ],
   "acceptance_bindings": [],
@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The engram_named_root_* files of src/ are one module, src/engram_named_root/, with private children and re-exports by name of what production code outside takes; behaviour unchanged. Landed as 2f23955f317643daaa12fbd1ead63259fefbc08a on origin/master (pushed_at 2026-12-08T16:05:38Z) after a clean review pair and the Merger's FULL test-faf9b717-33d3-4649-a9c0-33978852165b on the exact commit. Exceptions left above 1,000 lines, moved whole: binding (2,336), release (1,693), reclamation (1,239). Criterion 2 was revised at closure to the Coordinator-concurred wording (note 567eef8adae044bdad155bc3b1c8293a on w-ec105f47a844), without code or history change. Independent acceptance evaluation: 3 of 3 passed (delegation-6a3d2eea-d0b8-4365-a5bc-9bafb88106e6). Evidence note 319b597473224a5ab5ceecd7947162f8.",
+    "completed_at": "2026-12-08T16:21:31.510077600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
