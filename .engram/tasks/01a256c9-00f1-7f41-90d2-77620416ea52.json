@@ -1,0 +1,28 @@
+{
+  "id": "01a256c9-00f1-7f41-90d2-77620416ea52",
+  "external_ref": null,
+  "title": "The unit test burst_is_bounded_and_every_path_is_covered inserts 20,000 paths: replace it with the smallest case that crosses the collapse threshold",
+  "outcome": "The pending-changes test that today inserts 20,000 paths and checks, after each insert, the node and byte bounds and, at the end, the coverage of every path is replaced by a deterministic case with the smallest input that crosses the collapse threshold and still checks that every inserted path is covered by a notification. The repository bans scale tests in the unit-test suite.",
+  "acceptance": [
+    "The unit suite has no test that inserts thousands of paths into WorkspacePendingChanges; the bounds (WORKSPACE_PENDING_NODES, WORKSPACE_PENDING_BYTES) and the coverage of every inserted path by a notification are still checked by a deterministic test whose input is the smallest that crosses the collapse threshold.",
+    "The applicable landing gate passes on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "review-finding",
+    "test-defect"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The engram_unadmitted_* files are one module, src/engram_unadmitted/, landed as f241fc6e30204baf5f722f0c3e3eaaa8bb8c1886 on origin/master. Behaviour unchanged. Landing gate FULL test-96a04007-03d8-4077-9210-32ffebd045b1 passed on the exact landed commit; closure check test-3d47a2c6-2f82-4cc0-bd8b-8465e59626ef passed in the named root (host record f85e2b8218b34f5188e1c8ade2655bc8); evidence note ee676fb710a54b3caf752128d90e0936; independent evaluation delegation-55a7b63c-980b-42f0-a930-559bf4621932: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-08T17:59:56.692929600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

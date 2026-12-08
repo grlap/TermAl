@@ -1,0 +1,31 @@
+{
+  "id": "01a256cf-0494-7922-bdc3-8f0b35ddb3b7",
+  "external_ref": null,
+  "title": "The real-handle test of the review-attempt export runs the 10 s publication budget on the real clock and fails when a file operation stalls",
+  "outcome": "scripts/export-review-attempt.test.mjs:163 \"a real handle inside staging refuses the rename, and publication waits for its release\" holds a real handle, lets the first rename be refused and releases the handle in the first backoff. It injects rename and sleep but not now, so renameWithinSharingBudget measures its 10000 ms budget with performance.now(). When the real work of the first round takes longer than 10 s on a loaded host, the wait gives up after one attempt and the test fails, although nothing is wrong with the export. The test gets a clock that moves only when the wait sleeps, like the other waiting tests of the file, so its result no longer depends on how long real file operations take. It keeps the real handle, the real refusal and the real publication after release. The exporter itself does not change.",
+  "acceptance": [
+    "The test \"a real handle inside staging refuses the rename, and publication waits for its release\" gives the publication wait a clock that moves only when the wait sleeps; it still opens a real handle inside staging, still observes the real EPERM refusal of the first rename, and still asserts the publication after the release.",
+    "Only scripts/export-review-attempt.test.mjs changes; scripts/export-review-attempt.mjs does not change and no budget, timeout or backoff value is enlarged.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "elapsed-time",
+    "found-by-gate",
+    "test-gate",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

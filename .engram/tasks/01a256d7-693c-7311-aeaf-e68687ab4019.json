@@ -1,0 +1,31 @@
+{
+  "id": "01a256d7-693c-7311-aeaf-e68687ab4019",
+  "external_ref": null,
+  "title": "Helper-test fixture removal can fail a passed test at a real 10 s deadline, and export tests that publish with the default wait run its budget on the real clock",
+  "outcome": "Two verdict paths of the helper tests still depend on elapsed real time on Windows. (1) scripts/test-fixture-cleanup.mjs: removeFixtureOnPass removes a passed test's fixture in its after-hook through removeFixture with the default clock (performance.now) and a 10000 ms budget; when another process holds a file of the fixture past that deadline the hook throws the first sharing error and the passed test fails. Every test that registers a fixture this way shares it (scripts/export-review-attempt.test.mjs and the test-launcher-*.test.mjs files). The wait is synchronous (Atomics.wait), so simply removing the deadline would block the event loop and the runner's hang guard could not stop it; the remedy needs a design decision. (2) scripts/export-review-attempt.test.mjs: the tests that call exportReviewAttempt without publish options use the exporter's production wait (performance.now, real sleep, 10000 ms budget); if an outside holder refuses the publication rename while the destination is absent, the verdict depends on its release within that real budget. No test of the file holds a handle itself in these paths, so the failure needs an outside holder on a busy machine. Outcome wanted: a passed helper test cannot be failed by how long an outside holder delays fixture removal or publication, with the runner's hang guard as the only time limit, and without leaving fixtures behind silently.",
+  "acceptance": [
+    "Fixture removal after a passed helper test no longer fails the test because real elapsed time crossed a deadline; a holder that never lets go is still reported, and a fixture that could not be removed is named.",
+    "The export tests that publish with default options no longer let the real clock decide their verdict, or the reason they must is recorded as an accepted exception.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "elapsed-time",
+    "found-by-review",
+    "test-gate",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
