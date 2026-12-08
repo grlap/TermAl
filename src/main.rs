@@ -1092,11 +1092,6 @@ mod federation_views;
 
 mod federation_operator;
 use federation_operator::*;
-mod federation_journal_cursor;
-
-mod federation_journal_rows;
-
-mod federation_journal_scan;
 
 mod federation_journal;
 use federation_journal::*;

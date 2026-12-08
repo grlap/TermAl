@@ -2,7 +2,7 @@
 // attempt IDs or processed evidence. Presence is computed inside SQLite.
 
 use crate::federation_executor::{FederationExecutorWake, FederationExecutorWakeRequest};
-use crate::federation_journal_cursor::{
+use crate::federation_journal::cursor::{
     FederationJournalAnchor, FederationJournalError, FederationJournalResult,
     federation_journal_identity,
 };

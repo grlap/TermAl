@@ -8,10 +8,10 @@ use crate::federation_executor::{
     federation_executor_reserved_prefix,
 };
 use crate::federation_identity::{FederationHostIdentity, FederationRole};
-use crate::federation_journal_cursor::{
+use crate::federation_journal::cursor::{
     FederationJournalAnchor, FederationJournalError, FederationJournalResult,
 };
-use crate::federation_journal_rows::FederationJournalWakeRow;
+use crate::federation_journal::rows::FederationJournalWakeRow;
 use crate::federation_mailbox::FederationMailboxBinding;
 use crate::state::AppState;
 use serde_json::{Value, json};

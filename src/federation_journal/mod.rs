@@ -1,21 +1,39 @@
 // Local operator diagnostics. Reads share one SQLite snapshot per page and
 // never initialize storage, refresh reservations or dispatch work.
+//
+// Children:
+// - cursor: the journal's query, stream, error and result types, and the
+//   cursor and anchor that locate a page, with their encoding, their
+//   validation and the anchor's read from SQLite;
+// - rows: the SQL projections that read a page's operation rows and wake
+//   rows;
+// - scan: the journal's basis and snapshot, the snapshot's copy of the
+//   executor reservation cache's scan state, and the classification of
+//   wake rows against that copy.
+//
+// The three children were files in src/, named federation_journal_*.rs; this
+// file was src/federation_journal.rs.
 
 use crate::federation_identity::FederationRole;
-use crate::federation_journal_cursor::{
+use crate::federation_journal::cursor::{
     FederationJournalCursor, FederationJournalError, FederationJournalQuery,
     FederationJournalResult, FederationJournalStream, federation_journal_anchor,
     federation_journal_validate_anchor,
 };
-use crate::federation_journal_rows::{
+use crate::federation_journal::rows::{
     federation_journal_operation_rows, federation_journal_wake_rows,
 };
-use crate::federation_journal_scan::{federation_journal_basis, federation_journal_snapshot};
+use crate::federation_journal::scan::{federation_journal_basis, federation_journal_snapshot};
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use serde_json::{Value, json};
+
+mod cursor;
+mod rows;
+mod scan;
+
 pub(crate) async fn get_federation_journal(
     State(state): State<AppState>,
     query: std::result::Result<Query<FederationJournalQuery>, QueryRejection>,
