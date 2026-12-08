@@ -1,6 +1,6 @@
 // `StateInner` implementation bulk: everything between the boot
 // helpers (in `state_boot.rs`) and the core type / constructor /
-// persist-revision helpers that stay in `state.rs`.
+// persist-revision helpers that stay in `state/`.
 //
 // What lives here:
 //

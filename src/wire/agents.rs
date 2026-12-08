@@ -1,7 +1,7 @@
 // The agent taxonomy: `Agent` and the approval, sandbox, effort and mode
 // enums of Codex, Claude, Cursor, OpenCode, Kimi and Gemini. Does not own
 // the session settings request that carries them (sessions.rs) or agent
-// readiness (state.rs). New file, split from wire.rs.
+// readiness (state/readiness.rs). New file, split from wire.rs.
 
 use crate::session_runtime::AcpAgent;
 use anyhow::{Context, Result, bail};

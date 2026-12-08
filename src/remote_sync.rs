@@ -1238,9 +1238,10 @@ fn localize_remote_orchestrator_instance(
     local_project_ids_by_remote_project_id: &HashMap<RemoteProjectId, LocalProjectId>,
     remote_sessions_by_id: Option<&HashMap<&str, &StateSessionSummary>>,
 ) -> Result<OrchestratorInstance, anyhow::Error> {
-    // `delete_project` (`src/state.rs`) clears `OrchestratorInstance.project_id`
-    // to `""` for any orchestrator bound to the deleted project rather than
-    // removing the orchestrator outright. Treat that detached-after-delete
+    // `delete_project` (`src/session_crud.rs`) clears
+    // `OrchestratorInstance.project_id` to `""` for any orchestrator bound to
+    // the deleted project rather than removing the orchestrator outright.
+    // Treat that detached-after-delete
     // state as "no local project id" at capture time so the `.or(...)`
     // fallback below never re-materializes `""` as a valid local project id
     // and never persists it back into `template_snapshot.project_id` on the

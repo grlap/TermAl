@@ -2007,8 +2007,9 @@ impl SqlitePersistConnectionCache {
 /// `delta.removed_session_ids` / `delta.removed_delegation_ids`; unchanged rows
 /// are left untouched so a mutation on one record no longer rewrites every
 /// other row every commit.
-/// See `state.rs::PersistDelta` and `StateInner::collect_persist_delta`
-/// for the authoritative description of how the delta is assembled.
+/// See `state/persist_delta.rs::PersistDelta` and
+/// `StateInner::collect_persist_delta` for the authoritative description of
+/// how the delta is assembled.
 ///
 /// Error-driven invalidation: on ANY error returned from
 /// [`persist_delta_via_cache_inner`] the cached connection is

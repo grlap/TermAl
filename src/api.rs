@@ -8,7 +8,7 @@ axum route
   -> optional runtime or remote dispatch
   -> JSON response or SSE payload
 This file stays intentionally thin. Transport details live here, durable state
-changes live in state.rs, runtime process logic lives in runtime.rs, and the
+changes live in state/, runtime process logic lives in runtime.rs, and the
 turn normalization layer lives in turns.rs.
 */
 

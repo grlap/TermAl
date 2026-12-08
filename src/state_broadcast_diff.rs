@@ -3,9 +3,9 @@
 // runs only on the broadcaster thread and never reads StateInner or the
 // projection cache; its inputs are owned cuts and forwarded deltas.
 //
-// Does not own: mailbox order, coalescing or loss (`state.rs`), the worker
-// lifetime (`state_broadcast_worker.rs`), or which connection forwards which
-// event kind (`api_sse.rs`).
+// Does not own: mailbox order, coalescing or loss (`state/broadcast.rs`),
+// the worker lifetime (`state_broadcast_worker.rs`), or which connection
+// forwards which event kind (`api_sse.rs`).
 //
 // A diff is cumulative from the last cut emitted successfully. Without that
 // base (worker start, a mailbox loss, a failed emission, a new server

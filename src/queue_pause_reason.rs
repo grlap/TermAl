@@ -4,7 +4,7 @@
 // Does not decide when to pause or resume, and never stores provider message
 // text: the failure kind comes only from typed provider error signals.
 // New module; the pause writer it serves is SessionRecord::pause_auto_dispatch
-// in state.rs.
+// in state/session_record.rs.
 
 use crate::session_runtime::RuntimeToken;
 use crate::state::AppState;

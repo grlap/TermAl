@@ -4,7 +4,7 @@
 // carrying a Ready/Warning/Unavailable status plus an optional
 // warning-detail string surfaced in the UI.
 //
-// The results feed the agent-readiness cache in state.rs
+// The results feed the agent-readiness cache in state/readiness.rs
 // (`AgentReadinessCache`); see `snapshot_from_inner` for how staleness + TTL
 // are reconciled. Session creation also force-refreshes a session's
 // corresponding agent's readiness via `agent_readiness_for`.

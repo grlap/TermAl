@@ -899,7 +899,7 @@ impl AppState {
         // `INSERT OR UPDATE` per changed session and
         // `DELETE WHERE id = ?` per removed id. No `DELETE FROM sessions`
         // sweep is issued — unchanged rows stay untouched. See
-        // `state.rs::PersistDeltaPlan` +
+        // `state/persist_delta.rs::PersistDeltaPlan` +
         // `collect_persist_delta_from_shared_state`
         // for the delta contract.
         //

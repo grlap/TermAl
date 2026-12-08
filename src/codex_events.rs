@@ -46,7 +46,7 @@
 // agent-message deltas; `src/codex_turn_cleanup.rs` owns the capped
 // stdout line reads; `src/codex_rpc.rs` owns `send_codex_json_rpc_request`
 // and `wait_for_codex_json_rpc_response`; `src/codex_validation.rs`
-// validates request bodies before dispatch; `src/state.rs` +
+// validates request bodies before dispatch; `src/state/` +
 // `src/session_interaction.rs` define the record-mutation pattern the
 // recorders use.
 

@@ -2567,7 +2567,7 @@ impl AppState {
     }
 
     /// Stores a Claude pending approval keyed by `message_id`.
-    /// `update_approval` in `src/state.rs` looks up the entry by
+    /// `update_approval` in `src/codex_submissions.rs` looks up the entry by
     /// `message_id` when the user clicks accept/reject and routes the
     /// decision back to the Claude runtime using the stored handle.
     pub(crate) fn register_claude_pending_approval(
@@ -2605,8 +2605,8 @@ impl AppState {
     }
 
     /// Stores a Codex pending approval keyed by `message_id`.
-    /// `update_approval` in `src/state.rs` looks it up on user action
-    /// and sends the decision back over JSON-RPC.
+    /// `update_approval` in `src/codex_submissions.rs` looks it up on user
+    /// action and sends the decision back over JSON-RPC.
     pub(crate) fn register_codex_pending_approval(
         &self,
         session_id: &str,
@@ -2624,7 +2624,7 @@ impl AppState {
     }
 
     /// Stores a Codex pending user-input request keyed by `message_id`.
-    /// `submit_user_input` in `src/state.rs` looks it up when the
+    /// `submit_user_input` in `src/codex_submissions.rs` looks it up when the
     /// user answers the form and returns the answers to Codex.
     pub(crate) fn register_codex_pending_user_input(
         &self,
@@ -2643,9 +2643,9 @@ impl AppState {
     }
 
     /// Stores a Codex pending MCP elicitation keyed by `message_id`.
-    /// `submit_codex_mcp_elicitation` in `src/state.rs` looks it up when
-    /// the user chooses accept/decline/cancel and returns the result to
-    /// the MCP server via Codex.
+    /// `submit_codex_mcp_elicitation` in `src/codex_submissions.rs` looks it
+    /// up when the user chooses accept/decline/cancel and returns the result
+    /// to the MCP server via Codex.
     pub(crate) fn register_codex_pending_mcp_elicitation(
         &self,
         session_id: &str,
@@ -2663,8 +2663,8 @@ impl AppState {
     }
 
     /// Stores a Codex pending app request keyed by `message_id`.
-    /// `submit_codex_app_request` in `src/state.rs` looks it up when the
-    /// user responds and returns the result to the Codex app-server.
+    /// `submit_codex_app_request` in `src/codex_submissions.rs` looks it up
+    /// when the user responds and returns the result to the Codex app-server.
     pub(crate) fn register_codex_pending_app_request(
         &self,
         session_id: &str,
@@ -2682,8 +2682,8 @@ impl AppState {
     }
 
     /// Stores an ACP pending approval keyed by `message_id`.
-    /// `update_approval` in `src/state.rs` looks it up when the user
-    /// responds and dispatches the decision over the ACP protocol.
+    /// `update_approval` in `src/codex_submissions.rs` looks it up when the
+    /// user responds and dispatches the decision over the ACP protocol.
     pub(crate) fn register_acp_pending_approval(
         &self,
         session_id: &str,

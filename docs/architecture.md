@@ -363,8 +363,8 @@ locks `inner`, collects the diff via
 `INSERT OR UPDATE` per changed session and `DELETE WHERE id = ?` per
 removed id. Unchanged session rows stay untouched — a mutation on one
 session no longer rewrites every other session row every commit. See
-`src/state.rs` for `PersistRequest` / `PersistDelta` and `src/persist.rs`
-for `persist_delta_via_cache`.
+`src/state/persist_delta.rs` for `PersistRequest` / `PersistDelta` and
+`src/persist.rs` for `persist_delta_via_cache`.
 
 Mutation stamping is load-bearing: every session mutation must land
 through `StateInner::session_mut` / `session_mut_by_index` /
@@ -1602,7 +1602,7 @@ termal/
 |   |-- process_limits.rs    # early Unix RLIMIT_NOFILE lift inherited by agents
 |   |
 |   |-- # State: core types + sessions + persist + broadcast
-|   |-- state.rs             # AppState, StateInner, PersistRequest/Delta, core types
+|   |-- state/               # AppState, StateInner, PersistRequest/Delta, core types
 |   |-- state_inner.rs       # StateInner CRUD + session-array primitives + finders
 |   |-- state_accessors.rs   # snapshot / readiness cache / session-state readers
 |   |-- state_boot.rs        # boot-time: discovered Codex threads + recovery + normalize

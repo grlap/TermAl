@@ -14,7 +14,7 @@ CLI args
 Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
 pub mod exports. The behavior is split across
-src/api.rs, src/state.rs, src/runtime.rs, src/turns.rs, src/remote.rs,
+src/api.rs, src/state/, src/runtime.rs, src/turns.rs, src/remote.rs,
 src/orchestrators.rs, and the Telegram relay modules named below.
 */
 
