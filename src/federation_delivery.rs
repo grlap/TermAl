@@ -4,7 +4,7 @@
 
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::FederationMailboxBinding;
 use crate::federation_placement::federation_placement_authority;
 use crate::mailboxes::{
     MailboxAppendInput, MailboxStore, MailboxStoreErrorKind, begin_mailbox_write,

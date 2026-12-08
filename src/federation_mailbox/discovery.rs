@@ -8,13 +8,13 @@ use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
 };
 use crate::federation_link::federation_stale_link;
-use crate::federation_mailbox_catalog::{
+use crate::federation_mailbox::catalog::{
     FEDERATION_CATALOG_PAGE, federation_native_catalog_locked,
 };
-use crate::federation_mailbox_identity::{
+use crate::federation_mailbox::identity::{
     federation_mailbox_central_locked, federation_mailbox_remote_in_domain,
 };
-use crate::federation_mailbox_participation::{
+use crate::federation_mailbox::participation::{
     FederationDiscoveryCursor, FederationDiscoveryStep, FederationMailboxUnavailableHost,
     FederationParticipationCatalog, FederationParticipationCommand,
     federation_participation_qualified,

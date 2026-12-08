@@ -2,11 +2,11 @@
 // Reuses the host state database and writer admission; grants no remote use.
 
 use crate::federation_link::federation_stale_link;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
 #[cfg(test)]
-use crate::federation_mailbox_references::reference_publication_observe_error;
-use crate::federation_mailbox_references::{
-    FederationMailboxReference, FederationReferenceContext, federation_reference_settled_locked,
+use crate::federation_mailbox::reference_publication_observe_error;
+use crate::federation_mailbox::{
+    FederationMailboxReference, FederationReferenceContext, federation_mailbox_root_locked,
+    federation_reference_settled_locked,
 };
 use crate::persist::{
     ensure_sqlite_state_schema, finish_sqlite_state_file_setup, lock_sqlite_state_writer_for,

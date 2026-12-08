@@ -7,7 +7,7 @@
 #[cfg(test)]
 use crate::coordination_persist::ensure_sqlite_coordination_schema_for_path;
 use crate::federation_executor::FederationExecutorReservationCache;
-use crate::federation_mailbox_reads::FederationMailboxReadCache;
+use crate::federation_mailbox::FederationMailboxReadCache;
 use crate::mailbox_relay::{
     MailboxRelayHomeRpcFailures, MailboxRelayHomeWakeRefusals, mailbox_relay_store_id,
 };

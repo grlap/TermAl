@@ -3,7 +3,7 @@
 
 use crate::api::run_blocking_api;
 use crate::federation_identity::FederationPeerSnapshot;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::federation_snapshots::federation_snapshot_locked;
 use crate::mailbox_relay::{
     MailboxRelayLocator, MailboxRelayPrincipal, same_mailbox_relay_enrollment,

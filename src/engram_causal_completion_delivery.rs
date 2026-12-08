@@ -7,7 +7,7 @@ use crate::engram_host_adapter::{
     EngramBindingTarget, EngramTransportError, EngramTransportErrorKind,
 };
 use crate::engram_remote_verification;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::mailbox_test_request::{
     CausalAdmissionCheck, CausalPendingReason, CausalTestSettlement,
 };

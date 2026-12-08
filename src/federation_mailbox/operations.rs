@@ -8,14 +8,14 @@ use crate::federation_delivery_replay::{
 };
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_alias::federation_mailbox_alias_basis_locked;
-use crate::federation_mailbox_authority::FederationMailboxAuthority;
-use crate::federation_mailbox_errors::federation_mailbox_upgrade_required;
-use crate::federation_mailbox_identity::{
+use crate::federation_mailbox::alias::federation_mailbox_alias_basis_locked;
+use crate::federation_mailbox::authority::FederationMailboxAuthority;
+use crate::federation_mailbox::errors::federation_mailbox_upgrade_required;
+use crate::federation_mailbox::identity::{
     current_federation_mailbox_participant_locked, federation_mailbox_central_locked,
     federation_mailbox_participant_current_locked, resolve_federation_mailbox_participant_locked,
 };
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::protocol::{
     FEDERATION_MAILBOX_PAGE_LIMIT, FEDERATION_MAILBOX_SCHEMA_VERSION,
     FEDERATION_MAILBOX_WIRE_VERSION, FEDERATION_REMOTE_WAKE_CAUSE, FederationMailboxOperation,
     FederationMailboxParticipant, FederationMailboxRequest, FederationMailboxResponse,

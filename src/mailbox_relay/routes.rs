@@ -4,10 +4,10 @@
 use crate::api::run_blocking_api;
 use crate::federation_identity::{FederationHostIdentity, FederationPeerSnapshot, FederationRole};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_mailbox_alias::FederationMailboxAlias;
-use crate::federation_mailbox_namespace::native_mailbox_local_target_error;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
+use crate::federation_mailbox::{
+    FederationMailboxAlias, federation_mailbox_root_locked, federation_mailbox_unknown_outcome,
+    native_mailbox_local_target_error,
+};
 use crate::federation_runtime::FederationPeerHandle;
 use crate::mailbox_relay::errors::native_mailbox_home_association_missing;
 use crate::mailbox_relay::protocol::{

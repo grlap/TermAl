@@ -7,9 +7,9 @@ use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole,
 };
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_identity::federation_mailbox_central_locked;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::bridge::mailbox_reference_handle;
+use crate::federation_mailbox::identity::federation_mailbox_central_locked;
+use crate::federation_mailbox::protocol::{
     FederationMailboxBinding, federation_mailbox_root_locked,
 };
 use crate::federation_native_binding_proof::{

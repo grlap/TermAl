@@ -12,8 +12,7 @@ use crate::federation_identity::{
     FederationMembershipState, FederationPeerSnapshot, FederationRole,
 };
 use crate::federation_link::{FederationLinkLease, FederationLinkState, federation_stale_link};
-use crate::federation_mailbox_authority::FederationMailboxAdmission;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
 use crate::federation_snapshots::federation_snapshot_locked;
 use crate::mailbox_relay::protocol::{
     MailboxRelayHome, MailboxRelayLocator, MailboxRelayWake, same_mailbox_relay_enrollment,

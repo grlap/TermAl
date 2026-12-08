@@ -2,11 +2,11 @@
 // No remote prose acquires retry authority; transport verification comes first.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_mailbox_protocol::{FederationMailboxOperation, FederationMailboxRequest};
-use crate::federation_mailbox_reads::{
+use crate::federation_mailbox::protocol::{FederationMailboxOperation, FederationMailboxRequest};
+use crate::federation_mailbox::reads::{
     federation_mailbox_read_expired, federation_mailbox_read_not_found,
 };
-use crate::federation_mailbox_rpc::{
+use crate::federation_mailbox::rpc::{
     FEDERATION_MAILBOX_UNKNOWN_OUTCOME, federation_mailbox_rpc_error,
     federation_mailbox_unknown_outcome,
 };

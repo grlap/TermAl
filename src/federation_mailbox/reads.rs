@@ -6,8 +6,10 @@ use crate::engram_host_adapter::sha256_hex;
 use crate::federation_executor::{
     FederationExecutorReservationCache, federation_executor_reservation_domain_locked,
 };
-use crate::federation_mailbox_authority::FederationMailboxAuthority;
-use crate::federation_mailbox_protocol::{FEDERATION_MAILBOX_PAGE_LIMIT, FederationMailboxBinding};
+use crate::federation_mailbox::authority::FederationMailboxAuthority;
+use crate::federation_mailbox::protocol::{
+    FEDERATION_MAILBOX_PAGE_LIMIT, FederationMailboxBinding,
+};
 use crate::mailboxes::{
     MailboxReadResponse, MailboxStoreError, MailboxStoreErrorKind, begin_mailbox_write,
     mailbox_api_error, mailbox_message_from_row, mailbox_participant_retired_during_read,

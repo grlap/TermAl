@@ -8,8 +8,7 @@ use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
 };
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_authority::FederationMailboxAdmission;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;

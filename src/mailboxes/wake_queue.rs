@@ -9,9 +9,10 @@
 
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_identity::federation_mailbox_participant_current_locked;
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::{
+    FederationMailboxBinding, federation_mailbox_participant_current_locked,
+    mailbox_reference_handle,
+};
 use crate::federation_snapshots::federation_snapshot_locked;
 use crate::mailbox_relay::{
     MailboxRelayDrainOwner, MailboxRelayLocator, MailboxRelayPrincipal, MailboxRelayWakeSegment,

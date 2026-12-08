@@ -4,10 +4,10 @@
 // The bounded in-memory index/page work holds no lock across I/O or await.
 
 use crate::federation_identity::FederationHostIdentity;
-use crate::federation_mailbox_participation::{
+use crate::federation_mailbox::participation::{
     FederationParticipationCatalog, FederationParticipationRoot,
 };
-use crate::federation_mailbox_protocol::federation_mailbox_display_name;
+use crate::federation_mailbox::protocol::federation_mailbox_display_name;
 use crate::state::{SessionRecord, StateInner};
 use crate::wire::{ApiError, DelegationRecord};
 use anyhow::Result;

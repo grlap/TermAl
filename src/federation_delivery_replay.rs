@@ -4,11 +4,10 @@
 
 use crate::federation_delivery::{FederationDelivery, federation_delivery_conflict};
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
-use crate::federation_mailbox_authority::FederationMailboxAuthority;
-use crate::federation_mailbox_identity::resolve_federation_mailbox_participant_locked;
-use crate::federation_mailbox_operations::federation_mailbox_response;
-use crate::federation_mailbox_protocol::{
-    FederationMailboxBinding, FederationMailboxParticipant, FederationMailboxResponse,
+use crate::federation_mailbox::{
+    FederationMailboxAuthority, FederationMailboxBinding, FederationMailboxParticipant,
+    FederationMailboxResponse, federation_mailbox_response,
+    resolve_federation_mailbox_participant_locked,
 };
 use crate::federation_placement::FederationPlacementState;
 use crate::mailboxes::{

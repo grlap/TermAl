@@ -2,7 +2,7 @@
 // Does not retry refused domain operations against a different store or actor.
 
 use crate::api::run_blocking_api;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::protocol::federation_mailbox_root_locked;
 use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::MailboxTestPayload;
 use crate::mailboxes::{

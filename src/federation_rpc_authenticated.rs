@@ -18,12 +18,10 @@ use crate::federation_identity::FederationRole;
 use crate::federation_link::{
     FEDERATION_AUTHORITY_HEADER, FEDERATION_INCARNATION_HEADER, FederationChannel,
 };
-use crate::federation_mailbox_errors::federation_mailbox_verified_error;
-use crate::federation_mailbox_participation::FederationParticipationCommand;
-use crate::federation_mailbox_protocol::{
-    FEDERATION_MAILBOX_REQUEST_BYTES, FederationMailboxOperation,
+use crate::federation_mailbox::{
+    FEDERATION_MAILBOX_REQUEST_BYTES, FederationMailboxOperation, FederationParticipationCommand,
+    federation_mailbox_unknown_outcome, federation_mailbox_verified_error,
 };
-use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
 use crate::federation_prompt_policy_rpc::{
     FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
     federation_prompt_policy_unknown_outcome,

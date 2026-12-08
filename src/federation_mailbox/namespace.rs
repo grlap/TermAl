@@ -1,9 +1,9 @@
 // Owns native/domain namespace selection and binding history admission.
 // Does not migrate data or enroll participants. Split from mailboxes.rs and
-// federation_mailbox_bindings.rs to serialize the raw-to-qualified transition.
+// bindings.rs to serialize the raw-to-qualified transition.
 
-use crate::federation_mailbox_alias::FederationMailboxAlias;
-use crate::federation_mailbox_protocol::{FederationMailboxActor, federation_mailbox_root_locked};
+use crate::federation_mailbox::alias::FederationMailboxAlias;
+use crate::federation_mailbox::protocol::{FederationMailboxActor, federation_mailbox_root_locked};
 use crate::mailboxes::{MailboxStore, MailboxStoreErrorKind, mailbox_store_error};
 use crate::state::{AppState, StateInner, StateMutexGuard};
 use crate::wire::ApiError;

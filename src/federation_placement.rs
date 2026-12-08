@@ -8,7 +8,7 @@ use crate::federation_identity::{
     FederationSessionIdentity, FederationSettings, validate_federation_reference,
 };
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_participation::federation_participation_qualified;
+use crate::federation_mailbox::federation_participation_qualified;
 use crate::federation_registry::{FederationState, federation_next_generation};
 use crate::state::AppState;
 use crate::wire::ApiError;

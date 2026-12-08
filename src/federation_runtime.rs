@@ -10,7 +10,7 @@ use crate::federation_executor::{
     FederationExecutorSenderRecovery, FederationExecutorWakeDrain, FederationExecutorWakeSignal,
 };
 use crate::federation_link::FederationChannel;
-use crate::federation_mailbox_wake_worker::FederationMailboxWakeWorker;
+use crate::federation_mailbox::FederationMailboxWakeWorker;
 use crate::federation_peer::federation_serve_peer;
 use crate::federation_recovery::FederationDurabilityRecovery;
 use crate::federation_rpc::FederationRpcClient;

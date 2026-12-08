@@ -3,8 +3,8 @@
 // reuse mailboxes/ transactions, deduplication, issuance, and cursor CAS.
 
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
-use crate::federation_mailbox_authority::FederationMailboxAuthority;
-use crate::federation_mailbox_protocol::FederationMailboxParticipant;
+use crate::federation_mailbox::authority::FederationMailboxAuthority;
+use crate::federation_mailbox::protocol::FederationMailboxParticipant;
 use crate::mailboxes::{
     MailboxMessage, MailboxStore, MailboxStoreErrorKind, MailboxSummary,
     attach_mailbox_message_current_status, begin_mailbox_write, mailbox_message_from_row,

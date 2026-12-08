@@ -7,8 +7,8 @@ use crate::federation_delivery::FederationDelivery;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationSessionIdentity,
 };
-use crate::federation_mailbox_alias::FederationMailboxAliasBasis;
-use crate::federation_mailbox_reads::{
+use crate::federation_mailbox::alias::FederationMailboxAliasBasis;
+use crate::federation_mailbox::reads::{
     FEDERATION_MAILBOX_FROZEN_KEYS, FEDERATION_MAILBOX_PAGE_BYTES, FEDERATION_MAILBOX_READ_TTL_MS,
     FederationMailboxReadCache, federation_mailbox_read_now_ms,
 };

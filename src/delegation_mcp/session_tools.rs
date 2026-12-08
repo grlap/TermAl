@@ -6,12 +6,10 @@
 
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::caller::{delegation_child_session_ids, is_root_peer_session};
-use crate::federation_mailbox_alias::FederationMailboxAlias;
-use crate::federation_mailbox_bridge::{
-    mailbox_peer_session_listing, mailbox_reference_handle,
-    resolve_domain_mailbox_reference_with_basis,
+use crate::federation_mailbox::{
+    FederationMailboxAlias, federation_directory_alias_available, mailbox_peer_session_listing,
+    mailbox_reference_handle, resolve_domain_mailbox_reference_with_basis,
 };
-use crate::federation_mailbox_participation::federation_directory_alias_available;
 use crate::queue_resume_all::RESUME_PAUSED_CALL_TIMEOUT;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};

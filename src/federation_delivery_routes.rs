@@ -15,19 +15,13 @@ use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
 };
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_alias::{
-    FederationMailboxAlias, FederationMailboxAliasBasis, federation_mailbox_alias_row,
-    select_federation_mailbox_alias,
-};
-use crate::federation_mailbox_authority::FederationMailboxAdmission;
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_identity::resolve_federation_mailbox_participant_locked;
-use crate::federation_mailbox_namespace::require_domain_mailbox_target;
-use crate::federation_mailbox_participation::federation_directory_alias_available;
-use crate::federation_mailbox_protocol::{
-    FEDERATION_MAILBOX_SCHEMA_VERSION, FEDERATION_MAILBOX_WIRE_VERSION, FederationMailboxBinding,
+use crate::federation_mailbox::{
+    FEDERATION_MAILBOX_SCHEMA_VERSION, FEDERATION_MAILBOX_WIRE_VERSION, FederationMailboxAdmission,
+    FederationMailboxAlias, FederationMailboxAliasBasis, FederationMailboxBinding,
     FederationMailboxOperation, FederationMailboxParticipant, FederationMailboxProtocol,
-    federation_mailbox_root_locked,
+    federation_directory_alias_available, federation_mailbox_alias_row,
+    federation_mailbox_root_locked, mailbox_reference_handle, require_domain_mailbox_target,
+    resolve_federation_mailbox_participant_locked, select_federation_mailbox_alias,
 };
 use crate::mailbox_test_request::{MailboxTestRequest, deserialize_mailbox_test_request};
 use crate::mailboxes::{

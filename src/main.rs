@@ -1001,9 +1001,6 @@ use remote_authority::*;
 mod federation_identity;
 #[cfg(test)]
 use federation_identity::*;
-mod federation_mailbox_protocol;
-#[cfg(test)]
-use federation_mailbox_protocol::*;
 mod mailbox_relay;
 use mailbox_relay::get_mailbox_relay_wake_diagnostics;
 #[cfg(test)]
@@ -1021,12 +1018,6 @@ mod federation_durability_diagnostics;
 
 mod federation_link_diagnostics;
 
-mod federation_mailbox_errors;
-#[cfg(test)]
-use federation_mailbox_errors::*;
-mod federation_mailbox_reads;
-#[cfg(test)]
-use federation_mailbox_reads::*;
 mod federation_delivery_schema;
 #[cfg(test)]
 use federation_delivery_schema::*;
@@ -1052,25 +1043,6 @@ mod federation_delivery_intents;
 use federation_delivery_intents::*;
 mod federation_delivery_routes;
 use federation_delivery_routes::*;
-mod federation_mailbox_directory;
-
-mod federation_mailbox_identity;
-#[cfg(test)]
-use federation_mailbox_identity::*;
-mod federation_mailbox_bindings;
-
-mod federation_mailbox_participation;
-#[cfg(test)]
-use federation_mailbox_participation::*;
-mod federation_mailbox_participation_rpc;
-#[cfg(test)]
-use federation_mailbox_participation_rpc::*;
-mod federation_mailbox_catalog;
-#[cfg(test)]
-use federation_mailbox_catalog::*;
-mod federation_mailbox_discovery;
-
-mod federation_mailbox_local_history;
 
 mod federation_entrypoints_protocol;
 #[cfg(test)]
@@ -1081,39 +1053,20 @@ mod federation_entrypoints_binding;
 
 mod federation_entrypoints_placement;
 use federation_entrypoints_placement::*;
-mod federation_mailbox_namespace;
-#[cfg(test)]
-use federation_mailbox_namespace::*;
-mod federation_mailbox_authority;
-#[cfg(test)]
-use federation_mailbox_authority::*;
-mod federation_mailbox_operations;
 
-mod federation_mailbox_wake_worker;
-#[cfg(test)]
-use federation_mailbox_wake_worker::*;
-mod federation_mailbox_routes;
-use federation_mailbox_routes::*;
 mod federation_native_binding_proof;
 #[cfg(test)]
 use federation_native_binding_proof::*;
 #[macro_use]
-mod federation_mailbox_references;
+mod federation_mailbox;
 #[cfg(test)]
-use federation_mailbox_references::*;
-mod federation_mailbox_reference_routes;
-use federation_mailbox_reference_routes::*;
-mod federation_mailbox_store;
-
-mod federation_mailbox_rpc;
-#[cfg(test)]
-use federation_mailbox_rpc::*;
-mod federation_mailbox_bridge;
-#[cfg(test)]
-use federation_mailbox_bridge::*;
-mod federation_mailbox_alias;
-#[cfg(test)]
-use federation_mailbox_alias::*;
+use federation_mailbox::*;
+use federation_mailbox::{
+    get_or_create_federation_mailbox, join_federation_mailboxes,
+    list_federation_mailbox_directory_with_query, list_federation_mailbox_participants_with_basis,
+    list_federation_mailbox_references, negotiate_federation_mailboxes,
+    provision_federation_mailbox_reference, resolve_federation_mailbox_reference,
+};
 
 mod federation_registry;
 #[cfg(test)]

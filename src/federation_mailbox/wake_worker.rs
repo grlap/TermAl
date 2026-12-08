@@ -2,8 +2,8 @@
 // The federation supervisor joins this worker; HTTP never owns its lifetime.
 
 use crate::api::{deliver_turn_dispatch, run_blocking_api};
-use crate::federation_mailbox_identity::federation_mailbox_central_checked;
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::identity::federation_mailbox_central_checked;
+use crate::federation_mailbox::protocol::FederationMailboxBinding;
 use crate::mailboxes::{MailboxStore, MailboxWakeupRecovery};
 use crate::state::AppState;
 use anyhow::Result;

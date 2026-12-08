@@ -1,17 +1,17 @@
 // Owns qualified-principal currency checks and ambiguity-aware alias resolution.
 // Does not mutate placements, register participants or perform I/O. Split from
-// federation_mailbox_directory.rs for the central mailbox protocol.
+// directory.rs for the central mailbox protocol.
 
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot, FederationRole,
     FederationSettings,
 };
-use crate::federation_mailbox_alias::{
+use crate::federation_mailbox::alias::{
     federation_mailbox_alias_basis_locked, federation_mailbox_alias_row,
     select_federation_mailbox_alias,
 };
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::bridge::mailbox_reference_handle;
+use crate::federation_mailbox::protocol::{
     FederationMailboxBinding, FederationMailboxParticipant, federation_mailbox_display_name,
     federation_mailbox_root_locked,
 };

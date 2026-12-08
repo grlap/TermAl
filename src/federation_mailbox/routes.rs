@@ -8,25 +8,25 @@ use crate::federation_delivery_routes::FederationDeliveryCapability;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
-use crate::federation_mailbox_alias::FederationMailboxAliasBasis;
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_errors::{
+use crate::federation_mailbox::alias::FederationMailboxAliasBasis;
+use crate::federation_mailbox::bridge::mailbox_reference_handle;
+use crate::federation_mailbox::errors::{
     federation_mailbox_error_response, federation_mailbox_upgrade_required,
 };
-use crate::federation_mailbox_identity::federation_mailbox_central_locked;
-use crate::federation_mailbox_namespace::require_domain_mailbox_target;
-use crate::federation_mailbox_participation::FederationMailboxDirectorySnapshot;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::identity::federation_mailbox_central_locked;
+use crate::federation_mailbox::namespace::require_domain_mailbox_target;
+use crate::federation_mailbox::participation::FederationMailboxDirectorySnapshot;
+use crate::federation_mailbox::protocol::{
     FEDERATION_MAILBOX_REQUEST_BYTES, FEDERATION_MAILBOX_SCHEMA_VERSION,
     FEDERATION_MAILBOX_WIRE_VERSION, FederationMailboxOperation, FederationMailboxParticipant,
     FederationMailboxProtocol, FederationMailboxRequest, FederationMailboxResponse,
     federation_mailbox_unavailable,
 };
-use crate::federation_mailbox_reads::{
+use crate::federation_mailbox::reads::{
     FEDERATION_MAILBOX_FROZEN_KEYS, FEDERATION_MAILBOX_READ_TTL_MS, FederationMailboxClientRead,
     FederationMailboxReadFlight, federation_mailbox_read_expired,
 };
-use crate::federation_mailbox_rpc::{
+use crate::federation_mailbox::rpc::{
     FEDERATION_MAILBOX_UNKNOWN_OUTCOME, federation_mailbox_unknown_outcome,
 };
 use crate::federation_rpc::FederationRpcRoute;

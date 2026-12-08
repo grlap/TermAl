@@ -9,7 +9,7 @@ use crate::federation_executor::mirrors::FederationExecutorMirrorAuthority;
 use crate::federation_executor::protocol::FederationExecutorWakeRequest;
 use crate::federation_executor::reservations::FEDERATION_EXECUTOR_RESERVATION_WINDOW;
 use crate::federation_executor::routes::FederationExecutorReceipt;
-use crate::federation_mailbox_identity::federation_mailbox_central_checked;
+use crate::federation_mailbox::federation_mailbox_central_checked;
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::mailboxes::{MailboxStoreError, MailboxStoreErrorKind, mailbox_api_error};
 use crate::state::AppState;

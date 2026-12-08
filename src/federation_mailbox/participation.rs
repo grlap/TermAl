@@ -10,9 +10,9 @@ use crate::federation_identity::{
     FederationPeerSnapshot, FederationRole, FederationSettings,
 };
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_mailbox_alias::{FederationMailboxAlias, FederationMailboxAliasBasis};
-use crate::federation_mailbox_identity::federation_mailbox_remote_in_domain;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::alias::{FederationMailboxAlias, FederationMailboxAliasBasis};
+use crate::federation_mailbox::identity::federation_mailbox_remote_in_domain;
+use crate::federation_mailbox::protocol::{
     FederationMailboxActor, FederationMailboxBinding, FederationMailboxOperation,
     FederationMailboxParticipant, federation_mailbox_root_locked, federation_mailbox_unavailable,
 };

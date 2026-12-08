@@ -7,7 +7,7 @@ use crate::federation_journal_cursor::{
     federation_journal_identity,
 };
 use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::FederationMailboxBinding;
 use serde_json::{Value, json};
 pub(crate) fn federation_journal_operation_rows(
     connection: &rusqlite::Connection,

@@ -6,9 +6,7 @@ use crate::federation_identity::{
 };
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};
 use crate::federation_listener::FederationAuthenticatedPeer;
-use crate::federation_mailbox_protocol::{
-    FederationMailboxBinding, federation_mailbox_root_locked,
-};
+use crate::federation_mailbox::{FederationMailboxBinding, federation_mailbox_root_locked};
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::output_encoding::Json;
 use crate::wire::ApiError;

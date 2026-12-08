@@ -7,7 +7,7 @@ use crate::delegations::running_read_only_delegation_index_entry;
 use crate::federation_image_identity::{
     FederationImageFileIdentity, federation_image_file_identity,
 };
-use crate::federation_mailbox_catalog::FederationCatalogChildren;
+use crate::federation_mailbox::FederationCatalogChildren;
 use crate::output_encoding::Json;
 use crate::persist::{
     SQLITE_BUSY_TIMEOUT, load_delegation_records_with_fingerprint, sqlite_state_write_lock,

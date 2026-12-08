@@ -15,11 +15,10 @@ use crate::federation_executor::protocol::{FederationExecutorWake, FederationExe
 use crate::federation_executor::reservations::FederationExecutorReservationCache;
 use crate::federation_executor::routes::FederationExecutorReceipt;
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
-use crate::federation_mailbox_authority::FederationMailboxAdmission;
-use crate::federation_mailbox_identity::{
-    federation_mailbox_central_checked, federation_mailbox_remote_in_domain,
+use crate::federation_mailbox::{
+    FederationMailboxAdmission, FederationMailboxBinding, federation_mailbox_central_checked,
+    federation_mailbox_remote_in_domain,
 };
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
 use crate::federation_placement::federation_placement_authority;
 use crate::mailboxes::{
     MailboxStore, MailboxStoreError, MailboxStoreErrorKind, begin_mailbox_write,

@@ -17,7 +17,7 @@ use crate::federation_executor::operation_view::FederationExecutorOperationView;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
-use crate::federation_mailbox_identity::federation_mailbox_central_checked;
+use crate::federation_mailbox::federation_mailbox_central_checked;
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::mailboxes::{MailboxStore, begin_mailbox_write, mailbox_api_error};
 use crate::output_encoding::Json;

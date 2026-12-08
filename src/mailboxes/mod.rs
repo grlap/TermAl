@@ -23,8 +23,9 @@ after that worker shuts down.
 
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor::FederationExecutorReservationCache;
-use crate::federation_mailbox_local_history::NativeMailboxRouteMiss;
-use crate::federation_mailbox_reads::{FederationMailboxClientRead, FederationMailboxReadCache};
+use crate::federation_mailbox::{
+    FederationMailboxClientRead, FederationMailboxReadCache, NativeMailboxRouteMiss,
+};
 use crate::mailbox_relay::{
     MailboxRelayDrainOwner, MailboxRelayHomeRpcFailures, MailboxRelayHomeWakeRefusals,
 };

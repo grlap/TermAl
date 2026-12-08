@@ -11,7 +11,7 @@ use crate::federation_identity::{
     FederationPeerSnapshot, FederationRole, FederationSessionIdentity, FederationSettings,
 };
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::federation_mutations::FederationMutationContext;
 use crate::federation_placement::{FederationPlacementState, federation_placement_authority};
 use crate::federation_prompt_policy::{

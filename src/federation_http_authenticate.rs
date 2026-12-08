@@ -20,11 +20,10 @@ use crate::federation_link::{
     FEDERATION_AUTHORITY_HEADER, FEDERATION_INCARNATION_HEADER, FederationLinkLease,
 };
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
-use crate::federation_mailbox_errors::federation_mailbox_unknown_response;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::{
     FEDERATION_MAILBOX_REQUEST_BYTES, FEDERATION_MAILBOX_RESPONSE_BYTES, FederationMailboxRequest,
+    federation_mailbox_unknown_outcome, federation_mailbox_unknown_response,
 };
-use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
 use crate::federation_prompt_policy_rpc::{
     FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
     federation_prompt_policy_unknown_outcome,

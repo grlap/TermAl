@@ -7,9 +7,7 @@
 // (wake_queue.rs). New file, split from mailboxes.rs.
 
 use crate::federation_delivery::federation_delivery_conflict;
-use crate::federation_mailbox_namespace::{
-    NativeMailboxNamespace, native_sender_has_domain_intent,
-};
+use crate::federation_mailbox::{NativeMailboxNamespace, native_sender_has_domain_intent};
 use crate::mailbox_relay::relay_store_error;
 use crate::mailbox_test_request::MailboxTestSendCustody;
 use crate::mailboxes::api::mailbox_api_error;

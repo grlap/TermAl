@@ -9,9 +9,9 @@ use crate::federation_entrypoints_protocol::{
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_link::federation_stale_link;
 use crate::federation_listener::FederationAuthenticatedPeer;
-use crate::federation_mailbox_namespace::refuse_standalone_mailbox_history;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::{
     FederationMailboxOperation, FederationMailboxParticipant, federation_mailbox_root_locked,
+    refuse_standalone_mailbox_history,
 };
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::mailbox_api_error;

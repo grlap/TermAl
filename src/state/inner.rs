@@ -41,7 +41,7 @@ use crate::engram_turn_observations::EngramSourceCapture;
 use crate::engram_verification_record::EngramVerificationRecordLook;
 use crate::federation_attestation_status::FederationAttestationObservation;
 use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
-use crate::federation_mailbox_catalog::FederationCatalogChildren;
+use crate::federation_mailbox::FederationCatalogChildren;
 use crate::federation_registry::FederationState;
 use crate::orchestrators::OrchestratorInstance;
 use crate::persist::{PersistMetadataWatermarks, PersistTracked};

@@ -12,7 +12,7 @@ use crate::federation_executor::journal::{
 };
 use crate::federation_executor::protocol::FederationExecutorWake;
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::FederationMailboxBinding;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{MailboxSummary, mailbox_api_error};
 use crate::persist_fence::PersistFenceTarget;

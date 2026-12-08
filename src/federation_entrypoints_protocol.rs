@@ -6,7 +6,7 @@ use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot, FederationRole,
     FederationSettings, validate_federation_reference,
 };
-use crate::federation_mailbox_protocol::{FederationMailboxBinding, FederationMailboxParticipant};
+use crate::federation_mailbox::{FederationMailboxBinding, FederationMailboxParticipant};
 use crate::federation_placement::{FederationPlacement, FederationPlacementState};
 use crate::federation_registry::FederationState;
 use crate::federation_runtime::FederationPeerHandle;

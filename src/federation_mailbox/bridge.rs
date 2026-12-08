@@ -7,14 +7,14 @@ use crate::delegation_mcp::{
     is_root_peer_session, required_path_identifier,
 };
 use crate::federation_identity::FederationHostIdentity;
-use crate::federation_mailbox_alias::{
+use crate::federation_mailbox::alias::{
     FederationMailboxAlias, FederationMailboxAliasBasis, FederationMailboxAliasRow,
     select_federation_mailbox_alias,
 };
-use crate::federation_mailbox_participation::{
+use crate::federation_mailbox::participation::{
     FederationMailboxDirectorySnapshot, FederationMailboxUnavailableHost,
 };
-use crate::federation_mailbox_protocol::FederationMailboxParticipant;
+use crate::federation_mailbox::protocol::FederationMailboxParticipant;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::HashSet;

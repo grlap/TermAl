@@ -11,7 +11,7 @@ use crate::federation_identity::{
     validate_federation_reference,
 };
 use crate::federation_link::federation_stale_link;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::federation_mutations::FederationMutationContext;
 use crate::federation_prompt_policy_current::{
     federation_prompt_creation_replay, federation_prompt_target_placement_locked,

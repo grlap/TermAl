@@ -8,7 +8,7 @@ use crate::federation_delivery::{
     FederationDelivery, FederationDeliveryIdentity, federation_delivery_conflict,
 };
 use crate::federation_delivery_replay::FederationDeliveryTerminalState;
-use crate::federation_mailbox_namespace::native_sender_has_relay_intent;
+use crate::federation_mailbox::native_sender_has_relay_intent;
 use crate::mailboxes::{
     MailboxAppendReceipt, MailboxStore, MailboxStoreErrorKind, begin_mailbox_write,
     mailbox_api_error, mailbox_message_for_idempotency_key, mailbox_store_error,

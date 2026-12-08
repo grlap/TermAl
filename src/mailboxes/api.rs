@@ -7,11 +7,9 @@
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::federation_delivery_routes::SendMailboxApiRequest;
 use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_local_history::OriginalMailboxLookup;
-use crate::federation_mailbox_namespace::NativeMailboxNamespace;
-use crate::federation_mailbox_protocol::{
-    FederationMailboxOperation, federation_mailbox_root_locked,
+use crate::federation_mailbox::{
+    FederationMailboxOperation, NativeMailboxNamespace, OriginalMailboxLookup,
+    federation_mailbox_root_locked, mailbox_reference_handle,
 };
 use crate::mailbox_relay::{
     MailboxRelayListing, MailboxRelayLocator, MailboxRelayUnavailableDomain,

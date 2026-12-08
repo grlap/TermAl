@@ -59,7 +59,7 @@ use crate::engram_source_observation_removal::{
     source_observation_terminal_removal_notice,
 };
 use crate::engram_source_roots::finish_engram_named_root_selection_locked;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};
 use crate::human_queue_choices::selected_ordinary_resume_matches;
 use crate::messages::{

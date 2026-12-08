@@ -12,7 +12,7 @@ use crate::federation_journal_cursor::{
     FederationJournalAnchor, FederationJournalError, FederationJournalResult,
 };
 use crate::federation_journal_rows::FederationJournalWakeRow;
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::FederationMailboxBinding;
 use crate::state::AppState;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};

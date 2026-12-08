@@ -12,7 +12,7 @@ use crate::federation_executor::journal::{
     FederationExecutorOperation, FederationExecutorRecord, federation_executor_read,
 };
 use crate::federation_executor::lifecycle::FederationExecutorActivationClaim;
-use crate::federation_mailbox_authority::FederationMailboxAdmission;
+use crate::federation_mailbox::FederationMailboxAdmission;
 use crate::state::AppState;
 use crate::wire::ApiErrorKind;
 use std::collections::{BTreeMap, BTreeSet};

@@ -7,11 +7,11 @@ use crate::api::run_blocking_api;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, validate_federation_reference};
-use crate::federation_mailbox_bridge::mailbox_reference_handle;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::federation_mailbox_references::FederationMailboxReference;
+use crate::federation_mailbox::bridge::mailbox_reference_handle;
+use crate::federation_mailbox::protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::references::FederationMailboxReference;
 #[cfg(test)]
-use crate::federation_mailbox_references::reference_publication_observe_error;
+use crate::federation_mailbox::references::reference_publication_observe_error;
 use crate::federation_registry::federation_next_generation;
 use crate::output_encoding::Json;
 use crate::persist_federation_image::federation_persist_image;

@@ -4,11 +4,11 @@
 
 use crate::engram_budget::EngramBudgetClock;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
-use crate::federation_mailbox_identity::{
+use crate::federation_mailbox::identity::{
     federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
     federation_mailbox_remote_in_domain,
 };
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::protocol::{
     FederationMailboxActor, FederationMailboxParticipant, federation_mailbox_display_name,
     federation_mailbox_root_locked,
 };

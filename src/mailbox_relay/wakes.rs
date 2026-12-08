@@ -4,8 +4,7 @@
 use crate::api::{deliver_turn_dispatch, run_blocking_api};
 use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_mailbox_local_history::NATIVE_MAILBOX_ROUTE_MISS_LIMIT;
-use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
+use crate::federation_mailbox::{NATIVE_MAILBOX_ROUTE_MISS_LIMIT, federation_mailbox_root_locked};
 use crate::federation_runtime::FederationPeerHandle;
 use crate::mailbox_relay::dispatch::{
     MailboxRelayDrainOwner, local_mailbox_head_for_relay, relay_wake_covers_boundary,

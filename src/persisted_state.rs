@@ -56,9 +56,8 @@ use crate::engram_verification_record::{
     ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, TestRunVerificationAck,
 };
 use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
-use crate::federation_mailbox_catalog::FederationCatalogChildren;
-use crate::federation_mailbox_protocol::{
-    FederationMailboxBinding, new_federation_native_creation_id,
+use crate::federation_mailbox::{
+    FederationCatalogChildren, FederationMailboxBinding, new_federation_native_creation_id,
 };
 use crate::federation_registry::FederationState;
 use crate::gemini::GeminiConversationState;

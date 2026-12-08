@@ -1,7 +1,7 @@
 // Exercises the send boundary with a disposable directory and append endpoint.
 use super::*;
 use crate::federation_identity::{FederationHostIdentity, FederationSessionIdentity};
-use crate::federation_mailbox_protocol::{FederationMailboxBinding, FederationMailboxParticipant};
+use crate::federation_mailbox::{FederationMailboxBinding, FederationMailboxParticipant};
 use uuid::Uuid;
 
 const LOCAL_HOST: &str = "11111111-1111-4111-8111-111111111111";

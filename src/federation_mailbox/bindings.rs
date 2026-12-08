@@ -1,6 +1,6 @@
 // Owns commit-fenced explicit native and satellite participant bindings.
 // Does not discover aliases or copy mailbox data. Split from
-// federation_mailbox_directory.rs while adding central mailbox participation.
+// directory.rs while adding central mailbox participation.
 
 use crate::engram_budget::EngramBudgetClock;
 use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
@@ -8,11 +8,11 @@ use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole, FederationSessionIdentity,
 };
 use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox_identity::{
+use crate::federation_mailbox::identity::{
     federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
 };
-use crate::federation_mailbox_namespace::refuse_standalone_mailbox_history;
-use crate::federation_mailbox_protocol::{
+use crate::federation_mailbox::namespace::refuse_standalone_mailbox_history;
+use crate::federation_mailbox::protocol::{
     FederationMailboxBinding, FederationMailboxParticipant, federation_mailbox_display_name,
     federation_mailbox_root_locked,
 };

@@ -10,7 +10,7 @@ use crate::federation_entrypoints_protocol::{
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, validate_federation_reference,
 };
-use crate::federation_mailbox_protocol::FederationMailboxBinding;
+use crate::federation_mailbox::FederationMailboxBinding;
 use crate::federation_placement::{
     FederationPlacementState, federation_mailbox_placement_authority,
 };

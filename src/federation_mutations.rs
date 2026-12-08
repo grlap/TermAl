@@ -11,7 +11,7 @@ use crate::federation_identity::{
 };
 use crate::federation_link::FederationLinkLease;
 #[cfg(test)]
-use crate::federation_mailbox_references::reference_publication_observe_error;
+use crate::federation_mailbox::reference_publication_observe_error;
 use crate::federation_placement::FederationPlacementState;
 use crate::federation_registry::{
     FederationQuarantineReason, FederationState, federation_next_generation,

@@ -44,7 +44,7 @@ use crate::engram_named_root_release::{
     ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET,
 };
 use crate::engram_source_roots::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
-use crate::federation_mailbox_rpc::FEDERATION_MAILBOX_UNKNOWN_OUTCOME;
+use crate::federation_mailbox::FEDERATION_MAILBOX_UNKNOWN_OUTCOME;
 use crate::output_encoding::output_limit_details;
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use anyhow::Result;
