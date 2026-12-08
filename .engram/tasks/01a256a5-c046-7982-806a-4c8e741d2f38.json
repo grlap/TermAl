@@ -1,0 +1,31 @@
+{
+  "id": "01a256a5-c046-7982-806a-4c8e741d2f38",
+  "external_ref": null,
+  "title": "Move the workspace_watch_* files under their parent module, src/workspace_watch/",
+  "outcome": "Seventeenth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). src/workspace_watch.rs already is the parent of workspace_watch_observation.rs, workspace_watch_pending.rs and workspace_watch_ignore.rs, which it declares through #[path]. The parent becomes src/workspace_watch/mod.rs and the three files become its children observation, pending and ignore in the same directory, declared without #[path]. main.rs keeps declaring only the parent; what the parent re-exports does not change. Behaviour does not change. Out of scope: narrowing the parent's glob re-exports to names, and the test files of src/tests/. Based on the engram_source module (w-c0e625d36fd7).",
+  "acceptance": [
+    "src/workspace_watch.rs is src/workspace_watch/mod.rs, and the three workspace_watch_*.rs files it declared through #[path] are its private children observation, pending and ignore in src/workspace_watch/, declared without #[path]; the parent re-exports the same children as before; main.rs's declaration of the parent does not change.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

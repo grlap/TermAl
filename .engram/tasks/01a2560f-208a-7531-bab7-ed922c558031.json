@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The five federation_delivery*.rs files of src/ are one module, src/federation_delivery/, with private children identity, intents, replay, routes and schema and re-exports by name of the 16 names production code outside takes; behaviour unchanged. Landed as 59f9a7c625f294e4567ba756de1c06d0738d6c5c on origin/master (pushed_at 2026-12-08T16:41:36Z) after a clean review pair (round 3) and the Merger's FULL test-5434f067-3472-4153-a312-aa298952c036 on the exact commit; exact binary installed by the Merger, taken up by the running host at Greg's restart. No file of the module is above 1,000 lines. Independent acceptance evaluation: 3 of 3 passed (delegation-8d4e99cd-6676-4034-a363-d79eea458733). Evidence note 8c3525154a014214b307b7a1199e06ad.",
+    "completed_at": "2026-12-08T16:52:49.405843100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
