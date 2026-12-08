@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed and landed. The fixture stage of the launcher recovery test \"an admitted worker that cannot save its terminal result sends one UNKNOWN notice under its own key\" turned results.json into a directory with one removal and one mkdir, and raced the worker's save of the command's pid; when the save landed between the two steps mkdir failed with EEXIST and the test saw the ordinary FAIL notice. The stage now does the two steps again on EEXIST, for at most sixteen attempts, and fails with the error otherwise; no clock, assertions and launcher unchanged. Commit 3a2ea6e731b407d1ace47335f8e7488c3ee97df6 on origin/master (pushed by the Merger, pushed_at unknown, no_install); review r2 clean (Codex and Claude); Merger FULL test-84b2f8da-da23-429e-b8a2-f6b5fd6e5e8f PASS on the exact commit; focused run test-b12b372e-bbcd-4fb4-9206-9822f12b17da PASS 51/0 in the named root at the landed commit; independent acceptance evaluation passed both criteria.",
+    "completed_at": "2026-12-08T09:14:36.642880400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
