@@ -38,7 +38,7 @@ use crate::mailbox_relay::{
 use crate::output_encoding::{
     MAX_ENCODED_OUTPUT_BYTES, bound_finite_http_response_with_limit, restore_output_failure,
 };
-use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::{HeaderValue, StatusCode};

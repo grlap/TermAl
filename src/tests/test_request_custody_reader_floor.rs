@@ -19,7 +19,7 @@ use crate::persist::{
 use crate::persist_import_reconciliation::{
     engram_import_reconciliation_floor_is_successor, engram_import_reconciliation_units,
 };
-use crate::remote_prompt_storage_schema::remote_prompt_storage_schema_sql;
+use crate::remote_prompt::remote_prompt_storage_schema_sql;
 use serde_json::json;
 
 fn primary(activated: bool) -> rusqlite::Connection {

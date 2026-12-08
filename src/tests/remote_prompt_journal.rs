@@ -2,7 +2,7 @@
 // synthetic permission snapshot supplies lifecycle/acceptance evidence here.
 // Recovered from the retained journal component; boot refusals use current admission.
 use super::*;
-use crate::remote_prompt_authority::{AuthorityBasis, DecisionIdentity, Intent, NativeRoot};
+use crate::remote_prompt::authority::{AuthorityBasis, DecisionIdentity, Intent, NativeRoot};
 use std::num::NonZeroU64;
 
 pub(super) fn intent(key: &str, text: &str) -> Intent {
@@ -606,9 +606,10 @@ fn seed_prompt_rows(store: &MailboxStore, side: RemotePromptJournalSide, count: 
         let (host, epoch, session, creation) = basis.source.components();
         let record = RemotePromptJournalRecord::new(side, value.clone());
         record.validate().unwrap();
-        let encoded =
-            String::from_utf8(crate::remote_prompt_protocol::encode_stored_intent(&value).unwrap())
-                .unwrap();
+        let encoded = String::from_utf8(
+            crate::remote_prompt::protocol::encode_stored_intent(&value).unwrap(),
+        )
+        .unwrap();
         let evidence = record.evidence_json().unwrap();
         let bytes = remote_prompt_retained_bytes(&value, &encoded, &evidence);
         transaction
@@ -852,9 +853,9 @@ fn remote_prompt_journal_production_writes_refuse_before_callbacks_or_storage() 
 #[test]
 fn remote_prompt_journal_stored_intent_is_strict_and_excludes_transport_proof() {
     let value = intent("stored", "unchanged\r\nå\n");
-    let encoded = crate::remote_prompt_protocol::encode_stored_intent(&value).unwrap();
+    let encoded = crate::remote_prompt::protocol::encode_stored_intent(&value).unwrap();
     assert_eq!(
-        crate::remote_prompt_protocol::decode_stored_intent(&encoded).unwrap(),
+        crate::remote_prompt::protocol::decode_stored_intent(&encoded).unwrap(),
         value
     );
     let parsed: Value = serde_json::from_slice(&encoded).unwrap();
@@ -862,23 +863,29 @@ fn remote_prompt_journal_stored_intent_is_strict_and_excludes_transport_proof() 
     let mut invalid = parsed.clone();
     invalid["source"]["hostId"] = json!(Uuid::nil());
     assert!(
-        crate::remote_prompt_protocol::decode_stored_intent(&serde_json::to_vec(&invalid).unwrap())
-            .is_err()
+        crate::remote_prompt::protocol::decode_stored_intent(
+            &serde_json::to_vec(&invalid).unwrap()
+        )
+        .is_err()
     );
     invalid = parsed.clone();
     invalid["unexpected"] = json!(true);
     assert!(
-        crate::remote_prompt_protocol::decode_stored_intent(&serde_json::to_vec(&invalid).unwrap())
-            .is_err()
+        crate::remote_prompt::protocol::decode_stored_intent(
+            &serde_json::to_vec(&invalid).unwrap()
+        )
+        .is_err()
     );
     invalid = parsed;
     invalid["schemaVersion"] = json!(2);
     assert!(
-        crate::remote_prompt_protocol::decode_stored_intent(&serde_json::to_vec(&invalid).unwrap())
-            .is_err()
+        crate::remote_prompt::protocol::decode_stored_intent(
+            &serde_json::to_vec(&invalid).unwrap()
+        )
+        .is_err()
     );
     assert!(
-        crate::remote_prompt_protocol::encode_stored_intent(&intent(
+        crate::remote_prompt::protocol::encode_stored_intent(&intent(
             "oversized",
             &"x".repeat(65_537)
         ))

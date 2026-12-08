@@ -2,7 +2,7 @@
 // do not claim current permission admission, provider entry or retirement.
 use super::*;
 
-fn queued_fixture() -> (StateInner, String, remote_prompt_authority::Intent) {
+fn queued_fixture() -> (StateInner, String, remote_prompt::authority::Intent) {
     let mut inner = StateInner::new();
     let record = inner.create_session(
         Agent::Claude,
@@ -17,7 +17,7 @@ fn queued_fixture() -> (StateInner, String, remote_prompt_authority::Intent) {
     let base = remote_prompt_journal::intent("same-key", "exact body\r\n ");
     let (basis, reference, key, text) = base.components();
     let mut basis = basis.clone();
-    basis.target = remote_prompt_authority::NativeRoot::new(
+    basis.target = remote_prompt::authority::NativeRoot::new(
         Uuid::from_u128(2),
         1,
         session.clone(),
@@ -25,7 +25,7 @@ fn queued_fixture() -> (StateInner, String, remote_prompt_authority::Intent) {
     )
     .unwrap();
     let intent =
-        remote_prompt_authority::Intent::new(basis, reference, key.into(), text.into()).unwrap();
+        remote_prompt::authority::Intent::new(basis, reference, key.into(), text.into()).unwrap();
     let id = RemotePromptPrimaryAssociation::new(&intent)
         .unwrap()
         .prompt_id();
@@ -92,7 +92,7 @@ fn remote_prompt_primary_association_dedup_keeps_settled_missing_queue_history()
         "a duplicate cannot recreate an entry"
     );
     let (basis, reference, key, _) = intent.components();
-    let conflict = remote_prompt_authority::Intent::new(
+    let conflict = remote_prompt::authority::Intent::new(
         basis.clone(),
         reference,
         key.into(),

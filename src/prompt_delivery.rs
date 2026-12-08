@@ -50,7 +50,7 @@ use crate::provider_capacity_retry::provider_capacity_resume_owned;
 use crate::queued_prompt_durability::{
     RESUME_QUEUE_CHANGED_REFUSAL, queue_durable_orchestrator_prompt_on_record,
 };
-use crate::remote_prompt_primary::RemotePromptPrimaryAssociation;
+use crate::remote_prompt::RemotePromptPrimaryAssociation;
 use crate::runtime::{DispatchTurnResult, PromptImageAttachment, TurnDispatch};
 use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::session_runtime::{DeferredStopCallback, RuntimeToken};

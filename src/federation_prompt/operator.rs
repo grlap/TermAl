@@ -14,7 +14,7 @@ use crate::federation_prompt::policy::{
 };
 use crate::federation_prompt::policy_current::federation_prompt_dispatch_policy_locked;
 use crate::federation_prompt::policy_rpc::FEDERATION_PROMPT_POLICY_REQUEST_BYTES;
-use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

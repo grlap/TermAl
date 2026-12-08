@@ -3,12 +3,12 @@
 
 use crate::prompt_delivery::PromptDeliveryDisposition;
 use crate::queued_prompt_durability::queued_prompt_durability_content;
-use crate::remote_prompt_authority;
-use crate::remote_prompt_journal::{
+use crate::remote_prompt::authority;
+use crate::remote_prompt::journal::{
     remote_prompt_invalid_record, remote_prompt_journal_conflict,
     remote_prompt_operation_id_for_source, remote_prompt_queue_id,
 };
-use crate::remote_prompt_protocol;
+use crate::remote_prompt::protocol;
 use crate::session_interaction::QueuedPromptSource;
 use crate::state::SessionRecord;
 use anyhow::Result;
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RemotePromptPrimaryAssociation {
-    pub(crate) identity: remote_prompt_authority::RetainedIdentity,
+    pub(crate) identity: authority::RetainedIdentity,
 }
 
 impl Serialize for RemotePromptPrimaryAssociation {
@@ -25,7 +25,7 @@ impl Serialize for RemotePromptPrimaryAssociation {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        let bytes = remote_prompt_protocol::encode_stored_identity(&self.identity)
+        let bytes = protocol::encode_stored_identity(&self.identity)
             .map_err(|_| serde::ser::Error::custom("invalid retained prompt identity"))?;
         let raw = serde_json::value::RawValue::from_string(
             String::from_utf8(bytes)
@@ -43,7 +43,7 @@ impl<'de> Deserialize<'de> for RemotePromptPrimaryAssociation {
         // Keep the original object bytes so duplicate keys cannot be erased
         // by an intermediate Value before the strict codec checks them.
         let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
-        let identity = remote_prompt_protocol::decode_stored_identity(raw.get().as_bytes())
+        let identity = protocol::decode_stored_identity(raw.get().as_bytes())
             .map_err(|_| serde::de::Error::custom("invalid retained prompt identity"))?;
         Ok(Self { identity })
     }
@@ -51,9 +51,8 @@ impl<'de> Deserialize<'de> for RemotePromptPrimaryAssociation {
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl RemotePromptPrimaryAssociation {
-    pub(crate) fn new(intent: &remote_prompt_authority::Intent) -> Result<Self> {
-        remote_prompt_protocol::encode_stored_intent(intent)
-            .map_err(|_| remote_prompt_invalid_record())?;
+    pub(crate) fn new(intent: &authority::Intent) -> Result<Self> {
+        protocol::encode_stored_intent(intent).map_err(|_| remote_prompt_invalid_record())?;
         Ok(Self {
             identity: intent.retained_identity(),
         })
@@ -75,7 +74,7 @@ impl RemotePromptPrimaryAssociation {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn associate_remote_prompt_receipt(
     record: &mut SessionRecord,
-    intent: &remote_prompt_authority::Intent,
+    intent: &authority::Intent,
 ) -> Result<bool> {
     let association = RemotePromptPrimaryAssociation::new(intent)?;
     let (basis, _, _, text) = intent.components();

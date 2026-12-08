@@ -22,7 +22,7 @@ use crate::federation_prompt::policy_current::{
 use crate::federation_rpc::{
     FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
 };
-use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

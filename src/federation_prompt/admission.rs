@@ -25,8 +25,7 @@ use crate::federation_prompt::policy_rpc::{
 };
 use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
 use crate::federation_runtime::FederationPeerHandle;
-use crate::remote_prompt_authority;
-use crate::remote_prompt_protocol;
+use crate::remote_prompt;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;
@@ -38,8 +37,8 @@ use uuid::Uuid;
 fn federation_prompt_native_value(
     host: &FederationHostIdentity,
     session: &FederationSessionIdentity,
-) -> Result<remote_prompt_authority::NativeRoot, ApiError> {
-    remote_prompt_authority::NativeRoot::new(
+) -> Result<remote_prompt::authority::NativeRoot, ApiError> {
+    remote_prompt::authority::NativeRoot::new(
         federation_prompt_uuid(&host.host_id)?,
         host.host_generation,
         session.session_id.clone(),
@@ -51,21 +50,21 @@ fn federation_prompt_native_value(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_prompt_intent_value(
     permission: &FederationPromptPermission,
-    request: &remote_prompt_protocol::OwnPrompt,
-) -> Result<remote_prompt_authority::Intent, ApiError> {
+    request: &remote_prompt::protocol::OwnPrompt,
+) -> Result<remote_prompt::authority::Intent, ApiError> {
     let consent = permission
         .consent
         .as_ref()
         .ok_or_else(federation_stale_link)?;
     let decision = |identity: &FederationPromptPermissionIdentity| {
-        remote_prompt_authority::DecisionIdentity::new(
+        remote_prompt::authority::DecisionIdentity::new(
             federation_prompt_uuid(&identity.id)?,
             identity.generation,
         )
         .map_err(|_| federation_stale_link())
     };
     let scope = &permission.scope;
-    let basis = remote_prompt_authority::AuthorityBasis {
+    let basis = remote_prompt::authority::AuthorityBasis {
         source: federation_prompt_native_value(&scope.source_host, &scope.source)?,
         target: federation_prompt_native_value(&scope.target_host, &scope.target)?,
         grant: decision(&permission.identity)?,
@@ -77,7 +76,7 @@ pub(crate) fn federation_prompt_intent_value(
             .map(|g| std::num::NonZeroU64::new(g).ok_or_else(federation_stale_link))
             .transpose()?,
     };
-    remote_prompt_authority::Intent::new(
+    remote_prompt::authority::Intent::new(
         basis,
         request.reference,
         request.idempotency_key.clone(),
@@ -121,7 +120,7 @@ fn federation_prompt_own_grant_locked(
 #[cfg_attr(not(test), allow(dead_code))]
 fn federation_prompt_issuer_proof_current(
     lease: &FederationLinkLease,
-    proof: &remote_prompt_protocol::UnverifiedProof,
+    proof: &remote_prompt::protocol::UnverifiedProof,
 ) -> Result<(), ApiError> {
     federation_prompt_issuer_proof_current_at(lease, proof, federation_prompt_now()?)
 }
@@ -131,7 +130,7 @@ fn federation_prompt_issuer_proof_current(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_prompt_issuer_proof_current_at(
     lease: &FederationLinkLease,
-    proof: &remote_prompt_protocol::UnverifiedProof,
+    proof: &remote_prompt::protocol::UnverifiedProof,
     issuer_now: u64,
 ) -> Result<(), ApiError> {
     let (link, _, expires) = proof.components().map_err(|_| federation_stale_link())?;
@@ -149,7 +148,7 @@ pub(crate) fn federation_prompt_issuer_proof_current_at(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_prompt_intent_revoked_locked(
     inner: &StateInner,
-    intent: &remote_prompt_authority::Intent,
+    intent: &remote_prompt::authority::Intent,
 ) -> bool {
     // The mutation owner installs a candidate before its exact write/readback.
     // Such a candidate is a scheduling hold, never permanent cancellation.
@@ -190,18 +189,18 @@ impl AppState {
     pub(crate) async fn capture_remote_prompt_for_caller(
         &self,
         caller: &str,
-        request: &remote_prompt_protocol::OwnPrompt,
+        request: &remote_prompt::protocol::OwnPrompt,
     ) -> Result<
         (
-            remote_prompt_authority::Intent,
-            remote_prompt_protocol::UnverifiedProof,
+            remote_prompt::authority::Intent,
+            remote_prompt::protocol::UnverifiedProof,
             Arc<FederationPeerHandle>,
             FederationLinkLease,
             FederationPromptFreshness,
         ),
         ApiError,
     > {
-        remote_prompt_protocol::encode_own(request)
+        remote_prompt::protocol::encode_own(request)
             .map_err(|_| ApiError::bad_request("invalid or excessive own prompt request"))?;
         let app = self.clone();
         let caller = caller.to_owned();
@@ -227,13 +226,13 @@ impl AppState {
             )
             .await?;
         let intent = federation_prompt_intent_value(&grant, request)?;
-        let proof = remote_prompt_protocol::UnverifiedProof::new(
+        let proof = remote_prompt::protocol::UnverifiedProof::new(
             federation_prompt_uuid(&observed.link_incarnation)?,
             federation_prompt_uuid(&observed.nonce)?,
             observed.expires_at,
         )
         .map_err(|_| federation_stale_link())?;
-        remote_prompt_protocol::encode_receive(&intent, &proof)
+        remote_prompt::protocol::encode_receive(&intent, &proof)
             .map_err(|_| ApiError::bad_request("prompt receive envelope exceeds its bounds"))?;
         let captured_grant = grant.clone();
         let freshness = observed.freshness()?;
@@ -258,8 +257,8 @@ impl AppState {
         &self,
         lease: &FederationLinkLease,
         rpc: &FederationRpcClient,
-        intent: &remote_prompt_authority::Intent,
-        proof: &remote_prompt_protocol::UnverifiedProof,
+        intent: &remote_prompt::authority::Intent,
+        proof: &remote_prompt::protocol::UnverifiedProof,
     ) -> Result<(), ApiError> {
         let (basis, _, _, _) = intent.components();
         federation_prompt_link_scope(

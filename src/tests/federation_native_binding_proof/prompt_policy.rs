@@ -360,7 +360,7 @@ async fn federation_prompt_policy_automatic_mailbox_participation_is_not_executi
         .central
         .capture_remote_prompt_for_caller(
             &scope.source.session_id,
-            &remote_prompt_protocol::OwnPrompt {
+            &remote_prompt::protocol::OwnPrompt {
                 reference: Uuid::parse_str(&grant.identity.id).unwrap(),
                 idempotency_key: "mailbox-member-prompt".into(),
                 text: "exact body".into(),
@@ -493,7 +493,7 @@ async fn federation_prompt_policy_rpc_own_caller_capture_and_receiver_observatio
         Arc::new(move || check.current_authority().map(|_| ())),
     )
     .unwrap();
-    let request = remote_prompt_protocol::OwnPrompt {
+    let request = remote_prompt::protocol::OwnPrompt {
         reference: Uuid::parse_str(&grant.identity.id).unwrap(),
         idempotency_key: "same exact key".into(),
         text: "  /not-a-command\r\n exact UTF-8 ą\n".into(),

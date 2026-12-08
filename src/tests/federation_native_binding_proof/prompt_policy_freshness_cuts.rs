@@ -75,8 +75,8 @@ async fn grant_fixture() -> (PolicyFixture, FederationPromptPermission) {
     (fixture, grant)
 }
 
-fn request(grant: &FederationPromptPermission) -> remote_prompt_protocol::OwnPrompt {
-    remote_prompt_protocol::OwnPrompt {
+fn request(grant: &FederationPromptPermission) -> remote_prompt::protocol::OwnPrompt {
+    remote_prompt::protocol::OwnPrompt {
         reference: Uuid::parse_str(&grant.identity.id).unwrap(),
         idempotency_key: "freshness-exact-key".into(),
         text: "exact body".into(),

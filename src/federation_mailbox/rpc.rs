@@ -10,7 +10,7 @@ use crate::federation_mailbox::protocol::FEDERATION_MAILBOX_RESPONSE_BYTES;
 use crate::federation_prompt::federation_prompt_policy_unknown_outcome;
 use crate::federation_rpc::FederationRpcRoute;
 use crate::host_utilization;
-use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;
+use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::wire::ApiError;
 use axum::http::StatusCode;
 

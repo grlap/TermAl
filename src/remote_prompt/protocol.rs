@@ -13,17 +13,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 use uuid::Uuid;
 
-use super::remote_prompt_authority::{
-    AuthorityBasis, DecisionIdentity, Intent, NativeRoot, RetainedIdentity,
-};
+use super::authority::{AuthorityBasis, DecisionIdentity, Intent, NativeRoot, RetainedIdentity};
 
-pub(super) const TEXT_BYTES: usize = 65_536;
-pub(super) const REQUEST_BYTES: usize = 524_288;
-pub(super) const METADATA_BYTES: usize = 32_768;
-pub(super) const RESPONSE_BYTES: usize = 16_384;
+pub(crate) const TEXT_BYTES: usize = 65_536;
+pub(crate) const REQUEST_BYTES: usize = 524_288;
+pub(crate) const METADATA_BYTES: usize = 32_768;
+pub(crate) const RESPONSE_BYTES: usize = 16_384;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DecodeError {
+pub(crate) enum DecodeError {
     RequestTooLarge,
     TextTooLarge,
     MetadataTooLarge,
@@ -143,14 +141,14 @@ fn decode_authority(
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct UnverifiedProof {
+pub(crate) struct UnverifiedProof {
     link_incarnation: String,
     nonce: String,
     expires_at: u64,
 }
 
 impl UnverifiedProof {
-    pub(super) fn new(link: Uuid, nonce: Uuid, expires_at: u64) -> Result<Self, DecodeError> {
+    pub(crate) fn new(link: Uuid, nonce: Uuid, expires_at: u64) -> Result<Self, DecodeError> {
         let proof = Self {
             link_incarnation: link.to_string(),
             nonce: nonce.to_string(),
@@ -169,7 +167,7 @@ impl UnverifiedProof {
         Ok(())
     }
 
-    pub(super) fn components(&self) -> Result<(Uuid, Uuid, u64), DecodeError> {
+    pub(crate) fn components(&self) -> Result<(Uuid, Uuid, u64), DecodeError> {
         self.validate()?;
         Ok((
             uuid(&self.link_incarnation)?,
@@ -205,10 +203,10 @@ struct ReceiveRequest {
 }
 
 #[derive(Debug)]
-pub(super) struct DecodedRequest {
-    pub(super) intent: Intent,
-    pub(super) proof: UnverifiedProof,
-    pub(super) retained_wire_bytes: usize,
+pub(crate) struct DecodedRequest {
+    pub(crate) intent: Intent,
+    pub(crate) proof: UnverifiedProof,
+    pub(crate) retained_wire_bytes: usize,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -248,7 +246,7 @@ impl StoredIntent {
 
 /// A separate versioned at-rest record; transient nonce/link proof is never
 /// retained as authority. Validation is identical to the route's durable fields.
-pub(super) fn encode_stored_intent(intent: &Intent) -> Result<Vec<u8>, DecodeError> {
+pub(crate) fn encode_stored_intent(intent: &Intent) -> Result<Vec<u8>, DecodeError> {
     let (basis, reference, key, text) = intent.components();
     let fields = AuthorityFields::from_native(basis);
     let value = StoredIntent {
@@ -268,7 +266,7 @@ pub(super) fn encode_stored_intent(intent: &Intent) -> Result<Vec<u8>, DecodeErr
     Ok(bytes)
 }
 
-pub(super) fn decode_stored_intent(bytes: &[u8]) -> Result<Intent, DecodeError> {
+pub(crate) fn decode_stored_intent(bytes: &[u8]) -> Result<Intent, DecodeError> {
     if bytes.len() > REQUEST_BYTES {
         return Err(DecodeError::RequestTooLarge);
     }
@@ -297,7 +295,7 @@ struct StoredIdentity {
     intent_digest: String,
 }
 
-pub(super) fn encode_stored_identity(identity: &RetainedIdentity) -> Result<Vec<u8>, DecodeError> {
+pub(crate) fn encode_stored_identity(identity: &RetainedIdentity) -> Result<Vec<u8>, DecodeError> {
     let (basis, reference, key, digest) = identity.components();
     let fields = AuthorityFields::from_native(basis);
     let value = StoredIdentity {
@@ -317,7 +315,7 @@ pub(super) fn encode_stored_identity(identity: &RetainedIdentity) -> Result<Vec<
     Ok(bytes)
 }
 
-pub(super) fn decode_stored_identity(bytes: &[u8]) -> Result<RetainedIdentity, DecodeError> {
+pub(crate) fn decode_stored_identity(bytes: &[u8]) -> Result<RetainedIdentity, DecodeError> {
     if bytes.len() > METADATA_BYTES {
         return Err(DecodeError::MetadataTooLarge);
     }
@@ -383,7 +381,7 @@ fn decoded_text(raw: &RawValue, envelope_bytes: usize) -> Result<String, DecodeE
     Ok(text)
 }
 
-pub(super) fn decode_receive(bytes: &[u8]) -> Result<DecodedRequest, DecodeError> {
+pub(crate) fn decode_receive(bytes: &[u8]) -> Result<DecodedRequest, DecodeError> {
     if bytes.len() > REQUEST_BYTES {
         return Err(DecodeError::RequestTooLarge);
     }
@@ -420,7 +418,7 @@ pub(super) fn decode_receive(bytes: &[u8]) -> Result<DecodedRequest, DecodeError
 
 /// Pure serialization/validation, to be called before any transport counter,
 /// MAC or network operation. The returned original bytes are what must be MACed.
-pub(super) fn encode_receive(
+pub(crate) fn encode_receive(
     intent: &Intent,
     proof: &UnverifiedProof,
 ) -> Result<Vec<u8>, DecodeError> {
@@ -457,10 +455,10 @@ struct OwnRequest {
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) struct OwnPrompt {
-    pub(super) reference: Uuid,
-    pub(super) idempotency_key: String,
-    pub(super) text: String,
+pub(crate) struct OwnPrompt {
+    pub(crate) reference: Uuid,
+    pub(crate) idempotency_key: String,
+    pub(crate) text: String,
 }
 
 impl std::fmt::Debug for OwnPrompt {
@@ -473,14 +471,14 @@ impl std::fmt::Debug for OwnPrompt {
     }
 }
 
-pub(super) fn validate_key(key: &str) -> Result<(), DecodeError> {
+pub(crate) fn validate_key(key: &str) -> Result<(), DecodeError> {
     if key.is_empty() || key.len() > 160 || key.chars().any(char::is_control) {
         return Err(DecodeError::InvalidIdentity);
     }
     Ok(())
 }
 
-pub(super) fn decode_own(bytes: &[u8]) -> Result<OwnPrompt, DecodeError> {
+pub(crate) fn decode_own(bytes: &[u8]) -> Result<OwnPrompt, DecodeError> {
     if bytes.len() > REQUEST_BYTES {
         return Err(DecodeError::RequestTooLarge);
     }
@@ -499,7 +497,7 @@ pub(super) fn decode_own(bytes: &[u8]) -> Result<OwnPrompt, DecodeError> {
     })
 }
 
-pub(super) fn encode_own(prompt: &OwnPrompt) -> Result<Vec<u8>, DecodeError> {
+pub(crate) fn encode_own(prompt: &OwnPrompt) -> Result<Vec<u8>, DecodeError> {
     if prompt.reference.is_nil() {
         return Err(DecodeError::InvalidIdentity);
     }
@@ -535,21 +533,21 @@ fn read_bounded<R: Read>(
     Ok(bytes)
 }
 
-pub(super) fn read_stdin<R: Read>(reader: R) -> Result<String, DecodeError> {
+pub(crate) fn read_stdin<R: Read>(reader: R) -> Result<String, DecodeError> {
     let bytes = read_bounded(reader, TEXT_BYTES, DecodeError::TextTooLarge)?;
     String::from_utf8(bytes).map_err(|_| DecodeError::InvalidUtf8)
 }
 
-pub(super) fn read_request<R: Read>(reader: R) -> Result<Vec<u8>, DecodeError> {
+pub(crate) fn read_request<R: Read>(reader: R) -> Result<Vec<u8>, DecodeError> {
     read_bounded(reader, REQUEST_BYTES, DecodeError::RequestTooLarge)
 }
 
 /// A collection/parse/authentication failure after possible remote entry must
 /// be mapped to unknown by the transport caller, never to a safe non-entry.
-pub(super) fn read_response<R: Read>(reader: R) -> Result<Vec<u8>, DecodeError> {
+pub(crate) fn read_response<R: Read>(reader: R) -> Result<Vec<u8>, DecodeError> {
     read_bounded(reader, RESPONSE_BYTES, DecodeError::ResponseTooLarge)
 }
 
 #[cfg(test)]
-#[path = "tests/remote_prompt_protocol.rs"]
+#[path = "../tests/remote_prompt_protocol.rs"]
 mod tests;

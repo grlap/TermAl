@@ -10,11 +10,11 @@ use crate::federation_executor::federation_executor_test_cut;
 use crate::mailboxes::{
     MailboxStore, MailboxStoreErrorKind, begin_mailbox_write, mailbox_store_error,
 };
-use crate::remote_prompt_authority;
-use crate::remote_prompt_projection::{
+use crate::remote_prompt::authority;
+use crate::remote_prompt::projection::{
     remote_prompt_projection_optional, remote_prompt_projection_uuid,
 };
-use crate::remote_prompt_protocol;
+use crate::remote_prompt::protocol;
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -67,7 +67,7 @@ impl RemotePromptJournalSide {
 pub(crate) struct RemotePromptJournalRecord {
     pub(crate) operation_id: Uuid,
     pub(crate) side: RemotePromptJournalSide,
-    pub(crate) intent: remote_prompt_authority::Intent,
+    pub(crate) intent: authority::Intent,
     pub(crate) evidence: RemotePromptJournalEvidence,
 }
 
@@ -136,13 +136,13 @@ fn remote_prompt_stable_id(domain: &[u8], fields: &[&[u8]]) -> Uuid {
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-fn remote_prompt_operation_id(intent: &remote_prompt_authority::Intent) -> Uuid {
+fn remote_prompt_operation_id(intent: &authority::Intent) -> Uuid {
     let (basis, _, key, _) = intent.components();
     remote_prompt_operation_id_for_source(&basis.source, key)
 }
 
 pub(crate) fn remote_prompt_operation_id_for_source(
-    source: &remote_prompt_authority::NativeRoot,
+    source: &authority::NativeRoot,
     key: &str,
 ) -> Uuid {
     let (host, epoch, session, creation) = source.components();
@@ -159,7 +159,7 @@ pub(crate) fn remote_prompt_operation_id_for_source(
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn remote_prompt_intent_digest(intent: &remote_prompt_authority::Intent) -> String {
+pub(crate) fn remote_prompt_intent_digest(intent: &authority::Intent) -> String {
     intent
         .digest()
         .iter()
@@ -180,16 +180,13 @@ impl RemotePromptJournalRecord {
     pub(crate) fn evidence_json(&self) -> Result<String> {
         let bytes =
             serde_json::to_string(&self.evidence).map_err(|_| remote_prompt_invalid_record())?;
-        if bytes.len() > remote_prompt_protocol::RESPONSE_BYTES {
+        if bytes.len() > protocol::RESPONSE_BYTES {
             return Err(remote_prompt_invalid_record());
         }
         Ok(bytes)
     }
 
-    pub(crate) fn new(
-        side: RemotePromptJournalSide,
-        intent: remote_prompt_authority::Intent,
-    ) -> Self {
+    pub(crate) fn new(side: RemotePromptJournalSide, intent: authority::Intent) -> Self {
         Self {
             operation_id: remote_prompt_operation_id(&intent),
             side,
@@ -235,7 +232,7 @@ impl RemotePromptJournalRecord {
 // reserved at admission. This is not a claim about SQLite page/OS overhead.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn remote_prompt_retained_bytes(
-    intent: &remote_prompt_authority::Intent,
+    intent: &authority::Intent,
     encoded: &str,
     evidence: &str,
 ) -> u64 {
@@ -254,7 +251,7 @@ pub(crate) fn remote_prompt_retained_usage(
             "SELECT EXISTS(SELECT 1 FROM {} WHERE length(CAST(evidence_json AS BLOB))>?1)",
             side.table()
         ),
-        [remote_prompt_protocol::RESPONSE_BYTES as u64],
+        [protocol::RESPONSE_BYTES as u64],
         |row| row.get(0),
     )?;
     if invalid {
@@ -262,7 +259,7 @@ pub(crate) fn remote_prompt_retained_usage(
     }
     Ok(connection.query_row(&format!(
         "SELECT COUNT(*),COALESCE(SUM(retained_bytes + ?1 - length(CAST(evidence_json AS BLOB))),0) FROM {}", side.table()),
-        [remote_prompt_protocol::RESPONSE_BYTES as u64], |row| Ok((row.get(0)?,row.get(1)?)))?)
+        [protocol::RESPONSE_BYTES as u64], |row| Ok((row.get(0)?,row.get(1)?)))?)
 }
 
 // Boot admission validates retained data without creating permission, scheduling
@@ -279,10 +276,7 @@ pub(crate) fn validate_remote_prompt_journals(connection: &rusqlite::Connection)
              OR length(CAST(evidence_json AS BLOB))>?2)",
                 side.table()
             ),
-            rusqlite::params![
-                remote_prompt_protocol::REQUEST_BYTES,
-                remote_prompt_protocol::RESPONSE_BYTES
-            ],
+            rusqlite::params![protocol::REQUEST_BYTES, protocol::RESPONSE_BYTES],
             |row| row.get(0),
         )?;
         if invalid {
@@ -308,7 +302,7 @@ pub(crate) fn validate_remote_prompt_journals(connection: &rusqlite::Connection)
                     .filter(|id| !id.is_nil() && id.to_string() == value)
                     .ok_or_else(remote_prompt_invalid_record)
             };
-            let source = remote_prompt_authority::NativeRoot::new(
+            let source = authority::NativeRoot::new(
                 canonical(&host)?,
                 epoch,
                 session,
@@ -326,7 +320,7 @@ pub(crate) fn validate_remote_prompt_journals(connection: &rusqlite::Connection)
 pub(crate) fn remote_prompt_read_row(
     connection: &rusqlite::Connection,
     side: RemotePromptJournalSide,
-    source: &remote_prompt_authority::NativeRoot,
+    source: &authority::NativeRoot,
     key: &str,
 ) -> Result<Option<RemotePromptJournalRecord>> {
     let (host, epoch, session, creation) = source.components();
@@ -339,10 +333,10 @@ pub(crate) fn remote_prompt_read_row(
         rusqlite::params![host.to_string(),epoch,session,creation.to_string(),key],
         |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,u64>(4)?))).optional()?;
     row.map(|(id, encoded, digest, evidence, bytes)| {
-        if evidence.len() > remote_prompt_protocol::RESPONSE_BYTES {
+        if evidence.len() > protocol::RESPONSE_BYTES {
             return Err(remote_prompt_invalid_record());
         }
-        let intent = remote_prompt_protocol::decode_stored_intent(encoded.as_bytes())
+        let intent = protocol::decode_stored_intent(encoded.as_bytes())
             .map_err(|_| remote_prompt_invalid_record())?;
         let (basis, _, stored_key, _) = intent.components();
         if &basis.source != source
@@ -375,7 +369,7 @@ impl MailboxStore {
         &self,
         mode: RemotePromptJournalWriteMode,
         side: RemotePromptJournalSide,
-        intent: &remote_prompt_authority::Intent,
+        intent: &authority::Intent,
         authorize: impl FnOnce(bool) -> Result<G>,
     ) -> Result<RemotePromptJournalAdmission> {
         self.admit_remote_prompt_journal_while_running(
@@ -392,14 +386,14 @@ impl MailboxStore {
         &self,
         mode: RemotePromptJournalWriteMode,
         side: RemotePromptJournalSide,
-        intent: &remote_prompt_authority::Intent,
+        intent: &authority::Intent,
         before_writer: impl Fn() -> Result<()>,
         authorize: impl FnOnce(bool) -> Result<G>,
         committed: impl FnOnce(&mut G, &RemotePromptJournalRecord),
     ) -> Result<RemotePromptJournalAdmission> {
         mode.ensure_supported()?;
-        let encoded = remote_prompt_protocol::encode_stored_intent(intent)
-            .map_err(|_| remote_prompt_invalid_record())?;
+        let encoded =
+            protocol::encode_stored_intent(intent).map_err(|_| remote_prompt_invalid_record())?;
         let encoded = String::from_utf8(encoded).map_err(|_| remote_prompt_invalid_record())?;
         let (basis, _, key, _) = intent.components();
         let (host, epoch, session, creation) = basis.source.components();
@@ -437,8 +431,8 @@ impl MailboxStore {
             RemotePromptJournalSide::Receiver => REMOTE_PROMPT_FOUNDATION_RECEIVER_COUNT,
         };
         let limit_bytes = REMOTE_PROMPT_FOUNDATION_BYTES;
-        let reservation = retained
-            .saturating_add((remote_prompt_protocol::RESPONSE_BYTES - evidence.len()) as u64);
+        let reservation =
+            retained.saturating_add((protocol::RESPONSE_BYTES - evidence.len()) as u64);
         if count >= limit_count || bytes.saturating_add(reservation) > limit_bytes {
             return Err(mailbox_store_error(
                 MailboxStoreErrorKind::Capacity,
@@ -484,7 +478,7 @@ impl MailboxStore {
     pub(crate) fn read_remote_prompt_journal<G>(
         &self,
         side: RemotePromptJournalSide,
-        source: &remote_prompt_authority::NativeRoot,
+        source: &authority::NativeRoot,
         key: &str,
         authorize_read: impl FnOnce() -> Result<G>,
     ) -> Result<Option<RemotePromptJournalRecord>> {
@@ -533,7 +527,7 @@ impl MailboxStore {
             return Err(remote_prompt_journal_conflict());
         }
         if current != next {
-            let encoded = remote_prompt_protocol::encode_stored_intent(&next.intent)
+            let encoded = protocol::encode_stored_intent(&next.intent)
                 .map_err(|_| remote_prompt_invalid_record())?;
             let encoded = String::from_utf8(encoded).map_err(|_| remote_prompt_invalid_record())?;
             let evidence = next.evidence_json()?;

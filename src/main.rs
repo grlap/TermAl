@@ -41,11 +41,6 @@ use engram_host::{EngramHost, EngramRecorderObservation};
 mod host_command;
 mod host_log;
 mod host_utilization;
-// The foundation is exercised by tests until the delivery routes are mounted.
-#[cfg_attr(not(test), allow(dead_code))]
-mod remote_prompt_authority;
-#[cfg_attr(not(test), allow(dead_code))]
-mod remote_prompt_protocol;
 #[cfg(test)]
 use host_command::Command;
 #[cfg(windows)]
@@ -1027,12 +1022,9 @@ mod federation_executor;
 use federation_executor::get_federation_executor_operation;
 #[cfg(test)]
 use federation_executor::*;
-mod remote_prompt_storage_schema;
+mod remote_prompt;
 #[cfg(test)]
-use remote_prompt_storage_schema::*;
-mod remote_prompt_journal;
-#[cfg(test)]
-use remote_prompt_journal::*;
+use remote_prompt::*;
 
 mod federation_entrypoints_protocol;
 #[cfg(test)]
@@ -1064,9 +1056,6 @@ use federation_registry::*;
 mod federation_prompt;
 #[cfg(test)]
 use federation_prompt::*;
-mod remote_prompt_projection;
-#[cfg(test)]
-use remote_prompt_projection::*;
 mod federation_onboarding;
 #[cfg(test)]
 use federation_onboarding::*;
@@ -1495,9 +1484,6 @@ use handoffs::*;
 mod prompt_delivery;
 #[cfg(test)]
 use prompt_delivery::*;
-mod remote_prompt_primary;
-#[cfg(test)]
-use remote_prompt_primary::*;
 mod prompt_delivery_shutdown;
 
 mod engram_queued_admission;

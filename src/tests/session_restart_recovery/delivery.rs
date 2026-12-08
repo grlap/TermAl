@@ -134,7 +134,7 @@ fn restart_recovery_does_not_resume_a_held_remote_prompt() {
     let source = remote_prompt_journal::intent("held-with-recovery", "Held remote request");
     let (basis, reference, key, text) = source.components();
     let mut basis = basis.clone();
-    basis.target = remote_prompt_authority::NativeRoot::new(
+    basis.target = remote_prompt::authority::NativeRoot::new(
         Uuid::from_u128(2),
         1,
         session.clone(),
@@ -142,7 +142,7 @@ fn restart_recovery_does_not_resume_a_held_remote_prompt() {
     )
     .unwrap();
     let intent =
-        remote_prompt_authority::Intent::new(basis, reference, key.into(), text.into()).unwrap();
+        remote_prompt::authority::Intent::new(basis, reference, key.into(), text.into()).unwrap();
     let remote_id = RemotePromptPrimaryAssociation::new(&intent)
         .unwrap()
         .prompt_id();

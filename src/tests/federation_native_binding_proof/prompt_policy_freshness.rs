@@ -136,7 +136,7 @@ async fn federation_prompt_policy_envelope_expiry_uses_only_its_issuing_hosts_cl
     // This envelope returns to the satellite that issued it. A different
     // central epoch has no role in this check; consent/grant are still re-read.
     for issuer_now in [1_000_000u64, 1_086_400u64] {
-        let proof = remote_prompt_protocol::UnverifiedProof::new(
+        let proof = remote_prompt::protocol::UnverifiedProof::new(
             Uuid::parse_str(&lease.incarnation).unwrap(),
             Uuid::new_v4(),
             issuer_now + 30,
@@ -151,7 +151,7 @@ async fn federation_prompt_policy_envelope_expiry_uses_only_its_issuing_hosts_cl
             federation_prompt_issuer_proof_current_at(&lease, &proof, issuer_now - 1).is_err(),
             "an issuer clock rollback outside its own bound remains fail-closed"
         );
-        let foreign = remote_prompt_protocol::UnverifiedProof::new(
+        let foreign = remote_prompt::protocol::UnverifiedProof::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
             issuer_now + 30,

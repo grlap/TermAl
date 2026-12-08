@@ -29,7 +29,7 @@ use crate::persist_tick_timings::PersistTickTimings;
 use crate::persisted_state::{PersistedSessionRecord, PersistedState};
 use crate::prompt_delivery::PromptDeliveryDisposition;
 use crate::queued_prompt_durability::queued_prompt_durability_persisted_content;
-use crate::remote_prompt_primary::RemotePromptPrimaryAssociation;
+use crate::remote_prompt::RemotePromptPrimaryAssociation;
 use crate::state::{PersistDelta, PersistRequest, SessionRecord};
 #[cfg(test)]
 use crate::test_run::TEST_HISTORY_COMMITTED;

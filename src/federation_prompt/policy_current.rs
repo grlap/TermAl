@@ -20,7 +20,7 @@ use crate::federation_prompt::policy::{
 };
 use crate::federation_prompt::policy_rpc::FederationPromptPolicyReply;
 use crate::federation_registry::FederationState;
-use crate::remote_prompt_authority;
+use crate::remote_prompt;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;
@@ -389,7 +389,7 @@ pub(crate) fn federation_prompt_dispatch_policy_locked(
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_prompt_scope_from_basis(
-    basis: &remote_prompt_authority::AuthorityBasis,
+    basis: &remote_prompt::authority::AuthorityBasis,
 ) -> FederationPromptScope {
     let (source_host, source_epoch, source_session, source_creation) = basis.source.components();
     let (target_host, target_epoch, target_session, target_creation) = basis.target.components();
@@ -419,7 +419,7 @@ pub(crate) fn federation_prompt_scope_from_basis(
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_prompt_identity_from_value(
-    identity: &remote_prompt_authority::DecisionIdentity,
+    identity: &remote_prompt::authority::DecisionIdentity,
 ) -> FederationPromptPermissionIdentity {
     let (id, generation) = identity.components();
     FederationPromptPermissionIdentity {
@@ -431,7 +431,7 @@ pub(crate) fn federation_prompt_identity_from_value(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn federation_prompt_intent_policy_locked(
     inner: &StateInner,
-    intent: &remote_prompt_authority::Intent,
+    intent: &remote_prompt::authority::Intent,
     role: FederationRole,
 ) -> Result<(), ApiError> {
     let (basis, reference, _, _) = intent.components();

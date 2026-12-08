@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct NativeRoot {
+pub(crate) struct NativeRoot {
     host: Uuid,
     epoch: NonZeroU64,
     session: String,
@@ -17,11 +17,11 @@ pub(super) struct NativeRoot {
 }
 
 impl NativeRoot {
-    pub(super) fn components(&self) -> (Uuid, u64, &str, Uuid) {
+    pub(crate) fn components(&self) -> (Uuid, u64, &str, Uuid) {
         (self.host, self.epoch.get(), &self.session, self.creation)
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         host: Uuid,
         epoch: u64,
         session: String,
@@ -47,17 +47,17 @@ impl NativeRoot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct DecisionIdentity {
+pub(crate) struct DecisionIdentity {
     id: Uuid,
     generation: NonZeroU64,
 }
 
 impl DecisionIdentity {
-    pub(super) fn components(&self) -> (Uuid, u64) {
+    pub(crate) fn components(&self) -> (Uuid, u64) {
         (self.id, self.generation.get())
     }
 
-    pub(super) fn new(id: Uuid, generation: u64) -> Result<Self, Refusal> {
+    pub(crate) fn new(id: Uuid, generation: u64) -> Result<Self, Refusal> {
         if id.is_nil() {
             return Err(Refusal::InvalidIdentity);
         }
@@ -71,17 +71,17 @@ impl DecisionIdentity {
 /// Durable identity excludes link incarnation, proof nonce and expiry. A
 /// reconnect can refresh those transport facts, never these permission facts.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AuthorityBasis {
-    pub(super) source: NativeRoot,
-    pub(super) target: NativeRoot,
-    pub(super) grant: DecisionIdentity,
-    pub(super) consent: DecisionIdentity,
-    pub(super) enrollment_generation: NonZeroU64,
-    pub(super) placement_generation: Option<NonZeroU64>,
+pub(crate) struct AuthorityBasis {
+    pub(crate) source: NativeRoot,
+    pub(crate) target: NativeRoot,
+    pub(crate) grant: DecisionIdentity,
+    pub(crate) consent: DecisionIdentity,
+    pub(crate) enrollment_generation: NonZeroU64,
+    pub(crate) placement_generation: Option<NonZeroU64>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Intent {
+pub(crate) struct Intent {
     basis: AuthorityBasis,
     reference: Uuid,
     client_key: String,
@@ -91,7 +91,7 @@ pub(super) struct Intent {
 /// The immutable part retained after the delivery owner retires the payload.
 /// This value can compare a retry, but cannot reconstruct or schedule a prompt.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct RetainedIdentity {
+pub(crate) struct RetainedIdentity {
     basis: AuthorityBasis,
     reference: Uuid,
     client_key: String,
@@ -125,7 +125,7 @@ fn validate_intent_identity(
 }
 
 impl RetainedIdentity {
-    pub(super) fn new(
+    pub(crate) fn new(
         basis: AuthorityBasis,
         reference: Uuid,
         client_key: String,
@@ -140,11 +140,11 @@ impl RetainedIdentity {
         })
     }
 
-    pub(super) fn components(&self) -> (&AuthorityBasis, Uuid, &str, &[u8; 32]) {
+    pub(crate) fn components(&self) -> (&AuthorityBasis, Uuid, &str, &[u8; 32]) {
         (&self.basis, self.reference, &self.client_key, &self.digest)
     }
 
-    pub(super) fn matches(&self, intent: &Intent) -> bool {
+    pub(crate) fn matches(&self, intent: &Intent) -> bool {
         self.basis == intent.basis
             && self.reference == intent.reference
             && self.client_key == intent.client_key
@@ -164,11 +164,11 @@ impl std::fmt::Debug for Intent {
 }
 
 impl Intent {
-    pub(super) fn components(&self) -> (&AuthorityBasis, Uuid, &str, &str) {
+    pub(crate) fn components(&self) -> (&AuthorityBasis, Uuid, &str, &str) {
         (&self.basis, self.reference, &self.client_key, &self.text)
     }
 
-    pub(super) fn retained_identity(&self) -> RetainedIdentity {
+    pub(crate) fn retained_identity(&self) -> RetainedIdentity {
         RetainedIdentity {
             basis: self.basis.clone(),
             reference: self.reference,
@@ -177,7 +177,7 @@ impl Intent {
         }
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         basis: AuthorityBasis,
         reference: Uuid,
         client_key: String,
@@ -194,7 +194,7 @@ impl Intent {
 
     /// Logical identity, not an authentication MAC. Length-prefixed components
     /// preserve exact decoded UTF-8, including CR/LF and trailing whitespace.
-    pub(super) fn digest(&self) -> [u8; 32] {
+    pub(crate) fn digest(&self) -> [u8; 32] {
         fn field(hash: &mut Sha256, bytes: &[u8]) {
             hash.update((bytes.len() as u64).to_be_bytes());
             hash.update(bytes);
@@ -232,10 +232,10 @@ impl Intent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
+pub(crate) enum Refusal {
     InvalidIdentity,
 }
 
 #[cfg(test)]
-#[path = "tests/remote_prompt_authority.rs"]
+#[path = "../tests/remote_prompt_authority.rs"]
 mod tests;

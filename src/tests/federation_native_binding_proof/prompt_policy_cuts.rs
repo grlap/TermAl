@@ -66,7 +66,7 @@ async fn federation_prompt_policy_expired_or_foreign_proof_refuses_before_rpc_co
         )
         .await
         .unwrap();
-    let request = remote_prompt_protocol::OwnPrompt {
+    let request = remote_prompt::protocol::OwnPrompt {
         reference: Uuid::parse_str(&grant.identity.id).unwrap(),
         idempotency_key: "never-enter".into(),
         text: "exact body".into(),
@@ -83,13 +83,13 @@ async fn federation_prompt_policy_expired_or_foreign_proof_refuses_before_rpc_co
     let security = fixture.satellite_channel.security_context().unwrap();
     let before_counter = security.sender.lock().unwrap().next;
     let before_version = version(&fixture.satellite);
-    let stale = remote_prompt_protocol::UnverifiedProof::new(
+    let stale = remote_prompt::protocol::UnverifiedProof::new(
         Uuid::parse_str(&receiver_lease.incarnation).unwrap(),
         Uuid::new_v4(),
         1,
     )
     .unwrap();
-    let foreign = remote_prompt_protocol::UnverifiedProof::new(
+    let foreign = remote_prompt::protocol::UnverifiedProof::new(
         Uuid::new_v4(),
         Uuid::new_v4(),
         federation_prompt_now().unwrap() + 30,

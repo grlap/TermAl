@@ -33,8 +33,7 @@ use crate::persist::{
     open_sqlite_state_connection_unconfigured, reject_existing_sqlite_state_path_redirection,
     sqlite_state_write_lock, test_request_custody_floor_fault, verify_persist_commit_integrity,
 };
-use crate::remote_prompt_journal::validate_remote_prompt_journals;
-use crate::remote_prompt_storage_schema::remote_prompt_storage_schema_sql;
+use crate::remote_prompt::{remote_prompt_storage_schema_sql, validate_remote_prompt_journals};
 #[cfg(test)]
 use crate::test_temp_paths::test_temp_dir;
 #[cfg(test)]

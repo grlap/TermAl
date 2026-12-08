@@ -50,7 +50,7 @@ async fn federation_prompt_operator_routes_issue_content_fenced_records_and_deri
     let grant: FederationPromptPermission =
         serde_json::from_value(response["permission"].clone()).unwrap();
     let locator = response["targetReference"].as_str().unwrap();
-    let own = remote_prompt_protocol::decode_own(
+    let own = remote_prompt::protocol::decode_own(
         &serde_json::to_vec(
             &json!({"targetReference":locator,"idempotencyKey":"one","text":"body"}),
         )
