@@ -646,6 +646,14 @@ test("legacy live request executes with its historical expectedSha256 field", as
 test("an admitted worker that cannot save its terminal result sends one UNKNOWN notice under its own key", async (t) => {
   await isolatedDetachedRepository(t, async (root, env, notificationMarker) => {
     // The stage turns results.json into a directory, so every later save fails.
+    // The worker saves results.json again once the stage's command has started,
+    // with the command's pid, and after that only when its progress watcher
+    // records a change. A save that lands between the stage's removal and its
+    // mkdir puts the file back, and the mkdir fails with EEXIST. The stage then
+    // does the two steps again. It makes at most sixteen attempts: each one
+    // after the first follows one more save by the worker, and a stage's start
+    // has far fewer. Any other error, or EEXIST on the last attempt, fails the
+    // stage with that error.
     const runDir = await createRun({
       root,
       stages: [stage("break-results", [
@@ -654,8 +662,11 @@ test("an admitted worker that cannot save its terminal result sends one UNKNOWN 
         "const base = path.join('.git', 'review-runs');",
         "const [run] = fs.readdirSync(base);",
         "const results = path.join(base, run, 'results.json');",
-        "fs.rmSync(results);",
-        "fs.mkdirSync(results);",
+        "for (let left = 16; ; left -= 1) {",
+        "  fs.rmSync(results);",
+        "  try { fs.mkdirSync(results); break; }",
+        "  catch (error) { if (error.code !== 'EEXIST' || left === 1) throw error; }",
+        "}",
       ].join(" "))],
       notifyTo: "Termal::Codex",
     }, env);
