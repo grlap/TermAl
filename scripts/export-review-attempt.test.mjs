@@ -166,16 +166,20 @@ test("a real handle inside staging refuses the rename, and publication waits for
   const root = await fixture(t);
   let held;
   const refusals = [];
-  const sleeps = [];
+  // Only the backoff that releases this test's handle spends the wait's
+  // budget here. How long the real file operations take on a busy machine
+  // does not, and neither does how long another process holds the new file.
+  const clock = sharingClock();
   const sleep = async (milliseconds) => {
-    sleeps.push(milliseconds);
     if (held) {
-      // The first backoff releases this test's handle. A later one means
-      // another process (a scanner) briefly holds the new file too; it
-      // waits as the real sleep would.
+      // The first backoff releases this test's handle.
+      await clock.sleep(milliseconds);
       await held.close();
       held = undefined;
     } else {
+      // A later one means another process (a scanner) briefly holds the new
+      // file too. It waits as the real sleep would and moves no clock, so
+      // this test sets no limit on that holder; the runner's hang guard does.
       await new Promise((resolve) => setTimeout(resolve, milliseconds));
     }
   };
@@ -187,12 +191,12 @@ test("a real handle inside staging refuses the rename, and publication waits for
   let result;
   try {
     result = await exportReviewAttempt({ ...options(root, 1, host(1, "held once")),
-      publish: { rename, sleep } });
+      publish: { rename, now: clock.now, sleep } });
   } finally {
     await held?.close();
   }
   assert.equal(refusals[0], "EPERM", "the held handle is what refused the first rename");
-  assert.equal(sleeps[0], 10);
+  assert.equal(clock.sleeps[0], 10);
   assert.equal(result.unchanged, false);
   assert.equal(result.publishWait.attempts, refusals.length + 1);
   assert.equal(await fs.readFile(path.join(result.directory, "full-output.txt"), "utf8"), "held once");
