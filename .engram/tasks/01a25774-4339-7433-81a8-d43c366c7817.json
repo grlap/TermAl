@@ -1,0 +1,31 @@
+{
+  "id": "01a25774-4339-7433-81a8-d43c366c7817",
+  "external_ref": null,
+  "title": "Give the federation_entrypoints_* files a parent module of their own, src/federation_entrypoints/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The four federation_entrypoints_*.rs files of src/ (central's activation of a verified satellite, central's mailbox placement on a satellite's session, the satellite's binding commands, and the vocabulary the three share) become one module, src/federation_entrypoints/, named without the prefix: protocol, activation, placement and binding. main.rs declares the four one by one, globs activation and placement, and globs protocol under cfg(test); it comes to declare only the parent. The four become the parent's private children and the parent re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: the test files of src/tests/ named federation_entrypoints*.rs beyond the paths they name, the other federation_*.rs files, and any regrouping by responsibility. Based on the remote_prompt module (w-fc57a4840fc6, candidate 250f901f).",
+  "acceptance": [
+    "The four federation_entrypoints_*.rs files are in the new module src/federation_entrypoints/, named without the prefix, as its private children; main.rs no longer declares or globs them and declares only the parent, with the globs of it that main.rs and the tests need; the parent declares its children and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

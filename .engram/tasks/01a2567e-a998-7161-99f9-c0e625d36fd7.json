@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The seven engram_source_*.rs files and engram_named_root_selection.rs are the module src/engram_source/ (seven private children; named_root_selection under roots); main.rs declares only the parent, which re-exports by name what production code outside takes. Behaviour unchanged; 44 top-level names hidden, listed in the commit message. Reviewed as ecaacbf2 (round 2 clean), landed by the Merger's unchanged carry as f745ebd03d1c260925b10fc065ecb8543df093af on origin/master with FULL test-86ec4e63-f680-4fc0-b4b2-2bf914e9e515 PASS; focused check test-8b90c576-6bd0-4b4c-9238-79955f05d68d PASS 750/0/10 at the landed commit in the named root; independent acceptance evaluation passed 3 of 3 criteria. Exceptions recorded: roots.rs and observation_protocol.rs move whole.",
+    "completed_at": "2026-12-08T20:58:15.519621200Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
