@@ -1,0 +1,27 @@
+{
+  "id": "01a2548e-f8b6-71d2-9be3-115c43a4605a",
+  "external_ref": null,
+  "title": "Harden pre-existing process-owner terminal validation edge cases and coverage",
+  "outcome": "Harden pre-existing process-owner terminal validation edge cases and coverage",
+  "acceptance": [
+    "Harden pre-admission Windows finished handling, signal/trigger consistency on code-0 terminal records, post-finished started rejection, and Windows/ledger-only test coverage in scripts/test-process-owner.mjs and scripts/test-launcher-lifecycle-tests.mjs without regressing recoverRun compatibility"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "test-infrastructure",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

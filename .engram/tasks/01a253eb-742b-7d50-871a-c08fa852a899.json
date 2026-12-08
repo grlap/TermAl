@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed as f3cdd13e61f2d4297833cb66a79b2ad7078d67da on origin/master (Merger: pushed_at unknown, confirmed_at 2026-12-08T07:15:24Z; release binary installed, host not restarted). The 24 files src/codex_*.rs and the directory src/codex_account/ are private children of src/codex/; main.rs no longer declares them; the parent declares them and re-exports by name what production code outside uses. No item, body, signature, attribute or visibility changed. Review pair r1 clean; landing gate FULL test-e7f956a8-1bf1-4d07-b5a9-a6a8980f590e PASS with three-way source_id match; post-landing focused check test-1f2bff2e-5019-4ca1-9735-6c7b72055bf9 PASS 133/0/0 in the named root (record 9b26003b182b4268927c2cdf91e65c09); independent acceptance evaluation delegation-8991d9e1-937b-485e-bb01-ab6d157ac75d: all 3 criteria passed. Evidence map: note 1bc6d7821baf4ccf9694969d4f206dae. Exception recorded: three moved files stay above 1,000 lines.",
+    "completed_at": "2026-12-08T07:28:15.514725600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
