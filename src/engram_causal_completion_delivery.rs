@@ -8,8 +8,9 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_remote_verification;
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
-use crate::mailbox_test_request_pending::CausalPendingReason;
-use crate::mailbox_test_request_settlement::{CausalAdmissionCheck, CausalTestSettlement};
+use crate::mailbox_test_request::{
+    CausalAdmissionCheck, CausalPendingReason, CausalTestSettlement,
+};
 #[cfg(test)]
 use crate::mailboxes::mailbox_api_error;
 use crate::state::AppState;

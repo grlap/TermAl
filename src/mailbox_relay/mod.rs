@@ -17,7 +17,7 @@
 //
 // Does not own: the local mailbox store and its HTTP handlers
 // (src/mailboxes/), domain mailboxes (the federation_mailbox_*.rs files) or
-// test requests carried by mail (the mailbox_test_request*.rs files).
+// test requests carried by mail (src/mailbox_test_request/).
 //
 // The children were files in src/, named mailbox_relay_*.rs.
 

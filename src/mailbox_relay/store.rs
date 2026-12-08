@@ -11,10 +11,10 @@ use crate::mailbox_relay::protocol::{
     valid_mailbox_relay_name,
 };
 use crate::mailbox_relay::schema::mailbox_relay_store_id;
-use crate::mailbox_test_request_custody::{
-    MailboxTestSenderScope, mailbox_test_scope_from_row, validate_mailbox_test_sender_scope,
+use crate::mailbox_test_request::{
+    MailboxTestSenderScope, create_causal_pending, mailbox_test_scope_from_row,
+    validate_mailbox_test_sender_scope,
 };
-use crate::mailbox_test_request_pending::create_causal_pending;
 use crate::mailboxes::{
     MailboxAppendReceipt, MailboxAppendResult, MailboxStore, MailboxStoreErrorKind,
     begin_mailbox_write, mailbox_message_for_idempotency_key, mailbox_store_error,

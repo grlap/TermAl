@@ -2,7 +2,7 @@
 // send transaction; only this upgrade discovers pre-extension in-flight sends.
 
 use crate::mailbox_relay::mailbox_relay_store_id;
-use crate::mailbox_test_request_pending::{
+use crate::mailbox_test_request::{
     CausalPendingReason, CausalPendingRow, CausalPendingState, next_causal_pending_order,
 };
 use crate::test_run_causal_completion_scan::{

@@ -4,10 +4,9 @@
 use crate::coordination_persist::causal_pending_legacy_quarantine;
 #[cfg(test)]
 use crate::coordination_persist::remove_empty_causal_pending_columns_for_test;
-use crate::mailbox_test_request_custody::{
-    mailbox_test_payload_from_row, mailbox_test_scope_from_row,
+use crate::mailbox_test_request::{
+    CausalTestSettlement, mailbox_test_payload_from_row, mailbox_test_scope_from_row,
 };
-use crate::mailbox_test_request_settlement::CausalTestSettlement;
 use crate::mailboxes::MailboxAppendReceipt;
 use crate::test_run_causal_completion::CausalTestCompletionSelector;
 use anyhow::{Result, anyhow};

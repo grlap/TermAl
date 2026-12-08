@@ -11,7 +11,7 @@ use crate::federation_mailbox_namespace::{
     NativeMailboxNamespace, native_sender_has_domain_intent,
 };
 use crate::mailbox_relay::relay_store_error;
-use crate::mailbox_test_request_custody::MailboxTestSendCustody;
+use crate::mailbox_test_request::MailboxTestSendCustody;
 use crate::mailboxes::api::mailbox_api_error;
 use crate::mailboxes::{MailboxAppendInput, MailboxAppendReceipt, SendMailboxMessageRequest};
 use crate::state::AppState;

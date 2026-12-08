@@ -28,8 +28,7 @@ use crate::federation_mailbox_reads::{FederationMailboxClientRead, FederationMai
 use crate::mailbox_relay::{
     MailboxRelayDrainOwner, MailboxRelayHomeRpcFailures, MailboxRelayHomeWakeRefusals,
 };
-use crate::mailbox_test_request::MailboxTestPayload;
-use crate::mailbox_test_request_custody::MailboxTestSenderScope;
+use crate::mailbox_test_request::{MailboxTestPayload, MailboxTestSenderScope};
 use crate::mailboxes::current_status::MailboxMessageCurrentStatus;
 use crate::persist::SqliteStateWriterAdmission;
 #[cfg(test)]

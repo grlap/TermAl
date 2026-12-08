@@ -7,13 +7,11 @@ use crate::mailbox_relay::{
     MailboxRelayOperation, MailboxRelayRequestError, NativeMailboxRelayDescriptorError,
     mailbox_relay_peer_current_locked, mailbox_relay_store_id, same_mailbox_relay_enrollment,
 };
-use crate::mailbox_test_request::MailboxTestMode;
-use crate::mailbox_test_request_custody::MailboxTestSenderScope;
-use crate::mailbox_test_request_pending::{
-    CausalPendingMetadata, CausalPendingReason, CausalPendingRow, causal_pending_order,
-    note_causal_pending, rotate_causal_pending,
+use crate::mailbox_test_request::{
+    CausalPendingMetadata, CausalPendingReason, CausalPendingRow, CausalTestSettlement,
+    MailboxTestMode, MailboxTestSenderScope, causal_pending_order, note_causal_pending,
+    rotate_causal_pending,
 };
-use crate::mailbox_test_request_settlement::CausalTestSettlement;
 use crate::mailboxes::{MailboxAppendReceipt, MailboxStore, mailbox_api_error};
 use crate::native_test_completion;
 use crate::state::AppState;

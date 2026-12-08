@@ -2,7 +2,7 @@
 // decoder from test_run_causal_completion_scan.rs; owns no new custody or rows.
 
 use crate::mailbox_relay::{MailboxRelayPrincipal, mailbox_relay_store_id};
-use crate::mailbox_test_request_pending::{CausalPendingMetadata, CausalPendingRow};
+use crate::mailbox_test_request::{CausalPendingMetadata, CausalPendingRow};
 use crate::mailboxes::MailboxStore;
 use crate::test_run_causal_completion::TestRunCausalKey;
 use crate::test_run_causal_completion_batch::CausalTestCompletionPlan;

@@ -1011,9 +1011,6 @@ use mailbox_relay::*;
 mod mailbox_test_request;
 #[cfg(test)]
 use mailbox_test_request::*;
-mod mailbox_test_request_custody;
-#[cfg(test)]
-use mailbox_test_request_custody::*;
 mod test_run_causal_request;
 #[cfg(test)]
 use test_run_causal_request::*;
@@ -1646,9 +1643,6 @@ use test_run_native_completion::*;
 mod test_run_causal_completion;
 #[cfg(test)]
 use test_run_causal_completion::*;
-mod mailbox_test_request_pending;
-#[cfg(test)]
-use mailbox_test_request_pending::*;
 mod test_run_causal_completion_scan;
 
 mod test_run_causal_completion_batch;
@@ -1661,9 +1655,6 @@ mod test_run_causal_completion_ready;
 use test_run_causal_completion_ready::*;
 mod test_run_causal_completion_notify;
 
-mod mailbox_test_request_settlement;
-#[cfg(test)]
-use mailbox_test_request_settlement::*;
 mod engram_causal_completion_delivery;
 #[cfg(test)]
 use engram_causal_completion_delivery::*;

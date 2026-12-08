@@ -16,11 +16,10 @@ use crate::mailbox_relay::{
     MailboxRelayAppend, check_mailbox_relay_home, commit_mailbox_relay_append,
     mailbox_relay_store_id, relay_store_error,
 };
-use crate::mailbox_test_request::{MailboxTestPayload, validate_mailbox_test_payload};
-use crate::mailbox_test_request_custody::{
-    MailboxTestSenderScope, validate_mailbox_test_sender_scope,
+use crate::mailbox_test_request::{
+    MailboxTestPayload, MailboxTestSenderScope, create_causal_pending,
+    validate_mailbox_test_payload, validate_mailbox_test_sender_scope,
 };
-use crate::mailbox_test_request_pending::create_causal_pending;
 use crate::mailboxes::store_rows::{
     begin_mailbox_write, mailbox_message_for_idempotency_key, mailbox_participant_key,
     mailbox_processed_through, mailbox_sqlite_write_error, upsert_mailbox_participant,

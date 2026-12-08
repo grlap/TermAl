@@ -1,7 +1,7 @@
 // Durable scheduling metadata on the original send rows. Custody, authenticated
 // completion and final receipts remain with their existing owners.
 
-use crate::mailbox_test_request_settlement::{
+use crate::mailbox_test_request::settlement::{
     CAUSAL_SETTLEMENT_MAX_BYTES, project_causal_admission_checks,
 };
 use crate::mailboxes::MailboxStore;

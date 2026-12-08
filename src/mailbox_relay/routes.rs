@@ -17,7 +17,7 @@ use crate::mailbox_relay::protocol::{
 };
 use crate::mailbox_relay::rpc::{MailboxRelayAuthority, NATIVE_MAILBOX_RELAY_LINK_CHANGED};
 use crate::mailbox_relay::store::relay_store_error;
-use crate::mailbox_test_request_custody::MailboxTestSendCustody;
+use crate::mailbox_test_request::MailboxTestSendCustody;
 use crate::mailboxes::{
     AcknowledgeMailboxRequest, MailboxAppendReceipt, MailboxMessage, MailboxReadResponse,
     MailboxSummary, ReadMailboxRequest, SendMailboxMessageRequest, mailbox_api_error,

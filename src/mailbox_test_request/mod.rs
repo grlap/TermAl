@@ -1,5 +1,12 @@
 // Closed request and custody shapes beside existing mailbox/registration owners.
 // Decoding validates shape only; the host capture owner supplies authority.
+//
+// This file is the module's parent. Three children were files beside it,
+// named mailbox_test_request_*.rs:
+// - custody: the host capture for one typed send;
+// - pending: the scheduling metadata on the original send rows;
+// - settlement: the host-private settlement on the original send row.
+// The wire and durable-record tests of the shapes are in tests.rs.
 
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_verification_record::{
@@ -12,6 +19,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
+
+mod custody;
+mod pending;
+mod settlement;
+
+// What the rest of termal uses from the child modules.
+pub(crate) use self::custody::{
+    MailboxTestSendCustody, MailboxTestSenderScope, mailbox_test_payload_from_row,
+    mailbox_test_scope_from_row, validate_mailbox_test_sender_scope,
+};
+pub(crate) use self::pending::{
+    CausalPendingMetadata, CausalPendingReason, CausalPendingRow, CausalPendingState,
+    causal_pending_order, create_causal_pending, next_causal_pending_order, note_causal_pending,
+    rotate_causal_pending,
+};
+pub(crate) use self::settlement::{CausalAdmissionCheck, CausalTestSettlement};
+
+// The test tree reaches the children's items through the crate root.
+#[cfg(test)]
+pub(crate) use self::{pending::*, settlement::*};
 
 pub(crate) const MAILBOX_TEST_REQUEST_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const MAILBOX_TEST_REQUEST_MAX_TARGETS: usize = 16;
@@ -455,5 +482,4 @@ impl std::fmt::Debug for TestRunCausalRequest {
 }
 
 #[cfg(test)]
-#[path = "tests/mailbox_test_request_shapes.rs"]
-mod mailbox_test_request_shapes;
+mod tests;
