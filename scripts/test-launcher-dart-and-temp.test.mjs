@@ -508,12 +508,27 @@ test("launcher rejects over-budget WSL Windows Cargo interop temp paths once bef
       TERMAL_TEST_FAKE_WIN_PATH: "C:\\t\\termal\\tests",
       PATH: `${shimDir}:${registrationFixtureEnv.PATH ?? ""}`,
     };
+    delete directEnv.NODE_DISABLE_COMPILE_CACHE;
     const directRunDir = await createRun({
       root,
       stages: [{ name: "focused", command: join(shimDir, "cargo.exe"), args: ["test", "--bin", "termal"] }],
     }, directEnv);
     const directResult = await executeRun(directRunDir, directEnv);
     assert.equal(directResult.state, "passed", directResult.error);
+    assert.equal(
+      existsSync(join(root, "C:\\t\\termal\\node-compile-cache")),
+      false,
+      "Linux process-owner wrapper must not write Node compile cache into a literal Windows path under stage CWD",
+    );
+    assert.equal(
+      execFileSync(
+        "git",
+        ["-C", root, "status", "--porcelain", "--untracked-files=all"],
+        { encoding: "utf8", env: isolatedGitEnvironment(registrationFixtureEnv) },
+      ).trim(),
+      "",
+      "WSL-interop focused run must leave the fixture repository working tree clean",
+    );
     const captured = JSON.parse(readFileSync(capturedEnvFile, "utf8"));
     assert.equal(captured.userTemp, "C:\\t");
     assert.match(captured.runRoot, /^C:\\t\\termal\\tests\\run-/u);

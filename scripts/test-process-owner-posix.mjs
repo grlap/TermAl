@@ -91,22 +91,63 @@ export function startPosixOwner(request, {
     })();
     return ending;
   }
+  const isValidEnvMap = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return Object.entries(value).every(([key, entry]) =>
+      typeof key === "string" &&
+      key.length > 0 &&
+      !key.includes("=") &&
+      !key.includes("\0") &&
+      typeof entry === "string" &&
+      !entry.includes("\0"),
+    );
+  };
+  const spawnChild = (childEnv) => {
+    try {
+      child = spawnCommand(request.command, request.args, {
+        cwd: request.cwd, env: childEnv, detached: true, stdio: ["ignore", fd, fd],
+      });
+    } catch (error) {
+      // Never persist raw spawn validation messages that may echo env values.
+      const code = typeof error?.code === "string" ? error.code : "spawn-error";
+      rootOutcome = { ...rootOutcome, error: `process owner failed to spawn command (${code})` };
+      void finish("spawn-failure");
+      return;
+    }
+    child.once("spawn", () => {
+      void send({ type: "started", nonce: request.nonce, pid: child.pid, ownerPid: parent.pid })
+        .then((error) => { if (error) return interrupt("launcher-exit"); });
+    });
+    child.once("error", (error) => { rootOutcome = { ...rootOutcome, error: error.message }; void finish("spawn-failure"); });
+    child.once("exit", (code, signal) => { rootOutcome = { code, signal }; void finish("command-exit"); });
+  };
   parent.on("message", (message) => {
-    if (message?.type === "interrupt") void interrupt(message.reason ?? "interrupt");
+    if (message?.type === "interrupt") {
+      void interrupt(message.reason ?? "interrupt");
+      return;
+    }
+    if (message?.type === "env") {
+      if (!request.awaitEnv || child || ending) return;
+      if (message.nonce !== request.nonce || !isValidEnvMap(message.env)) {
+        rootOutcome = { code: 1, signal: null, error: "invalid process owner environment" };
+        void finish("invalid-env");
+        return;
+      }
+      spawnChild(message.env);
+    }
   });
   parent.on("disconnect", () => { void interrupt("launcher-exit"); });
   // IPC can fail before its disconnect event. Both paths own the same cleanup.
   parent.on("error", () => { void interrupt("launcher-exit"); });
   if (!parent.connected) { void interrupt("launcher-exit"); return { finish }; }
-  child = spawnCommand(request.command, request.args, {
-    cwd: request.cwd, env: parent.env, detached: true, stdio: ["ignore", fd, fd],
-  });
-  child.once("spawn", () => {
-    void send({ type: "started", nonce: request.nonce, pid: child.pid, ownerPid: parent.pid })
+  if (request.awaitEnv) {
+    void send({ type: "ready", nonce: request.nonce })
       .then((error) => { if (error) return interrupt("launcher-exit"); });
-  });
-  child.once("error", (error) => { rootOutcome = { ...rootOutcome, error: error.message }; void finish("spawn-failure"); });
-  child.once("exit", (code, signal) => { rootOutcome = { code, signal }; void finish("command-exit"); });
+  } else {
+    spawnChild(parent.env);
+  }
   return { finish };
 }
 

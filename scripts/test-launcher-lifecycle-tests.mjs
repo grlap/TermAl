@@ -368,7 +368,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
         const send = (message) => owner.stdout.write(`TERMAL_OWNER ${JSON.stringify({ nonce, ...message })}\n`);
         queueMicrotask(() => {
           send({ type: "bootstrap", pid: 3 });
-          const result = { nonce, code: 0, interrupted: false,
+          const result = { nonce, code: 0, pid: 4, interrupted: false,
             cleanup: { state: "reaped", trigger: "command-exit", pids: [] } };
           writeFileSync(ledger, JSON.stringify(result));
           send({ type: "finished", result });
@@ -459,7 +459,8 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       let owner, request, sent = 0, started;
       const acknowledged = new Promise((done) => { started = done; });
       const running = runOwnedCommand("fixture", [], {
-        cwd: root, env, log: join(root, ".git", "early-interrupt.log"), signal: controller.signal,
+        cwd: root, env: { ...env, NODE_COMPILE_CACHE: "/tmp/termal-fixture-cache" },
+        log: join(root, ".git", "early-interrupt.log"), signal: controller.signal,
         onOwner: () => controller.abort("before ESM listener"),
       }, { platform: "linux", spawnOwner: (_program, args) => {
         request = json(args.at(-1));
@@ -607,6 +608,979 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       }
     });
   }
+
+  test("focused lifecycle: POSIX owner receives separate POSIX env while delivering Windows-interop env over IPC", async (t) => {
+    await lifecycleRepository(t, async (root) => {
+      const stageEnv = {
+        PATH: "/usr/bin:/bin",
+        TEMP: "C:\\t\\termal\\tests\\run-1",
+        NODE_COMPILE_CACHE: "C:\\t\\termal\\node-compile-cache",
+        WSLENV: "FOO/p:TEMP:NODE_COMPILE_CACHE",
+        TERMAL_SECRET_FIXTURE: "private-ipc-only",
+      };
+      const posixEnv = {
+        PATH: "/usr/bin:/bin",
+        TEMP: "/tmp/termal/tests/run-1",
+        NODE_COMPILE_CACHE: "/tmp/termal/node-compile-cache",
+      };
+      for (const explicitOwnerEnv of [true, false]) {
+        let spawnedOptions, requestText, request;
+        const sentMessages = [];
+        const running = runOwnedCommand("cargo.exe", ["test"], {
+          cwd: root,
+          env: stageEnv,
+          ...(explicitOwnerEnv ? { ownerEnv: posixEnv } : {}),
+          log: join(root, ".git", `posix-env-handoff-${explicitOwnerEnv ? "explicit" : "sanitized"}.log`),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args, options) => {
+            spawnedOptions = options;
+            requestText = readFileSync(args.at(-1), "utf8");
+            request = JSON.parse(requestText);
+            const owner = new EventEmitter();
+            owner.pid = 4321;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (message, callback) => {
+              sentMessages.push(message);
+              callback?.();
+              if (message.type === "env") {
+                queueMicrotask(() => {
+                  owner.emit("message", { type: "started", nonce: request.nonce, pid: 4322 });
+                  const result = {
+                    nonce: request.nonce, code: 0, signal: null, pid: 4322, interrupted: false,
+                    cleanup: { state: "reaped", trigger: "command-exit", pids: [4322] },
+                  };
+                  writeFileSync(request.ledger, JSON.stringify(result));
+                  owner.emit("message", { type: "finished", nonce: request.nonce, result });
+                  owner.emit("close", 0, null);
+                });
+              }
+            };
+            queueMicrotask(() => {
+              owner.emit("message", { type: "ready", nonce: request.nonce });
+            });
+            return owner;
+          },
+        });
+        const outcome = await running;
+        assert.equal(outcome.code, 0, outcome.error);
+        assert.equal(request.awaitEnv, true);
+        assert.equal(requestText.includes("TERMAL_SECRET_FIXTURE"), false, "stage env must never be persisted in owner request file");
+        assert.equal(requestText.includes("C:\\\\t\\\\termal"), false, "Windows interop env must stay off disk");
+        if (explicitOwnerEnv) {
+          assert.deepEqual(spawnedOptions.env, posixEnv);
+        } else {
+          assert.equal(spawnedOptions.env.NODE_COMPILE_CACHE, undefined);
+          assert.equal(spawnedOptions.env.PATH, stageEnv.PATH);
+        }
+        assert.equal(sentMessages.length, 1);
+        assert.equal(sentMessages[0].type, "env");
+        assert.equal(sentMessages[0].nonce, request.nonce);
+        assert.deepEqual(sentMessages[0].env, stageEnv);
+      }
+
+      // An early abort before readiness must replay interrupt at `ready`
+      // without delivering the stage environment or spawning the child.
+      const controller = new AbortController();
+      const abortSent = [];
+      let abortRequest;
+      const abortedRun = runOwnedCommand("cargo.exe", ["test"], {
+        cwd: root,
+        env: stageEnv,
+        ownerEnv: posixEnv,
+        log: join(root, ".git", "posix-env-handoff-early-abort.log"),
+        signal: controller.signal,
+        onOwner: () => controller.abort("stopped before ready"),
+      }, {
+        platform: "linux",
+        spawnOwner: (_program, args) => {
+          abortRequest = json(args.at(-1));
+          const owner = new EventEmitter();
+          owner.pid = 4323;
+          owner.connected = true;
+          owner.stderr = new PassThrough();
+          owner.send = (message, callback) => {
+            abortSent.push(message);
+            callback?.();
+            if (abortSent.length === 2 && message.type === "interrupt") {
+              queueMicrotask(() => {
+                const result = {
+                  nonce: abortRequest.nonce, code: 1, signal: null, pid: null, interrupted: true,
+                  cleanup: { state: "reaped", trigger: message.reason, pids: [] },
+                };
+                writeFileSync(abortRequest.ledger, JSON.stringify(result));
+                owner.emit("message", { type: "finished", nonce: abortRequest.nonce, result });
+                owner.emit("close", 0, null);
+              });
+            }
+          };
+          queueMicrotask(() => {
+            owner.emit("message", { type: "ready", nonce: abortRequest.nonce });
+          });
+          return owner;
+        },
+      });
+      const abortedOutcome = await abortedRun;
+      assert.equal(abortedOutcome.interrupted, true);
+      assert.equal(abortedOutcome.cleanup.state, "reaped");
+      assert.deepEqual(abortSent.map((message) => message.type), ["interrupt", "interrupt"]);
+
+      // If both `env` delivery and fallback `interrupt` writes fail with a
+      // non-peer-closed error on a live channel (either via callback or
+      // synchronously), the launcher must disconnect IPC so the owner settles
+      // its durable reaped ledger, and surface the stop-write diagnostic.
+      for (const interruptFailureMode of ["callback-error", "sync-throw"]) {
+        let disconnected = false;
+        const failedHandoff = await runOwnedCommand("cargo.exe", ["test"], {
+          cwd: root,
+          env: stageEnv,
+          ownerEnv: posixEnv,
+          log: join(root, ".git", `posix-env-handoff-disconnect-${interruptFailureMode}.log`),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4324;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (message, callback) => {
+              if (message.type === "interrupt") {
+                const err = Object.assign(new Error(`EIO ${interruptFailureMode}`), { code: "EIO" });
+                if (interruptFailureMode === "sync-throw") throw err;
+                callback?.(err);
+                return;
+              }
+              callback?.(Object.assign(new Error("EIO env"), { code: "EIO" }));
+            };
+            owner.disconnect = () => {
+              disconnected = true;
+              owner.connected = false;
+              queueMicrotask(() => {
+                const result = {
+                  nonce: req.nonce, code: 1, signal: null, pid: null, interrupted: true,
+                  cleanup: { state: "reaped", trigger: "launcher-exit", pids: [] },
+                };
+                writeFileSync(req.ledger, JSON.stringify(result));
+                owner.emit("close", 0, null);
+              });
+            };
+            queueMicrotask(() => {
+              owner.emit("message", { type: "ready", nonce: req.nonce });
+            });
+            return owner;
+          },
+        });
+        assert.equal(disconnected, true, `failed env and ${interruptFailureMode} stop writes must disconnect IPC`);
+        assert.equal(failedHandoff.code, 1);
+        assert.equal(failedHandoff.cleanup.state, "reaped");
+        assert.match(failedHandoff.error, /owner environment delivery failed: EIO env; owner control failed: EIO /u);
+      }
+
+      // A crossed stop hitting peer-closed IPC errors (callback or sync throw)
+      // must let buffered `finished` frames drain without calling local
+      // disconnect (which in Node discards unread frames) and must preserve
+      // the settled command outcome.
+      for (const [label, settledCode, abortAfterFinished, errorCode, syncThrow] of [
+        ["epipe-0", 0, false, "EPIPE", false],
+        ["econnreset-7", 7, false, "ECONNRESET", false],
+        ["ipc-closed-sync", 0, false, "ERR_IPC_CHANNEL_CLOSED", true],
+        ["after-finished", 0, true, "EPIPE", false],
+      ]) {
+        const controller = new AbortController();
+        let interruptAttempts = 0;
+        let disconnected = false;
+        const crossed = await runOwnedCommand("fixture", [], {
+          cwd: root,
+          env: posixEnv,
+          log: join(root, ".git", `posix-crossed-stop-${label}.log`),
+          signal: controller.signal,
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4330;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            let pendingFinished;
+            owner.send = (message, callback) => {
+              if (message.type === "interrupt") {
+                interruptAttempts += 1;
+                const err = Object.assign(new Error(`write ${errorCode}`), { code: errorCode });
+                if (syncThrow) throw err;
+                callback?.(err);
+              }
+            };
+            owner.disconnect = () => {
+              // Model real Node IPC `_disconnect()`: local disconnect drops
+              // buffered unread frames from the receive side.
+              disconnected = true;
+              owner.connected = false;
+              pendingFinished = undefined;
+            };
+            queueMicrotask(() => {
+              const settled = {
+                nonce: req.nonce, code: settledCode, signal: null, pid: 4331, interrupted: false,
+                cleanup: { state: "reaped", trigger: "command-exit", pids: [4331] },
+              };
+              writeFileSync(req.ledger, JSON.stringify(settled));
+              pendingFinished = { type: "finished", nonce: req.nonce, result: settled };
+              if (!abortAfterFinished) controller.abort("late stop during close");
+              if (pendingFinished) owner.emit("message", pendingFinished);
+              if (abortAfterFinished) controller.abort("late stop after finished");
+              owner.emit("close", 0, null);
+            });
+            return owner;
+          },
+        });
+        assert.equal(crossed.code, settledCode);
+        assert.equal(crossed.interrupted, false);
+        assert.equal(crossed.error, undefined);
+        assert.equal(crossed.cleanup.state, "reaped");
+        assert.equal(interruptAttempts, abortAfterFinished ? 0 : 1);
+        assert.equal(disconnected, false, `peer-closed ${errorCode} must not call local disconnect and drop unread finished`);
+      }
+
+      // Malformed/contradictory `finished` payloads (`null`, primitive, empty
+      // object, truncated record, code-0 unresolved cleanup) and wrong-nonce
+      // single/duplicate `finished` frames must send an invalid-response stop,
+      // fail closed as unresolved, and never throw even when aborted.
+      for (const [label, mode, withAbort] of [
+        ["null", "null", false],
+        ["primitive", "primitive", false],
+        ["empty-object-aborted", "empty-object", true],
+        ["truncated-record", "truncated", false],
+        ["code0-unresolved", "code0-unresolved", false],
+        ["code0-missing-pid", "code0-missing-pid", false],
+        ["code0-null-pid", "code0-null-pid", false],
+        ["code0-with-error", "code0-with-error", false],
+        ["code0-signal", "code0-signal", false],
+        ["code0-empty-signal", "code0-empty-signal", false],
+        ["code1-empty-signal", "code1-empty-signal", false],
+        ["code0-failure-trigger", "code0-failure-trigger", false],
+        ["code0-bad-pids", "code0-bad-pids", false],
+        ["code0-bad-pid-scope", "code0-bad-pid-scope", false],
+        ["wrong-nonce-single", "wrong-nonce-single", false],
+        ["wrong-nonce-duplicate", "wrong-nonce-duplicate", false],
+      ]) {
+        const controller = new AbortController();
+        const outboundStops = [];
+        const malformed = await runOwnedCommand("fixture", [], {
+          cwd: root,
+          env: posixEnv,
+          log: join(root, ".git", `posix-malformed-finished-${label}.log`),
+          ...(withAbort ? { signal: controller.signal } : {}),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4332;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (message, callback) => {
+              if (message?.type === "interrupt") outboundStops.push(message.reason);
+              callback?.();
+            };
+            queueMicrotask(() => {
+              const diskResult = mode === "truncated"
+                ? { nonce: req.nonce, code: 0, cleanup: { state: "reaped" } }
+                : mode === "code0-unresolved"
+                  ? {
+                    nonce: req.nonce, code: 0, signal: null, pid: 4333, interrupted: false,
+                    cleanup: { state: "unresolved", trigger: "command-exit", pids: [] },
+                  }
+                  : mode === "code0-missing-pid"
+                    ? {
+                      nonce: req.nonce, code: 0, signal: null, interrupted: false,
+                      cleanup: { state: "reaped", trigger: "command-exit", pids: [4333] },
+                    }
+                    : mode === "code0-null-pid"
+                      ? {
+                        nonce: req.nonce, code: 0, signal: null, pid: null, interrupted: false,
+                        cleanup: { state: "reaped", trigger: "command-exit", pids: [4333] },
+                      }
+                      : mode === "code0-with-error"
+                        ? {
+                          nonce: req.nonce, code: 0, signal: null, pid: 4333, interrupted: false,
+                          error: "unexpected error on zero exit",
+                          cleanup: { state: "reaped", trigger: "command-exit", pids: [4333] },
+                        }
+                        : mode === "code0-signal" || mode === "code0-empty-signal"
+                          ? {
+                            nonce: req.nonce, code: 0, signal: mode === "code0-signal" ? "SIGTERM" : "", pid: 4333, interrupted: false,
+                            cleanup: { state: "reaped", trigger: "command-exit", pids: [4333] },
+                          }
+                          : mode === "code1-empty-signal"
+                            ? {
+                              nonce: req.nonce, code: 1, signal: "", pid: 4333, interrupted: false,
+                              cleanup: { state: "reaped", trigger: "command-exit", pids: [4333] },
+                            }
+                            : mode === "code0-failure-trigger"
+                              ? {
+                                nonce: req.nonce, code: 0, signal: null, pid: 4333, interrupted: false,
+                                cleanup: { state: "reaped", trigger: "invalid-env", pids: [] },
+                              }
+                              : mode === "code0-bad-pids"
+                                ? {
+                                  nonce: req.nonce, code: 0, signal: null, pid: 4333, interrupted: false,
+                                  cleanup: { state: "reaped", trigger: "command-exit", pids: ["not-a-pid"] },
+                                }
+                                : mode === "code0-bad-pid-scope"
+                                  ? {
+                                    nonce: req.nonce, code: 0, signal: null, pid: 4333, interrupted: false,
+                                    cleanup: { state: "reaped", trigger: "command-exit", pids: [4333], pidScope: { bad: true } },
+                                  }
+                                  : {
+                                    nonce: req.nonce, code: 0, signal: null, pid: 4333, interrupted: false,
+                                    cleanup: { state: "reaped", trigger: "command-exit", pids: [4333] },
+                                  };
+              writeFileSync(req.ledger, JSON.stringify(diskResult));
+              if (withAbort) controller.abort("aborted with malformed finished");
+              if (mode === "null") {
+                owner.emit("message", { type: "finished", nonce: req.nonce, result: null });
+              } else if (mode === "primitive") {
+                owner.emit("message", { type: "finished", nonce: req.nonce, result: "ok" });
+              } else if (mode === "empty-object") {
+                owner.emit("message", { type: "finished", nonce: req.nonce, result: {} });
+              } else if (mode === "truncated" || mode.startsWith("code0-") || mode.startsWith("code1-")) {
+                owner.emit("message", { type: "finished", nonce: req.nonce, result: diskResult });
+              } else if (mode === "wrong-nonce-single") {
+                owner.emit("message", { type: "finished", nonce: "wrong-nonce", result: diskResult });
+              } else {
+                owner.emit("message", { type: "finished", nonce: req.nonce, result: diskResult });
+                owner.emit("message", { type: "finished", nonce: "wrong-nonce", result: diskResult });
+              }
+              owner.emit("close", 0, null);
+            });
+            return owner;
+          },
+        });
+        assert.equal(malformed.code, 1);
+        assert.equal(malformed.cleanup.state, "unresolved");
+        assert.ok(
+          outboundStops.includes("interrupt: invalid owner response"),
+          `malformed ${label} must request invalid-owner stop`,
+        );
+        assert.match(
+          malformed.error,
+          mode.startsWith("wrong-nonce")
+            ? /process owner nonce mismatch/u
+            : /invalid process owner finished result/u,
+        );
+      }
+
+      // Close without `finished`: a valid ledger recovers confirmed cleanup as
+      // `reaped` (with lost-finished error) and strips unknown fields so
+      // launcher-owned metadata (such as `processOwner`) cannot be clobbered,
+      // while an invalid ledger-only file fails closed as `unresolved`.
+      for (const [label, validLedger] of [["valid-ledger-only", true], ["invalid-ledger-only", false]]) {
+        const ledgerOnly = await runOwnedCommand("fixture", [], {
+          cwd: root,
+          env: posixEnv,
+          log: join(root, ".git", `posix-${label}.log`),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4334;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (_message, callback) => callback?.();
+            queueMicrotask(() => {
+              const diskResult = validLedger
+                ? {
+                  nonce: req.nonce, code: 0, signal: null, pid: 4335, interrupted: false,
+                  processOwner: null,
+                  cleanup: { state: "reaped", trigger: "command-exit", pids: [4335] },
+                }
+                : {
+                  nonce: req.nonce, code: 0, signal: "SIGTERM", pid: 4335, interrupted: false,
+                  cleanup: { state: "reaped", trigger: "command-exit", pids: [4335] },
+                };
+              writeFileSync(req.ledger, JSON.stringify(diskResult));
+              owner.emit("close", 0, null);
+            });
+            return owner;
+          },
+        });
+        assert.equal(ledgerOnly.code, 1);
+        assert.equal(ledgerOnly.cleanup.state, validLedger ? "reaped" : "unresolved");
+        assert.equal("processOwner" in ledgerOnly, false, "unknown ledger fields must not leak into stage outcome");
+        assert.match(
+          ledgerOnly.error,
+          validLedger
+            ? /process owner finished message was lost/u
+            : /missing or inconsistent process owner result/u,
+        );
+      }
+
+      // A `finished` frame carrying unknown keys (`processOwner: null`) whose
+      // ledger is missing must still strip unknown keys before resolving.
+      {
+        const missingLedger = await runOwnedCommand("fixture", [], {
+          cwd: root,
+          env: posixEnv,
+          log: join(root, ".git", "posix-finished-missing-ledger-unknown-key.log"),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4335;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (_message, callback) => callback?.();
+            queueMicrotask(() => {
+              owner.emit("message", {
+                type: "finished",
+                nonce: req.nonce,
+                result: {
+                  nonce: req.nonce, code: 0, signal: null, pid: 4336, interrupted: false,
+                  processOwner: null,
+                  cleanup: { state: "reaped", trigger: "command-exit", pids: [4336] },
+                },
+              });
+              owner.emit("close", 0, null);
+            });
+            return owner;
+          },
+        });
+        assert.equal(missingLedger.code, 1);
+        assert.equal(missingLedger.cleanup.state, "unresolved");
+        assert.equal("processOwner" in missingLedger, false, "unconfirmed finished frame must not leak unknown keys");
+      }
+
+      // A post-`finished` `started` frame after env delivery must be rejected
+      // without invoking `onStart`.
+      {
+        let onStartCalled = false;
+        const postFinish = await runOwnedCommand("cargo.exe", ["test"], {
+          cwd: root,
+          env: stageEnv,
+          ownerEnv: posixEnv,
+          log: join(root, ".git", "posix-started-after-finished.log"),
+          onStart: () => { onStartCalled = true; },
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4336;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (message, callback) => {
+              callback?.();
+              if (message.type === "env") {
+                queueMicrotask(() => {
+                  const settled = {
+                    nonce: req.nonce, code: 0, signal: null, pid: 4337, interrupted: false,
+                    cleanup: { state: "reaped", trigger: "command-exit", pids: [4337] },
+                  };
+                  writeFileSync(req.ledger, JSON.stringify(settled));
+                  owner.emit("message", { type: "finished", nonce: req.nonce, result: settled });
+                  owner.emit("message", { type: "started", nonce: req.nonce, pid: 4337 });
+                  owner.emit("close", 0, null);
+                });
+              }
+            };
+            queueMicrotask(() => {
+              owner.emit("message", { type: "ready", nonce: req.nonce });
+            });
+            return owner;
+          },
+        });
+        assert.equal(onStartCalled, false);
+        assert.equal(postFinish.code, 1);
+        assert.equal(postFinish.cleanup.state, "reaped");
+        assert.match(postFinish.error, /process owner started after finished/u);
+      }
+
+      // Windows parity: pre-bootstrap `code: 0` finished is rejected without
+      // admission, pre-bootstrap nonzero finished is preserved, a subsequent
+      // `bootstrap` after `finished` never admits env or updates `bootstrapPid`,
+      // and a post-bootstrap wrong-nonce `finished` rejects with OwnerCleanupPending.
+      for (const [label, exitCode, emitLateBootstrap] of [
+        ["win-pre-bootstrap-code0", 0, false],
+        ["win-pre-bootstrap-code7", 7, false],
+        ["win-finished-then-bootstrap-code0", 0, true],
+        ["win-finished-then-bootstrap-code7", 7, true],
+      ]) {
+        const stdinChunks = [];
+        const observedBootstrapPids = [];
+        const winPre = await runOwnedCommand("fixture", [], {
+          cwd: root,
+          env: stageEnv,
+          log: join(root, ".git", `${label}.log`),
+          onOwner: ({ bootstrapPid }) => {
+            if (bootstrapPid !== undefined) observedBootstrapPids.push(bootstrapPid);
+          },
+        }, {
+          platform: "win32",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4338;
+            owner.stdin = new PassThrough();
+            owner.stdout = new PassThrough();
+            owner.stderr = new PassThrough();
+            owner.stdin.on("data", (chunk) => stdinChunks.push(chunk.toString("utf8")));
+            queueMicrotask(() => {
+              const result = {
+                nonce: req.nonce, code: exitCode, ...(exitCode === 0 ? { pid: 4342 } : {}), interrupted: false,
+                cleanup: { state: "reaped", trigger: exitCode === 0 ? "command-exit" : "startup-failure", pids: [] },
+              };
+              owner.stdout.write(`TERMAL_OWNER ${JSON.stringify({ type: "finished", nonce: req.nonce, result })}\n`);
+              if (emitLateBootstrap) {
+                owner.stdout.write(`TERMAL_OWNER ${JSON.stringify({ type: "bootstrap", nonce: req.nonce, pid: 4341 })}\n`);
+              }
+              owner.emit("close", 0, null);
+            });
+            return owner;
+          },
+        });
+        assert.deepEqual(observedBootstrapPids, [], "late bootstrap after finished must never invoke onOwner");
+        assert.equal(
+          stdinChunks.join("").includes("TERMAL_SECRET_FIXTURE"),
+          false,
+          "late bootstrap after finished must never write stage env to stdin",
+        );
+        if (exitCode === 0) {
+          assert.equal(winPre.code, 1);
+          assert.equal(winPre.cleanup.state, "unresolved");
+          assert.match(winPre.error, /completed before environment delivery/u);
+        } else if (emitLateBootstrap) {
+          assert.equal(winPre.code, 1);
+          assert.equal(winPre.cleanup.state, "unresolved");
+          assert.match(winPre.error, /bootstrapped after finished/u);
+        } else {
+          assert.equal(winPre.code, 7);
+          assert.equal(winPre.cleanup.state, "reaped");
+          assert.equal(winPre.error, undefined);
+        }
+      }
+      await assert.rejects(
+        runOwnedCommand("fixture", [], {
+          cwd: root,
+          env: stageEnv,
+          log: join(root, ".git", "win-post-bootstrap-wrong-nonce-finished.log"),
+        }, {
+          platform: "win32",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4339;
+            owner.stdin = new PassThrough();
+            owner.stdout = new PassThrough();
+            owner.stderr = new PassThrough();
+            queueMicrotask(() => {
+              owner.stdout.write(`TERMAL_OWNER ${JSON.stringify({ type: "bootstrap", nonce: req.nonce, pid: 4340 })}\n`);
+              const result = {
+                nonce: req.nonce, code: 0, pid: 4342, interrupted: false,
+                cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+              };
+              writeFileSync(req.ledger, JSON.stringify(result));
+              owner.stdout.write(`TERMAL_OWNER ${JSON.stringify({ type: "finished", nonce: "wrong-nonce", result })}\n`);
+              owner.emit("close", 0, null);
+            });
+            return owner;
+          },
+        }),
+        /native process owner pid 4340 has no confirmed cleanup ledger: process owner nonce mismatch/u,
+      );
+
+      // A duplicate `ready` fails the stage while preserving a confirmed reaped
+      // ledger; a ledger that disagrees with received `finished` stays unresolved.
+      for (const ledgerMatches of [true, false]) {
+        const dupSent = [];
+        const dupOutcome = await runOwnedCommand("cargo.exe", ["test"], {
+          cwd: root,
+          env: stageEnv,
+          ownerEnv: posixEnv,
+          log: join(root, ".git", `posix-env-duplicate-ready-${ledgerMatches ? "confirmed" : "mismatch"}.log`),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4325;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (message, callback) => {
+              dupSent.push(message.type);
+              callback?.();
+              if (message.type === "env") {
+                queueMicrotask(() => {
+                  owner.emit("message", { type: "ready", nonce: req.nonce });
+                });
+              } else if (message.type === "interrupt") {
+                queueMicrotask(() => {
+                  const ipcResult = {
+                    nonce: req.nonce, code: 1, signal: null, pid: null, interrupted: true,
+                    cleanup: { state: "reaped", trigger: message.reason, pids: [] },
+                  };
+                  const diskResult = ledgerMatches
+                    ? ipcResult
+                    : {
+                      ...ipcResult, code: 0, pid: 4326, interrupted: false,
+                      cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+                    };
+                  writeFileSync(req.ledger, JSON.stringify(diskResult));
+                  owner.emit("message", { type: "finished", nonce: req.nonce, result: ipcResult });
+                  owner.emit("close", 0, null);
+                });
+              }
+            };
+            queueMicrotask(() => {
+              owner.emit("message", { type: "ready", nonce: req.nonce });
+            });
+            return owner;
+          },
+        });
+        assert.deepEqual(dupSent, ["env", "interrupt"]);
+        assert.equal(dupOutcome.code, 1);
+        assert.equal(dupOutcome.cleanup.state, ledgerMatches ? "reaped" : "unresolved");
+        assert.match(dupOutcome.error, /unexpected process owner readiness/u);
+      }
+
+      // Premature `started`, `code: 0` completion, `finished`-then-`ready`, or
+      // ledger-only `command-exit` before POSIX env delivery must be rejected
+      // without invoking `onStart` or ever delivering `env`. Genuine
+      // pre-admission interruption cleanup (`started` -> `interrupt` -> reaped
+      // interrupt ledger) settles `reaped`, while premature `command-exit`
+      // records stay `unresolved`.
+      for (const premature of [
+        "started",
+        "finished",
+        "finished-then-ready",
+        "ledger-only-code0",
+        "ledger-only-command-exit-code1",
+      ]) {
+        let onStartCalled = false;
+        const sentTypes = [];
+        const prematureOutcome = await runOwnedCommand("cargo.exe", ["test"], {
+          cwd: root,
+          env: stageEnv,
+          ownerEnv: posixEnv,
+          log: join(root, ".git", `posix-env-premature-${premature}.log`),
+          onStart: () => { onStartCalled = true; },
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4326;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            let closed = false;
+            owner.send = (message, callback) => {
+              sentTypes.push(message?.type);
+              callback?.();
+              if (message?.type === "interrupt" && !closed) {
+                if (premature === "started") {
+                  closed = true;
+                  queueMicrotask(() => {
+                    const result = {
+                      nonce: req.nonce, code: 1, signal: null, pid: null, interrupted: true,
+                      cleanup: { state: "reaped", trigger: "interrupt: invalid owner response", pids: [] },
+                    };
+                    writeFileSync(req.ledger, JSON.stringify(result));
+                    owner.emit("message", { type: "finished", nonce: req.nonce, result });
+                    owner.emit("close", 0, null);
+                  });
+                } else if (premature === "finished-then-ready" && sentTypes.filter((t) => t === "interrupt").length >= 2) {
+                  closed = true;
+                  queueMicrotask(() => owner.emit("close", 0, null));
+                }
+              }
+            };
+            queueMicrotask(() => {
+              if (premature === "started") {
+                owner.emit("message", { type: "started", nonce: req.nonce, pid: 4327 });
+              } else if (premature.startsWith("ledger-only-")) {
+                const result = {
+                  nonce: req.nonce,
+                  code: premature === "ledger-only-code0" ? 0 : 1,
+                  signal: null,
+                  pid: 4327,
+                  interrupted: false,
+                  cleanup: { state: "reaped", trigger: "command-exit", pids: [4327] },
+                };
+                writeFileSync(req.ledger, JSON.stringify(result));
+                owner.emit("close", 0, null);
+              } else {
+                const result = {
+                  nonce: req.nonce, code: 0, signal: null, pid: 4327, interrupted: false,
+                  cleanup: { state: "reaped", trigger: "command-exit", pids: [4327] },
+                };
+                writeFileSync(req.ledger, JSON.stringify(result));
+                owner.emit("message", { type: "finished", nonce: req.nonce, result });
+                if (premature === "finished-then-ready") {
+                  owner.emit("message", { type: "ready", nonce: req.nonce });
+                } else {
+                  owner.emit("close", 0, null);
+                }
+              }
+            });
+            return owner;
+          },
+        });
+        assert.equal(onStartCalled, false);
+        assert.equal(sentTypes.includes("env"), false, "must never deliver env after premature terminal frame");
+        assert.equal(
+          sentTypes.includes("interrupt"),
+          !premature.startsWith("ledger-only-"),
+          "must send interrupt on premature live frame order violation",
+        );
+        assert.equal(prematureOutcome.code, 1);
+        assert.equal(prematureOutcome.cleanup.state, premature === "started" ? "reaped" : "unresolved");
+        assert.match(prematureOutcome.error, premature === "started"
+          ? /started before environment delivery/u
+          : /completed before environment delivery/u);
+      }
+
+      // Omitting `env` while providing `ownerEnv` must resolve effective env
+      // from `process.env` rather than sending `env: undefined` over IPC.
+      const omittedSent = [];
+      const omittedOutcome = await runOwnedCommand("cargo.exe", ["test"], {
+        cwd: root,
+        ownerEnv: posixEnv,
+        log: join(root, ".git", "posix-env-omitted-stage-env.log"),
+      }, {
+        platform: "linux",
+        spawnOwner: (_program, args) => {
+          const req = json(args.at(-1));
+          const owner = new EventEmitter();
+          owner.pid = 4328;
+          owner.connected = true;
+          owner.stderr = new PassThrough();
+          owner.send = (message, callback) => {
+            omittedSent.push(message);
+            callback?.();
+            if (message.type === "env") {
+              queueMicrotask(() => {
+                const result = {
+                  nonce: req.nonce, code: 0, signal: null, pid: 4329, interrupted: false,
+                  cleanup: { state: "reaped", trigger: "command-exit", pids: [4329] },
+                };
+                writeFileSync(req.ledger, JSON.stringify(result));
+                owner.emit("message", { type: "finished", nonce: req.nonce, result });
+                owner.emit("close", 0, null);
+              });
+            }
+          };
+          queueMicrotask(() => {
+            owner.emit("message", { type: "ready", nonce: req.nonce });
+          });
+          return owner;
+        },
+      });
+      assert.equal(omittedOutcome.code, 0, omittedOutcome.error);
+      assert.equal(omittedSent.length, 1);
+      assert.equal(omittedSent[0].type, "env");
+      assert.equal(typeof omittedSent[0].env, "object");
+      assert.notEqual(omittedSent[0].env, process.env, "omitted stage env must be snapshotted before spawn");
+      assert.equal(
+        JSON.stringify(omittedSent[0].env) === JSON.stringify(process.env),
+        true,
+        "omitted stage env must serialize identically to ambient process.env",
+      );
+
+      // Mutating the caller's stage `env` object after `runOwnedCommand` starts
+      // but before `ready` arrives must not leak into the IPC `env` snapshot.
+      {
+        const mutableStageEnv = { ...stageEnv };
+        const snapshotSent = [];
+        const snapshotOutcome = await runOwnedCommand("cargo.exe", ["test"], {
+          cwd: root,
+          env: mutableStageEnv,
+          ownerEnv: posixEnv,
+          log: join(root, ".git", "posix-env-snapshot-mutation.log"),
+        }, {
+          platform: "linux",
+          spawnOwner: (_program, args) => {
+            const req = json(args.at(-1));
+            const owner = new EventEmitter();
+            owner.pid = 4343;
+            owner.connected = true;
+            owner.stderr = new PassThrough();
+            owner.send = (message, callback) => {
+              snapshotSent.push(message);
+              callback?.();
+              if (message.type === "env") {
+                queueMicrotask(() => {
+                  const result = {
+                    nonce: req.nonce, code: 0, signal: null, pid: 4344, interrupted: false,
+                    cleanup: { state: "reaped", trigger: "command-exit", pids: [4344] },
+                  };
+                  writeFileSync(req.ledger, JSON.stringify(result));
+                  owner.emit("message", { type: "finished", nonce: req.nonce, result });
+                  owner.emit("close", 0, null);
+                });
+              }
+            };
+            mutableStageEnv.TERMAL_POST_CALL_MUTATION = "late-value";
+            mutableStageEnv.NODE_COMPILE_CACHE = "C:\\t\\termal\\mutated-after-call";
+            queueMicrotask(() => {
+              owner.emit("message", { type: "ready", nonce: req.nonce });
+            });
+            return owner;
+          },
+        });
+        assert.equal(snapshotOutcome.code, 0, snapshotOutcome.error);
+        assert.equal(snapshotSent.length, 1);
+        assert.equal(snapshotSent[0].type, "env");
+        assert.equal("TERMAL_POST_CALL_MUTATION" in snapshotSent[0].env, false);
+        assert.deepEqual(snapshotSent[0].env, stageEnv);
+      }
+    });
+  });
+
+  test("focused lifecycle: POSIX owner awaiting env spawns only after IPC env and honors pre-env stop or bad env", async () => {
+    {
+      const parent = new EventEmitter();
+      parent.connected = true;
+      parent.pid = 1;
+      parent.env = { NODE_COMPILE_CACHE: "/tmp/termal/node-compile-cache" };
+      parent.disconnect = () => { parent.connected = false; parent.emit("disconnect"); };
+      const sent = [];
+      parent.send = (message, callback) => { sent.push(message); callback?.(); };
+      const child = new EventEmitter();
+      child.pid = 22;
+      child.unref = () => {};
+      let spawnedEnv;
+      let spawnCount = 0;
+      const owner = startPosixOwner({
+        command: "cargo.exe", args: ["test"], cwd: "/tmp/repo", cleanupBudgetMs: 5000, nonce: "env-nonce", awaitEnv: true,
+      }, {
+        parent,
+        spawnCommand: (_command, _args, options) => {
+          spawnCount += 1;
+          spawnedEnv = options.env;
+          return child;
+        },
+        openLog: () => 7,
+        closeLog: () => {},
+        killGroup: () => {},
+        groupAlive: () => false,
+        persist: () => {},
+      });
+      assert.equal(spawnCount, 0, "must wait for IPC env before spawning child");
+      assert.deepEqual(sent, [{ type: "ready", nonce: "env-nonce" }]);
+      const childEnv = {
+        NODE_COMPILE_CACHE: "C:\\t\\termal\\node-compile-cache",
+        WSLENV: "TEMP:NODE_COMPILE_CACHE",
+      };
+      parent.emit("message", { type: "env", nonce: "env-nonce", env: childEnv });
+      // Duplicate env after spawn must be ignored.
+      parent.emit("message", { type: "env", nonce: "env-nonce", env: { IGNORED: "1" } });
+      assert.equal(spawnCount, 1);
+      assert.deepEqual(spawnedEnv, childEnv);
+      child.emit("spawn");
+      child.emit("exit", 0, null);
+      const result = await owner.finish("joined");
+      assert.equal(result.code, 0);
+      assert.equal(result.interrupted, false);
+      assert.equal(result.cleanup.state, "reaped");
+    }
+
+    for (const failureMode of [
+      "interrupt",
+      "wrong-nonce",
+      "array-env",
+      "empty-key",
+      "equals-key",
+      "non-string-value",
+      "nul-value",
+    ]) {
+      const parent = new EventEmitter();
+      parent.connected = true;
+      parent.pid = 1;
+      parent.env = { NODE_COMPILE_CACHE: "/tmp/termal/node-compile-cache" };
+      parent.disconnect = () => { parent.connected = false; parent.emit("disconnect"); };
+      parent.send = (_message, callback) => callback?.();
+      let spawnCount = 0;
+      const persisted = [];
+      const owner = startPosixOwner({
+        command: "cargo.exe", args: ["test"], cwd: "/tmp/repo", cleanupBudgetMs: 5000, nonce: "env-nonce", awaitEnv: true,
+      }, {
+        parent,
+        spawnCommand: () => { spawnCount += 1; return new EventEmitter(); },
+        openLog: () => 7,
+        closeLog: () => {},
+        killGroup: () => {},
+        groupAlive: () => false,
+        persist: (entry) => persisted.push(entry),
+      });
+      if (failureMode === "interrupt") {
+        parent.emit("message", { type: "interrupt", reason: "cancelled before env" });
+        // A late env arriving after shutdown started must be ignored.
+        parent.emit("message", { type: "env", nonce: "env-nonce", env: { FOO: "bar" } });
+      } else if (failureMode === "wrong-nonce") {
+        parent.emit("message", { type: "env", nonce: "wrong-nonce", env: { FOO: "bar" } });
+      } else if (failureMode === "array-env") {
+        parent.emit("message", { type: "env", nonce: "env-nonce", env: ["FOO=bar"] });
+      } else if (failureMode === "empty-key") {
+        parent.emit("message", { type: "env", nonce: "env-nonce", env: { "": "bar" } });
+      } else if (failureMode === "equals-key") {
+        parent.emit("message", { type: "env", nonce: "env-nonce", env: { "A=B": "bar" } });
+      } else if (failureMode === "non-string-value") {
+        parent.emit("message", { type: "env", nonce: "env-nonce", env: { BAD: { nested: true } } });
+      } else {
+        parent.emit("message", { type: "env", nonce: "env-nonce", env: { SECRET: "top\0secret" } });
+      }
+      const result = await owner.finish("joined");
+      assert.equal(spawnCount, 0, "must never spawn child on pre-env stop or invalid env");
+      assert.equal(result.code, 1);
+      assert.equal(result.cleanup.state, "reaped");
+      assert.deepEqual(persisted, [result]);
+      if (failureMode === "interrupt") {
+        assert.equal(result.interrupted, true);
+        assert.equal(result.cleanup.trigger, "cancelled before env");
+      } else {
+        assert.equal(result.interrupted, false);
+        assert.equal(result.cleanup.trigger, "invalid-env");
+        assert.match(result.error, /invalid process owner environment/u);
+        assert.equal(JSON.stringify(persisted).includes("top"), false);
+      }
+    }
+
+    // A synchronous spawnCommand throw must settle as a redacted spawn-failure
+    // ledger without leaking secret values from the thrown message.
+    {
+      const parent = new EventEmitter();
+      parent.connected = true;
+      parent.pid = 1;
+      parent.env = { NODE_COMPILE_CACHE: "/tmp/termal/node-compile-cache" };
+      parent.disconnect = () => { parent.connected = false; parent.emit("disconnect"); };
+      parent.send = (_message, callback) => callback?.();
+      const persisted = [];
+      const owner = startPosixOwner({
+        command: "cargo.exe", args: ["test"], cwd: "/tmp/repo", cleanupBudgetMs: 5000, nonce: "env-nonce", awaitEnv: true,
+      }, {
+        parent,
+        spawnCommand: () => {
+          throw Object.assign(new TypeError("invalid env secret-token-value"), { code: "ERR_INVALID_ARG_VALUE" });
+        },
+        openLog: () => 7,
+        closeLog: () => {},
+        killGroup: () => {},
+        groupAlive: () => false,
+        persist: (entry) => persisted.push(entry),
+      });
+      parent.emit("message", { type: "env", nonce: "env-nonce", env: { FOO: "bar" } });
+      const result = await owner.finish("joined");
+      assert.equal(result.code, 1);
+      assert.equal(result.interrupted, false);
+      assert.equal(result.cleanup.state, "reaped");
+      assert.equal(result.cleanup.trigger, "spawn-failure");
+      assert.equal(result.error, "process owner failed to spawn command (ERR_INVALID_ARG_VALUE)");
+      assert.equal(JSON.stringify(persisted).includes("secret-token-value"), false);
+    }
+  });
   });
 
   test("focused lifecycle: failed stall and resume saves recover without more output and allow episode two", async (t) => {
@@ -800,7 +1774,10 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
           ownedCommand: (command, args, options) => {
             if (options.log.endsWith("next.log")) return runOwnedCommand(command, args, options);
             ownerSignal = options.signal;
-            return runOwnedCommand(command, args, options, {
+            return runOwnedCommand(command, args, {
+              ...options,
+              env: { ...options.env, NODE_COMPILE_CACHE: "/tmp/termal-fixture-cache" },
+            }, {
               platform: "linux",
               spawnOwner: (_program, ownerArgs) => {
                 const { nonce, ledger } = json(ownerArgs.at(-1));
@@ -809,7 +1786,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
                 owner.connected = true;
                 owner.stderr = new PassThrough();
                 owner.send = (_message, callback) => callback();
-                const result = { nonce, code: stalled ? 0 : 7, signal: null, interrupted: false,
+                const result = { nonce, code: stalled ? 0 : 7, signal: null, pid: 3, interrupted: false,
                   cleanup: { state: "reaped", trigger: "command-exit", pids: [] } };
                 const finish = () => owner.emit("message", { type: "finished", nonce, result });
                 queueMicrotask(() => {

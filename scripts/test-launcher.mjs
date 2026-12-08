@@ -1945,11 +1945,13 @@ export async function executeRun(runDir, env = process.env, {
       // Only adopt running after the durable proposed record fits. Refusal
       // before this point leaves this unspawned stage unrun.
       Object.assign(entry, running);
-      const stageEnv = tempStorage.windowsInteropPaths && /\.exe$/iu.test(stage.command)
+      const wslWindowsInteropStage = Boolean(tempStorage.windowsInteropPaths) && /\.exe$/iu.test(stage.command);
+      const stageEnv = wslWindowsInteropStage
         ? applyTestTempEnvironment({ ...childEnv }, tempStorage, process.platform, { wslWindowsInterop: true })
         : childEnv;
       const settings = {
         cwd: stage.cwd, env: stageEnv, log: entry.log,
+        ...(wslWindowsInteropStage ? { ownerEnv: childEnv } : {}),
         dartBatch: stage.name === "focused" && !request.full && /\.bat$/iu.test(stage.command) &&
           isSdkBatchTest(stage.command, stage.args),
       };
