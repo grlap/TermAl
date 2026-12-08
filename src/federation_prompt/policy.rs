@@ -13,7 +13,7 @@ use crate::federation_identity::{
 use crate::federation_link::federation_stale_link;
 use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::federation_mutations::FederationMutationContext;
-use crate::federation_prompt_policy_current::{
+use crate::federation_prompt::policy_current::{
     federation_prompt_creation_replay, federation_prompt_target_placement_locked,
 };
 use crate::federation_registry::federation_next_generation;

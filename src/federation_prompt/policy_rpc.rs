@@ -10,11 +10,11 @@ use crate::federation_identity::{
 };
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
-use crate::federation_prompt_policy::{
+use crate::federation_prompt::policy::{
     FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
     FederationPromptPermissions, FederationPromptScope, federation_prompt_uuid,
 };
-use crate::federation_prompt_policy_current::{
+use crate::federation_prompt::policy_current::{
     federation_prompt_creation_replay, federation_prompt_link_scope,
     federation_prompt_observation_now, federation_prompt_permission_current_locked,
     federation_prompt_scope_current_locked,

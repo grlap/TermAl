@@ -1061,21 +1061,9 @@ use federation_mailbox::{
 mod federation_registry;
 #[cfg(test)]
 use federation_registry::*;
-mod federation_prompt_policy;
+mod federation_prompt;
 #[cfg(test)]
-use federation_prompt_policy::*;
-mod federation_prompt_policy_current;
-#[cfg(test)]
-use federation_prompt_policy_current::*;
-mod federation_prompt_policy_rpc;
-#[cfg(test)]
-use federation_prompt_policy_rpc::*;
-mod federation_prompt_admission;
-#[cfg(test)]
-use federation_prompt_admission::*;
-mod federation_prompt_operator;
-#[cfg(test)]
-use federation_prompt_operator::*;
+use federation_prompt::*;
 mod remote_prompt_projection;
 #[cfg(test)]
 use remote_prompt_projection::*;

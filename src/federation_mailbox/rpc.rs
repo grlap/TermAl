@@ -7,7 +7,7 @@ use crate::federation_entrypoints_protocol::federation_binding_unknown_outcome;
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::errors::federation_mailbox_read_advice;
 use crate::federation_mailbox::protocol::FEDERATION_MAILBOX_RESPONSE_BYTES;
-use crate::federation_prompt_policy_rpc::federation_prompt_policy_unknown_outcome;
+use crate::federation_prompt::federation_prompt_policy_unknown_outcome;
 use crate::federation_rpc::FederationRpcRoute;
 use crate::host_utilization;
 use crate::remote_prompt_projection::REMOTE_PROMPT_STATUS_BYTES;

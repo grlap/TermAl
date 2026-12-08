@@ -22,7 +22,7 @@ use crate::federation_mailbox::{
     FEDERATION_MAILBOX_REQUEST_BYTES, FederationMailboxOperation, FederationParticipationCommand,
     federation_mailbox_unknown_outcome, federation_mailbox_verified_error,
 };
-use crate::federation_prompt_policy_rpc::{
+use crate::federation_prompt::{
     FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
     federation_prompt_policy_unknown_outcome,
 };

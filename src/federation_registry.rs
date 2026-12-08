@@ -11,7 +11,7 @@ use crate::federation_identity::{
 use crate::federation_mailbox::{FederationMailboxParticipant, FederationMailboxReference};
 use crate::federation_onboarding::FederationOnboardingData;
 use crate::federation_placement::FederationPlacement;
-use crate::federation_prompt_policy::FederationPromptPermissions;
+use crate::federation_prompt::FederationPromptPermissions;
 use crate::federation_requalification::FederationRequalification;
 use crate::wire::ApiError;
 use anyhow::{Result, anyhow};

@@ -10,17 +10,19 @@ use crate::federation_identity::{
     FederationHostIdentity, FederationRole, FederationSessionIdentity,
 };
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_prompt_policy::{
+use crate::federation_prompt::policy::{
     FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
     FederationPromptPermissions, federation_prompt_uuid,
 };
-use crate::federation_prompt_policy_current::{
+use crate::federation_prompt::policy_current::{
     FederationPromptFreshness, federation_prompt_dispatch_policy_locked,
     federation_prompt_identity_from_value, federation_prompt_link_scope,
     federation_prompt_observation_now, federation_prompt_permission_current_locked,
     federation_prompt_scope_current_locked, federation_prompt_scope_from_basis,
 };
-use crate::federation_prompt_policy_rpc::{FederationPromptPolicyOperation, federation_prompt_now};
+use crate::federation_prompt::policy_rpc::{
+    FederationPromptPolicyOperation, federation_prompt_now,
+};
 use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
 use crate::federation_runtime::FederationPeerHandle;
 use crate::remote_prompt_authority;
