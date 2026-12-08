@@ -21,8 +21,10 @@ use crate::federation_mailbox_protocol::{
     FederationMailboxParticipant, FederationMailboxRequest, FederationMailboxResponse,
     federation_mailbox_protocol,
 };
-use crate::mailbox_status_text::mailbox_current_status_summary_with_cause;
-use crate::mailboxes::{MailboxAppendResult, MailboxMessage, mailbox_api_error};
+use crate::mailboxes::{
+    MailboxAppendResult, MailboxMessage, mailbox_api_error,
+    mailbox_current_status_summary_with_cause,
+};
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -47,7 +47,7 @@ use crate::engram_source_observation_removal::source_observation_removal_set;
 use crate::engram_source_roots::engram_end_orphaned_work_source_roots;
 use crate::federation_mailbox_protocol::new_federation_native_creation_id;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
-use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::detach_retained_session_messages;
 use crate::opencode::OPENCODE_CONFIG_AUTO;
 use crate::paths::{

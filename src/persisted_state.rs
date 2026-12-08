@@ -62,7 +62,7 @@ use crate::federation_mailbox_protocol::{
 };
 use crate::federation_registry::FederationState;
 use crate::gemini::GeminiConversationState;
-use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{build_message_positions, normalize_prompt_history};
 use crate::opencode::{
     normalize_opencode_effort, normalize_opencode_mode, normalize_opencode_model,

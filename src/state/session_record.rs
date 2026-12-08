@@ -23,7 +23,7 @@ use crate::federation_mailbox_protocol::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::gemini::GeminiConversationState;
 use crate::human_prompts::HumanPromptTurn;
-use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{build_message_positions, sync_retained_transcript_metadata};
 use crate::persisted_state::validate_remote_proxy_identity;
 use crate::project_environment::AppliedProjectEnvironment;

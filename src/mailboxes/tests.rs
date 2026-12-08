@@ -2,8 +2,8 @@
 //!
 //! This child module owns store-level persistence, idempotency, writer-admission,
 //! dispatch-finalization, and lifecycle-transition tests. Production mailbox API
-//! behavior remains in `mailboxes/`; keep the tests' access inside that module
-//! through this `#[path]` child (`pub(super)` at most in the module's files)
+//! behavior remains in the module's other files; keep the tests' access inside
+//! that module through this child (`pub(super)` at most in the module's files)
 //! rather than widening visibility further for tests.
 
 use super::*;
@@ -19,14 +19,12 @@ use crate::federation_link::federation_stale_link;
 use crate::mailbox_relay_routes::{
     NATIVE_MAILBOX_RELAY_PEER_UNAVAILABLE, mailbox_relay_current_status_unavailable,
 };
-use crate::mailbox_status_text::mailbox_current_status_unavailable_text;
 use crate::persist::{
     sqlite_state_writer_issued_tickets, wait_for_sqlite_state_writer_issued_tickets,
 };
 use crate::test_temp_root::TestTempRoot;
 use std::sync::mpsc;
 
-#[path = "tests/mailbox_continuation_migration.rs"]
 mod continuation_migration;
 
 struct MailboxTestRoot;

@@ -1006,7 +1006,7 @@ Set `TERMAL_TEST_CARGO` to an executable name or path to force a different
 toolchain. Extra arguments are passed through to `cargo test`, for example:
 
 ```bash
-scripts/test-rust.sh mailbox_store_tests
+scripts/test-rust.sh mailboxes::tests
 ```
 
 The wrapper's `TERMAL_TEST_FD_LIMIT` is a **test-harness** policy, not the

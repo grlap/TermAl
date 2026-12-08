@@ -7,10 +7,10 @@
 use crate::delegations::{
     DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, reserved_delegation_review_message,
 };
-use crate::mailbox_status_text::mailbox_wake_state_sentence;
 use crate::mailbox_test_request_custody::{
     mailbox_test_payload_from_row, mailbox_test_scope_from_row,
 };
+use crate::mailboxes::status_text::mailbox_wake_state_sentence;
 use crate::mailboxes::{
     MAX_MAILBOX_BODY_BYTES, MAX_MAILBOX_METADATA_BYTES, MailboxAppendInput,
     MailboxIdempotencyRecord, MailboxMessage, MailboxParticipant, MailboxStoreError,

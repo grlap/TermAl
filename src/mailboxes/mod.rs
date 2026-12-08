@@ -13,26 +13,24 @@ after that worker shuts down.
 // This file is the module's parent. It keeps the limits, the message,
 // request and error types, the store's struct and its guards. The session
 // side, the HTTP handlers and the store's operations live in child modules,
-// split from the former single mailboxes.rs. The cfg(test) imports below
-// are what the store tests (mailboxes_store_tests.rs, `use super::*`) take
-// from this file's scope.
+// split from the former single mailboxes.rs. Five more children were files
+// beside it, named mailbox_*.rs: append_wake (the local wake after an
+// append), acknowledged_wake (a wake kept across its acknowledgement),
+// continuation_coverage (proofs that a continuation is fulfilled),
+// current_status (the exact read's status projection) and status_text (its
+// wording). The cfg(test) imports below are what the store tests
+// (tests.rs, `use super::*`) take from this file's scope.
 
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor_reservations::FederationExecutorReservationCache;
 use crate::federation_mailbox_local_history::NativeMailboxRouteMiss;
 use crate::federation_mailbox_reads::{FederationMailboxClientRead, FederationMailboxReadCache};
-use crate::mailbox_acknowledged_wake::MailboxWakeBoundary;
-use crate::mailbox_current_status::MailboxMessageCurrentStatus;
-#[cfg(test)]
-use crate::mailbox_current_status::mailbox_current_status_unavailable;
 use crate::mailbox_relay_dispatch::MailboxRelayDrainOwner;
 use crate::mailbox_relay_errors::MailboxRelayHomeRpcFailures;
 use crate::mailbox_relay_wakes::MailboxRelayHomeWakeRefusals;
-use crate::mailbox_status_text::mailbox_send_receipt_note;
-#[cfg(test)]
-use crate::mailbox_status_text::mailbox_wake_state_sentence;
 use crate::mailbox_test_request::MailboxTestPayload;
 use crate::mailbox_test_request_custody::MailboxTestSenderScope;
+use crate::mailboxes::current_status::MailboxMessageCurrentStatus;
 use crate::persist::SqliteStateWriterAdmission;
 #[cfg(test)]
 use crate::persist::{
@@ -52,8 +50,13 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+mod acknowledged_wake;
 mod api;
+mod append_wake;
+mod continuation_coverage;
+mod current_status;
 mod send;
+mod status_text;
 mod store_admission;
 mod store_append;
 mod store_delivery;
@@ -65,9 +68,21 @@ mod wake_queue;
 mod wake_recovery;
 
 // What the rest of termal uses from the child modules.
+pub(crate) use self::acknowledged_wake::{
+    MailboxWakeBoundary, rewrite_queued_wake_as_continuation,
+};
 pub(crate) use self::api::{
     acknowledge_mailbox, list_mailboxes_api, mailbox_api_error, mailbox_id_echo, read_mailbox,
     read_mailbox_message, send_mailbox_message, submit_delegation_review_result,
+};
+pub(crate) use self::continuation_coverage::{
+    MailboxContinuationCoverage, note_mailbox_continuation_boundary,
+};
+pub(crate) use self::current_status::{
+    attach_mailbox_message_current_status, mailbox_current_status_unavailable,
+};
+pub(crate) use self::status_text::{
+    mailbox_current_status_summary_with_cause, mailbox_relay_current_status_summary,
 };
 pub(crate) use self::store_rows::{
     begin_mailbox_write, mailbox_message_for_idempotency_key, mailbox_message_from_row,
@@ -79,7 +94,7 @@ pub(crate) use self::wake_queue::mailbox_notification_text;
 
 // The test tree reaches the children's items through the crate root.
 #[cfg(test)]
-pub(crate) use self::{api::*, store_rows::*};
+pub(crate) use self::{api::*, continuation_coverage::*, status_text::*, store_rows::*};
 
 pub(crate) const MAX_MAILBOX_BODY_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_MAILBOX_METADATA_BYTES: usize = 4 * 1024;
@@ -207,7 +222,7 @@ pub(crate) struct MailboxAppendReceipt {
 impl MailboxAppendReceipt {
     /// This receipt with its line, written for the id it carries now.
     pub(crate) fn with_receipt_note(mut self) -> Self {
-        self.receipt_note = Some(mailbox_send_receipt_note(
+        self.receipt_note = Some(status_text::mailbox_send_receipt_note(
             &self.notification_disposition,
             &self.message_id,
             self.duplicate,
@@ -539,5 +554,4 @@ pub(crate) fn mailbox_preview(body: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../mailboxes_store_tests.rs"]
-mod mailbox_store_tests;
+mod tests;

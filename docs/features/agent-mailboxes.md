@@ -564,7 +564,7 @@ the cause and both summaries report a later verified remote wake. Pending
 or unavailable evidence remains explicit; an acknowledgement alone never
 becomes evidence of provider handoff. This read-time wording changes no
 stored disposition or immutable send receipt.
-`src/mailbox_status_text.rs` owns the state sentences, send-receipt wording
+`src/mailboxes/status_text.rs` owns the state sentences, send-receipt wording
 and current-status observation/acknowledgement formatting. The domain cause
 producer supplies the remote wake clause. The API, tools, CLI and UI use
 the returned strings; native relay progress retains its separate contract.

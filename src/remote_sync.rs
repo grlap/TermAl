@@ -29,7 +29,7 @@ use crate::ids::LocalProjectId;
 use crate::ids::LocalSessionId;
 use crate::ids::RemoteProjectId;
 use crate::ids::RemoteSessionId;
-use crate::mailbox_continuation_coverage::MailboxContinuationCoverage;
+use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{
     build_message_positions, normalize_prompt_history, prompt_history_from_messages,
 };

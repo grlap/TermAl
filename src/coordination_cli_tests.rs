@@ -13,7 +13,7 @@
 use super::*;
 use crate::Mode;
 use crate::delegation_mcp::tests::spawn_test_mcp_http_server;
-use crate::mailbox_status_text::mailbox_send_receipt_note;
+use crate::mailboxes::mailbox_send_receipt_note;
 use crate::test_temp_root::TestTempRoot;
 
 #[test]

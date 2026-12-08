@@ -5,9 +5,9 @@
 // a wake is queued (wake_queue.rs). New file, split from mailboxes.rs.
 
 use crate::engram_control_mode::dispatch_queue_position;
-use crate::mailbox_acknowledged_wake::rewrite_queued_wake_as_continuation;
 use crate::mailbox_relay_dispatch::mailbox_relay_admission_held;
 use crate::mailbox_relay_protocol::MailboxRelayLocator;
+use crate::mailboxes::acknowledged_wake::rewrite_queued_wake_as_continuation;
 use crate::mailboxes::wake_queue::mailbox_notification_text;
 use crate::mailboxes::{FrontMailboxHead, FrontMailboxRevalidation, MailboxWakeupRecovery};
 use crate::queued_prompt_durability::queued_prompt_has_durability_hold;

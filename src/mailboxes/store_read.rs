@@ -5,7 +5,7 @@
 // the row helpers it uses (store_rows.rs). New file, split from mailboxes.rs.
 
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
-use crate::mailbox_current_status::attach_mailbox_message_current_status;
+use crate::mailboxes::current_status::attach_mailbox_message_current_status;
 use crate::mailboxes::store_rows::{
     begin_mailbox_write, mailbox_message_from_row, mailbox_processed_through,
     mailbox_sqlite_write_error, mailbox_summaries_for_session, mailbox_summaries_in_scope,

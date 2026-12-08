@@ -7,16 +7,16 @@ Owns:
 - the acknowledgement-time refresh of covered queued wakes (both the receipt
   and the legacy numeric acknowledgement routes);
 - the store read of one wake's boundary row, which dispatch-time revalidation
-  in `mailboxes/wake_recovery.rs` uses to tell an owed continuation from a wake
+  in `wake_recovery.rs` uses to tell an owed continuation from a wake
   a handoff already covered.
 
 Does not own:
 - the decision to drop or keep a queue head at dispatch time, which stays in
-  `revalidate_front_mailbox_wakeup_for_session` (`mailboxes/wake_recovery.rs`);
+  `revalidate_front_mailbox_wakeup_for_session` (`wake_recovery.rs`);
 - delivery, failure recovery, restart reconciliation or Stop handling.
 
-New beside `mailboxes.rs`; it replaces the acknowledgement-time removal of
-covered wakes that lived there.
+It replaces the acknowledgement-time removal of covered wakes, which lived in
+the former single `mailboxes.rs`.
 */
 
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;

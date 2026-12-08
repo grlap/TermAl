@@ -9,7 +9,6 @@ use crate::federation_mailbox_namespace::native_mailbox_local_target_error;
 use crate::federation_mailbox_protocol::federation_mailbox_root_locked;
 use crate::federation_mailbox_rpc::federation_mailbox_unknown_outcome;
 use crate::federation_runtime::FederationPeerHandle;
-use crate::mailbox_current_status::mailbox_current_status_unavailable;
 use crate::mailbox_relay_errors::native_mailbox_home_association_missing;
 use crate::mailbox_relay_protocol::{
     MailboxRelayAppend, MailboxRelayConversation, MailboxRelayDescriptor, MailboxRelayHome,
@@ -22,6 +21,7 @@ use crate::mailbox_test_request_custody::MailboxTestSendCustody;
 use crate::mailboxes::{
     AcknowledgeMailboxRequest, MailboxAppendReceipt, MailboxMessage, MailboxReadResponse,
     MailboxSummary, ReadMailboxRequest, SendMailboxMessageRequest, mailbox_api_error,
+    mailbox_current_status_unavailable,
 };
 use crate::state::AppState;
 use crate::turns::RemoteTransport;

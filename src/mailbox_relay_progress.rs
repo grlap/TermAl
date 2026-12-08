@@ -1,6 +1,7 @@
 // Read-only native relay observations, split from the exact-message projection
-// in mailbox_current_status.rs and the relay routes/RPC. Owns no queue mutation,
-// receipt, acknowledgement, retry, provider dispatch or custody authority.
+// in mailboxes/current_status.rs and the relay routes/RPC. Owns no queue
+// mutation, receipt, acknowledgement, retry, provider dispatch or custody
+// authority.
 
 use crate::api::run_blocking_api;
 use crate::engram_control_mode::{
@@ -15,8 +16,9 @@ use crate::mailbox_relay_protocol::{
 };
 use crate::mailbox_relay_rpc::MailboxRelayAuthority;
 use crate::mailbox_relay_wakes::{MailboxRelayWakeSegment, mailbox_relay_bounded_reason};
-use crate::mailbox_status_text::mailbox_relay_current_status_summary;
-use crate::mailboxes::{MailboxMessage, MailboxStore, mailbox_api_error};
+use crate::mailboxes::{
+    MailboxMessage, MailboxStore, mailbox_api_error, mailbox_relay_current_status_summary,
+};
 use crate::queued_prompt_durability::queued_prompt_held_for_durability;
 use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{AppState, StateInner};

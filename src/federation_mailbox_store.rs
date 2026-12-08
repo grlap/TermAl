@@ -5,12 +5,11 @@
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::federation_mailbox_authority::FederationMailboxAuthority;
 use crate::federation_mailbox_protocol::FederationMailboxParticipant;
-use crate::mailbox_current_status::attach_mailbox_message_current_status;
 use crate::mailboxes::{
-    MailboxMessage, MailboxStore, MailboxStoreErrorKind, MailboxSummary, begin_mailbox_write,
-    mailbox_message_from_row, mailbox_participant_key, mailbox_store_error,
-    mailbox_summaries_for_session_with_empty, require_mailbox_read_participant,
-    upsert_mailbox_participant,
+    MailboxMessage, MailboxStore, MailboxStoreErrorKind, MailboxSummary,
+    attach_mailbox_message_current_status, begin_mailbox_write, mailbox_message_from_row,
+    mailbox_participant_key, mailbox_store_error, mailbox_summaries_for_session_with_empty,
+    require_mailbox_read_participant, upsert_mailbox_participant,
 };
 use crate::turns::stamp_now;
 use anyhow::{Context, Result, anyhow};

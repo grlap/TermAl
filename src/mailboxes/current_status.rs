@@ -3,15 +3,14 @@
 // a remote home that cannot answer is reported.
 // Owns: MailboxMessageCurrentStatus, attach_mailbox_message_current_status and
 // mailbox_current_status_unavailable.
-// Does not own: the wording (src/mailbox_status_text.rs), the store reads that
-// call it, or the routes (src/mailboxes/api.rs, src/mailbox_relay_routes.rs).
-// New module beside src/mailboxes.rs, written with this change.
+// Does not own: the wording (status_text.rs), the store reads that call it,
+// or the routes (api.rs, src/mailbox_relay_routes.rs).
 
 use crate::mailbox_relay_progress::MailboxRelayProgress;
-use crate::mailbox_status_text::{
+use crate::mailboxes::MailboxMessage;
+use crate::mailboxes::status_text::{
     mailbox_current_status_summary, mailbox_current_status_unavailable_text,
 };
-use crate::mailboxes::MailboxMessage;
 use crate::queue_pause_reason::QueuePauseReason;
 use crate::wire::ApiError;
 use anyhow::{Context, Result};

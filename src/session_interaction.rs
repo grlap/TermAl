@@ -37,7 +37,7 @@
 
 use crate::engram_control_mode::ordinary_queue_entry_is_runnable;
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::mailbox_continuation_coverage::note_mailbox_continuation_boundary;
+use crate::mailboxes::note_mailbox_continuation_boundary;
 use crate::messages::message_index_on_record;
 use crate::persisted_state::session_flag_is_false;
 use crate::prompt_delivery::{

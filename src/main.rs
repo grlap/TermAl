@@ -1175,7 +1175,6 @@ use federation_mailbox_bridge::*;
 mod federation_mailbox_alias;
 #[cfg(test)]
 use federation_mailbox_alias::*;
-mod mailbox_append_wake;
 
 mod federation_registry;
 #[cfg(test)]
@@ -1826,19 +1825,11 @@ mod coordination_persist;
 use coordination_persist::*;
 mod mailboxes;
 use mailboxes::*;
-mod mailbox_status_text;
-#[cfg(test)]
-use mailbox_status_text::*;
-mod mailbox_current_status;
 
 mod mailbox_relay_progress;
 #[cfg(test)]
 use mailbox_relay_progress::*;
-mod mailbox_acknowledged_wake;
 
-mod mailbox_continuation_coverage;
-#[cfg(test)]
-use mailbox_continuation_coverage::*;
 mod coordination_board;
 #[cfg(test)]
 use coordination_board::*;

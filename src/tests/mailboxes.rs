@@ -2338,7 +2338,7 @@ async fn acknowledgement_keeps_the_queued_wake_and_rewrites_its_text() {
 
 // A zero-unread head is dropped only when the row's delivery record shows a
 // handoff already covered its boundary; an acknowledgement alone keeps it
-// (see `mailbox_acknowledged_wake.rs`). No production path is known to leave
+// (see `mailboxes/acknowledged_wake.rs`). No production path is known to leave
 // a non-retained queued head over a delivered row, so this branch is
 // defensive and the delivery record is written directly.
 #[test]
