@@ -8,10 +8,9 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_root_authority::engram_authority_work_unresolved;
-use crate::engram_unadmitted_capture::{EngramRuntimeClosingJob, EngramRuntimeClosingScope};
-use crate::engram_unadmitted_delivery::{
-    EngramRuntimeObservationReport, runtime_observation_row_contains,
-    runtime_observation_session_row,
+use crate::engram_unadmitted::{
+    EngramRuntimeClosingJob, EngramRuntimeClosingScope, EngramRuntimeObservationReport,
+    runtime_observation_row_contains, runtime_observation_session_row,
 };
 use crate::messages::push_message_on_record;
 use crate::state::{AppState, SessionRecord, StateInner, StateMutexGuard};

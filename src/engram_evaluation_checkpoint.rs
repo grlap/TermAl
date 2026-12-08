@@ -9,12 +9,10 @@ use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramExecutionSourceB
 use crate::engram_named_root::{EngramNamedRootState, EngramRootCapture, EngramSourceRootState};
 use crate::engram_source_id::EngramSourceId;
 use crate::engram_source_roots::EngramBasisPlace;
-use crate::engram_unadmitted_capture::{
+use crate::engram_unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope, EngramRuntimeObservedTurn,
-    EngramRuntimeOpeningRoot, unadmitted_observation_timestamp,
-};
-use crate::engram_unadmitted_lifecycle::{
-    ordinary_runtime_observation_enabled, runtime_observation_opening_root,
+    EngramRuntimeOpeningRoot, ordinary_runtime_observation_enabled,
+    runtime_observation_opening_root, unadmitted_observation_timestamp,
 };
 use crate::state::{AppState, StateInner};
 use serde::{Deserialize, Serialize};

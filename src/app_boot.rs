@@ -59,7 +59,7 @@ use crate::engram_host_adapter::TEST_ENGRAM_BOOT_BUDGET_CLOCK;
 #[cfg(test)]
 use crate::engram_host_adapter::TEST_ENGRAM_BOOT_TRANSPORT;
 use crate::engram_host_launch::engram_host_workdir;
-use crate::engram_unadmitted_worker::EngramRuntimeObservationLifetime;
+use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
 use crate::host_utilization;

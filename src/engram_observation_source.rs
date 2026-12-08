@@ -13,9 +13,8 @@ use crate::engram_source_id::EngramSourceId;
 use crate::engram_source_observation_protocol::EngramMeasuredBaseline;
 use crate::engram_source_owner::{engram_source_owner_observe_with, engram_source_owner_run};
 use crate::engram_source_roots::{EngramBasisPlace, engram_source_root_common_dir};
-use crate::engram_unadmitted_capture::EngramRuntimeClosingScope;
-use crate::engram_unadmitted_observation::{
-    ENGRAM_OBSERVATION_MAX_SOURCE_BYTES, engram_observation_text,
+use crate::engram_unadmitted::{
+    ENGRAM_OBSERVATION_MAX_SOURCE_BYTES, EngramRuntimeClosingScope, engram_observation_text,
 };
 #[cfg(test)]
 use crate::source_capture::SourceBasisRefusal;

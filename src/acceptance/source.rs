@@ -20,7 +20,7 @@ use crate::engram_source_command::{
 };
 use crate::engram_source_id::EngramSourceId;
 use crate::engram_source_roots::{EngramBasisPlace, engram_source_root_common_dir};
-use crate::engram_unadmitted_observation::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
+use crate::engram_unadmitted::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::source_capture::bounded_source_capture;
 use crate::state::AppState;

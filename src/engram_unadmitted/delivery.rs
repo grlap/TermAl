@@ -3,7 +3,7 @@
 // admission, recovery holds, prompt dispatch or runtime control. Every call
 // belongs off StateInner: the observation worker or naming's acknowledgement
 // readback, never a turn's critical path.
-// New module beside engram_unadmitted_capture.rs.
+// New module beside capture.rs.
 
 use crate::engram_control_non_application::EngramInvocationApplication;
 use crate::engram_host_adapter::{
@@ -16,11 +16,11 @@ use crate::engram_source_observation_protocol::{
     EngramInterTurnOccurrence, EngramObservedSourceChange, EngramSourceObservationReceipt,
 };
 use crate::engram_store_transient::{engram_store_readiness_open_kind, engram_store_transient};
-use crate::engram_unadmitted_capture::{
+use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeObservedTurn, prepare_runtime_observations,
     unadmitted_observation_timestamp,
 };
-use crate::engram_unadmitted_observation::EngramObservedCheck;
+use crate::engram_unadmitted::observation::EngramObservedCheck;
 use crate::persist::open_sqlite_state_read_connection;
 use anyhow::Result;
 use rusqlite::OptionalExtension;

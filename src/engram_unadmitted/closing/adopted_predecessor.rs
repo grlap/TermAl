@@ -7,11 +7,11 @@ use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramControlRequest, EngramTransportError, parse_engram_result};
 use crate::engram_named_root::EngramNamedRootReadResponse;
 use crate::engram_root_authority::engram_authority_work_unresolved;
-use crate::engram_unadmitted_capture::{
+use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,
     EngramRuntimeClosingSource, unadmitted_observation_timestamp,
 };
-use crate::engram_unadmitted_delivery::EngramRuntimeObservationReport;
+use crate::engram_unadmitted::delivery::EngramRuntimeObservationReport;
 use crate::state::{AppState, StateInner};
 use anyhow::Result;
 use serde_json::json;

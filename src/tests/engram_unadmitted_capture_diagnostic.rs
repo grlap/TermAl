@@ -1,5 +1,5 @@
 // Owns the tests of the closing capture's test-build diagnostic line
-// (`unadmitted_capture_diagnostic`, src/engram_unadmitted_closing.rs). The
+// (`unadmitted_capture_diagnostic`, src/engram_unadmitted/closing.rs). The
 // line is printed only for an attempt worth reading about: one whose source
 // measurement failed, or one that took longer than its capture budget. It
 // keeps the attempt, elapsed and budget fields that diagnosed a capture

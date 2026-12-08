@@ -23,7 +23,7 @@ use crate::engram_source_roots::{
     acknowledge_engram_source_root_notices_locked, refresh_engram_source_root_notices_locked,
     refresh_engram_source_root_prompt_locked,
 };
-use crate::engram_unadmitted_lifecycle::mark_runtime_observation_source_uncertain;
+use crate::engram_unadmitted::mark_runtime_observation_source_uncertain;
 use crate::federation_executor::{
     FederationExecutorHandoffIdentity, federation_executor_target_locked,
 };

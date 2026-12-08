@@ -10,8 +10,8 @@ use crate::engram_source_observation_protocol::{
     EngramObservedSourceChange,
 };
 use crate::engram_turn_checks::EngramVerificationKind;
-use crate::engram_unadmitted_delivery::EngramRuntimeObservationEnvelope;
-use crate::engram_unadmitted_observation::{
+use crate::engram_unadmitted::EngramRuntimeObservationEnvelope;
+use crate::engram_unadmitted::{
     EngramObservedCheck, EngramObservedCheckResult, EngramUnadmittedObservationBasis,
     engram_observed_check_request, engram_source_sighting_request, engram_unadmitted_turn_request,
 };

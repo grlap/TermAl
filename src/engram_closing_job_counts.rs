@@ -3,7 +3,7 @@
 // One pass borrows jobs under StateInner; no store access or job cloning occurs.
 
 use crate::api::run_blocking_api;
-use crate::engram_unadmitted_worker::ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS;
+use crate::engram_unadmitted::ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS;
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
@@ -41,8 +41,9 @@ struct ClosingJobReasons {
 impl ClosingJobReasons {
     fn count(&mut self, message: &str, attempts: u32) {
         // Both scope-change producers emit this constant prefix:
-        // EngramRuntimeClosingScope::require_current (unadmitted_capture) and
-        // runtime_observation_scope_changed (unadmitted_closing).
+        // EngramRuntimeClosingScope::require_current
+        // (engram_unadmitted/capture.rs) and runtime_observation_scope_changed
+        // (engram_unadmitted/closing.rs).
         if message.starts_with("not reported: scope changed; pinned [") {
             self.focus_scope_changed += 1;
         // Closing's Legacy(ConfiguredGitFilters) error uses this exact Display

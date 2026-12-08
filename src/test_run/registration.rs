@@ -178,7 +178,7 @@ pub(crate) struct TestRunRegistration {
     pub(crate) retired_check_disposition: Option<AcceptanceRetiredCheckReceipt>,
     // The Settled record's notice was put in the owning session's pending
     // lines, which live in memory only, and no accepted prompt has carried
-    // it yet; a load presents it again (src/engram_received_check_notice.rs).
+    // it yet; a load presents it again (src/engram_unadmitted/lifecycle/received_check_notice.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) settlement_notice_undelivered: bool,
 }

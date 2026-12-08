@@ -52,7 +52,7 @@ use crate::engram_root_authority::{
 use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
 use crate::engram_source_command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
 use crate::engram_source_id::EngramSourceId;
-use crate::engram_unadmitted_lifecycle::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
+use crate::engram_unadmitted::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
 use crate::output_encoding::Json;
 use crate::pinned_git_read::PinnedGitRead;
 use crate::runtime::TurnDispatch;

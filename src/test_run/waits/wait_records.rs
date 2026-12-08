@@ -7,7 +7,7 @@
 //
 // Does not own: sending or settling records (engram_verification_record/),
 // the settled-record line a session's next prompt carries
-// (engram_received_check_notice.rs), the first resume's verdicts and
+// (engram_unadmitted/lifecycle/received_check_notice.rs), the first resume's verdicts and
 // budgets (test_run/waits.rs), or the queue and dispatch of resumes.
 //
 // New file, a child module of test_run/waits.rs beside

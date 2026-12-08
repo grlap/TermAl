@@ -1,7 +1,7 @@
 // Observation-only facts for an ordinary or adopted runtime-started turn. Owns its
 // stable identity, unbounded observed-check collection and immutable request
 // preparation. Does not admit a turn, operate on grants or send a request.
-// New module beside engram_unadmitted_observation.rs.
+// New module beside observation.rs.
 
 use crate::engram_carried_checks::{EngramLaunchDisposition, engram_launch_disposition};
 use crate::engram_check_recognition::{
@@ -28,15 +28,15 @@ use crate::engram_source_observation_protocol::{
 };
 use crate::engram_source_roots::{EngramTurnSourceRoot, engram_work_source_root_for_claim};
 use crate::engram_turn_checks::EngramVerificationKind;
-use crate::engram_unadmitted_delivery::{
+use crate::engram_unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
 };
-use crate::engram_unadmitted_observation::{
+use crate::engram_unadmitted::observation::{
     ENGRAM_OBSERVATION_MAX_CHECKS, EngramObservedCheck, EngramObservedCheckResult,
     EngramUnadmittedObservationBasis, engram_observation_instant, engram_observed_check_request,
     engram_source_sighting_request, engram_unadmitted_turn_request,
 };
-use crate::engram_unadmitted_worker::runtime_observation_retry_delay;
+use crate::engram_unadmitted::worker::runtime_observation_retry_delay;
 use crate::source_capture::SourceBasisRefusal;
 use crate::state::{AppState, SessionRecord, StateInner};
 use anyhow::Result;

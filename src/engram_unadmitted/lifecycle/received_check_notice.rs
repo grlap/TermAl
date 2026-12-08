@@ -12,7 +12,7 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_source_command::ENGRAM_SOURCE_COMMAND_BUDGET;
 use crate::engram_source_roots::{EngramTurnSourceRoot, EngramWorkSourceRoot};
-use crate::engram_unadmitted_lifecycle::{
+use crate::engram_unadmitted::lifecycle::{
     RegisteredCheckNotice, read_received_registered_check_notices_until,
     registered_settled_clean_input,
 };

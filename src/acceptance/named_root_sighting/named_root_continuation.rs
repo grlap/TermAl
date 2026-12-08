@@ -19,7 +19,7 @@ use crate::engram_source_roots::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
     engram_source_root_display, engram_work_source_root_for_claim,
 };
-use crate::engram_unadmitted_lifecycle::ordinary_runtime_observation_enabled;
+use crate::engram_unadmitted::ordinary_runtime_observation_enabled;
 use crate::messages::push_message_on_record;
 use crate::prompt_delivery::{
     QUEUE_REMOVAL_UNSENT_REASON, handing_off_head, queue_receipted_orchestrator_prompt_on_record,

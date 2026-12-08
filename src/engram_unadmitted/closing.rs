@@ -17,12 +17,12 @@ use crate::engram_source_roots::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, EngramBasisPlace, EngramTurnSourceRoot,
     engram_work_source_root_for_claim,
 };
-use crate::engram_unadmitted_capture::{
+use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,
     EngramRuntimeClosingScope, EngramRuntimeClosingSource, RuntimeScopeMismatch,
     unadmitted_observation_timestamp,
 };
-use crate::engram_unadmitted_delivery::EngramRuntimeObservationReport;
+use crate::engram_unadmitted::delivery::EngramRuntimeObservationReport;
 #[cfg(test)]
 use crate::source_capture::SourceBasisRefusal;
 use crate::state::AppState;
@@ -31,11 +31,9 @@ use serde_json::{Value, json};
 #[cfg(test)]
 use std::time::Duration;
 
-#[path = "engram_unadmitted_focus.rs"]
-mod engram_unadmitted_focus;
-pub(crate) use engram_unadmitted_focus::*;
-#[path = "engram_adopted_predecessor.rs"]
-mod engram_adopted_predecessor;
+mod focus;
+pub(crate) use focus::*;
+mod adopted_predecessor;
 
 /// The test build's diagnostic line for one closing-capture attempt: the
 /// attempt number, the capture budget, the time its source measurement took,

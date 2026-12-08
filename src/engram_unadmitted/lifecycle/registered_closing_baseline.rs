@@ -6,8 +6,8 @@ use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramExecutionSourceBasis;
 use crate::engram_named_root::{EngramNamedRootState, EngramSourceRootState};
 use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
-use crate::engram_unadmitted_capture::{EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope};
-use crate::engram_unadmitted_lifecycle::RegisteredCheckNotice;
+use crate::engram_unadmitted::capture::{EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope};
+use crate::engram_unadmitted::lifecycle::RegisteredCheckNotice;
 use crate::engram_verification_record::{
     TestRunVerificationAck, engram_verification_record_body_digest,
     engram_verification_record_build_body, engram_verification_record_frozen,

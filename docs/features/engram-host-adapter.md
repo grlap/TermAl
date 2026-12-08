@@ -831,9 +831,8 @@ routing token. TermAl sends eligible committed-input launcher runs through
 records remain readable through acceptance evidence, and captured launch
 members and stored owed binds remain passive history
 ([batch full gates](#batch-full-gates)). The reporting
-path lives in `engram_unadmitted_capture.rs`, `engram_unadmitted_lifecycle.rs`,
-`engram_unadmitted_closing.rs`, `engram_unadmitted_delivery.rs` and
-`engram_unadmitted_worker.rs`.
+path lives in `src/engram_unadmitted/`: `capture.rs`, `lifecycle.rs`,
+`closing.rs`, `delivery.rs` and `worker.rs`.
 
 - **Identity and checks.** A delivered turn opens its trace when its prompt
   is handed to the runtime; an adopted turn opens it at adoption. Either way

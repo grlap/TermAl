@@ -19,7 +19,7 @@ use crate::engram_source_roots::{
 use crate::engram_turn_checks::{
     engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_publish_check_notice,
 };
-use crate::engram_unadmitted_capture::{
+use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingJob, EngramRuntimeClosingScope, EngramRuntimeObservedTurn,
     EngramRuntimeOpeningRoot,
 };
@@ -34,15 +34,12 @@ use crate::wire_messages::Message;
 use anyhow::Result;
 use std::path::PathBuf;
 
-#[path = "engram_registered_check_notices.rs"]
-mod engram_registered_check_notices;
-pub(crate) use engram_registered_check_notices::*;
-#[path = "engram_registered_closing_baseline.rs"]
-mod engram_registered_closing_baseline;
-pub(crate) use engram_registered_closing_baseline::*;
-#[path = "engram_received_check_notice.rs"]
-mod engram_received_check_notice;
-pub(crate) use engram_received_check_notice::*;
+mod registered_check_notices;
+pub(crate) use registered_check_notices::*;
+mod registered_closing_baseline;
+pub(crate) use registered_closing_baseline::*;
+mod received_check_notice;
+pub(crate) use received_check_notice::*;
 
 // Shared observation lifecycle after the existing runtime/turn ownership fence.
 // Ordinary host-started turns and adopted runtime-started turns use the same

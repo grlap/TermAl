@@ -1279,18 +1279,9 @@ use engram_source_sightings::*;
 mod engram_source_observation_protocol;
 #[cfg(test)]
 use engram_source_observation_protocol::*;
-mod engram_unadmitted_observation;
+mod engram_unadmitted;
 #[cfg(test)]
-use engram_unadmitted_observation::*;
-mod engram_unadmitted_capture;
-#[cfg(test)]
-use engram_unadmitted_capture::*;
-mod engram_unadmitted_closing;
-#[cfg(test)]
-use engram_unadmitted_closing::*;
-mod engram_unadmitted_delivery;
-#[cfg(test)]
-use engram_unadmitted_delivery::*;
+use engram_unadmitted::*;
 mod engram_runtime_observation_counts;
 use engram_runtime_observation_counts::*;
 mod engram_closing_job_counts;
@@ -1299,12 +1290,6 @@ use engram_closing_job_counts::*;
 #[path = "tests/engram_closing_job_counts.rs"]
 mod closing_job_counts_tests;
 
-mod engram_unadmitted_worker;
-#[cfg(test)]
-use engram_unadmitted_worker::*;
-mod engram_unadmitted_lifecycle;
-#[cfg(test)]
-use engram_unadmitted_lifecycle::*;
 mod engram_source_observation_removal;
 #[cfg(test)]
 use engram_source_observation_removal::*;

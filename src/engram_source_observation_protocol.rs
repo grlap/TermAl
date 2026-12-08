@@ -23,7 +23,7 @@ use crate::engram_readiness::{
     validate_engram_readiness,
 };
 use crate::engram_source_id::EngramSourceId;
-use crate::engram_unadmitted_observation::EngramObservedCheck;
+use crate::engram_unadmitted::EngramObservedCheck;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -244,7 +244,7 @@ pub(crate) enum EngramInterTurnOccurrence {
         observed_at: String,
     },
     // Grant-free occurrences of a turn the host observed only after it began
-    // (`engram_unadmitted_observation.rs`). A null source change reports no
+    // (`engram_unadmitted/observation.rs`). A null source change reports no
     // change; it never asserts the source was unchanged. Only that module's
     // tests build them until the runtime-started turn path sends them.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -603,7 +603,7 @@ impl EngramSourceObservationReceipt {
 
     // Whether the receipt records `request` under its exact scope, policy and
     // observer, whatever the occurrence: shared by the inter-turn and the
-    // unadmitted receipt checks (`engram_unadmitted_observation.rs`).
+    // unadmitted receipt checks (`engram_unadmitted/observation.rs`).
     pub(crate) fn recorded_scope_matches(
         &self,
         request: &EngramInterTurnObservation,

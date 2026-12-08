@@ -5,7 +5,7 @@
 // New file, split from engram_verification_record.rs.
 
 use crate::engram_budget::EngramBudgetClock;
-use crate::engram_unadmitted_lifecycle::{RECEIVED_NOTICE_CAPTURE_BUDGET, ReceivedCheckNotice};
+use crate::engram_unadmitted::{RECEIVED_NOTICE_CAPTURE_BUDGET, ReceivedCheckNotice};
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordReceipt,
 };

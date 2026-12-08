@@ -23,7 +23,7 @@ use crate::engram_source_roots::{
     engram_named_selection_capture_pending, engram_turn_capture_pending,
     engram_work_source_root_for_claim,
 };
-use crate::engram_unadmitted_capture::EngramRuntimeClosingJob;
+use crate::engram_unadmitted::capture::EngramRuntimeClosingJob;
 use crate::messages::push_message_on_record;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;

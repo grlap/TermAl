@@ -8,7 +8,7 @@ use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
 use crate::engram_reported_ends::engram_check_key_is_its_line;
 use crate::engram_turn_checks::EngramTurnCheck;
-use crate::engram_unadmitted_lifecycle::{
+use crate::engram_unadmitted::lifecycle::{
     ReceivedCheckNotice, registered_closing_clean_input, registered_launcher_notice,
 };
 use crate::state::{AppState, StateInner};

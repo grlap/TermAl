@@ -4,7 +4,7 @@
 
 use crate::engram_host_adapter::{ENGRAM_MAX_CALL_TIMEOUT_MS, EngramTransportError};
 use crate::engram_root_authority::engram_authority_manual_writer_allowed;
-use crate::engram_unadmitted_delivery::EngramRuntimeObservationDelivery;
+use crate::engram_unadmitted::EngramRuntimeObservationDelivery;
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
 use crate::persisted_state::PersistedSessionRecord;
 use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};

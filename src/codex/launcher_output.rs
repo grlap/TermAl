@@ -23,7 +23,7 @@ use crate::engram_host_adapter::sha256_hex;
 use crate::engram_turn_checks::{
     ENGRAM_TURN_CHECK_LIMIT, EngramTurnCheck, engram_command_started_at,
 };
-use crate::engram_unadmitted_lifecycle::runtime_observation_check_owner;
+use crate::engram_unadmitted::runtime_observation_check_owner;
 use crate::messages::{insert_message_on_record, message_index_on_record};
 use crate::runtime::{CodexTurnState, SharedCodexSessionState, SharedCodexThreadMap};
 use crate::session_runtime::{RuntimeToken, SessionRuntime};

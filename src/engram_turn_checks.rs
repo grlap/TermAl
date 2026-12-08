@@ -66,12 +66,12 @@ use crate::engram_source_roots::EngramBasisPlace;
 use crate::engram_trx_artifact::{
     EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
 };
-use crate::engram_unadmitted_capture::runtime_observed_command_needs_completion;
-use crate::engram_unadmitted_lifecycle::{
+use crate::engram_unadmitted::{
     EngramOtherRootNoticeRead, observe_runtime_unadmitted_captured_end,
     observe_runtime_unadmitted_command, observe_runtime_unadmitted_declared_end,
     observe_runtime_unadmitted_recognized_command, ordinary_runtime_observation_enabled,
-    runtime_observation_check_owner, runtime_unadmitted_trace,
+    runtime_observation_check_owner, runtime_observed_command_needs_completion,
+    runtime_unadmitted_trace,
 };
 use crate::engram_verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,

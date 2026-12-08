@@ -72,11 +72,10 @@ use crate::engram_source_roots::{
 #[cfg(test)]
 use crate::engram_test_child_temp::engram_test_child_temp_env;
 use crate::engram_turn_checks::{EngramTurnCheck, EngramUnendedClosure};
-use crate::engram_unadmitted_capture::{
-    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservedTurn,
-    EngramRuntimeOpeningRoot, RuntimeScopeMismatch,
+use crate::engram_unadmitted::{
+    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
+    EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot, RuntimeScopeMismatch,
 };
-use crate::engram_unadmitted_delivery::EngramRuntimeObservationReport;
 use crate::engram_verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
 use crate::host_command::Command;
 use crate::opencode::OPENCODE_CONFIG_AUTO;

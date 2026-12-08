@@ -7,7 +7,7 @@
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::engram_host_adapter::{EngramExecutionObservationInput, EngramTransportErrorKind};
-use crate::engram_unadmitted_lifecycle::ReceivedCheckNotice;
+use crate::engram_unadmitted::ReceivedCheckNotice;
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordReceipt,
 };

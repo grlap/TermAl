@@ -13,14 +13,14 @@ use crate::engram_source_roots::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, engram_work_source_root_for_claim,
     settle_engram_named_predecessor_locked,
 };
-use crate::engram_unadmitted_capture::{
+use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingJob, EngramRuntimeClosingOutcome, EngramRuntimeClosingScope,
     engram_recorded_closing_baseline, unadmitted_observation_timestamp,
 };
-use crate::engram_unadmitted_closing::{
+use crate::engram_unadmitted::closing::{
     runtime_observation_focus_notice, runtime_observation_scope_changed,
 };
-use crate::engram_unadmitted_delivery::{
+use crate::engram_unadmitted::delivery::{
     ENGRAM_IDEMPOTENCY_CONFLICT_CODE, EngramRuntimeObservationDelivery,
     EngramRuntimeObservationReport, deliver_runtime_observation_attempt,
     runtime_observation_report_is_durable, runtime_observation_session_entry_is_durable,

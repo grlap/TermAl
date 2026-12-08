@@ -46,10 +46,10 @@ use crate::engram_source_observation_removal::{
 };
 use crate::engram_source_roots::{EngramWorkSourceRoot, engram_end_orphaned_work_source_roots};
 use crate::engram_source_sightings::EngramSourceSightingOwner;
-use crate::engram_unadmitted_capture::{
-    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservedTurn,
+use crate::engram_unadmitted::{
+    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
+    EngramRuntimeObservedTurn,
 };
-use crate::engram_unadmitted_delivery::EngramRuntimeObservationReport;
 use crate::engram_verification_record::{
     ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, TestRunVerificationAck,
 };

@@ -1071,7 +1071,7 @@ fn a_registered_run_whose_files_could_not_be_read_is_not_followed() {
     );
     assert!(fixture.pending_waits().is_empty(), "not followed");
     // The record settles later: the run's owner is told on its own line
-    // (engram_received_check_notice.rs); this wait asks no more.
+    // (engram_unadmitted/lifecycle/received_check_notice.rs); this wait asks no more.
     settle(&fixture, RUN);
     fixture.state.refresh_test_run_waits();
     assert_eq!(fixture.queued_prompts().len(), 1);
