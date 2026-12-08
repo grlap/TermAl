@@ -1,0 +1,30 @@
+{
+  "id": "01a25459-e85b-7571-8f27-5e8735b4f177",
+  "external_ref": null,
+  "title": "Linux owned-command launcher wrapper writes Node compile cache to literal Windows path in stage CWD during WSL interop test",
+  "outcome": "Launching a WSL-interop `.exe` stage via the owned-command launcher wrapper on Linux does not write Node compile-cache files into a literal `C:\\t\\termal\\node-compile-cache` relative directory inside `stage.cwd`, and `scripts/test-launcher-dart-and-temp.test.mjs` passes cleanly on Linux.",
+  "acceptance": [
+    "Reproduce the Linux WSL-interop focused `cargo.exe` launcher failure where `scripts/test-launcher-dart-and-temp.test.mjs` dirties the fixture working tree under literal `C:\\\\t\\\\termal\\\\node-compile-cache`.",
+    "Prevent the Linux Node process-owner wrapper from inheriting a Windows-formatted `NODE_COMPILE_CACHE` path when launching a WSL-interop `.exe` stage (while still delivering the translated `NODE_COMPILE_CACHE` and `WSLENV` to the `.exe` child itself).",
+    "Verify `scripts/test-launcher-dart-and-temp.test.mjs` passes on Linux with clean fixture working tree and without regressions in WSL-interop env assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "linux",
+    "test-infrastructure",
+    "wsl-interop"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

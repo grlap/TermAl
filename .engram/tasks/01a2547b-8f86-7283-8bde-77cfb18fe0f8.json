@@ -1,0 +1,27 @@
+{
+  "id": "01a2547b-8f86-7283-8bde-77cfb18fe0f8",
+  "external_ref": null,
+  "title": "Make ShutdownAppStateOnDrop in remote_native_only_exchange.rs panic-safe when StateInner is poisoned",
+  "outcome": "A test panic while holding `StateInner` inside `broad_resync_recovers_existing_reflected_duplicates_and_preserves_native_proxy_across_restart` reports the original assertion failure without double-panicking in `Drop`.",
+  "acceptance": [
+    "Replace the panicking `Drop` teardown in `ShutdownAppStateOnDrop` (`src/tests/remote_native_only_exchange.rs`) with non-panicking panic-unwind cleanup (for example, guarding `shutdown_persist_blocking` with `std::panic::catch_unwind` or skipping when `inner.is_poisoned()`) while preserving checked normal-path shutdown and zero `test-temp` leftovers.",
+    "Verify `tests::remote_native_only_exchange::broad_resync_recovers_existing_reflected_duplicates_and_preserves_native_proxy_across_restart` passes cleanly with zero test-temp leftovers."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "test-robustness"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

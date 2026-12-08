@@ -1,0 +1,31 @@
+{
+  "id": "01a25455-13f6-76f1-a667-2a273219607e",
+  "external_ref": null,
+  "title": "Fold the mailboxes module's sibling files and its test file into the mailboxes module",
+  "outcome": "Fifth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The files of src/ that belong to the existing module src/mailboxes/ become its private children, and the module declares them and re-exports by name what the rest of termal takes from them: mailbox_append_wake, mailbox_acknowledged_wake, mailbox_continuation_coverage, mailbox_current_status and mailbox_status_text, with the module's test file mailboxes_store_tests.rs at the default place of its module (the exact list is fixed at the start note after reading each file's subject). Behaviour does not change. Out of scope, as separate pieces: the twelve mailbox_relay_*.rs files and the four mailbox_test_request*.rs files, which need a parent of their own, and the federation_mailbox_*.rs files, which belong to the federation family. Based on the delegation_mcp fold (w-bad458ab92cf).",
+  "acceptance": [
+    "The sibling files of src/mailboxes/ named in the start note are private children of src/mailboxes/; main.rs no longer declares or globs them; the parent declares them and re-exports by name what production code outside the module takes from them; the module's test file is at the default place of its module and is not declared by #[path].",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

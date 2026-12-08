@@ -1,0 +1,32 @@
+{
+  "id": "01a253eb-742b-7d50-871a-c08fa852a899",
+  "external_ref": null,
+  "title": "Fold the codex_* sibling modules into the codex module with a declared surface, changing no behaviour",
+  "outcome": "Second piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78: \"mozemy zrobic wyjatki, nie musimy az tak tego robic / warto moze najpierw podzielic strukturalnie na moduly\"), after the state family (w-d2cd5f75ec8f, landed 51e56507). src/codex/ holds the Codex runtime in eleven children, but the rest of the Codex integration is 24 flat files src/codex_*.rs (13.8k lines) and the directory src/codex_account/, each declared separately in main.rs: handling the app-server's messages (codex_events, codex_app_requests, codex_notices, codex_text_stream, codex_turn_cleanup, codex_terminal_ownership, codex_terminal_effects, codex_launcher_output, codex_token_usage), the JSON-RPC plumbing and payload validation (codex_rpc, codex_validation), what a user sends back and thread actions (codex_submissions, codex_thread_actions), thread discovery and recovery (codex_discovery, codex_thread_recovery), launch inputs (codex_home, codex_bin, codex_approval_sandbox, codex_engram_bootstrap), the reviewer MCP gate (codex_reviewer_mcp, codex_reviewer_mcp_lifecycle), a delegation's own server (codex_keeper, codex_delegation_release), MCP status (codex_mcp) and the account wire (codex_account/). The parent's own header lists most of them as \"outside this module, on the same runtime\". They become private children of src/codex/ under their names without the prefix; the parent declares them (codex_keeper keeps its Linux-only cfg) and re-exports by name what production code in the rest of termal uses; under cfg(test) it re-exports whole the children main.rs globbed under cfg(test). main.rs globbed two of them in production (codex_account, codex_token_usage) only for its own route handlers and names one path itself (codex_keeper::run_codex_keeper_if_requested); it gets explicit imports from the parent instead. Whole files move; nothing inside them is divided or rewritten except module paths, including two strings that carry a test's own module path because the test re-invokes the test binary by name. The children stay flat under one parent in this piece; sub-parents (events, reviewer MCP, terminal) are a possible later piece. Files above 1,000 lines stay as they are (codex_events.rs 2,232, codex_launcher_output.rs 1,644, codex_submissions.rs 1,342): a recorded exception under Greg's word. Not part of this piece: shared_codex_mgr.rs, shared_codex_profile.rs, owned_codex_server.rs and repl_codex.rs, which do not carry the codex_ prefix.",
+  "acceptance": [
+    "The 24 files src/codex_*.rs and the directory src/codex_account/ are private child modules of src/codex/; main.rs no longer declares them; src/codex/mod.rs declares them and re-exports by name what production code outside the module uses from them",
+    "Only module paths, file places, the parent's declarations and re-exports, main.rs's imports, and comments, documents or strings that name a moved file or module change: no item, body, signature, attribute or declared visibility changes. Production code outside the module can name nothing it could not name before, and every pub(crate) name it can no longer name is listed in the commit message and is used by no production code outside the module",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "refactor",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

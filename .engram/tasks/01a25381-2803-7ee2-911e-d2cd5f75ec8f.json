@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The six files src/state_accessors.rs, state_boot.rs, state_broadcast_diff.rs, state_broadcast_worker.rs, state_inner.rs and state_lock_observer.rs are private children of src/state/ (accessors, boot, broadcast_diff, broadcast_worker, inner_methods, lock_observer). main.rs no longer declares them; src/state/mod.rs declares them and re-exports 17 names by name, and under cfg(test) the five children main.rs globbed. Whole files moved; only use paths and file names in comments changed. Production code outside the module can name 34 pub(crate) names fewer, none of which it used; all are listed in the commit message. Recorded exception: inner_methods.rs (1,554 lines) and accessors.rs (1,529) stay above 1,000 lines. Landed as 51e5650776c3bc905e0e3b321367d9341c1b7923 on origin/master (confirmed 2026-12-08T04:09:10Z, pushed_at unknown), FULL test-006d22c4-2d5d-42e4-a870-1611b5aa2eef PASS, release binary and UI installed, host not restarted. Review round 1 clean; Low wording findings are on w-312947b8b691. Acceptance evaluation delegation-2b5e0901-c6ad-481e-82fe-9f00e1ff72ce: 3 of 3 passed.",
+    "completed_at": "2026-12-08T04:30:49.028519700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

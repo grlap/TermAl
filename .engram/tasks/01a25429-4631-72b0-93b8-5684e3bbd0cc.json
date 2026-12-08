@@ -1,0 +1,31 @@
+{
+  "id": "01a25429-4631-72b0-93b8-5684e3bbd0cc",
+  "external_ref": null,
+  "title": "coordination_persist: current_coordination_schema_initialization_is_safe_across_processes fails in a Windows FULL gate with \"database is locked\" at the schema-initialization commit",
+  "outcome": "The cross-process schema-initialization test passes in a FULL gate under load because the cause of the observed SQLITE_BUSY at the first writer's commit is found and removed (in the product's initialization path or in the test), with no longer timeout and no retry-until-green.",
+  "acceptance": [
+    "The cause of the SQLITE_BUSY at the commit of the empty-store schema initialization (src/coordination_persist.rs, context \"failed to commit current coordination schema initialization\") in a second process is identified from evidence, not from a passing retry",
+    "The fix removes that cause without extending a time limit or adding a retry, and the test proves the property by explicit synchronization or counts, not elapsed time",
+    "The candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "failed-test",
+    "full-gate",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

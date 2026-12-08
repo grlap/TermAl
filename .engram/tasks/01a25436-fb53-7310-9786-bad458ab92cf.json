@@ -1,0 +1,32 @@
+{
+  "id": "01a25436-fb53-7310-9786-bad458ab92cf",
+  "external_ref": null,
+  "title": "Fold the delegation_mcp_* sibling modules and test files into the delegation_mcp module",
+  "outcome": "Fourth piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The five files src/delegation_mcp_{source_root,named_root_release,timeouts,durability_pending,unknown_outcome}.rs become private children of the existing module src/delegation_mcp/, which declares them and re-exports by name what the rest of termal takes from them. The module's ten test files that lie in src/ and are declared by #[path] (delegation_mcp_tests.rs with its six children, delegation_mcp_federation_tests.rs, delegation_mcp_durability_pending_tests.rs, delegation_mcp_unknown_outcome_tests.rs) move under the module to the places their modules have by default, so no #[path] remains. Behaviour does not change; test paths change with the module names. delegation_mcp/tests.rs (5,140 lines) moves whole and is a recorded exception. Follows the delegations fold (w-c21ad4756e85) and is based on it.",
+  "acceptance": [
+    "The five files src/delegation_mcp_{source_root,named_root_release,timeouts,durability_pending,unknown_outcome}.rs are private children of src/delegation_mcp/; main.rs no longer declares or globs them; the parent declares them and re-exports by name what production code outside the module takes from them.",
+    "The ten test files of the module that lay in src/ are under src/delegation_mcp/ at the default place of their module, and no module of the family is declared by #[path]; every test that ran before still runs, under its new path.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
