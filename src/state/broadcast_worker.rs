@@ -576,7 +576,11 @@ impl AppState {
             .pending
             .lock()
             .expect("broadcast mailbox mutex poisoned");
-        if pending.closing && pending.work.is_empty() && !pending.lagged {
+        if pending.closing
+            && pending.work.is_empty()
+            && !pending.ui_lagged
+            && !pending.native_lagged
+        {
             pending.stopped = true;
             true
         } else {

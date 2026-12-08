@@ -997,6 +997,27 @@ impl AppState {
         );
     }
 
+    /// Publishes orchestrators updated solely to local UI subscribers (used
+    /// after applying an inbound remote `OrchestratorsUpdated` delta so peer
+    /// updates never echo back to `nativeOnly=1` streams).
+    pub(crate) fn publish_local_ui_orchestrators_updated(
+        &self,
+        inner: &StateInner,
+        revision: u64,
+        orchestrators: Vec<OrchestratorInstance>,
+    ) {
+        let sessions =
+            referenced_sessions_for_orchestrators(&self.server_instance_id, inner, &orchestrators);
+        self.publish_local_ui_delta_locked(
+            &inner,
+            DeltaEvent::OrchestratorsUpdated {
+                revision,
+                orchestrators,
+                sessions,
+            },
+        );
+    }
+
     /// Creates orchestrator instance.
     pub(crate) fn create_orchestrator_instance(
         &self,

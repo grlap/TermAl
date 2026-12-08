@@ -462,7 +462,8 @@ impl AppState {
                 &remote_response.state,
                 None,
                 RemoteSnapshotApplyMode::GateBySnapshotRevision,
-            );
+            )
+            .is_applied();
             let remote_sessions_by_id = remote_response
                 .state
                 .sessions

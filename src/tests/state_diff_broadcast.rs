@@ -10,7 +10,9 @@ const DIFF_INSTANCE: &str = "diff-instance";
 fn diff_senders() -> StateBroadcastSenders {
     StateBroadcastSenders {
         stream_events: broadcast::channel(64).0,
+        native_stream_events: broadcast::channel(64).0,
         legacy_state_subscribers: Arc::default(),
+        native_only_subscribers: Arc::default(),
         full_state_request_generation: Arc::default(),
         diff_counters: Arc::default(),
         state_events: broadcast::channel(16).0,

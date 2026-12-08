@@ -1791,6 +1791,7 @@ fn remote_snapshot_sync_removes_missing_proxy_sessions() {
         .cloned()
         .expect("kept session should be present in the snapshot");
     remote_session.id = "remote-session-keep".to_owned();
+    remote_session.remote_id = None;
     remote_session.preview = "Remote session still exists.".to_owned();
     remote_state.sessions = vec![remote_session];
 

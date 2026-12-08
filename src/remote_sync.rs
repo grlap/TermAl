@@ -265,7 +265,7 @@ fn sync_remote_state_inner(
     remote_id: &str,
     remote_state: &StateResponse,
     focus_remote_session_id: Option<&str>,
-) {
+) -> RemoteSnapshotApplyOutcome {
     // Mutation contract — this function mutates only these fields of
     // `StateInner`: `sessions` (via retain_sessions /
     // upsert_remote_proxy_session_summary_record / the summary apply),
@@ -302,10 +302,13 @@ fn sync_remote_state_inner(
         }
     }
 
+    let mut mutated = false;
     if focus_remote_session_id.is_none() {
+        let sessions_before_retain = inner.sessions.len();
         let live_remote_session_ids = remote_state
             .sessions
             .iter()
+            .filter(|session| session.remote_id.is_none())
             .map(|session| session.id.as_str())
             .collect::<HashSet<_>>();
         inner.retain_sessions(|record| {
@@ -317,14 +320,19 @@ fn sync_remote_state_inner(
             };
             live_remote_session_ids.contains(remote_session_id)
         });
+        if inner.sessions.len() != sessions_before_retain {
+            mutated = true;
+        }
     }
 
     // Broad `/api/state` and SSE `state` payloads are metadata only by type;
     // transcript materialization is exclusively owned by bounded session-tail
-    // and history routes.
+    // and history routes. Only sessions natively owned by the peer
+    // (`remote_id.is_none()`) are mirrored.
     let remote_sessions_by_id = remote_state
         .sessions
         .iter()
+        .filter(|session| session.remote_id.is_none())
         .map(|session| (session.id.as_str(), session))
         .collect::<HashMap<_, _>>();
 
@@ -398,6 +406,7 @@ fn sync_remote_state_inner(
         }
         if before.differs_from(&RemoteProxyChangeView::capture(record)) {
             inner.stamp_session_at_index(idx);
+            mutated = true;
         }
     }
 
@@ -407,20 +416,59 @@ fn sync_remote_state_inner(
         pre_retain_rollback_state
     };
 
-    if let Err(err) = sync_remote_orchestrators_inner(
+    if focus_remote_session_id.is_none() {
+        let confirmed_native = remote_state
+            .sessions
+            .iter()
+            .filter(|session| session.remote_id.is_none())
+            .map(|session| session.id.clone())
+            .collect::<HashSet<_>>();
+        let ignored_non_native = remote_state
+            .sessions
+            .iter()
+            .filter(|session| session.remote_id.is_some())
+            .map(|session| session.id.clone())
+            .collect::<HashSet<_>>();
+        inner.replace_remote_session_ownership_observations(
+            remote_id,
+            confirmed_native,
+            ignored_non_native,
+        );
+    }
+
+    match sync_remote_orchestrators_inner(
         inner,
         remote_id,
         &remote_state.orchestrators,
         &local_project_ids_by_remote_project_id,
         Some(&remote_sessions_by_id),
     ) {
-        if let Some(rollback_state) = rollback_state {
-            rollback_state.restore(inner);
+        Ok(orchestrators_mutated) => {
+            mutated |= orchestrators_mutated;
+            if mutated {
+                RemoteSnapshotApplyOutcome::AppliedChanged
+            } else {
+                RemoteSnapshotApplyOutcome::AppliedUnchanged
+            }
         }
-        eprintln!(
-            "remote state warning> failed to sync remote orchestrators for `{remote_id}` at revision {}: {err:#}",
-            remote_state.revision
-        );
+        Err(err) => {
+            if let Some(rollback_state) = rollback_state {
+                rollback_state.restore(inner);
+            }
+            eprintln!(
+                "remote state warning> failed to sync remote orchestrators for `{remote_id}` at revision {}: {err:#}",
+                remote_state.revision
+            );
+            if focus_remote_session_id.is_some() {
+                if mutated {
+                    RemoteSnapshotApplyOutcome::AppliedChanged
+                } else {
+                    RemoteSnapshotApplyOutcome::AppliedUnchanged
+                }
+            } else {
+                RemoteSnapshotApplyOutcome::RolledBack
+            }
+        }
     }
 }
 
@@ -525,13 +573,27 @@ pub(crate) enum RemoteSnapshotApplyMode {
     ForceAfterLaggedEvent,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RemoteSnapshotApplyOutcome {
+    AppliedChanged,
+    AppliedUnchanged,
+    SkippedStale,
+    RolledBack,
+}
+
+impl RemoteSnapshotApplyOutcome {
+    pub(crate) fn is_applied(self) -> bool {
+        matches!(self, Self::AppliedChanged | Self::AppliedUnchanged)
+    }
+}
+
 pub(crate) fn apply_remote_state_if_newer_locked(
     inner: &mut StateInner,
     remote_id: &str,
     remote_state: &StateResponse,
     focus_remote_session_id: Option<&str>,
     mode: RemoteSnapshotApplyMode,
-) -> bool {
+) -> RemoteSnapshotApplyOutcome {
     let force_after_lagged = matches!(mode, RemoteSnapshotApplyMode::ForceAfterLaggedEvent);
     if force_after_lagged
         && inner
@@ -539,15 +601,14 @@ pub(crate) fn apply_remote_state_if_newer_locked(
             .get(remote_id)
             .is_some_and(|latest_revision| *latest_revision > remote_state.revision)
     {
-        return false;
+        return RemoteSnapshotApplyOutcome::SkippedStale;
     }
     if !force_after_lagged
         && inner.should_skip_remote_applied_snapshot_revision(remote_id, remote_state.revision)
     {
-        return false;
+        return RemoteSnapshotApplyOutcome::SkippedStale;
     }
-    sync_remote_state_inner(inner, remote_id, remote_state, focus_remote_session_id);
-    true
+    sync_remote_state_inner(inner, remote_id, remote_state, focus_remote_session_id)
 }
 
 pub(crate) fn note_remote_applied_state_snapshot_revision(
@@ -1210,6 +1271,9 @@ fn local_session_id_for_remote_session(
     }
 
     let remote_session = remote_sessions_by_id?.get(remote_session_id.as_str())?;
+    if remote_session.remote_id.is_some() {
+        return None;
+    }
     let local_project_id = local_project_id_for_remote_project(
         local_project_ids_by_remote_project_id,
         remote_session.project_id.as_deref(),
@@ -1237,7 +1301,7 @@ fn localize_remote_orchestrator_instance(
     remote_orchestrator: &OrchestratorInstance,
     local_project_ids_by_remote_project_id: &HashMap<RemoteProjectId, LocalProjectId>,
     remote_sessions_by_id: Option<&HashMap<&str, &StateSessionSummary>>,
-) -> Result<OrchestratorInstance, anyhow::Error> {
+) -> Result<Option<OrchestratorInstance>, anyhow::Error> {
     // `delete_project` (`src/session_crud.rs`) clears
     // `OrchestratorInstance.project_id` to `""` for any orchestrator bound to
     // the deleted project rather than removing the orchestrator outright.
@@ -1250,16 +1314,17 @@ fn localize_remote_orchestrator_instance(
     // `OrchestratorInstance.project_id` stays a `String` rather than an
     // `Option<String>`: the asymmetry with `Session.project_id` is contained
     // inside this one localization helper.
-    let (existing_local_instance_id, existing_local_project_id) = inner
+    let (existing_local_instance_id, existing_local_project_id, existing_detached_instance) = inner
         .find_remote_orchestrator_index(remote_id, &remote_orchestrator.id)
         .and_then(|index| inner.orchestrator_instances.get(index))
         .map(|instance| {
             let project_id = Some(instance.project_id.clone())
                 .filter(|id| !id.trim().is_empty())
                 .map(LocalProjectId::from);
-            (Some(instance.id.clone()), project_id)
+            let detached = project_id.is_none().then(|| instance.clone());
+            (Some(instance.id.clone()), project_id, detached)
         })
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
     let remote_project_id = Some(remote_orchestrator.project_id.as_str())
         .filter(|project_id| !project_id.trim().is_empty())
         .or_else(|| {
@@ -1269,17 +1334,22 @@ fn localize_remote_orchestrator_instance(
                 .as_deref()
                 .filter(|project_id| !project_id.trim().is_empty())
         });
-    let local_project_id = local_project_id_for_remote_project(
+    // A receiving host may legitimately import only a subset of the peer's
+    // projects, or delete its local project reference while the upstream
+    // orchestrator stays active. Preserve an already-mirrored detached
+    // orchestrator unchanged (without reviving `""` into `template_snapshot`)
+    // and skip brand-new unmapped orchestrators so neither blocks broad
+    // session reconciliation and duplicate pruning.
+    let Some(local_project_id) = local_project_id_for_remote_project(
         local_project_ids_by_remote_project_id,
         remote_project_id,
     )
-    .or(existing_local_project_id)
-    .ok_or_else(|| {
-        anyhow!(
-            "no local project for remote project `{}`",
-            remote_project_id.unwrap_or("unknown")
-        )
-    })?;
+    .or(existing_local_project_id) else {
+        if let Some(detached) = existing_detached_instance {
+            return Ok(Some(detached));
+        }
+        return Ok(None);
+    };
 
     let mut session_instances = Vec::with_capacity(remote_orchestrator.session_instances.len());
     for session_instance in &remote_orchestrator.session_instances {
@@ -1382,7 +1452,7 @@ fn localize_remote_orchestrator_instance(
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(OrchestratorInstance {
+    Ok(Some(OrchestratorInstance {
         id: existing_local_instance_id
             .unwrap_or_else(|| format!("orchestrator-instance-{}", Uuid::new_v4())),
         remote_id: Some(remote_id.to_owned()),
@@ -1399,7 +1469,7 @@ fn localize_remote_orchestrator_instance(
         stop_in_progress: remote_orchestrator.stop_in_progress,
         active_session_ids_during_stop,
         stopped_session_ids_during_stop,
-    })
+    }))
 }
 
 pub(crate) fn ensure_remote_orchestrator_instance(
@@ -1424,7 +1494,14 @@ pub(crate) fn ensure_remote_orchestrator_instance(
         &local_project_ids_by_remote_project_id,
         remote_sessions_by_id,
     ) {
-        Ok(localized) => localized,
+        Ok(Some(localized)) if !localized.project_id.trim().is_empty() => localized,
+        Ok(_) => {
+            rollback_state.restore(inner);
+            return Err(anyhow!(
+                "no local project for remote project `{}`",
+                remote_orchestrator.project_id
+            ));
+        }
         Err(err) => {
             rollback_state.restore(inner);
             return Err(err);
@@ -1450,17 +1527,24 @@ pub(crate) fn sync_remote_orchestrators_inner(
     remote_orchestrators: &[OrchestratorInstance],
     local_project_ids_by_remote_project_id: &HashMap<RemoteProjectId, LocalProjectId>,
     remote_sessions_by_id: Option<&HashMap<&str, &StateSessionSummary>>,
-) -> Result<(), anyhow::Error> {
+) -> Result<bool, anyhow::Error> {
+    let sessions_before = inner.sessions.len();
     let mut localized_by_remote_orchestrator_id = HashMap::new();
     let mut localized_remote_orchestrator_ids = Vec::with_capacity(remote_orchestrators.len());
     for remote_orchestrator in remote_orchestrators {
-        let localized = localize_remote_orchestrator_instance(
+        if remote_orchestrator.remote_id.is_some() {
+            continue;
+        }
+        let Some(localized) = localize_remote_orchestrator_instance(
             inner,
             remote_id,
             remote_orchestrator,
             local_project_ids_by_remote_project_id,
             remote_sessions_by_id,
-        )?;
+        )?
+        else {
+            continue;
+        };
         let remote_orchestrator_id = localized
             .remote_orchestrator_id
             .clone()
@@ -1474,13 +1558,13 @@ pub(crate) fn sync_remote_orchestrators_inner(
     let mut next_orchestrator_instances = Vec::with_capacity(
         inner.orchestrator_instances.len() + localized_by_remote_orchestrator_id.len(),
     );
-    for instance in inner.orchestrator_instances.drain(..) {
+    for instance in inner.orchestrator_instances.iter() {
         if instance.remote_id.as_deref() != Some(remote_id) {
-            next_orchestrator_instances.push(instance);
+            next_orchestrator_instances.push(instance.clone());
             continue;
         }
         let Some(remote_orchestrator_id) = instance.remote_orchestrator_id.as_deref() else {
-            next_orchestrator_instances.push(instance);
+            next_orchestrator_instances.push(instance.clone());
             continue;
         };
         if let Some(localized) = localized_by_remote_orchestrator_id.remove(remote_orchestrator_id)
@@ -1494,9 +1578,12 @@ pub(crate) fn sync_remote_orchestrators_inner(
             next_orchestrator_instances.push(localized);
         }
     }
-    inner.orchestrator_instances = next_orchestrator_instances.into();
+    let orchestrators_changed = *inner.orchestrator_instances != next_orchestrator_instances;
+    if orchestrators_changed {
+        inner.orchestrator_instances = next_orchestrator_instances.into();
+    }
 
-    Ok(())
+    Ok(orchestrators_changed || inner.sessions.len() != sessions_before)
 }
 
 /// Processes remote event stream.
@@ -1891,7 +1978,7 @@ impl AppState {
         connection.invalidate_state_continuity();
         self.clear_remote_applied_revision_locked(&mut inner, &remote.id);
         self.clear_remote_sse_fallback_resync(&remote.id);
-        self.commit_locked(&mut inner)?;
+        self.commit_local_ui_only_locked(&mut inner)?;
         Ok(())
     }
 }
@@ -1914,7 +2001,13 @@ pub(crate) fn resync_remote_state_snapshot_with_authority(
     };
     let (full_state, response_lease) = state
         .remote_registry
-        .request_state_with_lease(&remote, Method::GET, "/api/state", &[], None)
+        .request_state_with_lease(
+            &remote,
+            Method::GET,
+            "/api/state",
+            &[("nativeOnly".to_owned(), "1".to_owned())],
+            None,
+        )
         .map_err(|err| anyhow!(err.message))?;
     if let Some((expected_remote, connection)) = bridge_authority {
         state

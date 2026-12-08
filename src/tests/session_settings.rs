@@ -874,7 +874,9 @@ fn persists_app_settings_and_applies_them_to_new_sessions() {
         runtime_retry_slots: state.runtime_retry_slots.clone(),
         state_broadcast_senders: StateBroadcastSenders {
             stream_events: broadcast::channel(16).0,
+            native_stream_events: broadcast::channel(16).0,
             legacy_state_subscribers: Arc::default(),
+            native_only_subscribers: Arc::default(),
             full_state_request_generation: Arc::default(),
             diff_counters: Arc::default(),
             state_events: broadcast::channel(16).0,

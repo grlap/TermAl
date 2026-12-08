@@ -424,7 +424,10 @@ fn http_resync(fields: Value, should_apply: bool) {
     join_test_server(server);
     assert_eq!(
         *requests.lock().expect("requests mutex poisoned"),
-        vec!["GET /api/health HTTP/1.1", "GET /api/state HTTP/1.1"]
+        vec![
+            "GET /api/health HTTP/1.1",
+            "GET /api/state?nativeOnly=1 HTTP/1.1"
+        ]
     );
     if should_apply {
         result.expect("older HTTP snapshot should apply");

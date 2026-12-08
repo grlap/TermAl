@@ -77,8 +77,8 @@ use crate::persist::{
     PersistSessionRejection, persist_created_session, persist_locked_state_to_sqlite_report,
 };
 use crate::state::{
-    AppState, PersistRequest, SessionRecord, SseStreamEvent, StateBroadcastWork, StateInner,
-    forward_state_broadcast_work,
+    AppState, NativeSseStreamEvent, PersistRequest, SessionRecord, SseStreamEvent,
+    StateBroadcastWork, StateInner, forward_state_broadcast_work,
 };
 use crate::test_run_transport_projection::{
     TestRunActivitiesSnapshot, TestRunHistoryProjection, TestRunOverviewSnapshot,
@@ -166,6 +166,56 @@ pub(crate) fn retire_capture_observation_workers(
     captures.stop_and_join();
 }
 
+/// Returns whether a delta targets a remote proxy session on this host and
+/// must therefore reach only local UI subscribers, never `nativeOnly=1`
+/// host-to-host peer subscribers.
+fn delta_is_remote_proxy_local_ui_only(inner: &StateInner, event: &DeltaEvent) -> bool {
+    let session_is_remote_proxy = |session_id: &str| {
+        inner
+            .find_session_index(session_id)
+            .is_some_and(|index| inner.sessions[index].remote_id.is_some())
+    };
+    // Exhaustive on purpose: any new per-session delta variant must classify
+    // its host-exchange visibility explicitly.
+    match event {
+        DeltaEvent::SessionCreated {
+            session_id,
+            session,
+            ..
+        } => session.remote_id.is_some() || session_is_remote_proxy(session_id),
+        DeltaEvent::MessageCreated { session_id, .. }
+        | DeltaEvent::MessageUpdated { session_id, .. }
+        | DeltaEvent::TextDelta { session_id, .. }
+        | DeltaEvent::TextReplace { session_id, .. }
+        | DeltaEvent::CommandUpdate { session_id, .. }
+        | DeltaEvent::ParallelAgentsUpdate { session_id, .. }
+        | DeltaEvent::TestRunCardUpdated { session_id, .. }
+        | DeltaEvent::ConversationMarkerCreated { session_id, .. }
+        | DeltaEvent::ConversationMarkerUpdated { session_id, .. }
+        | DeltaEvent::ConversationMarkerDeleted { session_id, .. } => {
+            session_is_remote_proxy(session_id)
+        }
+        // OrchestratorsUpdated is split in StateBroadcastSenders::send_delta_event_with_scope
+        // so native-only subscribers still receive filtered native orchestrators.
+        DeltaEvent::OrchestratorsUpdated { .. }
+        | DeltaEvent::CodexUpdated { .. }
+        | DeltaEvent::DelegationCreated { .. }
+        | DeltaEvent::DelegationWaitCreated { .. }
+        | DeltaEvent::DelegationWaitConsumed { .. }
+        | DeltaEvent::DelegationWaitResumeDispatchFailed { .. }
+        | DeltaEvent::DelegationUpdated { .. }
+        | DeltaEvent::DelegationCompleted { .. }
+        | DeltaEvent::DelegationFailed { .. }
+        | DeltaEvent::DelegationCanceled { .. }
+        | DeltaEvent::TestRunChanged { .. }
+        | DeltaEvent::TestRunRemoved { .. }
+        | DeltaEvent::TestRunsInvalidated { .. }
+        | DeltaEvent::TestRunWaitCreated { .. }
+        | DeltaEvent::TestRunWaitConsumed { .. }
+        | DeltaEvent::TestRunWaitResumeDispatchFailed { .. } => false,
+    }
+}
+
 impl AppState {
     /// Central commit path: bumps the revision, wakes the persist
     /// thread, and broadcasts a metadata-first state snapshot over SSE.
@@ -179,6 +229,16 @@ impl AppState {
     /// whole state.
     pub(crate) fn commit_locked(&self, inner: &mut StateInner) -> Result<u64> {
         let (revision, _) = self.commit_locked_with_persist_dispatch(inner)?;
+        Ok(revision)
+    }
+
+    /// Commits a mutation that affects only remote-proxy or transport-mirror
+    /// state on this host: bumps revision, persists, and broadcasts to local UI
+    /// subscribers without emitting a `nativeOnly=1` peer snapshot (preventing
+    /// bidirectional snapshot echo loops).
+    pub(crate) fn commit_local_ui_only_locked(&self, inner: &mut StateInner) -> Result<u64> {
+        let (revision, _) = self.commit_persisted_delta_locked_with_outcome(inner)?;
+        self.publish_local_ui_state_locked(inner);
         Ok(revision)
     }
 
@@ -714,6 +774,16 @@ impl AppState {
         self.state_broadcast_senders.stream_events.subscribe()
     }
 
+    /// Returns a receiver on the dedicated `native_stream_events` broadcast
+    /// channel for `/api/events?nativeOnly=1` host-to-host peer sync.
+    pub(crate) fn subscribe_native_stream_events(
+        &self,
+    ) -> broadcast::Receiver<NativeSseStreamEvent> {
+        self.state_broadcast_senders
+            .native_stream_events
+            .subscribe()
+    }
+
     /// Returns a receiver on the `file_events` broadcast channel
     /// (JSON-serialized `WorkspaceFileChangeEvent` batches). Fires
     /// independently of the revision counter — driven by the
@@ -766,7 +836,24 @@ impl AppState {
     /// An incomplete body-sequence pair is normalized first, so the mailbox
     /// and the synchronous fallback carry the same event. The synchronous
     /// fallback exists for test states without a worker.
-    pub(crate) fn publish_delta_locked(&self, inner: &StateInner, mut event: DeltaEvent) {
+    pub(crate) fn publish_delta_locked(&self, inner: &StateInner, event: DeltaEvent) {
+        let local_ui_only = delta_is_remote_proxy_local_ui_only(inner, &event);
+        self.publish_delta_with_scope_locked(inner, event, local_ui_only);
+    }
+
+    /// Publishes a delta exclusively to local UI subscribers (never forwarded
+    /// to `nativeOnly=1` peers). Used when applying inbound remote-mirror
+    /// `OrchestratorsUpdated` deltas so peer updates never echo back.
+    pub(crate) fn publish_local_ui_delta_locked(&self, inner: &StateInner, event: DeltaEvent) {
+        self.publish_delta_with_scope_locked(inner, event, true);
+    }
+
+    fn publish_delta_with_scope_locked(
+        &self,
+        inner: &StateInner,
+        mut event: DeltaEvent,
+        local_ui_only: bool,
+    ) {
         debug_assert_eq!(inner.revision, event.revision());
         #[cfg(test)]
         assert!(
@@ -794,11 +881,20 @@ impl AppState {
         if let Some(mailbox) = &self.state_broadcast_mailbox {
             // Stopped can change only under this same StateInner mutex.
             if !mailbox.is_stopped() {
-                mailbox.publish_delta(event);
+                if local_ui_only {
+                    mailbox.publish_local_ui_delta(event);
+                } else {
+                    mailbox.publish_delta(event);
+                }
                 return;
             }
         }
-        self.state_broadcast_senders.send_delta_event(&event);
+        if local_ui_only {
+            self.state_broadcast_senders
+                .send_local_ui_delta_event(&event);
+        } else {
+            self.state_broadcast_senders.send_delta_event(&event);
+        }
     }
 
     fn publish_test_run_invalidation_locked(
@@ -950,6 +1046,42 @@ impl AppState {
         }
         let snapshot = self.snapshot_from_inner(inner);
         self.publish_snapshot_locked(inner, snapshot);
+    }
+
+    /// Captures an immutable metadata cut for local UI subscribers only (no
+    /// `nativeOnly=1` peer snapshot emission unless coalesced with an already
+    /// pending native-relevant snapshot).
+    pub(crate) fn publish_local_ui_state_locked(&self, inner: &StateInner) {
+        if let Some(mailbox) = &self.state_broadcast_mailbox {
+            if !mailbox.is_stopped() {
+                mailbox.publish_snapshot_work(StateBroadcastWork::LocalUiImmutableSnapshot(
+                    self.immutable_state_snapshot_locked(inner),
+                ));
+                return;
+            }
+        }
+        let snapshot = self.snapshot_from_inner(inner);
+        self.publish_local_ui_snapshot_locked(inner, snapshot);
+    }
+
+    fn publish_local_ui_snapshot_locked(&self, inner: &StateInner, snapshot: StateResponse) {
+        debug_assert_eq!(inner.revision, snapshot.revision);
+        #[cfg(test)]
+        assert!(
+            !self.inner.is_not_held_by_current_thread_for_test(),
+            "snapshot enqueue requires the commit lock"
+        );
+        if let Some(mailbox) = &self.state_broadcast_mailbox {
+            if !mailbox.is_stopped() {
+                mailbox.publish_local_ui_snapshot(snapshot);
+                return;
+            }
+        }
+
+        forward_state_broadcast_work(
+            StateBroadcastWork::LocalUiSnapshot(snapshot),
+            &self.state_broadcast_senders,
+        );
     }
 
     /// Publishes a pre-built snapshot as an SSE state event.

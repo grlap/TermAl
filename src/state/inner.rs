@@ -234,6 +234,17 @@ pub(crate) struct StateInner {
     pub(crate) remote_snapshot_applied_revisions: HashMap<String, u64>,
     /// Tracks focused bounded-tail materialization per remote session.
     pub(crate) remote_session_transcript_applied_revisions: HashMap<String, HashMap<String, u64>>,
+    /// Tracks remote session IDs advertised by an older peer with a non-null
+    /// `remote_id` (i.e., remote-owned proxies on that peer) so subsequent
+    /// per-session deltas for those IDs advance applied revisions without
+    /// triggering missing-session resync loops.
+    pub(crate) remote_ignored_non_native_session_ids: HashMap<String, HashSet<String>>,
+    /// Tracks remote session IDs explicitly observed as native (`remote_id.is_none()`)
+    /// from the peer in this continuity epoch so stale non-native `SessionCreated`
+    /// frames cannot override confirmed native ownership, while retained legacy
+    /// proxy rows without confirmed native evidence still honor explicit
+    /// non-native classification.
+    pub(crate) remote_confirmed_native_session_ids: HashMap<String, HashSet<String>>,
     /// Session records carry the serializable session plus runtime-only state.
     pub(crate) sessions: SessionSequence,
     /// Durable session rows isolated during startup validation.
@@ -544,6 +555,8 @@ impl StateInner {
             remote_applied_revisions: HashMap::new(),
             remote_snapshot_applied_revisions: HashMap::new(),
             remote_session_transcript_applied_revisions: HashMap::new(),
+            remote_ignored_non_native_session_ids: HashMap::new(),
+            remote_confirmed_native_session_ids: HashMap::new(),
             sessions: SessionSequence::default(),
             quarantined_persisted_session_ids: BTreeSet::new(),
             orchestrator_instances: PersistTracked::default(),
@@ -719,5 +732,114 @@ impl StateInner {
                 *latest_revision = (*latest_revision).max(remote_revision);
             })
             .or_insert(remote_revision);
+    }
+
+    pub(crate) fn is_remote_ignored_non_native_session(
+        &self,
+        remote_id: &str,
+        remote_session_id: &str,
+    ) -> bool {
+        self.remote_ignored_non_native_session_ids
+            .get(remote_id)
+            .is_some_and(|sessions| sessions.contains(remote_session_id))
+    }
+
+    pub(crate) fn is_remote_confirmed_native_session(
+        &self,
+        remote_id: &str,
+        remote_session_id: &str,
+    ) -> bool {
+        self.remote_confirmed_native_session_ids
+            .get(remote_id)
+            .is_some_and(|sessions| sessions.contains(remote_session_id))
+    }
+
+    pub(crate) fn note_remote_confirmed_native_session(
+        &mut self,
+        remote_id: &str,
+        remote_session_id: &str,
+    ) {
+        self.clear_remote_ignored_non_native_session(remote_id, remote_session_id);
+        self.remote_confirmed_native_session_ids
+            .entry(remote_id.to_owned())
+            .or_default()
+            .insert(remote_session_id.to_owned());
+    }
+
+    fn clear_remote_confirmed_native_session(&mut self, remote_id: &str, remote_session_id: &str) {
+        let should_remove_remote = self
+            .remote_confirmed_native_session_ids
+            .get_mut(remote_id)
+            .is_some_and(|sessions| {
+                sessions.remove(remote_session_id);
+                sessions.is_empty()
+            });
+        if should_remove_remote {
+            self.remote_confirmed_native_session_ids.remove(remote_id);
+        }
+    }
+
+    pub(crate) fn note_remote_ignored_non_native_session(
+        &mut self,
+        remote_id: &str,
+        remote_session_id: &str,
+    ) {
+        self.clear_remote_confirmed_native_session(remote_id, remote_session_id);
+        self.remote_ignored_non_native_session_ids
+            .entry(remote_id.to_owned())
+            .or_default()
+            .insert(remote_session_id.to_owned());
+    }
+
+    pub(crate) fn note_stale_remote_ignored_non_native_session(
+        &mut self,
+        remote_id: &str,
+        remote_session_id: &str,
+    ) {
+        // Stale non-native claims cannot override confirmed native ownership.
+        if self.is_remote_confirmed_native_session(remote_id, remote_session_id) {
+            return;
+        }
+        self.remote_ignored_non_native_session_ids
+            .entry(remote_id.to_owned())
+            .or_default()
+            .insert(remote_session_id.to_owned());
+    }
+
+    pub(crate) fn clear_remote_ignored_non_native_session(
+        &mut self,
+        remote_id: &str,
+        remote_session_id: &str,
+    ) {
+        let should_remove_remote = self
+            .remote_ignored_non_native_session_ids
+            .get_mut(remote_id)
+            .is_some_and(|sessions| {
+                sessions.remove(remote_session_id);
+                sessions.is_empty()
+            });
+        if should_remove_remote {
+            self.remote_ignored_non_native_session_ids.remove(remote_id);
+        }
+    }
+
+    pub(crate) fn replace_remote_session_ownership_observations(
+        &mut self,
+        remote_id: &str,
+        confirmed_native_session_ids: HashSet<String>,
+        ignored_non_native_session_ids: HashSet<String>,
+    ) {
+        if confirmed_native_session_ids.is_empty() {
+            self.remote_confirmed_native_session_ids.remove(remote_id);
+        } else {
+            self.remote_confirmed_native_session_ids
+                .insert(remote_id.to_owned(), confirmed_native_session_ids);
+        }
+        if ignored_non_native_session_ids.is_empty() {
+            self.remote_ignored_non_native_session_ids.remove(remote_id);
+        } else {
+            self.remote_ignored_non_native_session_ids
+                .insert(remote_id.to_owned(), ignored_non_native_session_ids);
+        }
     }
 }

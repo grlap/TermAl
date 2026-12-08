@@ -47,6 +47,7 @@ use crate::session_body_sequence::normalize_body_sequence_pair;
 use crate::session_history::SessionHistorySelector;
 use crate::session_interaction::{projected_pending_prompt_identities, projected_pending_prompts};
 use crate::session_runtime::RuntimeToken;
+use crate::state::broadcast::filter_state_response_native_only;
 use crate::state::{AppState, SessionRecord, StateInner, collect_workspace_layout_summaries};
 #[cfg(test)]
 use crate::state::{TestApiPhaseObservation, TestApiPhaseTimer};
@@ -210,7 +211,7 @@ mod visible_session_hydration_error_tests {
             agent: Agent::Codex,
             workdir: root.path().to_string_lossy().into_owned(),
             project_id: None,
-            remote_id: Some("untrusted-upstream-remote".to_owned()),
+            remote_id: None,
             model: Agent::Codex.default_model().to_owned(),
             model_options: Vec::new(),
             approval_policy: Some(default_codex_approval_policy()),
@@ -300,6 +301,29 @@ mod visible_session_hydration_error_tests {
             .get_session(&local_session_id)
             .expect("local session detail should be available");
         assert!(local_detail.session.remote_id.is_none());
+
+        // A peer's local proxy copy of another host's session must never be
+        // mirrored back as a new proxy session.
+        let mut non_native_remote_session = remote_summary_session.clone();
+        non_native_remote_session.id = "reflected-remote-session-2".to_owned();
+        non_native_remote_session.remote_id = Some("untrusted-upstream-remote".to_owned());
+        state
+            .apply_remote_delta_event(
+                "ssh-lab",
+                DeltaEvent::SessionCreated {
+                    revision: 2,
+                    session_id: non_native_remote_session.id.clone(),
+                    session: non_native_remote_session,
+                },
+            )
+            .expect("non-native remote session-created delta should be ignored cleanly");
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        assert!(
+            inner
+                .find_remote_session_index("ssh-lab", "reflected-remote-session-2")
+                .is_none(),
+            "non-native peer session must not create a local proxy"
+        );
     }
 
     #[test]
@@ -919,6 +943,10 @@ impl AppState {
         snapshot.materialize()
     }
 
+    pub(crate) fn native_only_summary_snapshot(&self) -> StateResponse {
+        filter_state_response_native_only(self.summary_snapshot())
+    }
+
     /// Test-only full snapshot inspection helper.
     ///
     /// Production `/api/state`, action responses, and SSE state events are
@@ -1247,6 +1275,14 @@ impl AppState {
             .is_some();
         cleared |= inner
             .remote_session_transcript_applied_revisions
+            .remove(remote_id)
+            .is_some();
+        cleared |= inner
+            .remote_ignored_non_native_session_ids
+            .remove(remote_id)
+            .is_some();
+        cleared |= inner
+            .remote_confirmed_native_session_ids
             .remove(remote_id)
             .is_some();
         cleared |= self

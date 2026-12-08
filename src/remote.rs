@@ -1324,7 +1324,10 @@ impl RemoteConnection {
                     }
                 };
 
-                let response = match client.get(format!("{base_url}/api/events")).send() {
+                let response = match client
+                    .get(format!("{base_url}/api/events?nativeOnly=1"))
+                    .send()
+                {
                     Ok(response) => response,
                     Err(err) => {
                         eprintln!(

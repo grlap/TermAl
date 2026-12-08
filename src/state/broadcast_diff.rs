@@ -20,6 +20,7 @@ use crate::orchestrators::OrchestratorInstance;
 use crate::output_encoding::{encode_sse_json, observe_output_limit};
 #[cfg(test)]
 use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
+use crate::state::broadcast::filter_state_response_native_only;
 use crate::state::broadcast_worker::ImmutableStateSnapshot;
 use crate::state::{
     SseStreamEvent, StateBroadcastSenders, StateBroadcastWork, forward_state_broadcast_work,
@@ -334,26 +335,38 @@ pub(crate) struct MarkedStateResponse<'a> {
     pub(crate) state_diff_base: bool,
 }
 
-/// Serializes a cut exactly as the full `state` event has always carried it,
-/// with the diff-base mark when `marked`.
-fn serialize_full_state_cut(snapshot: ImmutableStateSnapshot, marked: bool) -> Option<String> {
-    let revision = snapshot.header.revision;
-    let state = snapshot.materialize();
+/// Serializes a materialized cut exactly as the full `state` event has always
+/// carried it, with the diff-base mark when `marked`.
+fn serialize_full_state_response(state: &StateResponse, marked: bool) -> Option<String> {
     let payload = if marked {
         encode_sse_json(
             "state",
             &MarkedStateResponse {
-                state: &state,
+                state,
                 state_diff_base: true,
             },
         )
     } else {
-        encode_sse_json("state", &state)
+        encode_sse_json("state", state)
     };
     match payload {
         Ok(payload) => Some(payload),
         Err(err) => {
-            observe_output_limit("sse_full_cut", &err, Some(revision));
+            observe_output_limit("sse_full_cut", &err, Some(state.revision));
+            None
+        }
+    }
+}
+
+/// Serializes a materialized cut filtered down to native-only sessions and
+/// orchestrators for `nativeOnly=1` host-to-host subscribers.
+fn serialize_native_state_response(state: StateResponse) -> Option<String> {
+    let revision = state.revision;
+    let native = filter_state_response_native_only(state);
+    match encode_sse_json("state", &native) {
+        Ok(payload) => Some(payload),
+        Err(err) => {
+            observe_output_limit("sse_native_cut", &err, Some(revision));
             None
         }
     }
@@ -468,16 +481,27 @@ impl Default for StateDiffProducer {
 impl StateDiffProducer {
     pub(crate) fn forward(&mut self, work: StateBroadcastWork, senders: &StateBroadcastSenders) {
         match work {
-            StateBroadcastWork::ImmutableSnapshot(snapshot) => self.forward_cut(snapshot, senders),
+            StateBroadcastWork::ImmutableSnapshot(snapshot) => {
+                self.forward_cut(snapshot, true, senders)
+            }
+            StateBroadcastWork::LocalUiImmutableSnapshot(snapshot) => {
+                self.forward_cut(snapshot, false, senders)
+            }
             StateBroadcastWork::Delta(event) => {
                 self.touched.record(&event);
                 if !forward_state_broadcast_work(StateBroadcastWork::Delta(event), senders) {
                     self.reset(StateDiffRebase::Failure);
                 }
             }
+            StateBroadcastWork::LocalUiDelta(event) => {
+                self.touched.record(&event);
+                if !forward_state_broadcast_work(StateBroadcastWork::LocalUiDelta(event), senders) {
+                    self.reset(StateDiffRebase::Failure);
+                }
+            }
             // A pre-built snapshot goes to every connection unmarked and
             // leaves no comparable base; diffs restart from the next cut.
-            work @ StateBroadcastWork::Snapshot(_) => {
+            work @ (StateBroadcastWork::Snapshot(_) | StateBroadcastWork::LocalUiSnapshot(_)) => {
                 self.reset(StateDiffRebase::NoBase);
                 if !forward_state_broadcast_work(work, senders) {
                     self.reset(StateDiffRebase::Failure);
@@ -489,6 +513,13 @@ impl StateDiffProducer {
                 self.reset(StateDiffRebase::Lag);
                 forward_state_broadcast_work(StateBroadcastWork::Lagged, senders);
             }
+            StateBroadcastWork::UiLagged => {
+                self.reset(StateDiffRebase::Lag);
+                forward_state_broadcast_work(StateBroadcastWork::UiLagged, senders);
+            }
+            StateBroadcastWork::NativeLagged => {
+                forward_state_broadcast_work(StateBroadcastWork::NativeLagged, senders);
+            }
             StateBroadcastWork::Drain => panic!("drain is handled by the owned broadcaster"),
         }
     }
@@ -499,55 +530,85 @@ impl StateDiffProducer {
         self.rebase = reason;
     }
 
-    /// Sends the cut as a marked full state to every connection. Only a
-    /// delivered one becomes the base.
+    fn emit_native_state_response(state: StateResponse, senders: &StateBroadcastSenders) {
+        if let Some(native_payload) = serialize_native_state_response(state) {
+            let _ = senders.send_native_state(native_payload);
+        } else {
+            senders.send_native_lagged();
+        }
+    }
+
+    /// Sends the cut as a marked full state to every UI connection, and
+    /// independently emits a native-only snapshot when native state changed.
+    /// Only a delivered UI snapshot becomes the diff base.
     fn emit_marked_cut(
         &mut self,
         snapshot: ImmutableStateSnapshot,
         reason: StateDiffRebase,
+        native_relevant: bool,
         senders: &StateBroadcastSenders,
     ) {
         let next_base = EmittedStateCut::capture(&snapshot);
         let request_generation = snapshot.request_generation;
-        let Some(payload) = serialize_full_state_cut(snapshot, true) else {
+        let state = snapshot.materialize();
+        if let Some(payload) = serialize_full_state_response(&state, true) {
+            if senders.send_state(payload) {
+                senders.diff_counters.count_marked(reason);
+                self.base = Some(next_base);
+                // Every request this cut was captured after is answered.
+                self.satisfied_generation = self.satisfied_generation.max(request_generation);
+            } else {
+                self.rebase = StateDiffRebase::NoReceivers;
+            }
+        } else {
             self.reset(StateDiffRebase::Failure);
             let _ = senders.stream_events.send(SseStreamEvent::Lagged);
-            return;
-        };
-        if senders.send_state(payload) {
-            senders.diff_counters.count_marked(reason);
-            self.base = Some(next_base);
-            // Every request this cut was captured after is answered.
-            self.satisfied_generation = self.satisfied_generation.max(request_generation);
-        } else {
-            self.rebase = StateDiffRebase::NoReceivers;
+        }
+        if native_relevant && senders.native_only_demand() {
+            Self::emit_native_state_response(state, senders);
         }
     }
 
-    /// Sends the unmarked full state legacy connections receive for a cut
-    /// that clients with diffs get another way. `Err` names why it did not
-    /// reach anyone.
-    fn send_legacy_pair(
+    /// Sends the unmarked full state legacy UI connections receive, and
+    /// independently emits the native-only snapshot `nativeOnly=1` peer
+    /// connections receive. Returns only the legacy UI outcome so a UI budget
+    /// failure cannot suppress an encodable native snapshot and a native-only
+    /// error cannot reset the UI diff base.
+    fn send_full_pairs(
         snapshot: ImmutableStateSnapshot,
         senders: &StateBroadcastSenders,
+        legacy_demand: bool,
+        native_demand: bool,
     ) -> Result<(), StateDiffRebase> {
-        let payload = serialize_full_state_cut(snapshot, false).ok_or_else(|| {
-            let _ = senders.stream_events.send(SseStreamEvent::Lagged);
-            StateDiffRebase::Failure
-        })?;
-        if !senders.send_legacy_state(payload) {
-            return Err(StateDiffRebase::NoReceivers);
+        let state = snapshot.materialize();
+        let legacy_outcome = if legacy_demand {
+            if let Some(payload) = serialize_full_state_response(&state, false) {
+                if senders.send_legacy_state(payload) {
+                    senders
+                        .diff_counters
+                        .legacy_paired_full_states
+                        .fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                } else {
+                    Err(StateDiffRebase::NoReceivers)
+                }
+            } else {
+                let _ = senders.stream_events.send(SseStreamEvent::Lagged);
+                Err(StateDiffRebase::Failure)
+            }
+        } else {
+            Ok(())
+        };
+        if native_demand {
+            Self::emit_native_state_response(state, senders);
         }
-        senders
-            .diff_counters
-            .legacy_paired_full_states
-            .fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        legacy_outcome
     }
 
     pub(crate) fn forward_cut(
         &mut self,
         mut snapshot: ImmutableStateSnapshot,
+        native_relevant: bool,
         senders: &StateBroadcastSenders,
     ) {
         // The worker holds no StateInner guard here.
@@ -582,20 +643,24 @@ impl StateDiffProducer {
         };
         let base = match base {
             Ok(base) => base,
-            Err(reason) => return self.emit_marked_cut(snapshot, reason, senders),
+            Err(reason) => return self.emit_marked_cut(snapshot, reason, native_relevant, senders),
         };
         if snapshot.header.revision <= base.revision {
             // A publication without a revision bump: a client at the base's
             // revision would ignore a diff to this one, so its changes must
             // ride the next diff instead. Keep the old base and every touched
             // key; Arc identity against that base still finds this cut's
-            // changes. Legacy connections get the full state as always.
+            // changes. Legacy UI and native-only peer connections get full state.
             self.base = Some(base);
             self.touched = touched;
-            if senders.legacy_state_demand() {
-                // A failed legacy pair leaves the diff base intact: diff
-                // clients never relied on it.
-                if Self::send_legacy_pair(snapshot, senders) == Err(StateDiffRebase::Failure) {
+            let legacy_demand = senders.legacy_state_demand();
+            let native_demand = native_relevant && senders.native_only_demand();
+            if legacy_demand || native_demand {
+                // A failed legacy pair emits Lagged on stream_events, so reset
+                // the diff base on failure; no-receivers leaves it intact.
+                if Self::send_full_pairs(snapshot, senders, legacy_demand, native_demand)
+                    == Err(StateDiffRebase::Failure)
+                {
                     self.reset(StateDiffRebase::Failure);
                 }
             }
@@ -609,10 +674,13 @@ impl StateDiffProducer {
                 observe_output_limit("sse_state_diff", &err, Some(snapshot.header.revision));
                 let _ = senders.stream_events.send(SseStreamEvent::Lagged);
                 // No base: the next cut goes out marked, counted as a
-                // failure. Legacy connections still get this cut in full.
+                // failure. Legacy and native-only connections still get this
+                // cut in full.
                 self.rebase = StateDiffRebase::Failure;
-                if senders.legacy_state_demand() {
-                    let _ = Self::send_legacy_pair(snapshot, senders);
+                let legacy_demand = senders.legacy_state_demand();
+                let native_demand = native_relevant && senders.native_only_demand();
+                if legacy_demand || native_demand {
+                    let _ = Self::send_full_pairs(snapshot, senders, legacy_demand, native_demand);
                 }
                 return;
             }
@@ -627,11 +695,16 @@ impl StateDiffProducer {
         } else {
             Err(StateDiffRebase::NoReceivers)
         };
-        // Read after the diff is out: a legacy connection counts itself before
-        // subscribing, so one that could have received this diff is counted.
-        if senders.legacy_state_demand() {
-            let paired = Self::send_legacy_pair(snapshot, senders);
-            outcome = outcome.and(paired);
+        // Read after the diff is out: legacy and native-only connections count
+        // themselves before subscribing, so any that could have seen this diff
+        // are counted here.
+        let legacy_demand = senders.legacy_state_demand();
+        let native_demand = native_relevant && senders.native_only_demand();
+        if legacy_demand || native_demand {
+            let paired = Self::send_full_pairs(snapshot, senders, legacy_demand, native_demand);
+            if legacy_demand {
+                outcome = outcome.and(paired);
+            }
         }
         match outcome {
             Ok(()) => self.base = Some(next_base),

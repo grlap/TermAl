@@ -418,7 +418,10 @@ fn remote_tail_repair_failure_falls_back_to_full_state_resync() {
                     "application/json",
                     r#"{"error":"tail unavailable"}"#,
                 );
-            } else if request.request_line.starts_with("GET /api/state ") {
+            } else if request
+                .request_line
+                .starts_with("GET /api/state?nativeOnly=1 ")
+            {
                 write_test_http_response(
                     &mut stream,
                     StatusCode::OK,
@@ -464,7 +467,7 @@ fn remote_tail_repair_failure_falls_back_to_full_state_resync() {
             "GET /api/health HTTP/1.1",
             "GET /api/sessions/remote-session-1?tail=64 HTTP/1.1",
             "GET /api/health HTTP/1.1",
-            "GET /api/state HTTP/1.1",
+            "GET /api/state?nativeOnly=1 HTTP/1.1",
         ]
     );
     join_test_server(server);
@@ -528,6 +531,7 @@ fn remote_state_event_dedupes_marked_sse_fallback_resyncs_by_revision() {
         .cloned()
         .expect("remote session should be present in the snapshot");
     first_remote_session.id = "remote-session-keep".to_owned();
+    first_remote_session.remote_id = None;
     first_remote_session.preview = "Hydrated from /api/state v1".to_owned();
     first_full_state_response.sessions = vec![first_remote_session];
     let first_full_state_response =
@@ -541,6 +545,7 @@ fn remote_state_event_dedupes_marked_sse_fallback_resyncs_by_revision() {
         .cloned()
         .expect("remote session should be present in the snapshot");
     second_remote_session.id = "remote-session-keep".to_owned();
+    second_remote_session.remote_id = None;
     second_remote_session.preview = "Hydrated from /api/state v2".to_owned();
     second_full_state_response.revision = second_full_state_response.revision.saturating_add(1);
     second_full_state_response.sessions = vec![second_remote_session];
@@ -586,7 +591,7 @@ fn remote_state_event_dedupes_marked_sse_fallback_resyncs_by_revision() {
                 continue;
             }
 
-            if request_line.starts_with("GET /api/state ") {
+            if request_line.starts_with("GET /api/state?nativeOnly=1 ") {
                 let response = state_responses
                     .next()
                     .expect("state response should still be queued");
@@ -679,9 +684,9 @@ fn remote_state_event_dedupes_marked_sse_fallback_resyncs_by_revision() {
         captured.lock().expect("capture mutex poisoned").clone(),
         vec![
             "GET /api/health HTTP/1.1".to_owned(),
-            "GET /api/state HTTP/1.1".to_owned(),
+            "GET /api/state?nativeOnly=1 HTTP/1.1".to_owned(),
             "GET /api/health HTTP/1.1".to_owned(),
-            "GET /api/state HTTP/1.1".to_owned(),
+            "GET /api/state?nativeOnly=1 HTTP/1.1".to_owned(),
         ]
     );
     join_test_server(server);
@@ -1939,7 +1944,7 @@ fn remote_lagged_marker_force_applies_same_revision_fallback_resync_snapshot() {
     assert!(
         request_lines
             .iter()
-            .any(|line| line.starts_with("GET /api/state ")),
+            .any(|line| line.starts_with("GET /api/state?nativeOnly=1 ")),
         "expected remote state fallback fetch, saw {request_lines:?}"
     );
     join_test_server(server);

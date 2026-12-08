@@ -938,15 +938,36 @@ pub(crate) async fn health(State(state): State<AppState>) -> Json<HealthResponse
     })
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct StateQuery {
+    #[serde(default, rename = "nativeOnly")]
+    native_only: Option<String>,
+}
+
 /// Gets state.
 ///
 /// Captures an immutable metadata cut under StateInner, then materializes and
 /// serializes after release, all inside `spawn_blocking`. The async worker
 /// hands the resulting bytes to hyper without doing that synchronous work.
-pub(crate) async fn get_state(State(state): State<AppState>) -> Result<Response, ApiError> {
+/// Host-to-host peer sync passes `nativeOnly=1` to request only sessions and
+/// orchestrators natively owned by this host.
+pub(crate) async fn get_state(
+    State(state): State<AppState>,
+    query: Result<Query<StateQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let native_only = matches!(
+        query,
+        Ok(Query(StateQuery {
+            native_only: Some(ref value),
+        })) if value == "1"
+    );
     let output_budget = output_budget_bytes();
     let (body, revision) = run_blocking_api(move || {
-        let snapshot = state.summary_snapshot();
+        let snapshot = if native_only {
+            state.native_only_summary_snapshot()
+        } else {
+            state.summary_snapshot()
+        };
         encode_json_bounded(&snapshot, output_budget)
             .map(|body| (body, snapshot.revision))
             .map_err(|err| {

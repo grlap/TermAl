@@ -1817,7 +1817,7 @@ fn get_session_adopts_bounded_summary_when_remote_owner_has_no_tail_bytes() {
     assert!(
         request_lines
             .iter()
-            .all(|line| !line.starts_with("GET /api/state ")),
+            .all(|line| !line.starts_with("GET /api/state")),
         "metadata-only owner response should not trigger a state side fetch, saw {request_lines:?}"
     );
     join_test_server(server);
@@ -1913,7 +1913,7 @@ fn get_session_hydration_skips_side_fetch_when_remote_revision_is_already_seen()
     assert!(
         request_lines
             .iter()
-            .all(|line| !line.starts_with("GET /api/state ")),
+            .all(|line| !line.starts_with("GET /api/state")),
         "remote state resync should be skipped when the watermark already covers the session response, saw {request_lines:?}"
     );
 
@@ -2433,7 +2433,7 @@ fn get_session_tail_does_not_fetch_a_broad_remote_state_snapshot() {
     assert!(
         request_lines
             .iter()
-            .all(|line| !line.starts_with("GET /api/state ")),
+            .all(|line| !line.starts_with("GET /api/state")),
         "bounded tail fetch must not request a broad state snapshot, saw {request_lines:?}"
     );
 
@@ -3715,6 +3715,7 @@ fn remote_summary_state_snapshot_preserves_existing_proxy_transcript() {
         .cloned()
         .expect("local proxy should be present in snapshot");
     remote_session.id = "remote-session-1".to_owned();
+    remote_session.remote_id = None;
     remote_session.session_mutation_stamp = Some(42);
     remote_session.parent_delegation_id = Some("delegation-43".to_owned());
     remote_state.sessions = vec![remote_session];

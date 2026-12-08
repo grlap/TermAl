@@ -22,30 +22,103 @@ use crate::wire::{DeltaEvent, StateResponse, mirrored_delegation_child_ids};
 use serde::Serialize;
 #[cfg(test)]
 use std::collections::BTreeMap;
-use std::collections::VecDeque;
-use std::sync::atomic::AtomicU64;
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex};
 use tokio::sync::broadcast;
 
+/// Filters a host state snapshot down to resources natively owned by this host
+/// (`remote_id.is_none()`), preserving revision and server identity for
+/// host-to-host synchronization.
+pub(crate) fn filter_state_response_native_only(mut state: StateResponse) -> StateResponse {
+    state.sessions.retain(|session| session.remote_id.is_none());
+    state
+        .orchestrators
+        .retain(|orchestrator| orchestrator.remote_id.is_none());
+    let native_session_ids = state
+        .sessions
+        .iter()
+        .map(|session| session.id.as_str())
+        .collect::<HashSet<_>>();
+    state
+        .mirrored_delegation_child_ids
+        .retain(|session_id| native_session_ids.contains(session_id.as_str()));
+    state
+        .queue_pause_reasons
+        .retain(|session_id, _| native_session_ids.contains(session_id.as_str()));
+    state
+        .pending_engram_mcp_revocation_session_ids
+        .retain(|session_id| native_session_ids.contains(session_id.as_str()));
+    state
+}
+
 pub(crate) enum StateBroadcastWork {
     Snapshot(StateResponse),
+    LocalUiSnapshot(StateResponse),
     ImmutableSnapshot(ImmutableStateSnapshot),
+    LocalUiImmutableSnapshot(ImmutableStateSnapshot),
     Drain,
     Delta(DeltaEvent),
-    /// Pending work was dropped at capacity: consumers must resync. A loss
-    /// signal outside the commit order, with no revision of its own.
+    LocalUiDelta(DeltaEvent),
+    /// Pending work was dropped at capacity for both UI and native-only peer
+    /// scopes: consumers on both channels must resync.
     Lagged,
+    /// Pending local-UI-only work was dropped at capacity without losing any
+    /// native-visible peer work: only UI consumers must resync.
+    UiLagged,
+    /// Pending native-only peer work was dropped at capacity without losing
+    /// UI work: only native-only peer consumers must resync.
+    #[cfg_attr(not(test), allow(dead_code))]
+    NativeLagged,
+}
+
+fn is_snapshot_work(work: &StateBroadcastWork) -> bool {
+    matches!(
+        work,
+        StateBroadcastWork::Snapshot(_)
+            | StateBroadcastWork::LocalUiSnapshot(_)
+            | StateBroadcastWork::ImmutableSnapshot(_)
+            | StateBroadcastWork::LocalUiImmutableSnapshot(_)
+    )
+}
+
+fn is_local_ui_only_work(work: &StateBroadcastWork) -> bool {
+    matches!(
+        work,
+        StateBroadcastWork::LocalUiSnapshot(_)
+            | StateBroadcastWork::LocalUiImmutableSnapshot(_)
+            | StateBroadcastWork::LocalUiDelta(_)
+    )
+}
+
+fn snapshot_is_native_relevant(work: &StateBroadcastWork) -> bool {
+    matches!(
+        work,
+        StateBroadcastWork::Snapshot(_) | StateBroadcastWork::ImmutableSnapshot(_)
+    )
+}
+
+fn promote_snapshot_to_native_relevant(work: StateBroadcastWork) -> StateBroadcastWork {
+    match work {
+        StateBroadcastWork::LocalUiSnapshot(snapshot) => StateBroadcastWork::Snapshot(snapshot),
+        StateBroadcastWork::LocalUiImmutableSnapshot(snapshot) => {
+            StateBroadcastWork::ImmutableSnapshot(snapshot)
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]
 impl StateBroadcastWork {
     pub(crate) fn revision(&self) -> Option<u64> {
         match self {
-            Self::Snapshot(snapshot) => Some(snapshot.revision),
-            Self::ImmutableSnapshot(snapshot) => Some(snapshot.header.revision),
+            Self::Snapshot(snapshot) | Self::LocalUiSnapshot(snapshot) => Some(snapshot.revision),
+            Self::ImmutableSnapshot(snapshot) | Self::LocalUiImmutableSnapshot(snapshot) => {
+                Some(snapshot.header.revision)
+            }
             Self::Drain => None,
-            Self::Delta(event) => Some(event.revision()),
-            Self::Lagged => None,
+            Self::Delta(event) | Self::LocalUiDelta(event) => Some(event.revision()),
+            Self::Lagged | Self::UiLagged | Self::NativeLagged => None,
         }
     }
 }
@@ -62,7 +135,8 @@ pub(crate) struct StateBroadcastPending {
     // publish, and an unprojected cut may own the last handle to detached
     // session rows, so the consumer drops these after releasing the mailbox.
     pub(crate) retired: Vec<StateBroadcastWork>,
-    pub(crate) lagged: bool,
+    pub(crate) ui_lagged: bool,
+    pub(crate) native_lagged: bool,
     pub(crate) closing: bool,
     pub(crate) stopped: bool,
 }
@@ -74,10 +148,7 @@ impl StateBroadcastPending {
     /// written since its capture, which their writers already copied.
     /// Deltas and markers own no rows and are dropped here.
     fn retire(&mut self, work: StateBroadcastWork) {
-        if !matches!(
-            work,
-            StateBroadcastWork::Snapshot(_) | StateBroadcastWork::ImmutableSnapshot(_)
-        ) {
+        if !is_snapshot_work(&work) {
             return;
         }
         if self.retired.len() >= STATE_BROADCAST_RETIRED_LIMIT {
@@ -88,21 +159,45 @@ impl StateBroadcastPending {
 
     pub(crate) fn enqueue(&mut self, work: StateBroadcastWork) {
         if self.work.len() >= STATE_BROADCAST_MAILBOX_CAPACITY {
+            let incoming_local_ui_only = is_local_ui_only_work(&work);
+            // Prefer evicting the oldest local-UI-only item so local proxy
+            // bursts never evict native peer-visible events (such as a native
+            // SessionCreated delta) and never trigger spurious peer lag.
+            if let Some(evict_index) = self.work.iter().position(is_local_ui_only_work) {
+                if let Some(evicted) = self.work.remove(evict_index) {
+                    self.retire(evicted);
+                }
+                self.ui_lagged = true;
+                self.work.push_back(work);
+                return;
+            }
+            if incoming_local_ui_only {
+                // Queue is full of native-visible work: drop the incoming
+                // local-UI-only item rather than evicting peer-visible work.
+                self.retire(work);
+                self.ui_lagged = true;
+                return;
+            }
             if let Some(evicted) = self.work.pop_front() {
                 self.retire(evicted);
             }
             // Kept outside the bounded queue: further overflow cannot evict
             // the recovery signal. The consumer sees it before retained work.
-            self.lagged = true;
+            self.ui_lagged = true;
+            self.native_lagged = true;
         }
         self.work.push_back(work);
     }
 
     pub(crate) fn pop_front(&mut self) -> Option<StateBroadcastWork> {
-        if std::mem::take(&mut self.lagged) {
-            Some(StateBroadcastWork::Lagged)
-        } else {
-            self.work.pop_front()
+        match (
+            std::mem::take(&mut self.ui_lagged),
+            std::mem::take(&mut self.native_lagged),
+        ) {
+            (true, true) => Some(StateBroadcastWork::Lagged),
+            (true, false) => Some(StateBroadcastWork::UiLagged),
+            (false, true) => Some(StateBroadcastWork::NativeLagged),
+            (false, false) => self.work.pop_front(),
         }
     }
 }
@@ -120,16 +215,23 @@ impl StateBroadcastMailbox {
         self.publish_snapshot_work(StateBroadcastWork::Snapshot(snapshot));
     }
 
+    pub(crate) fn publish_local_ui_snapshot(&self, snapshot: StateResponse) {
+        self.publish_snapshot_work(StateBroadcastWork::LocalUiSnapshot(snapshot));
+    }
+
     pub(crate) fn publish_snapshot_work(&self, work: StateBroadcastWork) {
         let mut pending = self
             .pending
             .lock()
             .expect("state broadcast mailbox mutex poisoned");
         debug_assert!(!pending.stopped);
-        if matches!(
-            pending.work.back(),
-            Some(StateBroadcastWork::Snapshot(_) | StateBroadcastWork::ImmutableSnapshot(_))
-        ) {
+        if pending.work.back().is_some_and(is_snapshot_work) {
+            let keep_native = snapshot_is_native_relevant(pending.work.back().unwrap());
+            let work = if keep_native {
+                promote_snapshot_to_native_relevant(work)
+            } else {
+                work
+            };
             let replaced = std::mem::replace(pending.work.back_mut().unwrap(), work);
             pending.retire(replaced);
         } else {
@@ -144,6 +246,15 @@ impl StateBroadcastMailbox {
             .lock()
             .expect("state broadcast mailbox mutex poisoned");
         pending.enqueue(StateBroadcastWork::Delta(event));
+        self.work_available.notify_one();
+    }
+
+    pub(crate) fn publish_local_ui_delta(&self, event: DeltaEvent) {
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("state broadcast mailbox mutex poisoned");
+        pending.enqueue(StateBroadcastWork::LocalUiDelta(event));
         self.work_available.notify_one();
     }
 
@@ -217,6 +328,16 @@ pub(crate) enum SseStreamEvent {
     Lagged,
 }
 
+/// One `/api/events?nativeOnly=1` event for host-to-host peer synchronization.
+/// Carried on its own bounded channel so local UI proxy traffic cannot evict
+/// native peer frames and native peer frames cannot evict UI frames.
+#[derive(Clone, Debug)]
+pub(crate) enum NativeSseStreamEvent {
+    State(Arc<str>),
+    Delta(Arc<str>),
+    Lagged,
+}
+
 /// The broadcast channels a published snapshot or delta goes to.
 ///
 /// `stream_events` carries snapshots and deltas together, in the order they
@@ -237,7 +358,9 @@ pub(crate) enum SseStreamEvent {
 #[derive(Clone)]
 pub(crate) struct StateBroadcastSenders {
     pub(crate) stream_events: broadcast::Sender<SseStreamEvent>,
-    pub(crate) legacy_state_subscribers: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) native_stream_events: broadcast::Sender<NativeSseStreamEvent>,
+    pub(crate) legacy_state_subscribers: Arc<AtomicUsize>,
+    pub(crate) native_only_subscribers: Arc<AtomicUsize>,
     pub(crate) full_state_request_generation: Arc<AtomicU64>,
     pub(crate) diff_counters: Arc<StateDiffCounters>,
     #[cfg(test)]
@@ -279,6 +402,28 @@ impl StateBroadcastSenders {
         sent
     }
 
+    /// Sends one serialized native-only state snapshot on the dedicated
+    /// `nativeOnly=1` host-to-host peer channel.
+    pub(crate) fn send_native_state(&self, payload: String) -> bool {
+        self.native_stream_events
+            .send(NativeSseStreamEvent::State(Arc::from(payload)))
+            .is_ok()
+    }
+
+    /// Sends one serialized native-only delta on the dedicated `nativeOnly=1`
+    /// host-to-host peer channel.
+    pub(crate) fn send_native_delta(&self, payload: String) -> bool {
+        self.native_stream_events
+            .send(NativeSseStreamEvent::Delta(Arc::from(payload)))
+            .is_ok()
+    }
+
+    /// Signals lag recovery on the dedicated `nativeOnly=1` host-to-host peer
+    /// channel without disturbing local UI connections.
+    pub(crate) fn send_native_lagged(&self) {
+        let _ = self.native_stream_events.send(NativeSseStreamEvent::Lagged);
+    }
+
     /// Sends one serialized state diff, in the same order as the others.
     pub(crate) fn send_state_diff(&self, payload: String) -> bool {
         #[cfg(test)]
@@ -305,6 +450,14 @@ impl StateBroadcastSenders {
         legacy
     }
 
+    /// Whether any `nativeOnly=1` peer connection is listening for filtered
+    /// native-only state snapshots and deltas.
+    pub(crate) fn native_only_demand(&self) -> bool {
+        self.native_only_subscribers
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > 0
+    }
+
     /// Sends one serialized delta, in the same order as [`Self::send_state`].
     #[cfg(test)]
     pub(crate) fn send_delta(&self, payload: String) {
@@ -315,7 +468,9 @@ impl StateBroadcastSenders {
         let _ = self.delta_events.send(observed);
     }
 
-    pub(crate) fn send_delta_event(&self, event: &DeltaEvent) -> bool {
+    fn encode_delta_payload(
+        event: &DeltaEvent,
+    ) -> Result<String, crate::output_encoding::OutputEncodingError> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct ClassifiedDelta<'a> {
@@ -324,7 +479,7 @@ impl StateBroadcastSenders {
             mirrored_delegation_child_ids: Vec<&'a str>,
         }
         let ids = mirrored_delegation_child_ids(event.session_summaries()).collect::<Vec<_>>();
-        let encoded = if ids.is_empty() {
+        if ids.is_empty() {
             encode_sse_json("delta", event)
         } else {
             encode_sse_json(
@@ -334,35 +489,95 @@ impl StateBroadcastSenders {
                     mirrored_delegation_child_ids: ids,
                 },
             )
-        };
-        let payload = match encoded {
-            Ok(payload) => payload,
+        }
+    }
+
+    pub(crate) fn send_delta_event(&self, event: &DeltaEvent) -> bool {
+        self.send_delta_event_with_scope(event, false)
+    }
+
+    pub(crate) fn send_local_ui_delta_event(&self, event: &DeltaEvent) -> bool {
+        self.send_delta_event_with_scope(event, true)
+    }
+
+    fn send_delta_event_with_scope(&self, event: &DeltaEvent, local_ui_only: bool) -> bool {
+        let ui_encoded = Self::encode_delta_payload(event);
+        let ui_ok = match &ui_encoded {
+            Ok(payload) => {
+                // The private lifecycle channel keeps the original canonical event
+                // for custody tests. Public transport receives counters/invalidation
+                // only; its integration tests observe stream_events.
+                #[cfg(test)]
+                let observed = match event {
+                    DeltaEvent::TestRunsInvalidated {
+                        internal: Some(event),
+                        ..
+                    } => Some(serde_json::to_string(event).expect("canonical test-run event")),
+                    DeltaEvent::TestRunsInvalidated { internal: None, .. } => None,
+                    _ => Some(payload.clone()),
+                };
+                let _ = self
+                    .stream_events
+                    .send(SseStreamEvent::Delta(Arc::from(payload.as_str())));
+                #[cfg(test)]
+                if let Some(observed) = observed {
+                    let _ = self.delta_events.send(observed);
+                }
+                true
+            }
             Err(error) => {
-                observe_output_limit("sse_delta", &error, Some(event.revision()));
+                observe_output_limit("sse_delta", error, Some(event.revision()));
                 let _ = self.stream_events.send(SseStreamEvent::Lagged);
-                return false;
+                false
             }
         };
-        // The private lifecycle channel keeps the original canonical event
-        // for custody tests. Public transport receives counters/invalidation
-        // only; its integration tests observe stream_events.
-        #[cfg(test)]
-        let observed = match event {
-            DeltaEvent::TestRunsInvalidated {
-                internal: Some(event),
-                ..
-            } => Some(serde_json::to_string(event).expect("canonical test-run event")),
-            DeltaEvent::TestRunsInvalidated { internal: None, .. } => None,
-            _ => Some(payload.clone()),
-        };
-        let _ = self
-            .stream_events
-            .send(SseStreamEvent::Delta(Arc::from(payload)));
-        #[cfg(test)]
-        if let Some(observed) = observed {
-            let _ = self.delta_events.send(observed);
+
+        if !local_ui_only && self.native_only_demand() {
+            match event {
+                DeltaEvent::OrchestratorsUpdated {
+                    revision,
+                    orchestrators,
+                    sessions,
+                } if orchestrators
+                    .iter()
+                    .any(|orchestrator| orchestrator.remote_id.is_some())
+                    || sessions.iter().any(|session| session.remote_id.is_some()) =>
+                {
+                    let native_event = DeltaEvent::OrchestratorsUpdated {
+                        revision: *revision,
+                        orchestrators: orchestrators
+                            .iter()
+                            .filter(|orchestrator| orchestrator.remote_id.is_none())
+                            .cloned()
+                            .collect(),
+                        sessions: sessions
+                            .iter()
+                            .filter(|session| session.remote_id.is_none())
+                            .cloned()
+                            .collect(),
+                    };
+                    match Self::encode_delta_payload(&native_event) {
+                        Ok(native_payload) => {
+                            self.send_native_delta(native_payload);
+                        }
+                        Err(error) => {
+                            observe_output_limit("sse_native_delta", &error, Some(*revision));
+                            self.send_native_lagged();
+                        }
+                    }
+                }
+                _ => match ui_encoded {
+                    Ok(payload) => {
+                        self.send_native_delta(payload);
+                    }
+                    Err(error) => {
+                        observe_output_limit("sse_native_delta", &error, Some(event.revision()));
+                        self.send_native_lagged();
+                    }
+                },
+            }
         }
-        true
+        ui_ok
     }
 }
 
@@ -377,25 +592,68 @@ pub(crate) fn forward_state_broadcast_work(
         }
     });
     match work {
-        StateBroadcastWork::Snapshot(snapshot) => match encode_sse_json("state", &snapshot) {
-            Ok(payload) => {
-                senders.send_state(payload);
-                true
+        StateBroadcastWork::Snapshot(snapshot) => {
+            let revision = snapshot.revision;
+            let ui_ok = match encode_sse_json("state", &snapshot) {
+                Ok(payload) => {
+                    senders.send_state(payload);
+                    true
+                }
+                Err(err) => {
+                    observe_output_limit("sse_state", &err, Some(revision));
+                    let _ = senders.stream_events.send(SseStreamEvent::Lagged);
+                    false
+                }
+            };
+            if senders.native_only_demand() {
+                let native_snapshot = filter_state_response_native_only(snapshot);
+                match encode_sse_json("state", &native_snapshot) {
+                    Ok(native_payload) => {
+                        senders.send_native_state(native_payload);
+                    }
+                    Err(err) => {
+                        observe_output_limit("sse_native_state", &err, Some(revision));
+                        senders.send_native_lagged();
+                    }
+                }
             }
-            Err(err) => {
-                observe_output_limit("sse_state", &err, Some(snapshot.revision));
-                let _ = senders.stream_events.send(SseStreamEvent::Lagged);
-                false
+            ui_ok
+        }
+        StateBroadcastWork::LocalUiSnapshot(snapshot) => {
+            match encode_sse_json("state", &snapshot) {
+                Ok(payload) => {
+                    senders.send_state(payload);
+                    true
+                }
+                Err(err) => {
+                    observe_output_limit("sse_state", &err, Some(snapshot.revision));
+                    let _ = senders.stream_events.send(SseStreamEvent::Lagged);
+                    false
+                }
             }
-        },
+        }
         StateBroadcastWork::ImmutableSnapshot(snapshot) => forward_state_broadcast_work(
             StateBroadcastWork::Snapshot(snapshot.materialize()),
             senders,
         ),
+        StateBroadcastWork::LocalUiImmutableSnapshot(snapshot) => forward_state_broadcast_work(
+            StateBroadcastWork::LocalUiSnapshot(snapshot.materialize()),
+            senders,
+        ),
         StateBroadcastWork::Drain => panic!("drain is handled by the owned broadcaster"),
         StateBroadcastWork::Delta(event) => senders.send_delta_event(&event),
+        StateBroadcastWork::LocalUiDelta(event) => senders.send_local_ui_delta_event(&event),
         StateBroadcastWork::Lagged => {
             let _ = senders.stream_events.send(SseStreamEvent::Lagged);
+            senders.send_native_lagged();
+            true
+        }
+        StateBroadcastWork::UiLagged => {
+            let _ = senders.stream_events.send(SseStreamEvent::Lagged);
+            true
+        }
+        StateBroadcastWork::NativeLagged => {
+            senders.send_native_lagged();
             true
         }
     }

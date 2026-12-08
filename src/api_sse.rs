@@ -44,7 +44,7 @@ use crate::output_encoding::{
     Json, OutputEncodingError, encode_sse_json, encode_sse_json_with_limit, observe_output_limit,
     output_budget_bytes, output_encoding_api_error, output_limit_sse_event,
 };
-use crate::state::{AppState, SseStreamEvent, StateBroadcastSenders};
+use crate::state::{AppState, NativeSseStreamEvent, SseStreamEvent, StateBroadcastSenders};
 use crate::test_run_transport_projection::TestRunOverviewSnapshot;
 use crate::turns::AppPreferences;
 use crate::wire::{ApiError, ApiErrorKind, CodexState, StateResponse};
@@ -207,11 +207,23 @@ pub(crate) fn fallback_state_events_payload(
 
 /// Serializes a metadata-first state snapshot for SSE on the blocking pool
 /// because summary_snapshot() acquires the synchronous app-state mutex.
+#[cfg(test)]
 pub(crate) async fn state_snapshot_payload_for_sse(state: AppState) -> Result<String, ApiError> {
+    state_snapshot_payload_for_sse_with_scope(state, false).await
+}
+
+async fn state_snapshot_payload_for_sse_with_scope(
+    state: AppState,
+    native_only: bool,
+) -> Result<String, ApiError> {
     let fallback_server_instance_id = state.server_instance_id.clone();
     let budget = output_budget_bytes();
     run_blocking_api(move || {
-        let snapshot = state.summary_snapshot();
+        let snapshot = if native_only {
+            state.native_only_summary_snapshot()
+        } else {
+            state.summary_snapshot()
+        };
         match encode_sse_json_with_limit("state", &snapshot, budget) {
             Ok(payload) => Ok(payload),
             Err(error @ OutputEncodingError::Limit { .. }) => Err(output_encoding_api_error(error, "sse_recovery")),
@@ -270,18 +282,39 @@ fn lagged_state_recovery_marker() -> Event {
     Event::default().event("lagged").data("1")
 }
 
-/// `GET /api/events` query. Only `stateDiff=1` opts in; an absent, unknown or
-/// malformed query keeps the legacy full-`state` stream.
+/// `GET /api/events` query. Only `stateDiff=1` opts into diffs and
+/// `nativeOnly=1` opts into host-to-host native-only projections; an absent,
+/// unknown or malformed query keeps the legacy full-`state` stream.
 #[derive(Deserialize)]
 pub(crate) struct StateEventsQuery {
     #[serde(default, rename = "stateDiff")]
     state_diff: Option<String>,
+    #[serde(default, rename = "nativeOnly")]
+    native_only: Option<String>,
 }
 
 fn state_events_query_opts_into_diffs(
     query: &Result<Query<StateEventsQuery>, QueryRejection>,
 ) -> bool {
-    matches!(query, Ok(Query(StateEventsQuery { state_diff: Some(value) })) if value == "1")
+    matches!(
+        query,
+        Ok(Query(StateEventsQuery {
+            state_diff: Some(value),
+            ..
+        })) if value == "1"
+    )
+}
+
+fn state_events_query_opts_into_native_only(
+    query: &Result<Query<StateEventsQuery>, QueryRejection>,
+) -> bool {
+    matches!(
+        query,
+        Ok(Query(StateEventsQuery {
+            native_only: Some(value),
+            ..
+        })) if value == "1"
+    )
 }
 
 /// Counts one legacy `/api/events` connection for as long as it lives. The
@@ -297,6 +330,25 @@ impl LegacyStateSubscriber {
 }
 
 impl Drop for LegacyStateSubscriber {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Counts one `nativeOnly=1` `/api/events` host-to-host connection for as long
+/// as it lives. The broadcaster serializes native-only snapshots and filtered
+/// orchestrator deltas only while any is counted.
+pub(crate) struct NativeOnlyStateSubscriber(pub(crate) Arc<std::sync::atomic::AtomicUsize>);
+
+impl NativeOnlyStateSubscriber {
+    pub(crate) fn register(senders: &StateBroadcastSenders) -> Self {
+        let count = senders.native_only_subscribers.clone();
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for NativeOnlyStateSubscriber {
     fn drop(&mut self) {
         self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
@@ -374,13 +426,16 @@ pub(crate) async fn request_full_state(
 /// Streams state and delta events over SSE. Opted-in connections receive
 /// `stateDiff` instead of the full `state` that accompanies a diff; a full
 /// `state` sent without a diff, the initial state and lag recovery reach both.
+/// Host-to-host peers opt into `nativeOnly=1` so they receive only sessions
+/// and orchestrators natively owned by this host.
 pub(crate) async fn state_events(
     State(state): State<AppState>,
     query: Result<Query<StateEventsQuery>, QueryRejection>,
 ) -> Sse<impl futures_core::Stream<Item = std::result::Result<Event, Infallible>>> {
-    state_events_stream(
+    state_events_stream_with_scope(
         state,
         state_events_query_opts_into_diffs(&query),
+        state_events_query_opts_into_native_only(&query),
         STATE_EVENTS_HEARTBEAT_INTERVAL,
     )
     .await
@@ -388,22 +443,37 @@ pub(crate) async fn state_events(
 
 /// The `/api/events` stream itself. The heartbeat interval is a parameter so a
 /// test can observe heartbeats without waiting the production interval.
+#[cfg(test)]
 pub(crate) async fn state_events_stream(
     state: AppState,
     state_diffs: bool,
     heartbeat_interval: Duration,
 ) -> Sse<impl futures_core::Stream<Item = std::result::Result<Event, Infallible>>> {
-    // Counted before subscribing and before the initial capture: a diff this
-    // connection can receive is then always paired with a full snapshot. The
-    // guard moves into the stream, so every exit, including a dropped request
-    // before the stream exists, uncounts it.
-    let legacy_subscriber =
-        (!state_diffs).then(|| LegacyStateSubscriber::register(&state.state_broadcast_senders));
-    // Snapshots and deltas arrive on one channel, in the order they were
-    // published. Merging two channels here cannot keep that order: whichever
-    // the select polls first overtakes the other when both are ready.
-    let mut stream_receiver = state.subscribe_stream_events();
-    if state_diffs {
+    state_events_stream_with_scope(state, state_diffs, false, heartbeat_interval).await
+}
+
+async fn state_events_stream_with_scope(
+    state: AppState,
+    state_diffs: bool,
+    native_only: bool,
+    heartbeat_interval: Duration,
+) -> Sse<impl futures_core::Stream<Item = std::result::Result<Event, Infallible>>> {
+    let effective_state_diffs = state_diffs && !native_only;
+    // Counted before subscribing and before the initial capture: a diff or
+    // snapshot this connection can receive is then always paired with its
+    // required projection. The guards move into the stream, so every exit,
+    // including a dropped request before the stream exists, uncounts them.
+    let legacy_subscriber = (!native_only && !effective_state_diffs)
+        .then(|| LegacyStateSubscriber::register(&state.state_broadcast_senders));
+    let native_only_subscriber =
+        native_only.then(|| NativeOnlyStateSubscriber::register(&state.state_broadcast_senders));
+    // Snapshots and deltas arrive on one channel per visibility scope, in the
+    // order they were published. Native-only peer streams read their own
+    // bounded channel so local UI proxy traffic cannot evict native peer frames
+    // and vice versa.
+    let mut stream_receiver = (!native_only).then(|| state.subscribe_stream_events());
+    let mut native_stream_receiver = native_only.then(|| state.subscribe_native_stream_events());
+    if effective_state_diffs {
         // Ask for a marked full state so this connection gets a diff base.
         // Requested after subscribing: a cut the broadcaster sends for this
         // request is then always delivered here.
@@ -419,10 +489,12 @@ pub(crate) async fn state_events_stream(
     // window between Ctrl+C and graceful-shutdown completion would loop
     // forever. With `watch`, the `true` value is durable.
     let already_shutting_down = *shutdown_rx.borrow_and_update();
-    let initial_payload = state_snapshot_payload_for_sse(state.clone()).await;
+    let initial_payload =
+        state_snapshot_payload_for_sse_with_scope(state.clone(), native_only).await;
 
     let stream = async_stream::stream! {
         let _legacy_subscriber = legacy_subscriber;
+        let _native_only_subscriber = native_only_subscriber;
         if already_shutting_down {
             return;
         }
@@ -462,18 +534,24 @@ pub(crate) async fn state_events_stream(
 
                 _ = wait_for_shutdown_signal(&mut shutdown_rx) => break,
 
-                result = stream_receiver.recv() => {
+                result = async {
+                    stream_receiver
+                        .as_mut()
+                        .expect("UI stream receiver present when native_only is false")
+                        .recv()
+                        .await
+                }, if !native_only => {
                     match result {
                         Ok(SseStreamEvent::State(payload)) => {
                             yield Ok(Event::default().event("state").data(&*payload));
                         }
                         Ok(SseStreamEvent::LegacyState(payload)) => {
-                            if !state_diffs {
+                            if !effective_state_diffs {
                                 yield Ok(Event::default().event("state").data(&*payload));
                             }
                         }
                         Ok(SseStreamEvent::StateDiff(payload)) => {
-                            if state_diffs {
+                            if effective_state_diffs {
                                 yield Ok(Event::default().event("stateDiff").data(&*payload));
                             }
                         }
@@ -481,29 +559,40 @@ pub(crate) async fn state_events_stream(
                             yield Ok(Event::default().event("delta").data(&*payload));
                         }
                         Ok(SseStreamEvent::Lagged) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                            // Lagged means the consumer fell past the broadcast
-                            // channel capacity, or the producer mailbox overflowed,
-                            // so some events were dropped on the
-                            // floor before the client could read them. The
-                            // recovery snapshot below restores authoritative state,
-                            // but its revision may equal the client's existing
-                            // revision (the client read some events from the burst
-                            // before falling behind). Emit a `lagged` marker first
-                            // so the client arms force-adopt for the next state
-                            // event regardless of revision parity — otherwise the
-                            // recovery snapshot can be silently ignored as a
-                            // redundant catch-up. See bugs.md "SSE Lagged-recovery
-                            // snapshot can be silently ignored".
-                            //
-                            // The `"1"` payload is intentional: empty `data` can
-                            // be skipped by browsers because the WHATWG
-                            // EventSource spec requires a non-empty `data:`
-                            // line per dispatched event. Clients must NOT parse
-                            // this body — it is reserved as a control marker.
-                            // See bugs.md "Empty-data `lagged` SSE marker may
-                            // not dispatch in browsers".
                             yield Ok(lagged_state_recovery_marker());
-                            match state_snapshot_payload_for_sse(state.clone()).await {
+                            match state_snapshot_payload_for_sse_with_scope(state.clone(), false).await {
+                                Ok(payload) => yield Ok(Event::default().event("state").data(payload)),
+                                Err(error) => {
+                                    if matches!(error.kind, Some(ApiErrorKind::OutputLimitExceeded { .. })) {
+                                        yield Ok(output_limit_sse_event());
+                                    } else {
+                                        eprintln!("state events warning> recovery state unavailable: {}", error.message);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+
+                result = async {
+                    native_stream_receiver
+                        .as_mut()
+                        .expect("native stream receiver present when native_only is true")
+                        .recv()
+                        .await
+                }, if native_only => {
+                    match result {
+                        Ok(NativeSseStreamEvent::State(payload)) => {
+                            yield Ok(Event::default().event("state").data(&*payload));
+                        }
+                        Ok(NativeSseStreamEvent::Delta(payload)) => {
+                            yield Ok(Event::default().event("delta").data(&*payload));
+                        }
+                        Ok(NativeSseStreamEvent::Lagged) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                            yield Ok(lagged_state_recovery_marker());
+                            match state_snapshot_payload_for_sse_with_scope(state.clone(), true).await {
                                 Ok(payload) => yield Ok(Event::default().event("state").data(payload)),
                                 Err(error) => {
                                     if matches!(error.kind, Some(ApiErrorKind::OutputLimitExceeded { .. })) {

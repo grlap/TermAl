@@ -36,7 +36,7 @@ impl AppState {
     /// full-snapshot retry obligation if the synchronous persistence fallback
     /// fails after mutating memory or advancing remote recovery watermarks.
     pub(crate) fn commit_remote_localization_locked(&self, inner: &mut StateInner) -> Result<u64> {
-        match self.commit_locked(inner) {
+        match self.commit_local_ui_only_locked(inner) {
             Ok(revision) => Ok(revision),
             Err(error) => {
                 inner.remote_delta_persist_dirty = true;
@@ -68,7 +68,7 @@ impl AppState {
                 // the caller emits the narrow SessionCreated delta so peers
                 // observe every mutation the successful write made durable.
                 if publish_recovered_snapshot {
-                    self.publish_state_locked(inner);
+                    self.publish_local_ui_state_locked(inner);
                 }
                 Ok(revision)
             }
@@ -142,7 +142,7 @@ impl AppState {
         let outcome = self.persist_internal_locked_with_outcome(inner)?;
         outcome.require_remote_rows_saved(inner)?;
         inner.remote_delta_persist_dirty = false;
-        self.publish_state_locked(inner);
+        self.publish_local_ui_state_locked(inner);
         Ok(())
     }
 
@@ -221,30 +221,67 @@ impl AppState {
             Ok(())
         };
         let remote_revision = delta_event_revision(&event);
-        let authority_generation = {
+        let (authority_generation, stale_revision) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             ensure_expected_route(&inner)?;
             // Persistence debt belongs to the already-authoritative in-memory
             // state, so discharge it before any revision or replay shortcut can
             // accept this remote frame as a successful no-op.
             self.retry_remote_delta_persist_if_dirty_locked(&mut inner)?;
-            if inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision) {
-                return Ok(());
-            }
-            expected_connection.map_or_else(
+            let authority_generation = expected_connection.map_or_else(
                 || {
                     self.remote_registry
                         .config_generation
                         .load(Ordering::Acquire)
                 },
                 |connection| connection.authority_generation,
-            )
+            );
+            let stale_revision =
+                inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision);
+            (authority_generation, stale_revision)
         };
         let remote_delta_replay_key =
             Self::remote_delta_replay_key_for_generation(remote_id, authority_generation, &event);
         if self.should_skip_remote_applied_delta_replay(&remote_delta_replay_key) {
             return Ok(());
         }
+        if stale_revision {
+            // Even when an older non-native SessionCreated arrives past the
+            // revision watermark, record its ID if valid and not already
+            // confirmed native so later per-session deltas skip cleanly.
+            if let DeltaEvent::SessionCreated {
+                session,
+                session_id,
+                ..
+            } = &event
+                && session.id == *session_id
+                && session.remote_id.is_some()
+            {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                ensure_expected_route(&inner)?;
+                inner.note_stale_remote_ignored_non_native_session(remote_id, session_id);
+            }
+            return Ok(());
+        }
+        let skip_ignored_non_native_session = |session_id: &str| -> Result<bool, anyhow::Error> {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            ensure_expected_route(&inner)?;
+            if !inner.is_remote_ignored_non_native_session(remote_id, session_id) {
+                return Ok(false);
+            }
+            if inner.should_skip_remote_session_applied_delta_revision(
+                remote_id,
+                session_id,
+                remote_revision,
+            ) {
+                return Ok(true);
+            }
+            self.retry_remote_delta_persist_if_dirty_locked(&mut inner)?;
+            inner.note_remote_applied_revision(remote_id, remote_revision);
+            drop(inner);
+            self.note_remote_applied_delta_replay(&remote_delta_replay_key);
+            Ok(true)
+        };
         match event {
             DeltaEvent::SessionCreated {
                 session,
@@ -257,6 +294,24 @@ impl AppState {
                         session.id
                     ));
                 }
+                if session.remote_id.is_some() {
+                    let mut inner = self.inner.lock().expect("state mutex poisoned");
+                    ensure_expected_route(&inner)?;
+                    if inner.should_skip_remote_session_applied_delta_revision(
+                        remote_id,
+                        &session_id,
+                        remote_revision,
+                    ) {
+                        inner.note_stale_remote_ignored_non_native_session(remote_id, &session_id);
+                        return Ok(());
+                    }
+                    inner.note_remote_ignored_non_native_session(remote_id, &session_id);
+                    self.retry_remote_delta_persist_if_dirty_locked(&mut inner)?;
+                    inner.note_remote_applied_revision(remote_id, remote_revision);
+                    drop(inner);
+                    self.note_remote_applied_delta_replay(&remote_delta_replay_key);
+                    return Ok(());
+                }
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let Some((published_session_id, delta_session, revision)) = ({
                     ensure_expected_route(&inner)?;
@@ -267,6 +322,7 @@ impl AppState {
                     ) {
                         return Ok(());
                     }
+                    inner.note_remote_confirmed_native_session(remote_id, &session_id);
                     let local_project_ids_by_remote_project_id =
                         remote_project_id_map(&inner, remote_id);
                     let local_project_id = local_project_id_for_remote_project(
@@ -340,6 +396,9 @@ impl AppState {
                 status,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 if message.id() != message_id {
                     return Err(anyhow!(
                         "remote created message payload id `{}` did not match event id `{message_id}`",
@@ -512,6 +571,9 @@ impl AppState {
                 status,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 {
                     let inner = self.inner.lock().expect("state mutex poisoned");
                     ensure_expected_route(&inner)?;
@@ -649,6 +711,9 @@ impl AppState {
                 text_start_byte: remote_text_start_byte,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 let hydration_outcome = self.hydrate_unloaded_remote_session_for_delta(
                     remote_id,
                     &session_id,
@@ -807,6 +872,9 @@ impl AppState {
                 text,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 let hydration_outcome = self.hydrate_unloaded_remote_session_for_delta(
                     remote_id,
                     &session_id,
@@ -939,6 +1007,9 @@ impl AppState {
                 status,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 if message_index >= usize::try_from(remote_message_count).unwrap_or(usize::MAX) {
                     return Err(anyhow!(
                         "remote CommandUpdate index `{message_index}` is outside messageCount `{remote_message_count}` for session `{session_id}`"
@@ -1150,6 +1221,9 @@ impl AppState {
                 body_seq_epoch: remote_sequence_epoch,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 if message_index >= usize::try_from(remote_message_count).unwrap_or(usize::MAX) {
                     return Err(anyhow!(
                         "remote ParallelAgentsUpdate index `{message_index}` is outside messageCount `{remote_message_count}` for session `{session_id}`"
@@ -1344,6 +1418,9 @@ impl AppState {
                 session_mutation_stamp: remote_stamp,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 let hydration = self.hydrate_unloaded_remote_session_for_delta(
                     remote_id,
                     &session_id,
@@ -1428,6 +1505,9 @@ impl AppState {
                 session_mutation_stamp: remote_session_mutation_stamp,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 if marker.session_id != session_id {
                     return Err(anyhow!(
                         "remote marker payload session id `{}` did not match event id `{session_id}`",
@@ -1499,6 +1579,9 @@ impl AppState {
                 session_mutation_stamp: remote_session_mutation_stamp,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 if marker.session_id != session_id {
                     return Err(anyhow!(
                         "remote marker payload session id `{}` did not match event id `{session_id}`",
@@ -1570,6 +1653,9 @@ impl AppState {
                 session_mutation_stamp: remote_session_mutation_stamp,
                 ..
             } => {
+                if skip_ignored_non_native_session(&session_id)? {
+                    return Ok(());
+                }
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let Some((local_session_id, revision, session_mutation_stamp)) = ({
                     ensure_expected_route(&inner)?;
@@ -1632,7 +1718,7 @@ impl AppState {
                 ..
             } => {
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
-                let (revision, localized_orchestrators) = {
+                let Some((revision, localized_orchestrators)) = ({
                     ensure_expected_route(&inner)?;
                     if inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision) {
                         return Ok(());
@@ -1642,6 +1728,7 @@ impl AppState {
                     let remote_sessions_by_id = (!sessions.is_empty()).then(|| {
                         sessions
                             .iter()
+                            .filter(|session| session.remote_id.is_none())
                             .map(|session| (session.id.as_str(), session))
                             .collect::<HashMap<_, _>>()
                     });
@@ -1650,22 +1737,30 @@ impl AppState {
                         inner.sessions.clone(),
                         inner.orchestrator_instances.clone(),
                     );
-                    if let Err(err) = sync_remote_orchestrators_inner(
+                    let mut mutated = match sync_remote_orchestrators_inner(
                         &mut inner,
                         remote_id,
                         &orchestrators,
                         &local_project_ids_by_remote_project_id,
                         remote_sessions_by_id.as_ref(),
                     ) {
-                        inner.next_session_number = rollback_state.0;
-                        inner.sessions = rollback_state.1;
-                        inner.orchestrator_instances = rollback_state.2.into();
-                        return Err(err);
-                    }
+                        Ok(changed) => changed,
+                        Err(err) => {
+                            inner.next_session_number = rollback_state.0;
+                            inner.sessions = rollback_state.1;
+                            inner.orchestrator_instances = rollback_state.2.into();
+                            return Err(err);
+                        }
+                    };
                     // Orchestrator localization only resolves existing proxy IDs.
                     // Adopt the supplied classification without replacing their
                     // cached metadata or transcript.
                     for summary in &sessions {
+                        if summary.remote_id.is_some() {
+                            inner.note_remote_ignored_non_native_session(remote_id, &summary.id);
+                            continue;
+                        }
+                        inner.note_remote_confirmed_native_session(remote_id, &summary.id);
                         if inner.should_skip_remote_session_applied_delta_revision(
                             remote_id,
                             &summary.id,
@@ -1682,13 +1777,28 @@ impl AppState {
                         if session.mirrored_delegation_child != classified {
                             session.mirrored_delegation_child = classified;
                             inner.stamp_session_at_index(index);
+                            mutated = true;
                         }
                     }
-                    let revision = self.commit_remote_delta_persisted_locked(&mut inner)?;
-                    inner.note_remote_applied_revision(remote_id, remote_revision);
-                    (revision, inner.orchestrator_instances.clone())
+                    if !mutated {
+                        self.retry_remote_delta_persist_if_dirty_locked(&mut inner)?;
+                        inner.note_remote_applied_revision(remote_id, remote_revision);
+                        None
+                    } else {
+                        let revision = self.commit_remote_delta_persisted_locked(&mut inner)?;
+                        inner.note_remote_applied_revision(remote_id, remote_revision);
+                        Some((revision, inner.orchestrator_instances.clone()))
+                    }
+                }) else {
+                    drop(inner);
+                    self.note_remote_applied_delta_replay(&remote_delta_replay_key);
+                    return Ok(());
                 };
-                self.publish_orchestrators_updated(&inner, revision, localized_orchestrators);
+                self.publish_local_ui_orchestrators_updated(
+                    &inner,
+                    revision,
+                    localized_orchestrators,
+                );
                 drop(inner);
                 self.note_remote_applied_delta_replay(&remote_delta_replay_key);
             }

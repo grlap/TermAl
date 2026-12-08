@@ -2036,7 +2036,9 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
         runtime_retry_slots: RuntimeRetrySlots::default(),
         state_broadcast_senders: StateBroadcastSenders {
             stream_events: broadcast::channel(16).0,
+            native_stream_events: broadcast::channel(16).0,
             legacy_state_subscribers: Arc::default(),
+            native_only_subscribers: Arc::default(),
             full_state_request_generation: Arc::default(),
             diff_counters: Arc::default(),
             state_events: broadcast::channel(16).0,

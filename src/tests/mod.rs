@@ -264,6 +264,7 @@ mod remote;
 mod remote_authority_races;
 mod remote_delta_replay;
 mod remote_hydration;
+mod remote_native_only_exchange;
 mod remote_orchestrator;
 mod remote_prompt_journal;
 mod remote_prompt_primary;
@@ -1040,7 +1041,9 @@ pub(crate) fn test_app_state() -> AppState {
         runtime_retry_slots: RuntimeRetrySlots::default(),
         state_broadcast_senders: StateBroadcastSenders {
             stream_events: broadcast::channel(16).0,
+            native_stream_events: broadcast::channel(16).0,
             legacy_state_subscribers: Arc::default(),
+            native_only_subscribers: Arc::default(),
             full_state_request_generation: Arc::default(),
             diff_counters: Arc::default(),
             state_events: broadcast::channel(16).0,

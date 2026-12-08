@@ -2604,7 +2604,10 @@ pub(super) fn spawn_remote_state_json_response_server(
                 continue;
             }
 
-            if request.request_line.starts_with("GET /api/state ") {
+            if request
+                .request_line
+                .starts_with("GET /api/state?nativeOnly=1 ")
+            {
                 write_test_http_response(
                     &mut stream,
                     StatusCode::OK,

@@ -68,8 +68,8 @@ use crate::remote_ssh::{
     validate_remote_connection_config,
 };
 use crate::remote_sync::{
-    RemoteSnapshotApplyMode, apply_remote_session_to_record, apply_remote_state_if_newer_locked,
-    delta_event_revision, local_project_id_for_remote_project,
+    RemoteSnapshotApplyMode, RemoteSnapshotApplyOutcome, apply_remote_session_to_record,
+    apply_remote_state_if_newer_locked, delta_event_revision, local_project_id_for_remote_project,
     note_remote_applied_state_snapshot_revision, remote_delta_session_transcript_metadata,
     remote_project_id_map,
 };
@@ -581,7 +581,9 @@ impl AppState {
             &remote_state,
             Some(&target.remote_session_id),
             RemoteSnapshotApplyMode::GateBySnapshotRevision,
-        ) {
+        )
+        .is_applied()
+        {
             return Ok(());
         }
         inner.note_remote_applied_revision(&target.remote.id, remote_state.revision);
@@ -625,9 +627,13 @@ impl AppState {
 
     fn remote_delta_session_projection(session: &StateSessionSummary) -> Option<(String, bool)> {
         let mut normalized = session.clone();
-        // `localize_remote_session` discards inbound wire ownership, so replay
-        // identity must ignore it too.
-        normalized.remote_id = None;
+        // Keep whether the peer advertised this session as native (`None`) vs
+        // non-native (`Some`), because ingress ignores non-native summaries
+        // while normalizing away the peer's particular remote-id string.
+        normalized.remote_id = normalized
+            .remote_id
+            .as_ref()
+            .map(|_| "__non_native__".to_owned());
         // Classification travels beside the wire summary and so is not
         // included in its existing fingerprint.
         Some((
@@ -1564,7 +1570,9 @@ impl AppState {
             &remote_state,
             None,
             RemoteSnapshotApplyMode::GateBySnapshotRevision,
-        ) {
+        )
+        .is_applied()
+        {
             note_remote_applied_state_snapshot_revision(
                 &mut inner,
                 &target.remote.id,
@@ -1686,41 +1694,59 @@ impl AppState {
         {
             connection.ensure_state_continuity_generation(generation)?;
         }
-        if !apply_remote_state_if_newer_locked(&mut inner, remote_id, &remote_state, None, mode) {
-            if expected_connection.is_some_and(|connection| {
-                connection
-                    .event_stream_status
-                    .compare_exchange(
-                        REMOTE_STREAM_PENDING,
-                        REMOTE_STREAM_LIVE,
-                        Ordering::SeqCst,
-                        Ordering::SeqCst,
-                    )
-                    .is_ok()
-            }) {
-                // A valid authoritative full state can confirm the connection
-                // even when its mirror already holds the same revision.
-                if let Err(err) = self.commit_remote_localization_locked(&mut inner) {
-                    if let Some(connection) = expected_connection {
-                        let _ = connection.event_stream_status.compare_exchange(
-                            REMOTE_STREAM_LIVE,
-                            REMOTE_STREAM_PENDING,
-                            Ordering::SeqCst,
-                            Ordering::SeqCst,
-                        );
-                    }
-                    return Err(ApiError::internal(format!(
-                        "failed to persist remote state: {err:#}"
-                    )));
-                }
+        let outcome =
+            apply_remote_state_if_newer_locked(&mut inner, remote_id, &remote_state, None, mode);
+        match outcome {
+            RemoteSnapshotApplyOutcome::AppliedChanged
+            | RemoteSnapshotApplyOutcome::AppliedUnchanged => {}
+            RemoteSnapshotApplyOutcome::RolledBack => {
+                // A rolled-back projection did not materialize authoritative
+                // state: keep any pending bridge in REMOTE_STREAM_PENDING and
+                // do not advance snapshot watermarks.
+                self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
+                    .map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to retry dirty remote state persistence: {err:#}"
+                        ))
+                    })?;
+                return Ok(());
             }
-            self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
-                .map_err(|err| {
-                    ApiError::internal(format!(
-                        "failed to retry dirty remote state persistence: {err:#}"
-                    ))
-                })?;
-            return Ok(());
+            RemoteSnapshotApplyOutcome::SkippedStale => {
+                if expected_connection.is_some_and(|connection| {
+                    connection
+                        .event_stream_status
+                        .compare_exchange(
+                            REMOTE_STREAM_PENDING,
+                            REMOTE_STREAM_LIVE,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                        )
+                        .is_ok()
+                }) {
+                    // A valid authoritative full state can confirm the connection
+                    // even when its mirror already holds the same revision.
+                    if let Err(err) = self.commit_remote_localization_locked(&mut inner) {
+                        if let Some(connection) = expected_connection {
+                            let _ = connection.event_stream_status.compare_exchange(
+                                REMOTE_STREAM_LIVE,
+                                REMOTE_STREAM_PENDING,
+                                Ordering::SeqCst,
+                                Ordering::SeqCst,
+                            );
+                        }
+                        return Err(ApiError::internal(format!(
+                            "failed to persist remote state: {err:#}"
+                        )));
+                    }
+                }
+                self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
+                    .map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to retry dirty remote state persistence: {err:#}"
+                        ))
+                    })?;
+                return Ok(());
+            }
         }
         note_remote_applied_state_snapshot_revision(&mut inner, remote_id, &remote_state);
         let marked_live = expected_connection.is_some_and(|connection| {
@@ -1734,6 +1760,19 @@ impl AppState {
                 )
                 .is_ok()
         });
+        if outcome == RemoteSnapshotApplyOutcome::AppliedUnchanged && !marked_live {
+            // An unchanged mirror at a newer peer revision advances the
+            // watermark without bumping local revision or republishing to UI
+            // streams, preventing snapshot feedback loops with unupgraded
+            // peers subscribed to legacy `/api/events`.
+            self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
+                .map_err(|err| {
+                    ApiError::internal(format!(
+                        "failed to retry dirty remote state persistence: {err:#}"
+                    ))
+                })?;
+            return Ok(());
+        }
         if let Err(err) = self.commit_remote_localization_locked(&mut inner) {
             if marked_live && let Some(connection) = expected_connection {
                 let _ = connection.event_stream_status.compare_exchange(

@@ -1158,7 +1158,9 @@ impl AppState {
         // past the capacity gets `lagged` and a recovery snapshot.
         let state_broadcast_senders = StateBroadcastSenders {
             stream_events: broadcast::channel(512).0,
+            native_stream_events: broadcast::channel(512).0,
             legacy_state_subscribers: Arc::default(),
+            native_only_subscribers: Arc::default(),
             full_state_request_generation: Arc::default(),
             diff_counters: Arc::default(),
             #[cfg(test)]

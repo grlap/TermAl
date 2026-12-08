@@ -686,6 +686,8 @@ impl PersistedState {
             remote_applied_revisions: HashMap::new(),
             remote_snapshot_applied_revisions: HashMap::new(),
             remote_session_transcript_applied_revisions: HashMap::new(),
+            remote_ignored_non_native_session_ids: HashMap::new(),
+            remote_confirmed_native_session_ids: HashMap::new(),
             orchestrator_instances: self.orchestrator_instances.into(),
             delegations: self.delegations,
             delegation_inventory: self.delegation_inventory,

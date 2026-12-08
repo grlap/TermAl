@@ -88,8 +88,8 @@ pub(crate) use self::accessors::{
 };
 pub(crate) use self::app_state::AppState;
 pub(crate) use self::broadcast::{
-    SseStreamEvent, StateBroadcastMailbox, StateBroadcastSenders, StateBroadcastWork,
-    forward_state_broadcast_work,
+    NativeSseStreamEvent, SseStreamEvent, StateBroadcastMailbox, StateBroadcastSenders,
+    StateBroadcastWork, forward_state_broadcast_work,
 };
 pub(crate) use self::broadcast_worker::{
     ImmutableStateSnapshot, StateBroadcastWorker, StateProjectionCache,
