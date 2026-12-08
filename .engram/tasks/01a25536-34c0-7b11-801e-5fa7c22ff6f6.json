@@ -1,0 +1,31 @@
+{
+  "id": "01a25536-34c0-7b11-801e-5fa7c22ff6f6",
+  "external_ref": null,
+  "title": "Give the mailbox_test_request* files a module of their own, src/mailbox_test_request/",
+  "outcome": "Seventh piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The four files src/mailbox_test_request.rs, mailbox_test_request_custody.rs, mailbox_test_request_pending.rs and mailbox_test_request_settlement.rs, which main.rs declares and globs one by one, become one module src/mailbox_test_request/: the first is its mod.rs, the other three its private children custody, pending and settlement. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: the test files of src/tests/ that src/tests/mod.rs declares, coordination_test_request_custody.rs, persist_test_request_custody.rs and the federation_mailbox_*.rs files. Based on the mailbox_relay module (w-231d29ea5730).",
+  "acceptance": [
+    "The four mailbox_test_request*.rs files are one module src/mailbox_test_request/ with private children custody, pending and settlement; main.rs no longer declares or globs the three and declares only the parent; the parent declares them and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
