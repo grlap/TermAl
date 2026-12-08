@@ -1,0 +1,31 @@
+{
+  "id": "01a255d0-772f-7880-8e76-a510acb02215",
+  "external_ref": null,
+  "title": "Give the test_run_* files a parent module of their own, src/test_run/",
+  "outcome": "Eleventh piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). Thirty test_run_*.rs files of src/ become one module, src/test_run/, named without the prefix. Twenty-five are declared by main.rs one by one (artifacts, cards, causal_completion and its batch, notify, ready and scan, causal_request, committed_input, compaction, evidence, exact_query, history_probe, history_store, named_root, native_completion, observations, overview, phase_trace, registration, registration_target, remote_waits, transport_projection, typed_launch, waits) and become the parent's private children. Five are declared by a sibling through #[path] and stay that sibling's children, in its own directory: projection, declared_settlement and untraced_declared under observations; the wait observations and wait records under waits. main.rs declares only the parent; the parent declares the children and re-exports by name what the rest of termal takes from them. Behaviour does not change. Files above 1,000 lines (observations, registration, waits) move whole; splitting them is separate work, recorded as exceptions. Out of scope, as separate pieces: test_runs.rs, test_runs_api.rs and test_runs_disk.rs, with test_run_registration_query.rs, which test_runs_api.rs declares; and the test files of src/tests/. Based on the federation_mailbox module (w-86ec0513edc1).",
+  "acceptance": [
+    "The thirty test_run_*.rs files are in the new module src/test_run/: twenty-five as its private children and five as children of observations or waits, which declared them before; main.rs no longer declares or globs them and declares only the parent; the parent declares its children and re-exports by name what production code outside the module takes from them.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

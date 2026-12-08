@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The four mailbox_test_request*.rs files of src/ are now one module, src/mailbox_test_request/, with private children custody, pending and settlement; main.rs declares only the parent, which re-exports by name what the rest of termal takes. Behaviour is unchanged (whole files moved; only paths, declarations, re-exports and naming text changed). Landed unchanged as 0bfdfd38d909190076592fcfb1e261905f801b71 on origin/master; FULL test-927a18e1-6203-49ea-b3f3-7501cae227c1 PASS 6/6 on the exact landed commit; independent acceptance evaluation 3/3 pass. The post-landing focused check in the named root passed 140/0/0 but the host left it unassociated (recurrence recorded on w-a702b21c18b1).",
+    "completed_at": "2026-12-08T13:19:52.260460500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
