@@ -1,7 +1,7 @@
 // Kimi Code CLI discovery, launch, readiness and manual-approval admission.
 // Owns the native CLI boundary, pre-prompt mode/thinking admission and atomic
 // model+thinking observations, so one provider notification is one revision.
-// Does not own credentials or the shared ACP lifecycle (acp.rs).
+// Does not own credentials or the shared ACP lifecycle (acp/).
 // Added for Kimi Code 2.0.2's `kimi acp` interface; never invoke a shell shim.
 
 use crate::acp::{

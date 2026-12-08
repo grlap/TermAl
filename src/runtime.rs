@@ -521,7 +521,7 @@ impl AcpPendingApproval {
 
 /// Tracks ACP runtime state.
 ///
-/// Shape mirrors the ACP handshake contract documented in `src/acp.rs`:
+/// Shape mirrors the ACP handshake contract documented in `src/acp/mod.rs`:
 /// - `capabilities` is `None` until the `initialize` handshake completes,
 ///   then carries the typed capability bundle learned from the response.
 ///   Future capability fields (model list shape, tool rules, etc.) land

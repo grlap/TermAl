@@ -1,7 +1,8 @@
 // Bounded, readable previews for the shared ACP approval card. Extracted
-// from acp.rs; supports flat requests and nested ACP tool-call content.
-// This projection only formats transcript text. The pending-request owner
-// keeps provider payloads and opaque decision IDs unchanged.
+// from acp.rs (now acp/); supports flat requests and nested ACP tool-call
+// content. This projection only formats transcript text. The
+// pending-request owner keeps provider payloads and opaque decision IDs
+// unchanged.
 
 use crate::session_runtime::AcpAgent;
 use serde_json::Value;

@@ -36,7 +36,7 @@
 //
 // Runtime dispatch paths: Claude NDJSON in `src/claude.rs`, Codex
 // app-server events in `src/codex_events.rs`, ACP session updates in
-// `src/acp.rs` — all reach these through the trait-backed recorders.
+// `src/acp/` — all reach these through the trait-backed recorders.
 
 use crate::messages::{
     cached_message_index_on_record, global_message_index, insert_message_on_record,
@@ -268,7 +268,7 @@ impl AppState {
     /// non-empty. Called from every runtime's
     /// streaming-text path (Claude NDJSON in `src/claude.rs`, Codex
     /// reasoning/assistant deltas in `src/codex_events.rs`, ACP
-    /// `text_delta` in `src/acp.rs`).
+    /// `text_delta` in `src/acp/session_update.rs`).
     pub(crate) fn append_text_delta(
         &self,
         session_id: &str,

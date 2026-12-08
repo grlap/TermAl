@@ -1,7 +1,8 @@
 // Owns OpenCode dynamic ACP configuration reconciliation, application, notification waits,
 // dependent-option recovery, and bounded ACP configuration-option parsing.
 // Does not own generic ACP transport, message handling, process lifecycle, or prompt dispatch.
-// Split from acp.rs to keep the OpenCode configuration protocol boundary cohesive.
+// Split from acp.rs (now acp/) to keep the OpenCode configuration protocol
+// boundary cohesive.
 
 use crate::acp::{
     MAX_ACP_OPTION_DESCRIPTION_CHARS, MAX_ACP_OPTION_LABEL_CHARS, acp_error_is_transport_failure,

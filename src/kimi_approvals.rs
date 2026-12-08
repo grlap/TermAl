@@ -8,7 +8,7 @@
 // Does not own: the read-only gate for delegation children
 // (kimi_read_only.rs), which always runs first and always wins; Kimi's own
 // mode and its pre-prompt ACK (kimi.rs, `configure_kimi_mode`); or the manual
-// approval card (acp.rs, `handle_acp_request`).
+// approval card (acp/requests.rs, `handle_admitted_acp_request`).
 //
 // New module, not split from another file. Contract:
 // docs/features/kimi-cli-integration.md, "Approvals and mode". Evidence

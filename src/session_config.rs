@@ -16,10 +16,13 @@
 // `state.rs` re-spawns the CLI — except that a live Claude runtime
 // accepts an in-process `SetModel` command when the CLI understands the
 // new model arg, which lets the model change without a restart. Cursor
-// and Gemini are ACP-hosted: `cursor_mode` and the selected model
+// and Gemini are ACP-hosted. Cursor's `cursor_mode` and selected model
 // propagate to the live session via `session/set_config_option`
-// JSON-RPC messages (see `src/acp.rs::handle_acp_session_config_refresh`
-// for the writer side); Gemini approval-mode changes require a restart.
+// JSON-RPC messages (see the `JsonRpcMessage` command in
+// `src/acp/spawn.rs` for the writer side). Gemini's selected model is
+// saved and applied when the next prompt or config refresh prepares the
+// session (`configure_gemini_acp_session` in `src/gemini.rs`); Gemini
+// approval-mode changes require a restart.
 // OpenCode approvals are a TermAl policy, not an ACP config option. Changes
 // require an idle session; legacy missing values resolve to Ask without rewrite.
 // Approval policy and provider config must be separate settings requests so a

@@ -2,15 +2,17 @@
 //
 // Owns: what the ACP reader observes about a Kimi child's tool calls (the
 // first title and the streamed argument JSON per `toolCallId`), the decision
-// for each `session/request_permission` of a read-only Kimi child, and the
-// after-the-fact check of the `rawInput` Kimi reports for an approved call.
+// for each `session/request_permission` of a read-only Kimi child, made and
+// queued for the writer under the state lock, where a stale or stopping
+// runtime gets `cancelled`, and the after-the-fact check of the `rawInput`
+// Kimi reports for an approved call.
 //
-// Does not own: runtime fencing and sending the answer (acp.rs,
-// `handle_acp_message`), the read-only bash grammar (claude.rs,
-// `claude_bash_command_is_read_only`, reused unchanged), control-plane
-// authority (delegations/read_only_gate.rs), tracker read policy
-// (engram_mcp_config.rs), or Kimi's effective-mode ACK (kimi.rs), always
-// `default` for a read-only child.
+// Does not own: the reader's dispatch that asks this gate first
+// (acp/messages.rs, `handle_acp_message`), the read-only bash grammar
+// (claude.rs, `claude_bash_command_is_read_only`, reused unchanged),
+// control-plane authority (delegations/read_only_gate.rs), tracker read
+// policy (engram_mcp_config.rs), or Kimi's effective-mode ACK (kimi.rs),
+// always `default` for a read-only child.
 //
 // New module, not split from another file. Contract and evidence:
 // docs/features/kimi-cli-integration.md, "Read-only delegation children".

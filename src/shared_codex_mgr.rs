@@ -1,7 +1,7 @@
 // Shared Codex app-server runtime management for `AppState`.
 //
 // Codex is the odd one out among the agent backends. Where Claude
-// (`src/claude.rs`) and ACP (`src/acp.rs`) each spawn a dedicated
+// (`src/claude.rs`) and ACP (`src/acp/`) each spawn a dedicated
 // per-session subprocess, Codex runs one long-lived
 // `codex app-server` process per profile in this `AppState`.
 // Threads are Codex's native unit of conversation,

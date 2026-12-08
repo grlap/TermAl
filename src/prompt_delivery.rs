@@ -28,7 +28,7 @@
 // Does not own the queue or its hold
 // (session_interaction.rs, queued_prompt_durability.rs), promotion and
 // hand-off (turn_dispatch.rs, api.rs) or the runtimes' events (claude_*.rs,
-// codex/, codex_*.rs, acp.rs), which report here. New module beside
+// codex/, codex_*.rs, acp/), which report here. New module beside
 // queued_prompt_durability.rs.
 
 use crate::acceptance::{EngramNamedRootContinuationKind, engram_named_root_continuation_waiting};
