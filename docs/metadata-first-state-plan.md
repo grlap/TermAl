@@ -354,7 +354,7 @@ Work:
     `set_user_input_request_state_on_record`,
     `set_mcp_elicitation_request_state_on_record`,
     `set_codex_app_request_state_on_record` — called from
-    `src/codex_submissions.rs:~280, 373, 476, 571`. These mutate messages
+    `src/codex/submissions.rs:~280, 373, 476, 571`. These mutate messages
     in place with no matching delta today.
   - `src/messages.rs::cancel_pending_interaction_messages` — called from
     `src/session_lifecycle.rs:~336` and `src/turn_lifecycle.rs:~393`.

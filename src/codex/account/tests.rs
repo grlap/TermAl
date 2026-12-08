@@ -171,7 +171,7 @@ impl Fixture {
                 command
                     .args([
                         "--exact",
-                        "codex_account::tests::disposable_account_app_server",
+                        "codex::account::tests::disposable_account_app_server",
                         "--nocapture",
                     ])
                     .env(FIXTURE, behavior);

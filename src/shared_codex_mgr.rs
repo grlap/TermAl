@@ -40,11 +40,11 @@
 // Wire protocol. JSON-RPC 2.0 over stdio: TermAl sends requests with
 // string ids, Codex replies with results keyed by the same id, and
 // Codex also pushes notifications (no id) for streaming turn events.
-// Transport + dispatch details live in `src/codex_rpc.rs`
+// Transport + dispatch details live in `src/codex/rpc.rs`
 // (`send_codex_json_rpc_request`, `wait_for_codex_json_rpc_response`)
-// and `src/codex_events.rs` (inbound message routing). The thread
+// and `src/codex/events.rs` (inbound message routing). The thread
 // action helper here (`resolve_codex_thread_action_context`) is the
-// shared prologue for the operations in `src/codex_thread_actions.rs`.
+// shared prologue for the operations in `src/codex/thread_actions.rs`.
 
 use crate::codex::spawn_shared_codex_runtime;
 use crate::owned_codex_server::{
@@ -295,7 +295,7 @@ impl AppState {
     /// needs for dispatch.
     ///
     /// Pulled out as a helper because every action in
-    /// `src/codex_thread_actions.rs` needs the same pre-flight bundle
+    /// `src/codex/thread_actions.rs` needs the same pre-flight bundle
     /// and the lookup is non-trivial: it walks visible sessions to find
     /// the record, rejects the call if the session isn't Codex, enforces
     /// the live-idle-thread guard (no `Active` / `Approval` status, no

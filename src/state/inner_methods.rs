@@ -36,7 +36,7 @@
 
 use crate::MessageSequence;
 use crate::claude_outstanding_work::ClaudeOutstandingWork;
-use crate::codex_discovery::codex_discovery_scope_contains;
+use crate::codex::codex_discovery_scope_contains;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
 use crate::engram_host::EngramHost;

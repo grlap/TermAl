@@ -71,15 +71,15 @@ Legend:
 
 | Site | Scope | Message mutation | Delta coverage | Phase 1 action |
 | --- | --- | --- | --- | --- |
-| `src/codex_submissions.rs:337` | approval decision submission | Yes, edits approval message decision | `MessageUpdated` delta; route test covers no full-state SSE snapshot. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
-| `src/codex_submissions.rs:429` | Codex user-input submission | Yes, edits user-input request state | `MessageUpdated` delta; route test covers runtime response, no full-state SSE snapshot, and pending-map cleanup. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
-| `src/codex_submissions.rs:524` | MCP elicitation submission | Yes, edits MCP elicitation request state | `MessageUpdated` delta; route test covers runtime response, no full-state SSE snapshot, and pending-map cleanup. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
-| `src/codex_submissions.rs:611` | Codex app request reply | Yes, edits Codex app request state | `MessageUpdated` delta; route test covers runtime response, no full-state SSE snapshot, and pending-map cleanup. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
-| `src/codex_submissions.rs:633` | fail turn (e.g. after Codex app-request failure); appends file-change summary and sets SessionStatus::Error | Yes, may append file-change summary | No | Publish message-created/file-change delta. |
-| `src/codex_thread_actions.rs:241` | archive Codex thread | Yes, appends markdown note | No | Return/session delta must carry note. |
-| `src/codex_thread_actions.rs:301` | unarchive Codex thread | Yes, appends markdown note | No | Return/session delta must carry note. |
-| `src/codex_thread_actions.rs:354` | compact Codex thread | Yes, appends markdown note | No | Return/session delta must carry note. |
-| `src/codex_thread_actions.rs:442` | rollback Codex thread | Yes, may replace full transcript or append note | No | Add transcript-replaced/session-hydration invalidation path; do not rely on global state. |
+| `src/codex/submissions.rs:337` | approval decision submission | Yes, edits approval message decision | `MessageUpdated` delta; route test covers no full-state SSE snapshot. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
+| `src/codex/submissions.rs:429` | Codex user-input submission | Yes, edits user-input request state | `MessageUpdated` delta; route test covers runtime response, no full-state SSE snapshot, and pending-map cleanup. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
+| `src/codex/submissions.rs:524` | MCP elicitation submission | Yes, edits MCP elicitation request state | `MessageUpdated` delta; route test covers runtime response, no full-state SSE snapshot, and pending-map cleanup. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
+| `src/codex/submissions.rs:611` | Codex app request reply | Yes, edits Codex app request state | `MessageUpdated` delta; route test covers runtime response, no full-state SSE snapshot, and pending-map cleanup. | Record whether the HTTP `StateResponse` return shape is deferred or converted in a later phase. |
+| `src/codex/submissions.rs:633` | fail turn (e.g. after Codex app-request failure); appends file-change summary and sets SessionStatus::Error | Yes, may append file-change summary | No | Publish message-created/file-change delta. |
+| `src/codex/thread_actions.rs:241` | archive Codex thread | Yes, appends markdown note | No | Return/session delta must carry note. |
+| `src/codex/thread_actions.rs:301` | unarchive Codex thread | Yes, appends markdown note | No | Return/session delta must carry note. |
+| `src/codex/thread_actions.rs:354` | compact Codex thread | Yes, appends markdown note | No | Return/session delta must carry note. |
+| `src/codex/thread_actions.rs:442` | rollback Codex thread | Yes, may replace full transcript or append note | No | Add transcript-replaced/session-hydration invalidation path; do not rely on global state. |
 | `src/orchestrator_lifecycle.rs:339` | orchestrator stop cleanup | No known transcript write | Orchestrator delta exists nearby | Verify summary-only orchestrator state remains enough. |
 | `src/orchestrator_lifecycle.rs:508` | mark deadlocked orchestrators | No | Orchestrator delta path | No transcript action; keep summary metadata fresh. |
 | `src/orchestrator_lifecycle.rs:546` | pending transition failure cleanup | No known transcript write | Orchestrator delta path | Verify no queued prompt transcript dependency. |

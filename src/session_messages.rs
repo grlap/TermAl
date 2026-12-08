@@ -35,7 +35,7 @@
 // / user-input / elicitation is outstanding.
 //
 // Runtime dispatch paths: Claude NDJSON in `src/claude.rs`, Codex
-// app-server events in `src/codex_events.rs`, ACP session updates in
+// app-server events in `src/codex/events.rs`, ACP session updates in
 // `src/acp/` — all reach these through the trait-backed recorders.
 
 use crate::messages::{
@@ -267,7 +267,7 @@ impl AppState {
     /// the draft. Refreshes `session.preview` from the growing text when
     /// non-empty. Called from every runtime's
     /// streaming-text path (Claude NDJSON in `src/claude.rs`, Codex
-    /// reasoning/assistant deltas in `src/codex_events.rs`, ACP
+    /// reasoning/assistant deltas in `src/codex/events.rs`, ACP
     /// `text_delta` in `src/acp/session_update.rs`).
     pub(crate) fn append_text_delta(
         &self,

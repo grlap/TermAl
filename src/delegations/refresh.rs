@@ -10,7 +10,7 @@ use crate::acceptance::{
     acceptance_evaluator_unavailable_result, delegation_result_card_detail,
     refresh_recorded_acceptance_result_locked,
 };
-use crate::codex_events::trace_shared_codex_event;
+use crate::codex::trace_shared_codex_event;
 use crate::delegation_attempt_state::{
     DelegationAttemptChange, clear_delegation_attempt_presentation,
     delegation_attempt_delta_locked, delegation_current_hold, sync_delegation_attempt_state_locked,

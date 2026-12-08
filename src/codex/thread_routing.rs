@@ -3,9 +3,9 @@
 // forgetting a thread's routing — a provisional registration, or the
 // routing an expired turn left, only while the session still holds that
 // turn's generation. Does not own the per-turn state reset
-// (codex_turn_cleanup.rs). New file, split from codex.rs.
+// (turn_cleanup.rs). New file, split from codex.rs.
 
-use crate::codex_turn_cleanup::clear_shared_codex_turn_session_state;
+use crate::codex::turn_cleanup::clear_shared_codex_turn_session_state;
 use crate::runtime::{SharedCodexSessionMap, SharedCodexThreadMap};
 use crate::state::AppState;
 use serde_json::Value;

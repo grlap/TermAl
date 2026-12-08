@@ -8,7 +8,7 @@
 //
 // - `handle_shared_codex_global_notice` — the top-level interceptor
 //   called from `handle_shared_codex_app_server_notification` in
-//   `codex_events.rs`. Returns `true` when the event was a recognized
+//   `events.rs`. Returns `true` when the event was a recognized
 //   global notice so the caller short-circuits further per-turn
 //   dispatch.
 // - `build_shared_codex_runtime_notice` / `build_shared_codex_global_notice`
@@ -21,7 +21,7 @@
 //
 // Per-turn notices (things like tool outputs or per-turn config
 // rerouting) go through `push_shared_codex_turn_notice` in
-// `codex_events.rs` instead.
+// `events.rs` instead.
 
 use crate::state::AppState;
 use crate::turns::{log_unhandled_codex_event, stamp_now};

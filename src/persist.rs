@@ -25,7 +25,7 @@ in separate files. The crate still compiles as one `include!()`-assembled
 module, so no visibility changes are required.
 */
 
-use crate::codex_home::resolve_termal_data_dir;
+use crate::codex::resolve_termal_data_dir;
 use crate::cold_transcript::{DelegationLinkCut, sessions_with_live_test_run_cards};
 use crate::delegation_inventory::{
     DelegationInventoryState, delegation_inventory_file_identity, delegation_inventory_fingerprint,

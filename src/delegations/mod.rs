@@ -10,7 +10,7 @@
 // marker, message and test-hook constants. Each area lives in a child
 // module, split from the former single delegations.rs.
 
-use crate::codex_delegation_release::CodexDelegationReleaseTicket;
+use crate::codex::CodexDelegationReleaseTicket;
 use crate::paths::normalize_optional_identifier;
 use crate::session_runtime::KillableRuntime;
 use crate::state::StateInner;

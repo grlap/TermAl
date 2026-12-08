@@ -1,6 +1,6 @@
 // Owns a delegation's dedicated Codex app-server as a process tree: how it is
 // launched so that the tree stays addressable (Linux: under a keeper, a child
-// subreaper that ends the tree, see `codex_keeper.rs`; other Unix: a session
+// subreaper that ends the tree, see `codex/keeper.rs`; other Unix: a session
 // of its own; Windows: a kill-on-close job), the registry that lets runtime
 // lookups recognise it, the Codex home its launches reuse, and ending the
 // whole tree, on a cleanup worker, once the last handle to the server drops
@@ -243,7 +243,7 @@ pub(crate) fn end_owned_codex_server(state: &AppState, runtime_id: &str) {
 /// What TermAl holds while a delegation's tree should live: on Linux the
 /// write end of the keeper's control pipe, nothing on other hosts.
 #[cfg(target_os = "linux")]
-type OwnedCodexServerControl = crate::codex_keeper::CodexKeeperControl;
+type OwnedCodexServerControl = crate::codex::CodexKeeperControl;
 #[cfg(not(target_os = "linux"))]
 type OwnedCodexServerControl = ();
 
@@ -277,7 +277,7 @@ impl OwnedCodexServerLaunch {
             // The keeper would refuse to start a server whose tree it could
             // not end; refused here, the delegation fails at once and says
             // why.
-            let procfs_names_our_processes = crate::codex_keeper::procfs_shares_our_pid_namespace();
+            let procfs_names_our_processes = crate::codex::procfs_shares_our_pid_namespace();
             #[cfg(test)]
             let procfs_names_our_processes = procfs_names_our_processes
                 && !TEST_FOREIGN_PROCFS
@@ -289,7 +289,7 @@ impl OwnedCodexServerLaunch {
                     "this host's /proc is not in TermAl's own PID namespace, so a Codex delegation's process tree could not be ended; its app-server was not started"
                 );
             }
-            let launch = crate::codex_keeper::codex_keeper_launch(command)?;
+            let launch = crate::codex::codex_keeper_launch(command)?;
             *command = launch.command;
             Ok(Self {
                 control: launch.control,

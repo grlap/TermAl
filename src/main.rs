@@ -116,7 +116,7 @@ const MAX_FILE_CONTENT_BYTES: usize = 10 * 1024 * 1024;
 /// first, before any runtime thread exists, and leaves without one.
 fn main() {
     #[cfg(target_os = "linux")]
-    if let Some(code) = codex_keeper::run_codex_keeper_if_requested() {
+    if let Some(code) = codex::run_codex_keeper_if_requested() {
         std::process::exit(code);
     }
     run_main();
@@ -1816,10 +1816,6 @@ use workspace_watch::*;
 mod file_event_attribution;
 #[cfg(test)]
 use file_event_attribution::*;
-mod codex_discovery;
-#[cfg(test)]
-use codex_discovery::*;
-mod codex_validation;
 
 mod persisted_state;
 #[cfg(test)]
@@ -1894,17 +1890,9 @@ use claude_runtime_turns::*;
 mod claude_outstanding_work;
 #[cfg(test)]
 use claude_outstanding_work::*;
-mod codex_home;
-#[cfg(test)]
-use codex_home::*;
-mod codex_account;
-use codex_account::*;
 mod claude_args;
 #[cfg(test)]
 use claude_args::*;
-mod codex_bin;
-#[cfg(test)]
-use codex_bin::*;
 mod acp;
 #[cfg(test)]
 use acp::*;
@@ -1917,59 +1905,11 @@ use acp_opencode_config::*;
 mod codex;
 #[cfg(test)]
 use codex::*;
+use codex::{codex_account_action, get_codex_token_usage_diagnostics};
 mod owned_codex_server;
 #[cfg(test)]
 use owned_codex_server::*;
-mod codex_engram_bootstrap;
-#[cfg(target_os = "linux")]
-mod codex_keeper;
-#[cfg(test)]
-use codex_engram_bootstrap::*;
-mod codex_thread_recovery;
-#[cfg(test)]
-use codex_thread_recovery::*;
-mod codex_approval_sandbox;
 
-mod codex_events;
-#[cfg(test)]
-use codex_events::*;
-mod codex_launcher_output;
-#[cfg(test)]
-use codex_launcher_output::*;
-mod codex_terminal_ownership;
-#[cfg(test)]
-use codex_terminal_ownership::*;
-mod codex_terminal_effects;
-#[cfg(test)]
-use codex_terminal_effects::*;
-mod codex_notices;
-
-mod codex_text_stream;
-#[cfg(test)]
-use codex_text_stream::*;
-mod codex_app_requests;
-#[cfg(test)]
-use codex_app_requests::*;
-mod codex_turn_cleanup;
-#[cfg(test)]
-use codex_turn_cleanup::*;
-mod codex_rpc;
-#[cfg(test)]
-use codex_rpc::*;
-mod codex_thread_actions;
-
-mod codex_delegation_release;
-#[cfg(test)]
-use codex_delegation_release::*;
-mod codex_mcp;
-#[cfg(test)]
-use codex_mcp::*;
-mod codex_reviewer_mcp;
-#[cfg(test)]
-use codex_reviewer_mcp::*;
-mod codex_reviewer_mcp_lifecycle;
-#[cfg(test)]
-use codex_reviewer_mcp_lifecycle::*;
 mod turn_lifecycle;
 #[cfg(test)]
 use turn_lifecycle::*;
@@ -1980,9 +1920,6 @@ mod session_stop_idle_wait;
 
 mod session_messages;
 
-mod codex_submissions;
-#[cfg(test)]
-use codex_submissions::*;
 mod session_config;
 
 mod session_markers;
@@ -2093,8 +2030,6 @@ use claude_read_only_refusal::*;
 mod repl_codex;
 #[cfg(test)]
 use repl_codex::*;
-mod codex_token_usage;
-use codex_token_usage::*;
 mod api;
 use api::*;
 mod http_write_chunks;

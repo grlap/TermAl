@@ -19,7 +19,7 @@
 // `CreateSessionResponse` instead of the usual `StateResponse`.
 //
 // The underlying thread actions themselves (what the remote does
-// when it receives these calls) are in `codex_thread_actions.rs`.
+// when it receives these calls) are in `codex/thread_actions.rs`.
 
 use crate::remote::RemoteRequestLease;
 use crate::remote_authority::remote_create_authority_error;

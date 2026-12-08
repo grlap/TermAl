@@ -3,7 +3,7 @@
 // observation survive the current turn.
 use crate::api::run_blocking_api;
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::codex_launcher_output::CodexLauncherLocator;
+use crate::codex::CodexLauncherLocator;
 use crate::engram_carried_checks::engram_launcher_words;
 use crate::engram_check_paths::engram_network_path;
 use crate::engram_check_recognition::{

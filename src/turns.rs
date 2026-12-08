@@ -11,10 +11,9 @@ agent integration only needs one normalization layer.
 */
 
 use crate::MAX_IMAGE_ATTACHMENT_BYTES;
-use crate::codex_bin::codex_command;
-use crate::codex_home::prepare_termal_codex_home;
-use crate::codex_rpc::{
-    CODEX_MODEL_DISCOVERY_TIMEOUT, codex_initialize_params, read_codex_model_options,
+use crate::codex::{
+    CODEX_MODEL_DISCOVERY_TIMEOUT, codex_command, codex_initialize_params,
+    prepare_termal_codex_home, read_codex_model_options,
 };
 use crate::federation_identity::FederationSettings;
 use crate::gemini::default_gemini_effort_preference;

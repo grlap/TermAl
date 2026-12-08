@@ -11,7 +11,7 @@ use crate::acp_opencode_config::{
     acp_model_options, acp_session_config_options, current_acp_config_option_value,
     has_acp_config_option_list, matching_acp_config_option_value,
 };
-use crate::codex_bin::{display_path_for_user, home_dir};
+use crate::codex::{display_path_for_user, home_dir};
 use crate::delegations::read_only_session_delegation_block_locked;
 use crate::host_command::Command;
 use crate::paths::normalize_user_facing_path;

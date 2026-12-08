@@ -17,26 +17,17 @@
 // Extracted from turns.rs into its own module so turns.rs
 // stays focused on the TurnRecorder abstraction + Claude turn handling.
 
-use crate::codex_app_requests::{
-    codex_mcp_tool_approval_result, describe_codex_app_server_request,
-    describe_codex_mcp_elicitation_request, describe_codex_permission_request,
-    describe_codex_user_input_request, handle_codex_app_server_item_started,
-    parse_codex_approval_request, parse_codex_mcp_tool_approval,
-};
-use crate::codex_bin::{
-    describe_codex_app_server_web_search_command, summarize_codex_app_server_web_search_output,
-};
-use crate::codex_events::{shared_codex_event_matches_active_turn, shared_codex_event_turn_id};
-use crate::codex_notices::build_shared_codex_global_notice;
-use crate::codex_submissions::codex_approval_result;
-use crate::codex_text_stream::{
+use crate::codex::{
     CompletedTextUpdate, append_codex_agent_message_delta, begin_codex_assistant_output,
-    buffer_codex_subagent_result, flush_pending_codex_subagent_results,
-    next_completed_codex_text_update,
-};
-use crate::codex_turn_cleanup::clear_codex_turn_state;
-use crate::codex_validation::{
-    validate_codex_mcp_elicitation_submission, validate_codex_user_input_answers,
+    buffer_codex_subagent_result, build_shared_codex_global_notice, clear_codex_turn_state,
+    codex_approval_result, codex_mcp_tool_approval_result, describe_codex_app_server_request,
+    describe_codex_app_server_web_search_command, describe_codex_mcp_elicitation_request,
+    describe_codex_permission_request, describe_codex_user_input_request,
+    flush_pending_codex_subagent_results, handle_codex_app_server_item_started,
+    next_completed_codex_text_update, parse_codex_approval_request, parse_codex_mcp_tool_approval,
+    shared_codex_event_matches_active_turn, shared_codex_event_turn_id,
+    summarize_codex_app_server_web_search_output, validate_codex_mcp_elicitation_submission,
+    validate_codex_user_input_answers,
 };
 use crate::engram_check_recognition::EngramCommandExit;
 use crate::recorders::TurnRecorder;

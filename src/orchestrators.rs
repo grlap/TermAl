@@ -56,7 +56,7 @@ affected sessions.
 */
 
 use crate::api::run_blocking_api;
-use crate::codex_home::resolve_termal_data_dir;
+use crate::codex::resolve_termal_data_dir;
 use crate::opencode::normalize_opencode_model;
 use crate::orchestrator_transitions::{
     apply_orchestrator_template_session_settings, referenced_sessions_for_orchestrators,

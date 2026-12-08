@@ -44,7 +44,7 @@ use crate::claude_turn_ownership::{
     claude_host_prompt_owner, claude_prompt_content, lock_claude_turn_ownership,
     new_claude_turn_ownership,
 };
-use crate::codex_home::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
+use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::coordination_instructions::termal_root_mailbox_guidance;
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
 use crate::engram_mcp_config::apply_agent_process_env;

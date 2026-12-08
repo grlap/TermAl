@@ -39,7 +39,7 @@ behavior during that interval.
 Follow-ups reserve a terminal result before restoring a Codex thread and re-arm
 at the prompt's start/queue commit. `delegation_followup_admission.rs` owns this
 transaction, wait-consumption rollback and typed startup-failure settlement;
-`turn_dispatch.rs` owns queue promotion, and `codex_delegation_release.rs` owns
+`turn_dispatch.rs` owns queue promotion, and `codex/delegation_release.rs` owns
 archive execution and retry barriers. No archive wait holds the shared state lock.
 See [the delegation feature contract](features/agent-delegation-sessions.md#follow-up-admission-and-failure-ownership)
 for cancellation, persistence failures, queued attempt identity and restart limits.
@@ -1653,20 +1653,20 @@ termal/
 |   |-- claude_outstanding_work.rs # Claude work still running that may write, and where
 |   |-- engram_claude_interference.rs # The one rule for when that work reaches a check or carried gate
 |   |-- claude_args.rs       # Claude CLI argv construction + message parsing
-|   |-- codex/               # Codex runtime: spawn, writer thread, thread setup, turn start
-|   |-- codex_engram_bootstrap.rs # New-thread instruction composition + async config/read
-|   |-- codex_home.rs        # Codex home directory setup + stderr formatters
-|   |-- codex_bin.rs         # Codex executable discovery + web-search formatters
-|   |-- codex_rpc.rs         # Codex JSON-RPC transport (send + wait for response)
-|   |-- codex_events.rs      # inbound Codex event dispatcher
-|   |-- codex_notices.rs     # shared-runtime global notice handling
-|   |-- codex_text_stream.rs # agent-message delta dedup + subagent buffering
-|   |-- codex_app_requests.rs # approval/user-input/MCP request + item-event handlers
-|   |-- codex_turn_cleanup.rs # per-turn reset + completed-turn cleanup worker
-|   |-- codex_submissions.rs # user-driven approvals / replies back into Codex
-|   |-- codex_thread_actions.rs # fork/archive/unarchive/compact/rollback Codex thread
-|   |-- codex_discovery.rs   # scan Codex home for pre-existing threads
-|   |-- codex_validation.rs  # validation helpers for Codex payloads
+|   |-- codex/               # Codex runtime: spawn, writer thread, thread setup, turn start;
+|   |                        # new-thread instruction composition + async config/read;
+|   |                        # Codex home directory setup + stderr formatters;
+|   |                        # Codex executable discovery + web-search formatters;
+|   |                        # Codex JSON-RPC transport (send + wait for response);
+|   |                        # inbound Codex event dispatcher;
+|   |                        # shared-runtime global notice handling;
+|   |                        # agent-message delta dedup + subagent buffering;
+|   |                        # approval/user-input/MCP request + item-event handlers;
+|   |                        # per-turn reset + completed-turn cleanup worker;
+|   |                        # user-driven approvals / replies back into Codex;
+|   |                        # fork/archive/unarchive/compact/rollback Codex thread;
+|   |                        # scan Codex home for pre-existing threads;
+|   |                        # validation helpers for Codex payloads
 |   |-- shared_codex_mgr.rs  # shared Codex app-server lifecycle + exit cascade
 |   |-- repl_codex.rs        # REPL-mode Codex driver
 |   |-- acp/                 # ACP (Cursor / Gemini / OpenCode / Kimi) protocol driver

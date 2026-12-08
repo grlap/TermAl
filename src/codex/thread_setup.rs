@@ -6,6 +6,8 @@
 // recovery. Does not own the slot's transitions (setup_slot.rs).
 // New file, split from codex.rs.
 
+use crate::codex::approval_sandbox::codex_native_approval_policy;
+use crate::codex::engram_bootstrap::start_shared_codex_engram_config_read;
 use crate::codex::failures::{
     fail_shared_codex_turn_after_start_error, fail_shared_codex_turn_without_runtime_exit,
 };
@@ -13,6 +15,7 @@ use crate::codex::responses::{
     SHARED_CODEX_RESPONSE_MAX_WAIT_WHILE_ACTIVE, SHARED_CODEX_RESPONSE_POLL_SLICE,
     wait_for_shared_codex_response_while_server_active,
 };
+use crate::codex::rpc::start_codex_json_rpc_request_with_id;
 use crate::codex::setup_slot::{
     CodexThreadSetupAbort, CodexThreadSetupCompletion, PendingCodexThreadSetupGuard,
     abort_shared_codex_thread_setup, complete_shared_codex_thread_setup,
@@ -20,11 +23,8 @@ use crate::codex::setup_slot::{
     shared_codex_thread_setup_is_current,
 };
 use crate::codex::stdin_watchdog::{SharedCodexStdinContextState, set_shared_codex_writer_context};
+use crate::codex::thread_recovery::is_lost_codex_rollout_error;
 use crate::codex::thread_routing::forget_shared_codex_thread;
-use crate::codex_approval_sandbox::codex_native_approval_policy;
-use crate::codex_engram_bootstrap::start_shared_codex_engram_config_read;
-use crate::codex_rpc::start_codex_json_rpc_request_with_id;
-use crate::codex_thread_recovery::is_lost_codex_rollout_error;
 use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::runtime::{
     CodexPendingRequestMap, CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexThreadMap,

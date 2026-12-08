@@ -5,9 +5,9 @@
 
 use crate::api::run_blocking_api;
 use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::codex::events::shared_codex_event_turn_id;
 use crate::codex::shared_codex_session_thread_id;
-use crate::codex_events::shared_codex_event_turn_id;
-use crate::codex_terminal_ownership::{
+use crate::codex::terminal_ownership::{
     CODEX_DEFERRED_TERMINAL_BYTES, CODEX_DEFERRED_TERMINAL_LIMIT,
     apply_owned_shared_codex_notification,
 };

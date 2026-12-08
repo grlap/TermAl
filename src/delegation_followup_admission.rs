@@ -4,10 +4,10 @@
 // compensate, plus explicit settlement of an admitted but undelivered failure.
 // Turn dispatch forwards tagged queued-start errors here after releasing state;
 // this module does not own or replace the generic queue dispatcher.
-// codex_delegation_release.rs owns archive execution; runtime startup,
+// codex/delegation_release.rs owns archive execution; runtime startup,
 // unarchive RPC execution, and ordinary turn lifecycle remain elsewhere.
 
-use crate::codex_delegation_release::retain_followup_archive_compensation_locked;
+use crate::codex::retain_followup_archive_compensation_locked;
 #[cfg(test)]
 use crate::delegation_review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT;
 #[cfg(test)]

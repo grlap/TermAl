@@ -509,7 +509,7 @@ fn codex_initialize_params_declare_the_experimental_api_capability() {
 //
 // `thread/started` can arrive before the `thread/start` response. It does not just
 // bind the thread in the shared map, it also PERSISTS `external_session_id`
-// (`codex_events.rs`), and prompts take `resume_thread_id` from that record
+// (`codex/events.rs`), and prompts take `resume_thread_id` from that record
 // (`turn_dispatch.rs`). So the next prompt arrives asking to resume `T1` while the
 // setup that is *creating* `T1` recorded `resume_thread_id: None`.
 //

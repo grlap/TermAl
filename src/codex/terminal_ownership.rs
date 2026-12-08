@@ -1,10 +1,10 @@
 // Terminal notifications and turn/start replies travel on independent channels.
 // A candidate cannot establish the identity that authorizes its own effects.
 
-use crate::codex_events::{
+use crate::codex::events::{
     handle_shared_codex_app_server_notification, shared_codex_event_turn_id,
 };
-use crate::codex_terminal_effects::{SharedCodexTerminalEffect, SharedCodexTerminalIdentity};
+use crate::codex::terminal_effects::{SharedCodexTerminalEffect, SharedCodexTerminalIdentity};
 use crate::provider_capacity_retry::{clear_provider_capacity_retry, is_typed_provider_capacity};
 use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
 use crate::recorders::BorrowedSessionRecorder;

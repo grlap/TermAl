@@ -25,7 +25,7 @@
 // When Codex's `item/started` or `item/completed` events describe a
 // web-search tool call, these format the query + result into the
 // `"command started"` / `"command completed"` display strings the
-// session sidebar expects. Called from `codex_app_requests.rs`.
+// session sidebar expects. Called from `app_requests.rs`.
 
 use crate::host_command::Command;
 use anyhow::{Result, anyhow};

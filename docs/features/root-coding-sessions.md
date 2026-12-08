@@ -42,7 +42,7 @@ with the integration owner.
 
 For new coding assignments, coordinators explicitly select a Codex Sol model
 from the running host's Codex app-server `model/list` catalog
-(`src/codex_rpc.rs:208–215`). Record an exception when Sol is unavailable or
+(`src/codex/rpc.rs:208–215`). Record an exception when Sol is unavailable or
 moving already-started work would cost more than continuing it. The recorded
 initial exception was the existing Claude CSharpProof assignment. The existing
 Codex root already using Sol followed the usual selection.

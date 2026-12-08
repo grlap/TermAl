@@ -12,7 +12,7 @@
 // pipe); Codex uses a JSON-RPC `sendResponse`
 // whose `result` shape depends on the approval kind — built here by
 // `codex_approval_result` and sent via `send_codex_json_rpc_request`
-// from `src/codex_rpc.rs`; ACP uses an `AcpRuntimeCommand::JsonRpcMessage`
+// from `src/codex/rpc.rs`; ACP uses an `AcpRuntimeCommand::JsonRpcMessage`
 // with the agent's option-id selection protocol.
 //
 // The pending lookup fans out across all three agents' maps:
@@ -26,7 +26,7 @@
 // submission maps to a permission deny and resolves the card as declined.
 // The remaining `submit_codex_*` methods look up their
 // Codex-specific maps (`pending_codex_mcp_elicitations` / `pending_codex_app_requests`),
-// validate payloads through `src/codex_validation.rs`, then dispatch
+// validate payloads through `src/codex/validation.rs`, then dispatch
 // via `CodexRuntimeCommand::JsonRpcResponse`. See
 // `src/turn_lifecycle.rs` for the `register_*_pending_*` methods that
 // stash the entries these consume.
@@ -44,11 +44,11 @@
 // helpers; `src/tests/http_routes.rs` for end-to-end route coverage.
 
 use crate::claude::CLAUDE_USER_DECLINED_QUESTION_MESSAGE;
-use crate::codex_app_requests::{
+use crate::codex::app_requests::{
     codex_mcp_request_is_tool_approval, codex_mcp_tool_approval_result,
 };
-use crate::codex_events::codex_approval_ownership_held;
-use crate::codex_validation::{
+use crate::codex::events::codex_approval_ownership_held;
+use crate::codex::validation::{
     validate_codex_app_request_result, validate_codex_mcp_elicitation_submission,
     validate_codex_user_input_answers,
 };
@@ -1067,7 +1067,7 @@ impl AppState {
     /// the pending entry in `pending_codex_mcp_elicitations` by
     /// message_id, runs
     /// `validate_codex_mcp_elicitation_submission` (from
-    /// `src/codex_validation.rs`) to validate the action
+    /// `src/codex/validation.rs`) to validate the action
     /// (Accept/Decline/Cancel) against the request mode (URL vs.
     /// Form) and, for Accept + Form, walks the form content against
     /// the requested schema. Dispatches a JSON-RPC `sendResponse`
@@ -1178,7 +1178,7 @@ impl AppState {
 
     /// Submits a generic Codex app-request result back. Runs
     /// `validate_codex_app_request_result` (from
-    /// `src/codex_validation.rs`) first to enforce the byte-size +
+    /// `src/codex/validation.rs`) first to enforce the byte-size +
     /// depth caps, then looks up the pending entry in
     /// `pending_codex_app_requests` by message_id and dispatches a
     /// JSON-RPC `sendResponse` carrying the caller's result as the

@@ -17,8 +17,7 @@
 // can stay focused on the StateInner state model and its impls.
 
 use crate::acp::{ACP_CANCEL_GRACE, wait_for_acp_turn_settle};
-use crate::codex_bin::find_command_on_path;
-use crate::codex_events::trace_shared_codex_event;
+use crate::codex::{find_command_on_path, trace_shared_codex_event};
 use crate::engram_queued_admission::DeferredTurnHandoff;
 use crate::gemini::{gemini_acp_command, resolve_gemini_executable};
 use crate::host_command::Command;

@@ -39,7 +39,7 @@
 // `src/remote.rs`) and never touches a local runtime.
 
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
-use crate::codex_delegation_release::retain_followup_archive_compensation_locked;
+use crate::codex::retain_followup_archive_compensation_locked;
 use crate::delegation_followup_admission::reconcile_removed_followup_prompt_with_submission_locked;
 use crate::delegations::{
     DelegationWaitRefresh, DetachedDelegationChildRuntime,

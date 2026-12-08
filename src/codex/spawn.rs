@@ -6,14 +6,14 @@
 // executable. Does not own the process and its threads
 // (runtime_process.rs). New file, split from codex.rs.
 
-use crate::codex::runtime_process::start_codex_runtime_process;
-use crate::codex_account::CodexAccountWire;
-use crate::codex_bin::codex_command;
+use crate::codex::account::CodexAccountWire;
+use crate::codex::bin::codex_command;
 #[cfg(test)]
-use crate::codex_home::prepare_codex_home_from;
-use crate::codex_home::{
+use crate::codex::home::prepare_codex_home_from;
+use crate::codex::home::{
     CodexHomeAuth, prepare_codex_home, resolve_termal_codex_home, validate_managed_codex_home_path,
 };
+use crate::codex::runtime_process::start_codex_runtime_process;
 use crate::engram_mcp_config::apply_agent_process_env;
 use crate::host_command::Command;
 use crate::owned_codex_server::{CodexServerOwnership, OwnedCodexServerLaunch};

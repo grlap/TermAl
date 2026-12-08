@@ -2,7 +2,7 @@
 // Waits run off the JSON-RPC reader/writer and revalidate exact ownership.
 
 use crate::codex::SharedCodexTurnStartedWatchdogConfig;
-use crate::codex_reviewer_mcp::{
+use crate::codex::reviewer_mcp::{
     CODEX_REVIEWER_MCP_BUDGET, CodexReviewerMcpObservation, CodexReviewerMcpOutcome,
     CodexReviewerMcpScope, codex_reviewer_mcp_current, codex_reviewer_mcp_identity,
     codex_reviewer_mcp_page, codex_reviewer_mcp_params, codex_reviewer_mcp_reason,

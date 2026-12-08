@@ -5,7 +5,7 @@ This module keeps process lifecycle, UI-derived config, and
 in-process relay supervision out of the update handling module.
 */
 
-use crate::codex_home::resolve_termal_data_dir;
+use crate::codex::resolve_termal_data_dir;
 use crate::state::AppState;
 use crate::telegram::handle_telegram_update;
 use crate::telegram_clients::{

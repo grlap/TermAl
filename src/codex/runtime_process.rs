@@ -6,13 +6,24 @@
 // starts the stdin watchdog (stdin_watchdog.rs). The writer itself writes
 // responses, notifications and the interrupt request; a prompt, a setup
 // continuation, a turn start, recovery and the model list are handled
-// elsewhere (prompt.rs, start_turn.rs and modules outside codex/).
-// New file, split from codex.rs.
+// elsewhere in the module (prompt.rs, start_turn.rs, engram_bootstrap.rs,
+// thread_recovery.rs and rpc.rs). New file, split from codex.rs.
 
+use crate::codex::account::CodexAccountWire;
+use crate::codex::engram_bootstrap::handle_shared_codex_start_thread_after_config;
+use crate::codex::events::handle_shared_codex_app_server_message;
+use crate::codex::home::{
+    format_runtime_stderr_prefix, runtime_stderr_timestamp, should_forward_runtime_stderr_line,
+};
 use crate::codex::prompt::{
     handle_shared_codex_prompt_command, handle_shared_codex_prompt_command_result,
 };
 use crate::codex::responses::start_shared_codex_rpc_command;
+use crate::codex::rpc::{
+    codex_initialize_params, fail_pending_codex_requests, fire_codex_model_list_page,
+    send_codex_json_rpc_request, shared_codex_runtime_command_error_detail,
+    start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response,
+};
 use crate::codex::start_turn::{
     handle_shared_codex_start_turn, handle_shared_codex_start_turn_inner,
 };
@@ -20,23 +31,12 @@ use crate::codex::stdin_watchdog::{
     SHARED_CODEX_STDIN_WATCHDOG_POLL_INTERVAL, SHARED_CODEX_STDIN_WRITE_TIMEOUT,
     SharedCodexStdinActivityState, SharedCodexWatchedWriter, spawn_shared_codex_stdin_watchdog,
 };
-use crate::codex::turn_started::SHARED_CODEX_TURN_STARTED_WATCHDOG;
-use crate::codex_account::CodexAccountWire;
-use crate::codex_engram_bootstrap::handle_shared_codex_start_thread_after_config;
-use crate::codex_events::handle_shared_codex_app_server_message;
-use crate::codex_home::{
-    format_runtime_stderr_prefix, runtime_stderr_timestamp, should_forward_runtime_stderr_line,
-};
-use crate::codex_rpc::{
-    codex_initialize_params, fail_pending_codex_requests, fire_codex_model_list_page,
-    send_codex_json_rpc_request, shared_codex_runtime_command_error_detail,
-    start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response,
-};
-use crate::codex_thread_recovery::handle_shared_codex_lost_thread_recovery;
-use crate::codex_turn_cleanup::{
+use crate::codex::thread_recovery::handle_shared_codex_lost_thread_recovery;
+use crate::codex::turn_cleanup::{
     read_capped_child_stdout_line, shared_codex_app_server_error_is_stale_session,
     shared_codex_bad_json_streak_failure_detail, truncate_child_stdout_log_line,
 };
+use crate::codex::turn_started::SHARED_CODEX_TURN_STARTED_WATCHDOG;
 use crate::host_command::Command;
 use crate::owned_codex_server::{
     OwnedCodexServer, OwnedCodexServerLaunch, owned_codex_server_exited,

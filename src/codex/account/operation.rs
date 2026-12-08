@@ -2,13 +2,13 @@ use super::wire::{
     AccountIdentity, Completion, account_rpc, check_account_config, read_account, run_browser_login,
 };
 use super::{AccountMode, AccountOperation, AccountPhase, AccountView, CodexAccountControl};
-use crate::codex::{codex_profile_home, spawn_codex_account_runtime};
-use crate::codex_account::wire::{CodexAccountSignal, CodexAccountWire};
+use crate::codex::account::wire::{CodexAccountSignal, CodexAccountWire};
 #[cfg(not(test))]
-use crate::codex_home::resolve_source_codex_home_dir;
-use crate::codex_home::{
+use crate::codex::home::resolve_source_codex_home_dir;
+use crate::codex::home::{
     managed_codex_home_has_grant, reconcile_managed_codex_home, validate_managed_codex_homes,
 };
+use crate::codex::{codex_profile_home, spawn_codex_account_runtime};
 #[cfg(test)]
 use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
 #[cfg(test)]

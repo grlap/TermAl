@@ -6,7 +6,7 @@
 
 use crate::acceptance::acceptance_evaluation_followup_admission_with_origin_locked;
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
-use crate::codex_delegation_release::retain_followup_archive_compensation_locked;
+use crate::codex::retain_followup_archive_compensation_locked;
 use crate::delegation_attempt_state::{
     delegation_current_hold, delegation_hold_actions_label, delegation_hold_reason_label,
 };

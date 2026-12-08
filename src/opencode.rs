@@ -9,7 +9,7 @@
 // `opencode auth login`, and its ACP `authenticate` method does not prove
 // that a usable provider credential exists.
 
-use crate::codex_bin::find_command_on_path;
+use crate::codex::find_command_on_path;
 use crate::host_command::Command;
 use crate::wire::{Agent, AgentReadiness, AgentReadinessStatus};
 use anyhow::{Result, bail};

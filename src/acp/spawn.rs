@@ -19,7 +19,7 @@ use crate::acp_opencode_config::{
     handle_opencode_config_apply_command, handle_opencode_config_reconcile_command,
 };
 use crate::claude_read_only_git::apply_read_only_git_environment;
-use crate::codex_home::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
+use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
 use crate::engram_mcp_config::apply_agent_process_env;
 use crate::gemini::agy_auth_method;

@@ -6,7 +6,7 @@
 // `Idle -> Active -> Approval -> Idle` state transitions + the
 // `RuntimeToken` staleness guards. The agent-specific turn runners
 // themselves live in `turns.rs` (Claude via `claude.rs`, ACP via
-// `acp/`) and `codex/` / `codex_rpc.rs` for Codex. This file is the
+// `acp/`) and `codex/` / `codex/rpc.rs` for Codex. This file is the
 // switchboard that picks the right runner and performs the spawn-if-
 // needed bookkeeping.
 //
@@ -51,8 +51,7 @@ use crate::acp::spawn_acp_runtime_with_environment;
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
 use crate::claude_compact_hook::ClaudeRoleHookDelivery;
 use crate::claude_spawn::spawn_claude_runtime_with_environment;
-use crate::codex::spawn_codex_runtime_owned_by;
-use crate::codex_rpc::CODEX_MODEL_DISCOVERY_TIMEOUT;
+use crate::codex::{CODEX_MODEL_DISCOVERY_TIMEOUT, spawn_codex_runtime_owned_by};
 use crate::coordination_instructions::{
     InFlightSessionRoleNotice, PendingClaudeRoleHookTurn, format_session_role_notice,
 };

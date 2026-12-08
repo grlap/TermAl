@@ -65,7 +65,7 @@ pub(crate) fn handle_shared_codex_prompt_command(
         let session_state = sessions.entry(session_id.to_owned()).or_default();
         // Test the in-flight setup BEFORE `thread_id`. The `thread/started`
         // notification can land ahead of the `thread/start` response and set
-        // `thread_id` while the setup is still pending (`codex_events.rs`), so a
+        // `thread_id` while the setup is still pending (`events.rs`), so a
         // session really can be in both states at once. Checking `thread_id`
         // first would let this prompt run immediately and the parked one run
         // again afterwards — two turns from one setup.

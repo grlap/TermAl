@@ -14,7 +14,7 @@
 // restarts a session, stray in-flight events from the torn-down runtime
 // would otherwise land on the new runtime and corrupt its state — the
 // `_if_runtime_matches` wrapper drops them silently. Callers (event
-// handlers on the runtime side, typically in `codex_events.rs` or the
+// handlers on the runtime side, typically in `codex/events.rs` or the
 // Claude/ACP equivalents) don't have to check whether their runtime is
 // still current; they always call the guarded variant and it no-ops when
 // the token is stale. When `runtime_stop_in_progress` is set, the
@@ -45,7 +45,7 @@
 
 use crate::acceptance::evaluator_usage_limit_slot;
 use crate::api::handoff_prepared_turn_dispatch;
-use crate::codex_events::trace_shared_codex_event;
+use crate::codex::trace_shared_codex_event;
 use crate::delegations::{
     DelegationWaitRefresh, consume_delegation_waits_for_stopped_parent_locked,
 };
@@ -2567,7 +2567,7 @@ impl AppState {
     }
 
     /// Stores a Claude pending approval keyed by `message_id`.
-    /// `update_approval` in `src/codex_submissions.rs` looks up the entry by
+    /// `update_approval` in `src/codex/submissions.rs` looks up the entry by
     /// `message_id` when the user clicks accept/reject and routes the
     /// decision back to the Claude runtime using the stored handle.
     pub(crate) fn register_claude_pending_approval(
@@ -2605,7 +2605,7 @@ impl AppState {
     }
 
     /// Stores a Codex pending approval keyed by `message_id`.
-    /// `update_approval` in `src/codex_submissions.rs` looks it up on user
+    /// `update_approval` in `src/codex/submissions.rs` looks it up on user
     /// action and sends the decision back over JSON-RPC.
     pub(crate) fn register_codex_pending_approval(
         &self,
@@ -2624,7 +2624,7 @@ impl AppState {
     }
 
     /// Stores a Codex pending user-input request keyed by `message_id`.
-    /// `submit_user_input` in `src/codex_submissions.rs` looks it up when the
+    /// `submit_user_input` in `src/codex/submissions.rs` looks it up when the
     /// user answers the form and returns the answers to Codex.
     pub(crate) fn register_codex_pending_user_input(
         &self,
@@ -2643,7 +2643,7 @@ impl AppState {
     }
 
     /// Stores a Codex pending MCP elicitation keyed by `message_id`.
-    /// `submit_codex_mcp_elicitation` in `src/codex_submissions.rs` looks it
+    /// `submit_codex_mcp_elicitation` in `src/codex/submissions.rs` looks it
     /// up when the user chooses accept/decline/cancel and returns the result
     /// to the MCP server via Codex.
     pub(crate) fn register_codex_pending_mcp_elicitation(
@@ -2663,7 +2663,7 @@ impl AppState {
     }
 
     /// Stores a Codex pending app request keyed by `message_id`.
-    /// `submit_codex_app_request` in `src/codex_submissions.rs` looks it up
+    /// `submit_codex_app_request` in `src/codex/submissions.rs` looks it up
     /// when the user responds and returns the result to the Codex app-server.
     pub(crate) fn register_codex_pending_app_request(
         &self,
@@ -2682,7 +2682,7 @@ impl AppState {
     }
 
     /// Stores an ACP pending approval keyed by `message_id`.
-    /// `update_approval` in `src/codex_submissions.rs` looks it up when the
+    /// `update_approval` in `src/codex/submissions.rs` looks it up when the
     /// user responds and dispatches the decision over the ACP protocol.
     pub(crate) fn register_acp_pending_approval(
         &self,

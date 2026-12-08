@@ -4,7 +4,7 @@
 // retires the runtime. With the two helpers that fail a turn without
 // retiring the runtime. New file, split from codex.rs.
 
-use crate::codex_rpc::shared_codex_runtime_command_error_detail;
+use crate::codex::rpc::shared_codex_runtime_command_error_detail;
 use crate::runtime::CodexResponseError;
 use crate::session_runtime::RuntimeToken;
 use crate::state::AppState;
@@ -71,7 +71,7 @@ pub(crate) fn handle_shared_codex_startup_response_error(
             //
             // A late response from a server left alive is harmless: the
             // pending entry was removed on timeout and unknown-id responses
-            // are dropped (`codex_events.rs`).
+            // are dropped (`events.rs`).
             let server_spoke_during_wait = state
                 .shared_codex_stdout_silence_if_matches(runtime_id)
                 .is_some_and(|silence| silence < response_timeout);

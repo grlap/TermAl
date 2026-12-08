@@ -41,46 +41,47 @@
 // events; `shared_codex_app_server_event_matches_active_turn` is the
 // variant used for method-bearing app-server traffic.
 //
-// Related modules: `src/codex/` owns spawning the app-server and its
-// reader and writer threads; `src/codex_text_stream.rs` owns appending
-// agent-message deltas; `src/codex_turn_cleanup.rs` owns the capped
-// stdout line reads; `src/codex_rpc.rs` owns `send_codex_json_rpc_request`
-// and `wait_for_codex_json_rpc_response`; `src/codex_validation.rs`
+// Related modules: `src/codex/runtime_process.rs` owns spawning the
+// app-server and its reader and writer threads;
+// `src/codex/text_stream.rs` owns appending agent-message deltas;
+// `src/codex/turn_cleanup.rs` owns the capped
+// stdout line reads; `src/codex/rpc.rs` owns `send_codex_json_rpc_request`
+// and `wait_for_codex_json_rpc_response`; `src/codex/validation.rs`
 // validates request bodies before dispatch; `src/state/` +
 // `src/session_interaction.rs` define the record-mutation pattern the
 // recorders use.
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::codex::{
-    find_shared_codex_session_id, find_shared_codex_session_id_by_turn_id,
-    shared_codex_session_thread_id,
-};
-use crate::codex_app_requests::{
+use crate::codex::app_requests::{
     codex_command_status, codex_mcp_tool_approval_result, handle_codex_app_server_item_completed,
     handle_codex_app_server_request, observe_codex_native_item_start, parse_codex_approval_request,
     parse_codex_mcp_tool_approval, record_codex_command_completed, record_codex_item_start,
 };
-use crate::codex_approval_sandbox::{CodexApprovalSandbox, note_codex_sandbox_refusal_locked};
-use crate::codex_launcher_output::{
+use crate::codex::approval_sandbox::{CodexApprovalSandbox, note_codex_sandbox_refusal_locked};
+use crate::codex::launcher_output::{
     CodexLauncherOutput, CodexLauncherTurn, confirm_codex_launch_calls,
 };
-use crate::codex_notices::{build_shared_codex_runtime_notice, handle_shared_codex_global_notice};
-use crate::codex_reviewer_mcp::codex_reviewer_mcp_reason;
-use crate::codex_rpc::reject_undeliverable_codex_server_request;
-use crate::codex_submissions::codex_approval_result;
-use crate::codex_terminal_effects::SharedCodexTerminalOutcome;
-use crate::codex_terminal_ownership::{
+use crate::codex::notices::{build_shared_codex_runtime_notice, handle_shared_codex_global_notice};
+use crate::codex::reviewer_mcp::codex_reviewer_mcp_reason;
+use crate::codex::rpc::reject_undeliverable_codex_server_request;
+use crate::codex::submissions::codex_approval_result;
+use crate::codex::terminal_effects::SharedCodexTerminalOutcome;
+use crate::codex::terminal_ownership::{
     apply_owned_shared_codex_notification, codex_terminal_is_owned_or_deferred,
     codex_turn_is_retired, shared_codex_error_is_retryable, take_proven_codex_terminal,
 };
-use crate::codex_text_stream::{
+use crate::codex::text_stream::{
     CompletedTextUpdate, begin_codex_assistant_output, buffer_codex_subagent_result,
     flush_pending_codex_subagent_results, next_completed_codex_text_update,
     record_codex_agent_message_delta, remember_codex_first_assistant_message_id,
 };
-use crate::codex_token_usage::record_shared_codex_token_usage;
-use crate::codex_turn_cleanup::{clear_codex_turn_state, clear_shared_codex_turn_recorder_state};
-use crate::codex_validation::validate_codex_mcp_elicitation_form_content;
+use crate::codex::token_usage::record_shared_codex_token_usage;
+use crate::codex::turn_cleanup::{clear_codex_turn_state, clear_shared_codex_turn_recorder_state};
+use crate::codex::validation::validate_codex_mcp_elicitation_form_content;
+use crate::codex::{
+    find_shared_codex_session_id, find_shared_codex_session_id_by_turn_id,
+    shared_codex_session_thread_id,
+};
 use crate::delegation_mcp::{
     TERMAL_DELEGATION_MCP_SERVER_NAME, delegation_control_plane_capability_for_codex_elicitation,
 };

@@ -36,8 +36,8 @@
 //   event dispatcher can silently drop them when a session has been
 //   torn down mid-flight.
 
-use crate::codex_launcher_output::CodexLaunchCalls;
-use crate::codex_terminal_effects::SharedCodexTerminalIdentity;
+use crate::codex::launcher_output::CodexLaunchCalls;
+use crate::codex::terminal_effects::SharedCodexTerminalIdentity;
 use crate::runtime::{
     CodexTurnState, SHARED_CODEX_MAX_CONSECUTIVE_BAD_JSON_LINES, SessionRecorderState,
     SharedCodexCompletedTurnCleanup, SharedCodexSessionMap, SharedCodexSessionState,

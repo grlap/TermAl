@@ -42,7 +42,7 @@
 
 use crate::acceptance::ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY;
 use crate::capture_lifetime::CaptureLifetime;
-use crate::codex_discovery::{
+use crate::codex::{
     DiscoveredCodexThreads, collect_codex_discovery_scopes, discover_codex_threads,
 };
 use crate::coordination_board::{

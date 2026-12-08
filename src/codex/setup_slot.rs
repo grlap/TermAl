@@ -6,7 +6,7 @@
 // current. New file, split from codex.rs.
 
 use crate::codex::failures::handle_shared_codex_startup_response_error;
-use crate::codex_turn_cleanup::clear_shared_codex_turn_session_state;
+use crate::codex::turn_cleanup::clear_shared_codex_turn_session_state;
 use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::runtime::{
     CodexPromptCommand, CodexResponseError, SharedCodexSessionMap, SharedCodexThreadMap,

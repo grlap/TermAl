@@ -26,7 +26,7 @@ use crate::acceptance::{
     acceptance_evaluation_request_overrun_budget, acceptance_evaluation_request_tracker_budget,
     acceptance_evaluation_submit_budget,
 };
-use crate::codex_delegation_release::{
+use crate::codex::{
     CODEX_CHILD_RELEASE_WAIT_TIMEOUT, CODEX_CHILD_RESULT_FENCE_TIMEOUT,
     CODEX_CHILD_UNARCHIVE_REPLY_TIMEOUT, CODEX_THREAD_RECONCILIATION_REPLY_TIMEOUT,
 };

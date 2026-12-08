@@ -12,10 +12,11 @@
 // owns the TermAl side of the launch: the keeper command and the pipe.
 //
 // Does not own when a server ends (`owned_codex_server.rs`), nor the JSON-RPC
-// wire (`codex/`): the app-server inherits the keeper's stdio, so TermAl
-// talks to it exactly as before. Windows keeps its kill-on-close job and
-// other Unix hosts end only the server. The keeper signals only its own
-// unreaped children, whose pids cannot be reused while they stay unreaped.
+// wire (the module's other files): the app-server inherits the keeper's
+// stdio, so TermAl talks to it exactly as before. Windows keeps its
+// kill-on-close job and other Unix hosts end only the server. The keeper
+// signals only its own unreaped children, whose pids cannot be reused while
+// they stay unreaped.
 
 use crate::host_command::Command;
 #[cfg(test)]
@@ -38,7 +39,7 @@ pub(crate) const CODEX_KEEPER_MODE: &str = "__codex-keeper";
 #[cfg(test)]
 pub(crate) const TEST_CODEX_KEEPER: &str = "TERMAL_TEST_CODEX_KEEPER";
 #[cfg(test)]
-const TEST_CODEX_KEEPER_ENTRY: &str = "codex_keeper::codex_keeper_test_entry";
+const TEST_CODEX_KEEPER_ENTRY: &str = "codex::keeper::codex_keeper_test_entry";
 
 /// The write end of a keeper's control pipe. Holding it keeps the
 /// delegation's server alive; closing it, or TermAl's own exit, ends the

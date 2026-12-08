@@ -13,7 +13,7 @@ use super::*;
 use crate::acceptance::{
     TERMAL_EVALUATE_ACCEPTANCE_TOOL_DESCRIPTION, acceptance_evaluation_request_tracker_budget,
 };
-use crate::codex_delegation_release::{
+use crate::codex::{
     CODEX_CHILD_RELEASE_WAIT_TIMEOUT, CODEX_CHILD_RESULT_FENCE_TIMEOUT,
     CODEX_CHILD_UNARCHIVE_REPLY_TIMEOUT, CODEX_THREAD_RECONCILIATION_REPLY_TIMEOUT,
 };

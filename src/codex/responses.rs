@@ -2,9 +2,9 @@
 // server's stdout shows activity, up to a cap, with its poll slice and
 // cap, and the fire-and-forget JSON-RPC command whose waiter answers the
 // caller's channel. Does not own the request map or the flat-timeout
-// wait (codex_rpc.rs). New file, split from codex.rs.
+// wait (rpc.rs). New file, split from codex.rs.
 
-use crate::codex_rpc::{start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response};
+use crate::codex::rpc::{start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response};
 use crate::runtime::{CodexPendingRequestMap, CodexResponseError, PendingCodexJsonRpcRequest};
 use crate::state::AppState;
 use anyhow::{Result, anyhow};

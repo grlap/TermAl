@@ -1,5 +1,5 @@
 use super::{AccountView, operation};
-use crate::codex_account::wire::CodexAccountSignal;
+use crate::codex::account::wire::CodexAccountSignal;
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;

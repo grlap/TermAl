@@ -10,7 +10,7 @@ use crate::acceptance::{EngramNamedRootContinuation, EngramNamedRootSettledKey};
 use crate::api_sse::WorkspaceFileChangeKind;
 use crate::claude_outstanding_work::ClaudeOutstandingWork;
 use crate::claude_runtime_turns::{UnassignedClaudeObservation, UnmediatedClaudeTurn};
-use crate::codex_delegation_release::{CodexDelegationRelease, CodexTerminalArchive};
+use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
@@ -156,7 +156,7 @@ pub(crate) struct SessionRecord {
     /// lives in the default home. See `shared_codex_profile.rs`.
     pub(crate) codex_thread_profile: Option<SharedCodexProfile>,
     /// The Codex account generation this thread was saved under
-    /// (`codex_account`). `None` for a thread saved before generations
+    /// (`codex::account`). `None` for a thread saved before generations
     /// existed, which counts as generation 0.
     pub(crate) codex_thread_account_generation: Option<u64>,
     pub(crate) external_session_id: Option<String>,

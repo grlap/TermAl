@@ -1,7 +1,8 @@
 // Owns new-thread Engram instruction composition and asynchronous config/read.
-// Hooks into codex/ thread setup; that module retains thread binding and turn
-// delivery. The original setup slot owns the newest parked prompt across the
-// read/start boundary; both continuations reject stale slot identities.
+// Hooks into the module's thread setup (thread_setup.rs); the module's other
+// files retain thread binding and turn delivery. The original setup slot owns
+// the newest parked prompt across the read/start boundary; both continuations
+// reject stale slot identities.
 // Does not own advancing context nudges, compaction-event routing or live resume.
 // Codex reconstructs developerInstructions during compaction; agent recovery
 // behavior still needs a real runtime observation.
@@ -10,6 +11,7 @@
 
 #[cfg(test)]
 use crate::codex::TestCodexReplyWaiterDone;
+use crate::codex::rpc::{start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response};
 use crate::codex::{
     CodexThreadSetupAbort, SharedCodexStdinContextState, abort_shared_codex_thread_setup,
     fail_shared_codex_turn_without_runtime_exit, finish_shared_codex_thread_setup,
@@ -17,7 +19,6 @@ use crate::codex::{
     handle_shared_codex_thread_setup_response_error_if_current, set_shared_codex_writer_context,
     shared_codex_thread_setup_is_current,
 };
-use crate::codex_rpc::{start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response};
 use crate::runtime::{
     CodexPendingRequestMap, CodexResponseError, CodexRuntimeCommand, SharedCodexSessionMap,
     SharedCodexThreadMap,

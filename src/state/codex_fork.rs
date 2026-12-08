@@ -1,5 +1,5 @@
 // What a forked Codex session takes from the `thread/fork` reply
-// (codex_thread_actions.rs): parsing the approval policy, sandbox mode
+// (codex/thread_actions.rs): parsing the approval policy, sandbox mode
 // and reasoning effort, the default name, and the working directory. A
 // missing or blank reported directory gives the source session's. A
 // reported one is taken when the session has no project or the directory

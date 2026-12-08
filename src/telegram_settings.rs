@@ -32,7 +32,7 @@ unrelated-file fields carefully.
 */
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::codex_home::resolve_termal_data_dir;
+use crate::codex::resolve_termal_data_dir;
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use crate::telegram_clients::{TelegramApiClient, TelegramApiError};

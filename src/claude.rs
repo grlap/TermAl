@@ -19,7 +19,7 @@ use crate::claude_read_only_git::{
     claude_git_rev_list_formats_are_data,
 };
 use crate::claude_read_only_refusal::read_only_claude_denial;
-use crate::codex_text_stream::{CompletedTextUpdate, next_completed_codex_text_update};
+use crate::codex::{CompletedTextUpdate, next_completed_codex_text_update};
 use crate::delegation_mcp::delegation_control_plane_capability_for_claude_tool_name;
 use crate::delegations::truncate_chars;
 use crate::engram_host::EngramHost;

@@ -5,7 +5,7 @@
 // (acceptance_evaluation.rs) or the delegation routes' requests and
 // responses (delegation_api.rs). New file, split from wire.rs.
 
-use crate::codex_reviewer_mcp::CodexReviewerMcpObservation;
+use crate::codex::CodexReviewerMcpObservation;
 use crate::delegations::is_zero_count;
 use crate::wire::acceptance_evaluation::DelegationAcceptanceEvaluation;
 use crate::wire::agents::Agent;

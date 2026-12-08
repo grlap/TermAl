@@ -26,16 +26,16 @@
 //
 // The approval-and-response plumbing that closes the loop (reads
 // the user's approve/reject decision and actually sends it back to
-// Codex) lives in `codex_submissions.rs`. The text-streaming half
+// Codex) lives in `submissions.rs`. The text-streaming half
 // of `item/completed` for agent messages lives in
-// `codex_text_stream.rs`. This file is just the dispatcher + the
+// `text_stream.rs`. This file is just the dispatcher + the
 // per-kind describers.
 
-use crate::codex_bin::{
+use crate::codex::bin::{
     describe_codex_app_server_web_search_command, summarize_codex_app_server_web_search_output,
 };
-use crate::codex_events::record_completed_codex_agent_message;
-use crate::codex_validation::validate_codex_mcp_elicitation_form_content;
+use crate::codex::events::record_completed_codex_agent_message;
+use crate::codex::validation::validate_codex_mcp_elicitation_form_content;
 use crate::engram_host::EngramHost;
 use crate::recorders::{CodexTurnRecorder, TurnRecorder};
 use crate::runtime::{

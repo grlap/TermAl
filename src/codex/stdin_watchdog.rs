@@ -3,7 +3,7 @@
 // warns about a slow one and ends the runtime when one outlasts its
 // budget. New file, split from codex.rs.
 
-use crate::codex_events::shared_codex_trace_enabled;
+use crate::codex::events::shared_codex_trace_enabled;
 use crate::owned_codex_server::{end_owned_codex_server, is_unfinished_owned_codex_server};
 use crate::runtime::CodexRuntimeCommand;
 use crate::session_runtime::kill_child_process;

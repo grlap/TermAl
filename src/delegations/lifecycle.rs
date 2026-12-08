@@ -5,9 +5,7 @@
 // observes a finished child (refresh.rs). New file, split from
 // delegations.rs.
 
-use crate::codex_delegation_release::{
-    CodexDelegationRelease, CodexDelegationReleaseTicket, CodexTerminalArchive,
-};
+use crate::codex::{CodexDelegationRelease, CodexDelegationReleaseTicket, CodexTerminalArchive};
 use crate::delegation_attempt_state::clear_delegation_attempt_presentation;
 use crate::delegation_followup_admission::delegation_followup_awaits_first_turn;
 use crate::delegation_review_results::terminalize_submitted_review_result_locked;

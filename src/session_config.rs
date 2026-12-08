@@ -43,7 +43,7 @@
 //
 // `refresh_session_model_options` takes three distinct handshake paths:
 // Codex paginated `model/list` JSON-RPC (see
-// `src/codex_rpc.rs::fire_codex_model_list_page`); ACP agents
+// `src/codex/rpc.rs::fire_codex_model_list_page`); ACP agents
 // (Cursor, Gemini, OpenCode, Kimi) re-trigger the session setup that emits
 // model options on first session creation via
 // `AcpRuntimeCommand::RefreshSessionConfig`; Claude CLI re-spawns and

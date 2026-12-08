@@ -20,9 +20,7 @@ use crate::acceptance::{
     EngramEvaluationCheckpoint, EngramNamedRootContinuation, EngramNamedRootSettledKey,
 };
 use crate::claude_outstanding_work::ClaudeOutstandingWork;
-use crate::codex_delegation_release::{
-    CodexTerminalArchive, restore_codex_terminal_archive_barrier,
-};
+use crate::codex::{CodexTerminalArchive, restore_codex_terminal_archive_barrier};
 use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegation_inventory::DelegationInventoryState;

@@ -34,7 +34,7 @@
 //   so the next turn starts a fresh runtime instead of inheriting a
 //   half-dead state machine.
 
-use crate::codex_discovery::{
+use crate::codex::{
     DiscoveredCodexThread, apply_discovered_codex_thread, codex_discovery_scope_contains,
     discovered_codex_thread_refresh_needed,
 };

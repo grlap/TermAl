@@ -1,6 +1,6 @@
 // Regression tests for Codex per-turn prompt-cache / token-usage telemetry.
-// Production surfaces: `src/codex_token_usage.rs`, `src/codex_events.rs`,
-// `src/codex_terminal_ownership.rs`, `src/codex/`, and
+// Production surfaces: `src/codex/token_usage.rs`, `src/codex/events.rs`,
+// `src/codex/terminal_ownership.rs`, `src/codex/`, and
 // `GET /api/diagnostics/codex-token-usage` in `src/main.rs`.
 
 use super::*;

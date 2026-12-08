@@ -8,8 +8,8 @@ this brief leads with the mental model and the pitfalls rather than a call graph
 Primary implementation:
 
 - `src/codex/` — spawn/attach, the writer loop, thread-setup + parking, waiters
-- `src/codex_thread_recovery.rs` — definitive lost-rollout recovery on resume
-- `src/codex_events.rs` — inbound event routing and per-session state mutation
+- `src/codex/thread_recovery.rs` — definitive lost-rollout recovery on resume
+- `src/codex/events.rs` — inbound event routing and per-session state mutation
 - `src/runtime.rs` — `SharedCodexSessionState`, `CodexRuntimeCommand`, the type defs
 - `src/session_runtime.rs` — `SharedCodexRuntime`, `RuntimeToken`, detach
 - `src/state/boot.rs` — `import_discovered_codex_threads` (boot-time discovery)
@@ -93,7 +93,7 @@ The server owns its process tree for its whole life:
 - On Windows it is launched suspended into a kill-on-close job, as every
   app-server is; descendants cannot leave the job, and the job closes when the
   server ends.
-- On Linux it runs under a keeper (`codex_keeper.rs`): TermAl starts its own
+- On Linux it runs under a keeper (`codex/keeper.rs`): TermAl starts its own
   executable as `termal __codex-keeper <control fd> <app-server argv>`, in a
   session of its own, and the keeper starts the app-server. The keeper is a
   child subreaper, so every process the app-server starts re-parents to the
@@ -470,7 +470,7 @@ whole parking model exists for it.
 - Writes are fire-and-forget on a **single serialized writer thread**; a `thread/start`
   request returns immediately and the session's `thread_id` is populated
   asynchronously — by the setup *response*, or by an earlier `thread/started`
-  notification (`codex_events.rs`), whichever lands first. (Both can occur, which is why
+  notification (`codex/events.rs`), whichever lands first. (Both can occur, which is why
   `thread_id`-bound and setup-in-flight are not mutually exclusive — see below.)
 - The old fast path keyed on `thread_id`, so every prompt arriving in that window saw
   "no thread yet" and fired **another** `thread/start`. The app-server dutifully
