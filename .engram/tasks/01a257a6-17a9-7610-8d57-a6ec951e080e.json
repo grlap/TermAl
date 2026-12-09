@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The four wire_* files are private children messages, git, terminal and project_digest of src/wire/; main.rs declares only the parent, which re-exports 65 names by name. Landed as e3c97420d010d4288d867aaf956a0830c09acd71 on origin/master (the reviewed r3 candidate itself; r2 was returned under section 6a guard 3(b) and re-cut on master). Review pair r3 clean; FULL test-acb1ca5b-d62f-413e-aee8-0f777e2f83cf PASS 6/6 on the exact commit; focused test-05353492-9b48-4c95-9a95-02cd759934d1 PASS 930/0/6 in the named root on the landed commit; independent acceptance evaluation delegation-4f869e55-17f9-4b67-b3c3-f824d4f7b8c6 passed 3/3. Closure evidence e4202f24ea8b4ead886ba51005cac134.",
+    "completed_at": "2026-12-09T01:18:46.691767500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,29 @@
+{
+  "id": "01a25869-bd65-73c1-ba2b-8905e1e307d1",
+  "external_ref": null,
+  "title": "Expected fixture failures look like real launcher failures in a passing test log",
+  "outcome": "In passing declared-run and Engram test suites, readers can identify expected fixture diagnostics and distinguish them from the run's operational failures and check-credit notices.",
+  "acceptance": [
+    "A launcher test covering an expected declared-check failure and Engram fixture diagnostics leaves them clearly identified as fixture output or omits their routine emission from the main log.",
+    "A real launcher failure and a failed fixture assertion remain visible with actionable diagnostics and their existing failing verdicts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "test-fixtures",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

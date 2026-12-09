@@ -1,0 +1,30 @@
+{
+  "id": "01a25869-bcfc-7752-b32c-1ed9c59b06df",
+  "external_ref": null,
+  "title": "An item without a named root accrues a source-mutation test obligation from a fallback workspace",
+  "outcome": "Focusing a newly claimed item before naming its root must not attribute the default or another worktree's source to it as a mutation solely because its own baseline is missing. Preserve legitimate source-change accounting when a claim's bound source was actually changed.",
+  "acceptance": [
+    "A behavioral regression follows a newly focused claim with no named root through a turn that only handles Git work for other worktrees, with a measured fallback workspace. The turn adds no source-mutation test obligation to that claim solely from an assumed missing baseline.",
+    "A separate witness preserves source-change reporting and its verification obligation for a real change observed on the claim's correctly bound source."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "engram-host-adapter",
+    "named-root",
+    "source-observation",
+    "test-credit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
