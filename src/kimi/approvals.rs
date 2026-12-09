@@ -6,8 +6,8 @@
 // display, and validates the app default effort (`defaultKimiEffort`).
 //
 // Does not own: the read-only gate for delegation children
-// (kimi_read_only.rs), which always runs first and always wins; Kimi's own
-// mode and its pre-prompt ACK (kimi.rs, `configure_kimi_mode`); or the manual
+// (read_only.rs), which always runs first and always wins; Kimi's own
+// mode and its pre-prompt ACK (mod.rs, `configure_kimi_mode`); or the manual
 // approval card (acp/requests.rs, `handle_admitted_acp_request`).
 //
 // New module, not split from another file. Contract:
@@ -19,7 +19,7 @@
 
 use crate::acp::acp_single_allow_once_option;
 use crate::delegations::read_only_session_delegation_block_locked;
-use crate::kimi_questions::kimi_permission_is_question;
+use crate::kimi::questions::kimi_permission_is_question;
 use crate::runtime::{AcpRuntimeCommand, json_rpc_result_response_message};
 use crate::session_runtime::RuntimeToken;
 use crate::state::{AppState, StateInner};

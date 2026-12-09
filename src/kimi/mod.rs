@@ -4,6 +4,22 @@
 // Does not own credentials or the shared ACP lifecycle (acp/).
 // Added for Kimi Code 2.0.2's `kimi acp` interface; never invoke a shell shim.
 
+mod approvals;
+mod questions;
+mod read_only;
+
+pub(crate) use self::approvals::normalize_default_kimi_effort;
+pub(crate) use self::questions::{
+    kimi_permission_is_question, kimi_permission_question, kimi_question_answer,
+};
+pub(crate) use self::read_only::{
+    KimiReadOnlyObservations, kimi_mode_gate_armed, kimi_mode_keeps_permission_gate,
+    kimi_reported_mode, set_kimi_mode_gate_armed,
+};
+
+#[cfg(test)]
+pub(crate) use self::read_only::*;
+
 use crate::acp::{
     ACP_AUTH_TIMEOUT, ACP_INITIALIZE_TIMEOUT, ACP_SESSION_SETUP_TIMEOUT, send_acp_json_rpc_request,
 };

@@ -27,7 +27,7 @@ use crate::codex::{
 use crate::engram_source::EngramOpeningPrompt;
 use crate::federation_executor::FederationExecutorHandoffIdentity;
 use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
-use crate::kimi_read_only::KimiReadOnlyObservations;
+use crate::kimi::KimiReadOnlyObservations;
 use crate::prompt_delivery::CodexPromptReceipt;
 use crate::session_runtime::RuntimeToken;
 use crate::state::AppState;

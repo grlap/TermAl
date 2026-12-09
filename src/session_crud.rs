@@ -56,7 +56,7 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_readiness::{run_engram_readiness, validate_engram_readiness};
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, normalize_gemini_effort};
-use crate::kimi_approvals::normalize_default_kimi_effort;
+use crate::kimi::normalize_default_kimi_effort;
 use crate::messages::{
     build_message_positions, push_message_on_record, sync_retained_transcript_metadata,
 };

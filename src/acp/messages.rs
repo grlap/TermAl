@@ -5,8 +5,8 @@
 // Plan-mode one are cancelled; Cursor's Plan mode, a read-only Gemini
 // delegation and a Gemini Yolo mode awaiting a restart refuse, with a
 // session notice; OpenCode and Gemini sessions that auto-approve select
-// an allow-once option. Kimi's read-only gate (kimi_read_only.rs) and
-// then its auto-approval (kimi_approvals.rs) decide and queue their own
+// an allow-once option. Kimi's read-only gate (kimi/read_only.rs) and
+// then its auto-approval (kimi/approvals.rs) decide and queue their own
 // answers. Any other request goes to requests.rs, with the Cursor mode
 // read at admission. Gemini's config notifications are consumed here;
 // every other notification goes to notifications.rs. Also the
@@ -215,9 +215,9 @@ pub(crate) fn handle_acp_message(
         }
         // Kimi, in this order, each fenced by the same lock as Stop: a
         // read-only delegation child is answered by its gate
-        // (kimi_read_only.rs), which always wins; then a session whose TermAl
+        // (kimi/read_only.rs), which always wins; then a session whose TermAl
         // policy is auto-approve answers ordinary tool asks with exactly one
-        // allow-once option, regardless of title (kimi_approvals.rs).
+        // allow-once option, regardless of title (kimi/approvals.rs).
         // Questions and plan decisions remain interactive.
         if agent == AcpAgent::Kimi && method == "session/request_permission" {
             if state.answer_kimi_read_only_permission(

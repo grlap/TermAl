@@ -9,7 +9,7 @@
 // model are set here through `session/set_config_option`; Kimi's model
 // must be advertised and acknowledged. A Kimi config refresh only
 // discovers: it publishes the model catalog and the thinking choices
-// (kimi.rs). Also where the session's MCP servers come from, and what
+// (kimi/mod.rs). Also where the session's MCP servers come from, and what
 // the session is prepared for. New file, split from acp.rs.
 
 use crate::acp::gemini_guards::{

@@ -11,7 +11,7 @@
 // (acp/messages.rs, `handle_acp_message`), the read-only bash grammar
 // (claude.rs, `claude_bash_command_is_read_only`, reused unchanged),
 // control-plane authority (delegations/read_only_gate.rs), tracker read
-// policy (engram_mcp_config.rs), or Kimi's effective-mode ACK (kimi.rs),
+// policy (engram_mcp_config.rs), or Kimi's effective-mode ACK (mod.rs),
 // always `default` for a read-only child.
 //
 // New module, not split from another file. Contract and evidence:

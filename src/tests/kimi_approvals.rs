@@ -1,10 +1,10 @@
 //! Tests TermAl's Kimi approval policy, Kimi's own mode and the default
-//! reasoning effort (kimi_approvals.rs, kimi.rs, session settings, creation,
+//! reasoning effort (kimi/approvals.rs, kimi/mod.rs, session settings, creation,
 //! preferences, orchestrators and delegation children). Fixtures use the
 //! request shapes from the Kimi Code 2.0.2 captures, including AskUserQuestion,
 //! whose answers are `allow_once` options.
 //!
-//! Owns these tests only. New module alongside kimi_approvals.rs.
+//! Owns these tests only. New module alongside kimi/approvals.rs.
 
 use super::*;
 

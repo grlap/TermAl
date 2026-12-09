@@ -580,7 +580,7 @@ pub(crate) fn validate_delegation_agent_admission(
         return Err(ApiError::bad_request(OPENCODE_READ_ONLY_DELEGATION_ERROR));
     }
     // Kimi read-only children run in Kimi's Default (manual) mode and the host
-    // answers every permission request they make (kimi_read_only.rs), so
+    // answers every permission request they make (kimi/read_only.rs), so
     // `readOnly` is enforced for Kimi.
     Ok(())
 }

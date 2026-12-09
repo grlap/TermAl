@@ -1,9 +1,9 @@
-//! Tests the read-only gate for Kimi delegation children (kimi_read_only.rs):
+//! Tests the read-only gate for Kimi delegation children (kimi/read_only.rs):
 //! the decision for each permission request, the observations it rests on,
 //! the fenced answer through `handle_acp_message`, the after-the-fact
 //! `rawInput` check, the mode guard, and admission of Kimi reviewers.
 //!
-//! Owns these tests only. New module; the gate is new in `kimi_read_only.rs`.
+//! Owns these tests only. New module; the gate is new in `kimi/read_only.rs`.
 //! Fixtures follow the real Kimi Code 2.0.2 ordering from the ACP captures:
 //! streamed argument JSON, then the permission request, then the answer, then
 //! the `rawInput` report, then the terminal status.

@@ -16,8 +16,7 @@ use crate::acp::session_setup::{
 };
 use crate::coordination_instructions::termal_root_mailbox_guidance;
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
-use crate::kimi::configure_kimi_mode;
-use crate::kimi_read_only::set_kimi_mode_gate_armed;
+use crate::kimi::{configure_kimi_mode, set_kimi_mode_gate_armed};
 use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::runtime::{
     AcpPendingRequestMap, AcpPromptCommand, AcpRuntimeState, AcpTurnLifecycle, JSON_RPC_VERSION,

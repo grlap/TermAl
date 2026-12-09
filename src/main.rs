@@ -1639,13 +1639,6 @@ use opencode::*;
 mod kimi;
 #[cfg(test)]
 use kimi::*;
-mod kimi_read_only;
-#[cfg(test)]
-use kimi_read_only::*;
-mod kimi_approvals;
-#[cfg(test)]
-use kimi_approvals::*;
-mod kimi_questions;
 
 mod turns;
 use turns::*;

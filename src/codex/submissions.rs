@@ -56,7 +56,7 @@ use crate::delegation_mcp::delegation_control_plane_capability_for_codex_elicita
 use crate::delegations::{
     delegation_control_plane_capability_allowed_locked, read_only_session_delegation_block_locked,
 };
-use crate::kimi_questions::kimi_question_answer;
+use crate::kimi::kimi_question_answer;
 use crate::messages::{global_message_index, message_index_on_record, session_message_count};
 use crate::runtime::{
     AcpPendingApproval, AcpRuntimeCommand, ClaudePendingApproval, ClaudePendingUserInput,

@@ -327,7 +327,7 @@ context generation on `next` or `memories` (the host asserts it, and on
 is not an evaluator, on a runtime the host itself gave the tracker's server. An
 evaluator is briefed to call no tracker tool and its gate admits none.
 
-A read-only Kimi child's gate (`kimi_read_only.rs`) also admits those five
+A read-only Kimi child's gate (`kimi/read_only.rs`) also admits those five
 exact tracker reads when the host supplies the tracker server and admits
 tracker reads for the running child. The same argument restrictions apply,
 including `peek: true` for `next` and no `context_generation` for `next` or

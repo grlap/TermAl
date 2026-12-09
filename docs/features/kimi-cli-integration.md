@@ -247,7 +247,7 @@ answered by the gate in `default` mode.
 
 A Kimi child of a running read-only delegation stays in Kimi's `default` mode.
 TermAl answers every `session/request_permission` it sends, and shows no manual
-card (`kimi_read_only.rs`). The rules rest on raw ACP captures of Kimi Code
+card (`kimi/read_only.rs`). The rules rest on raw ACP captures of Kimi Code
 2.0.2 (model `kimi-code/k3`) and are pinned to that contract.
 
 ### What Kimi sends
