@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The three engram_check_*.rs files are private children recognition, paths and toolchain of a new parent src/engram_check/mod.rs that holds a header, the declarations and the re-exports; main.rs declares only the parent and globs it under cfg(test); behaviour unchanged. Landed as 49b7a271738acce5331f15d17f7724aa619fd445 on origin/master (the reviewed candidate unchanged; the exact second of the push is unknown, live confirmation 2026-12-09T10:16:11Z per the Merger's disposition note 7440e3949b0b45b88702220acda18ce6). Review round 3 pair clean (manifest note 8b2d577fd8514c11aea08dabcfa671c7); Merger FULL test-ca26ffcc-4a73-43a5-9498-68d2f48cc6a8 PASS, release build test-8e0a1dcf PASS, binary installed, host not restarted. Closure check on the landed commit in the named root: test-7bc0ed52-9984-4aee-9570-efaa7a552761 PASS 2599/0/109, record 69ea35b0489c4b5b998d7d82d16f31d6 (closure note 2f7285da141942869733d2fe6bac6470). Independent acceptance evaluation delegation-1c296603-ec13-4446-a327-ecec3f63f6c6: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-09T10:27:03.930329200Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
