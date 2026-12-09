@@ -30,6 +30,7 @@ mod agent_readiness;
 mod bounded_read_cleanup;
 mod bounded_read_cleanup_budget;
 mod bounded_read_process;
+mod bounded_read_reader_start;
 mod bounded_read_retained;
 mod claude;
 mod claude_compact_hook;

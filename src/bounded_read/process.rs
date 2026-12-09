@@ -11,8 +11,8 @@ use crate::bounded_read::retained::{
     BoundedReadReapState, remove_reaped_bounded_read, retain_unresolved_bounded_read,
 };
 use crate::capture_lifetime::{
-    capture_deadline, check_capture_cancellation, current_capture_cancellation,
-    register_capture_child,
+    capture_deadline, check_capture_cancellation, check_capture_stopped,
+    current_capture_cancellation, register_capture_child,
 };
 #[cfg(windows)]
 use crate::engram_host_adapter::ENGRAM_CALL_WARNING_AFTER;
@@ -39,6 +39,7 @@ use std::io::{self, Write};
 use std::path::Path as FsPath;
 #[cfg(any(not(windows), test))]
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 #[derive(Debug)]
@@ -52,6 +53,8 @@ pub(crate) struct BoundedReadFailure {
     #[cfg(all(windows, test))]
     launch_lock_holders: String,
     pub(crate) detail: String,
+    /// Where each pipe reader stood when its bytes did not arrive.
+    pub(crate) pipe_readers: Option<String>,
 }
 
 impl std::fmt::Display for BoundedReadFailure {
@@ -76,6 +79,9 @@ impl std::fmt::Display for BoundedReadFailure {
                 lock_wait,
                 self.detail
             )?;
+            if let Some(readers) = &self.pipe_readers {
+                write!(f, "; pipe_readers={readers}")?;
+            }
             write!(f, "; {}", self.launch_lock_holders)
         }
         #[cfg(not(all(windows, test)))]
@@ -88,7 +94,11 @@ impl std::fmt::Display for BoundedReadFailure {
                 self.elapsed.as_millis(),
                 lock_wait,
                 self.detail
-            )
+            )?;
+            if let Some(readers) = &self.pipe_readers {
+                write!(f, "; pipe_readers={readers}")?;
+            }
+            Ok(())
         }
     }
 }
@@ -132,6 +142,8 @@ pub(crate) struct BoundedReadObservation {
     pub(crate) launch_lock_wait: Option<Duration>,
     pub(crate) read_deadline: Option<std::time::Instant>,
     pub(crate) cleanup_certified: Option<bool>,
+    // Where the two pipe readers stood when collecting them failed.
+    pipe_readers: Option<String>,
     #[cfg(all(windows, test))]
     lock_observation: host_command::telemetry::Observation,
 }
@@ -152,6 +164,7 @@ impl BoundedReadObservation {
             },
             read_deadline: None,
             cleanup_certified: None,
+            pipe_readers: None,
             #[cfg(all(windows, test))]
             lock_observation: host_command::telemetry::Observation::new(),
         }
@@ -189,6 +202,7 @@ impl BoundedReadObservation {
                 .read_deadline
                 .map(|deadline| std::time::Instant::now() >= deadline),
             cleanup_certified: self.cleanup_certified,
+            pipe_readers: self.pipe_readers.clone().filter(|_| self.stage == "pipe"),
             #[cfg(all(windows, test))]
             launch_lock_holders: self.lock_observation.summary(),
         })
@@ -393,10 +407,10 @@ fn run_bounded_read_windows_observed(
         let stderr = process
             .take_stderr()
             .context("bounded read process stderr missing")?;
-        let out = bounded_read_pipe(stdout, output_limit, false);
+        let out = bounded_read_pipe_observed(stdout, output_limit, false);
         let err = match observed.complete_stderr_limit {
-            Some(limit) => bounded_read_pipe(stderr, limit, false),
-            None => bounded_read_pipe(stderr, 64 * 1024, true),
+            Some(limit) => bounded_read_pipe_observed(stderr, limit, false),
+            None => bounded_read_pipe_observed(stderr, 64 * 1024, true),
         };
         observed.stage = "spawn";
         check_capture_cancellation()?;
@@ -461,18 +475,7 @@ fn run_bounded_read_windows_observed(
             )
             .into());
         }
-        check_capture_cancellation()?;
-        let pipe_deadline = std::time::Instant::now() + Duration::from_secs(1);
-        observed.stage = "pipe";
-        let stdout =
-            out.recv_timeout(pipe_deadline.saturating_duration_since(std::time::Instant::now()))?;
-        observed.stage = "read";
-        let stdout = stdout?;
-        observed.stage = "pipe";
-        let stderr =
-            err.recv_timeout(pipe_deadline.saturating_duration_since(std::time::Instant::now()))?;
-        observed.stage = "read";
-        let stderr = stderr?;
+        let (stdout, stderr) = collect_bounded_read_pipes(&out, &err, deadline, observed)?;
         if capture_job.is_some() && std::time::Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -513,14 +516,194 @@ fn run_bounded_read_windows_observed(
     result
 }
 
+// A reader that has not delivered has not started, has begun its read, or is
+// done. Its read ends when nothing holds a writer of its pipe. A failure to
+// collect the pipes names where each reader stood at that moment.
+const PIPE_READER_NOT_STARTED: u8 = 0;
+const PIPE_READER_READING: u8 = 1;
+const PIPE_READER_FINISHED: u8 = 2;
+
+fn pipe_reader_progress(progress: &AtomicU8) -> &'static str {
+    match progress.load(Ordering::Acquire) {
+        PIPE_READER_NOT_STARTED => "not_started",
+        PIPE_READER_READING => "reading",
+        _ => "finished",
+    }
+}
+
+struct BoundedPipe {
+    bytes: mpsc::Receiver<io::Result<Vec<u8>>>,
+    progress: Arc<AtomicU8>,
+}
+
+#[cfg(test)]
+thread_local! {
+    // Runs on each reader thread of the reads this thread starts: with
+    // "starting" before the reader counts as running, with "reading" before
+    // its read, with "delivered" once its bytes are sent. A witness holds a
+    // reader there by explicit release, or learns that it got there.
+    pub(crate) static TEST_BOUNDED_READ_PIPE_READER: std::cell::RefCell<Option<Arc<dyn Fn(&'static str) + Send + Sync>>> = const { std::cell::RefCell::new(None) };
+    // Stands in for the collection floor of the reads this thread makes. A
+    // witness sets it to zero so the floor is over when collection begins.
+    pub(crate) static TEST_BOUNDED_READ_PIPE_FLOOR: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    // Added to the clock the collecting thread reads. A witness moves it past
+    // the read deadline instead of waiting the budget out.
+    pub(crate) static TEST_BOUNDED_READ_PIPE_CLOCK_AHEAD: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    // Runs on the collecting thread with the name of a pipe, once for each
+    // pipe it goes on awaiting after the collection floor with read budget
+    // left, before that wait.
+    pub(crate) static TEST_BOUNDED_READ_PIPE_OUTLASTED_FLOOR: std::cell::RefCell<Option<Box<dyn FnMut(&'static str)>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn pipe_collection_now() -> std::time::Instant {
+    let now = std::time::Instant::now();
+    #[cfg(test)]
+    let now = now + TEST_BOUNDED_READ_PIPE_CLOCK_AHEAD.with(|ahead| ahead.get());
+    now
+}
+
+// The child has exited, so each pipe ends as soon as nothing else holds a
+// writer. Both readers share what is left of the read budget, and one floor
+// when the child ended at or past its deadline. A reader that is slow to run
+// on a busy host is awaited; a pipe that never closes ends with the budget.
+// The read deadline already carries the capture's own deadline, so during
+// collection only the host's stop is looked for: it ends either wait, and a
+// capture that stopped while the last pipe delivered gets no output.
+const PIPE_COLLECTION_FLOOR: Duration = Duration::from_secs(1);
+const PIPE_CANCELLATION_CHECK: Duration = Duration::from_millis(50);
+
+fn pipe_collection_wait(pipe_deadline: std::time::Instant) -> Duration {
+    pipe_deadline
+        .saturating_duration_since(pipe_collection_now())
+        .min(PIPE_CANCELLATION_CHECK)
+}
+
+fn collect_bounded_read_pipes(
+    out: &BoundedPipe,
+    err: &BoundedPipe,
+    read_deadline: std::time::Instant,
+    observed: &mut BoundedReadObservation,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    // A capture that stopped before collection is reported at the stage the
+    // read had reached.
+    check_capture_cancellation()?;
+    let floor = PIPE_COLLECTION_FLOOR;
+    #[cfg(test)]
+    let floor = TEST_BOUNDED_READ_PIPE_FLOOR
+        .with(|floor| floor.get())
+        .unwrap_or(floor);
+    let floor = pipe_collection_now() + floor;
+    let pipe_deadline = read_deadline.max(floor);
+    let collected = (|| -> Result<(Vec<u8>, Vec<u8>)> {
+        let stdout = receive_bounded_read_pipe(out, "stdout", pipe_deadline, floor, observed)?;
+        let stderr = receive_bounded_read_pipe(err, "stderr", pipe_deadline, floor, observed)?;
+        observed.stage = "pipe";
+        check_capture_stopped()?;
+        observed.stage = "read";
+        Ok((stdout, stderr))
+    })();
+    if collected.is_err() && observed.stage == "pipe" {
+        // Taken now: the cleanup that follows a failure gives a late reader
+        // time to finish.
+        observed.pipe_readers = Some(format!(
+            "stdout:{},stderr:{}",
+            pipe_reader_progress(&out.progress),
+            pipe_reader_progress(&err.progress)
+        ));
+    }
+    collected
+}
+
+fn receive_bounded_read_pipe(
+    pipe: &BoundedPipe,
+    name: &'static str,
+    pipe_deadline: std::time::Instant,
+    floor: std::time::Instant,
+    observed: &mut BoundedReadObservation,
+) -> Result<Vec<u8>> {
+    #[cfg(not(test))]
+    let _ = (name, floor);
+    #[cfg(test)]
+    let mut reported = false;
+    loop {
+        observed.stage = "pipe";
+        let wait = pipe_collection_wait(pipe_deadline);
+        #[cfg(test)]
+        let wait = if !reported && !wait.is_zero() && pipe_collection_now() >= floor {
+            reported = true;
+            let hook = TEST_BOUNDED_READ_PIPE_OUTLASTED_FLOOR.with(|hook| hook.borrow_mut().take());
+            if let Some(mut hook) = hook {
+                hook(name);
+                TEST_BOUNDED_READ_PIPE_OUTLASTED_FLOOR.with(|slot| {
+                    slot.borrow_mut().get_or_insert(hook);
+                });
+            }
+            // The witness may have moved the clock.
+            pipe_collection_wait(pipe_deadline)
+        } else {
+            wait
+        };
+        match pipe.bytes.recv_timeout(wait) {
+            Ok(bytes) => {
+                observed.stage = "read";
+                return Ok(bytes?);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if pipe_collection_now() < pipe_deadline => {
+                check_capture_stopped()?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+// Collects two readers the way a read collects its pipes once its child has
+// exited, and runs `cleanup` where a read cleans up after a failure, before
+// the failure is described.
+#[cfg(test)]
+pub(crate) fn collect_bounded_read_pipes_for_test(
+    stdout: impl std::io::Read + Send + 'static,
+    stderr: impl std::io::Read + Send + 'static,
+    read_deadline: std::time::Instant,
+    cleanup: impl FnOnce(),
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut observed = BoundedReadObservation::new();
+    let out = bounded_read_pipe_observed(stdout, 4096, false);
+    let err = bounded_read_pipe_observed(stderr, 4096, false);
+    let collected = collect_bounded_read_pipes(&out, &err, read_deadline, &mut observed);
+    cleanup();
+    collected.map_err(|error| observed.failure(error))
+}
+
+#[cfg(test)]
 pub(crate) fn bounded_read_pipe(
-    mut reader: impl std::io::Read + Send + 'static,
+    reader: impl std::io::Read + Send + 'static,
     limit: usize,
     truncate: bool,
 ) -> mpsc::Receiver<io::Result<Vec<u8>>> {
+    bounded_read_pipe_observed(reader, limit, truncate).bytes
+}
+
+fn bounded_read_pipe_observed(
+    mut reader: impl std::io::Read + Send + 'static,
+    limit: usize,
+    truncate: bool,
+) -> BoundedPipe {
     let (tx, rx) = mpsc::channel();
+    let progress = Arc::new(AtomicU8::new(PIPE_READER_NOT_STARTED));
+    let reader_progress = progress.clone();
+    #[cfg(test)]
+    let test_reader = TEST_BOUNDED_READ_PIPE_READER.with(|hook| hook.borrow().clone());
     std::thread::spawn(move || {
         use std::io::Read;
+        #[cfg(test)]
+        if let Some(hook) = &test_reader {
+            hook("starting");
+        }
+        reader_progress.store(PIPE_READER_READING, Ordering::Release);
+        #[cfg(test)]
+        if let Some(hook) = &test_reader {
+            hook("reading");
+        }
         let mut bytes = Vec::new();
         let result = (&mut reader)
             .take(limit as u64 + 1)
@@ -539,9 +722,17 @@ pub(crate) fn bounded_read_pipe(
                     Ok(bytes)
                 }
             });
+        reader_progress.store(PIPE_READER_FINISHED, Ordering::Release);
         let _ = tx.send(result);
+        #[cfg(test)]
+        if let Some(hook) = &test_reader {
+            hook("delivered");
+        }
     });
-    rx
+    BoundedPipe {
+        bytes: rx,
+        progress,
+    }
 }
 
 #[cfg(any(not(windows), test))]
@@ -664,10 +855,10 @@ fn run_bounded_read_process_input_observed(
         let stderr = process
             .take_stderr()
             .context("bounded read process stderr missing")?;
-        let out = bounded_read_pipe(stdout, output_limit, false);
+        let out = bounded_read_pipe_observed(stdout, output_limit, false);
         let err = match observed.complete_stderr_limit {
-            Some(limit) => bounded_read_pipe(stderr, limit, false),
-            None => bounded_read_pipe(stderr, 64 * 1024, true),
+            Some(limit) => bounded_read_pipe_observed(stderr, limit, false),
+            None => bounded_read_pipe_observed(stderr, 64 * 1024, true),
         };
         observed.stage = "spawn";
         if let Some(tree) = &tree {
@@ -712,21 +903,7 @@ fn run_bounded_read_process_input_observed(
             reaped = true;
             status
         };
-        check_capture_cancellation()?;
-        // A completed process may be observed just past its deadline. Give
-        // both reader threads one shared, bounded EOF/drain grace, not a zero
-        // timeout racing their sends and not an unbounded receive.
-        let pipe_deadline = std::time::Instant::now() + Duration::from_secs(1);
-        observed.stage = "pipe";
-        let stdout =
-            out.recv_timeout(pipe_deadline.saturating_duration_since(std::time::Instant::now()))?;
-        observed.stage = "read";
-        let stdout = stdout?;
-        observed.stage = "pipe";
-        let stderr =
-            err.recv_timeout(pipe_deadline.saturating_duration_since(std::time::Instant::now()))?;
-        observed.stage = "read";
-        let stderr = stderr?;
+        let (stdout, stderr) = collect_bounded_read_pipes(&out, &err, deadline, observed)?;
         Ok(std::process::Output {
             status,
             stdout,

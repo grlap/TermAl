@@ -101,14 +101,8 @@ pub(crate) fn check_capture_cancellation() -> Result<()> {
 }
 
 pub(crate) fn check_capture_cancellation_at(now: std::time::Instant) -> Result<()> {
+    check_capture_stopped()?;
     if let Some(cancel) = current_capture_cancellation() {
-        if cancel.state.lock().unwrap().stopped {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "capture cancelled by host shutdown",
-            )
-            .into());
-        }
         if cancel.deadline.is_some_and(|deadline| now >= deadline) {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -118,6 +112,35 @@ pub(crate) fn check_capture_cancellation_at(now: std::time::Instant) -> Result<(
         }
     }
     Ok(())
+}
+
+/// Only the host's stop, not the capture's deadline: for a wait whose own
+/// deadline already carries the capture's.
+pub(crate) fn check_capture_stopped() -> Result<()> {
+    if current_capture_cancellation().is_some_and(|cancel| cancel.state.lock().unwrap().stopped) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "capture cancelled by host shutdown",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Puts this thread in a capture whose shared deadline has already passed,
+/// until the returned guard drops, so a witness crosses that deadline at a
+/// point it chooses.
+#[cfg(test)]
+pub(crate) fn enter_expired_capture_for_test() -> Box<dyn std::any::Any> {
+    Box::new(CaptureCancellationScope::enter(Arc::new(
+        CaptureCancellation {
+            deadline: Some(std::time::Instant::now()),
+            state: Mutex::new(CaptureCancellationState::default()),
+            cleanup_changed: std::sync::Condvar::new(),
+            #[cfg(any(unix, windows))]
+            owner: std::sync::Weak::new(),
+        },
+    )))
 }
 
 pub(crate) fn capture_deadline(deadline: std::time::Instant) -> std::time::Instant {
