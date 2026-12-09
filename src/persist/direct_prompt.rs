@@ -1,6 +1,6 @@
 // Owns the direct-prompt permission and primary-receipt reader extensions in the existing
 // MAIN schema transaction. Does not issue permission, activate an import,
-// schedule work or manage the coordination store. New extension of persist.rs.
+// schedule work or manage the coordination store. New extension of persist/mod.rs.
 
 #[cfg(test)]
 thread_local! {

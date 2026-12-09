@@ -299,5 +299,5 @@ pub(super) fn prepare_sqlite_native_test_completion_reader_floor(
 }
 
 #[cfg(test)]
-#[path = "tests/native_test_completion_reader_floor.rs"]
+#[path = "../tests/native_test_completion_reader_floor.rs"]
 mod native_test_completion_reader_floor_tests;

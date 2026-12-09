@@ -1,4 +1,4 @@
-// SQLite maintenance-boundary tests split from src/persist.rs, alongside its
+// SQLite maintenance-boundary tests split from src/persist/mod.rs, alongside its
 // sqlite_schema_tests module.
 // Owns DDL/inventory agreement, validate-before-mutate and file-permission
 // phase contracts. Does not own schema migrations, live databases, or HTTP tests.

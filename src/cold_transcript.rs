@@ -131,7 +131,7 @@ impl DelegationLinkCut {
 /// first scan after a restart may update that card from its transcript: such
 /// an owner keeps its tail at boot. An owner whose stored cards are all of
 /// terminal runs has nothing running and starts cold; its cards keep their
-/// stored terminal flag instead of being re-derived (persist.rs).
+/// stored terminal flag instead of being re-derived (persist/mod.rs).
 pub(crate) fn sessions_with_live_test_run_cards<'a>(
     cards: impl IntoIterator<Item = &'a TestRunCardRef>,
 ) -> HashSet<String> {

@@ -5,7 +5,7 @@
 // schema: they use `#[serde(rename_all = "camelCase")]`, `#[serde(default)]`,
 // and `skip_serializing_if` annotations to keep on-disk state compact
 // and explicit about the current storage shape. Every commit_locked() produces a
-// PersistedState that gets written to SQLite via src/persist.rs; every
+// PersistedState that gets written to SQLite via src/persist/mod.rs; every
 // startup load_state() reads it back and reconstructs StateInner.
 //
 // Strict validation: missing required fields on load produce an error

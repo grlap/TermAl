@@ -55,7 +55,7 @@ unexpected fields, invalid counts and noncanonical ordinals fail closed.
 Counts detect missing rows; they do not authenticate values or detect an
 attacker changing both a count and its contents.
 
-`project_metadata_units` in `src/persist_metadata_units_codec.rs` is the explicit
+`project_metadata_units` in `src/persist/metadata_units/codec.rs` is the explicit
 field-to-unit inventory. It covers federation, preferences, revision and
 allocation counters, projects, source-root authority/history/audit/sighting
 collections, pending coordination detachments, ignored thread IDs,
@@ -65,14 +65,14 @@ state. Runtime-only fields and delegation payloads are excluded.
 
 | Reader or writer | Authority and mapping |
 | --- | --- |
-| `persist.rs`: `load_state_from_sqlite_with_connection` | Startup metadata comes through schema validation and the complete unit inventory; transcripts and delegation rows load separately. |
-| `persist_sqlite_schema.rs`: `validate_no_legacy_embedded_state` | Validates the assembled metadata before defaults or safety state are used; binds the loaded source to its durable predecessor. |
-| `persist.rs`: `persist_delta_via_cache_inner` | Compares the captured predecessor inside writer admission; atomically writes changed units, counters, session/delegation changes and existing content markers. |
-| `persist.rs`: `persist_locked_state_to_sqlite` / `persist_state_parts_via_connection` | Source-owned synchronous writes enter FIFO writer admission before capturing the locked source. They publish their own committed predecessor before admission release, including when subsequent integrity checks fail. Detached snapshots retain their immutable predecessor and cannot advance another source. |
+| `persist/mod.rs`: `load_state_from_sqlite_with_connection` | Startup metadata comes through schema validation and the complete unit inventory; transcripts and delegation rows load separately. |
+| `persist/sqlite_schema.rs`: `validate_no_legacy_embedded_state` | Validates the assembled metadata before defaults or safety state are used; binds the loaded source to its durable predecessor. |
+| `persist/mod.rs`: `persist_delta_via_cache_inner` | Compares the captured predecessor inside writer admission; atomically writes changed units, counters, session/delegation changes and existing content markers. |
+| `persist/mod.rs`: `persist_locked_state_to_sqlite` / `persist_state_parts_via_connection` | Source-owned synchronous writes enter FIFO writer admission before capturing the locked source. They publish their own committed predecessor before admission release, including when subsequent integrity checks fail. Detached snapshots retain their immutable predecessor and cannot advance another source. |
 | `persist_federation.rs`: `persist_detected_federation_quarantine` | Boot transaction reads the current image, changes its owned federation fields and updates units and federation markers together; unrelated fields remain intact. |
 | `persist_federation_image.rs`: `read_federation_persist_image` | Reads only federation and preferences, checking the complete root inventory and each selected collection's count. |
 | `persist_fence.rs`: `PersistFenceTarget::is_already_durable` | Uses one read transaction. Source sightings, release audit and work-authority proofs read their selected fields; session/delegation targets retain their normalized-row proofs. |
-| `persist_metadata_units.rs`: `migrate_metadata_units` | Atomic, source-specific primary-2 and emergency-units-1 conversions, followed by strict units-2 validation. |
+| `persist/metadata_units/mod.rs`: `migrate_metadata_units` | Atomic, source-specific primary-2 and emergency-units-1 conversions, followed by strict units-2 validation. |
 
 The old `app_state` metadata row remains migration provenance. Current
 writers never update it. The offline rollback script reconstructs a current
@@ -129,7 +129,7 @@ can rewrite the affected suffix. The focused fixtures do not claim a live
 physical I/O measurement or an execution of operator rollback.
 
 Collection capture uses per-field identity and mutation-generation watermarks
-in [persist_metadata_tracking.rs](../../src/persist_metadata_tracking.rs).
+in [persist/metadata_units/tracking.rs](../../src/persist/metadata_units/tracking.rs).
 An unchanged collection is omitted from the captured image; the existing
 writer retains its units from the verified durable predecessor. Successful
 delta and synchronous full writes publish the stamps they actually captured.

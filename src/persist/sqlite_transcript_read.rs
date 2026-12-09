@@ -1,4 +1,4 @@
-// Split out of persist.rs: owns normalized session loading and quarantine,
+// Split out of persist/mod.rs: owns normalized session loading and quarantine,
 // prompt-history reads, retained transcript tails, cursors and pages.
 // Does not own connection/snapshot lifetimes, global metadata adoption,
 // delegation loading, schema maintenance or persistence transactions.

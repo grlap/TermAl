@@ -1,7 +1,7 @@
 // What the persist thread is asked and what it writes: `PersistRequest`,
 // the plan captured under the state mutex with its session and
 // delegation candidates, and the materialized `PersistDelta`. Collecting
-// them is in inner_methods.rs and writing in persist.rs.
+// them is in inner_methods.rs and writing in persist/mod.rs.
 // New file, split from state.rs.
 
 use crate::persist_fence::PersistFence;
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// the diff itself on each tick — it captures a lightweight selection under
 /// the global mutex, then clones each selected session/delegation in a separate
 /// acquisition before writing to SQLite via `persist_delta_via_cache` (see
-/// `persist.rs`).
+/// `persist/mod.rs`).
 /// Ordinary requests carry only a wake signal. Fences additionally carry a
 /// narrow content target and a completion handle, never a full state snapshot.
 pub(crate) enum PersistRequest {

@@ -162,5 +162,5 @@ pub(super) fn advance_sqlite_test_request_custody_reader_floor(
 }
 
 #[cfg(test)]
-#[path = "tests/test_request_custody_reader_floor.rs"]
+#[path = "../tests/test_request_custody_reader_floor.rs"]
 mod test_request_custody_reader_floor_tests;

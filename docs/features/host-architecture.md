@@ -163,7 +163,7 @@ still the work. What changed is that an item can now be private to its module
 and that module's descendant modules, and that a new use of a private item
 from elsewhere does not compile.
 Some modules still pull further files into themselves with `include!()`
-(`src/persist.rs` includes seventeen); those files share that one module's
+(`src/persist/mod.rs` includes one); an included file shares its module's
 private scope, not the crate's.
 
 ### 2.2 The Engram host area
@@ -470,8 +470,9 @@ once.
   can also be assembled from existing fragment files (`include!` inside the
   module's file, with `use super::*;`), which gives the boundary before any
   file is rewritten. That tactic had not been compiled when this brief was
-  written; since 2026-11-22 `src/persist.rs` and fourteen other production
-  modules on `master` are built that way.
+  written; from 2026-11-22 the persist module and fourteen other production
+  modules on `master` were built that way. Of them only `src/persist/mod.rs`
+  still includes a source fragment, `direct_prompt.rs`.
 - *Precedent.* `host_command` and `windows_launch` are real modules with a
   `pub(crate)` surface on `master` today.
 - *Reviewer guidance.* `.claude/reviewers/architecture.md` would add one

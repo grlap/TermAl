@@ -1,8 +1,8 @@
-// Split out of persist.rs: owns normalized session/message serialization,
+// Split out of persist/mod.rs: owns normalized session/message serialization,
 // invalid-session isolation, session/history writes and retained-row
 // deletion that preserves quarantined sessions. Does not own transaction
 // boundaries, writer admission, global metadata/delegations or the differential
-// message-row writer in persist_sqlite_messages.rs.
+// message-row writer in persist/sqlite_messages.rs.
 
 use super::PersistTranscriptBaseline;
 use crate::MessageSequence;

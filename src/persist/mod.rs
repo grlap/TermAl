@@ -12,13 +12,13 @@ and the transaction entry points used by the background persist thread
 (`persist_state_parts_via_connection`, `persist_delta_via_cache`,
 `persist_created_session`, `persist_locked_state_to_sqlite`, `persist_state`).
 Current-schema validation, initialization and authority checks live in
-`persist_sqlite_schema.rs`; their unchanged regressions live in
-`persist_sqlite_schema_tests.rs`. Normalized session quarantine and transcript
-reads live in `persist_sqlite_transcript_read.rs`; session serialization and
-transaction-local writes live in `persist_sqlite_transcript_write.rs`.
+`persist/sqlite_schema.rs`; their unchanged regressions live in
+`persist/sqlite_schema_tests.rs`. Normalized session quarantine and transcript
+reads live in `persist/sqlite_transcript_read.rs`; session serialization and
+transaction-local writes live in `persist/sqlite_transcript_write.rs`.
 Compatibility repair for the retained overview columns lives in
-`persist_sqlite_overview.rs`. Physical transcript layout, rowid conversion and
-differential message writes live in `persist_sqlite_messages.rs`.
+`persist/sqlite_overview.rs`. Physical transcript layout, rowid conversion and
+differential message writes live in `persist/sqlite_messages.rs`.
 
 Extracted from `api.rs` so HTTP handler code and SQLite persistence live
 in separate files. The crate still compiles as one `include!()`-assembled
@@ -62,9 +62,8 @@ use std::time::Duration;
 use std::{fs, io};
 use uuid::Uuid;
 
-#[path = "persist_boot_timings.rs"]
-mod persist_boot_timings;
-pub(crate) use persist_boot_timings::*;
+mod boot_timings;
+pub(crate) use boot_timings::*;
 
 /// Resolves persistence path.
 pub(crate) fn resolve_persistence_path(default_workdir: &str) -> PathBuf {
@@ -1142,40 +1141,30 @@ pub(crate) fn load_state_for_boot(
     Ok((state, Some(connection)))
 }
 
-#[path = "persist_metadata_units.rs"]
-mod persist_metadata_units;
-pub(crate) use persist_metadata_units::*;
-#[path = "persist_sqlite_schema.rs"]
-mod persist_sqlite_schema;
-pub(crate) use persist_sqlite_schema::*;
-#[path = "persist_sqlite_obligations.rs"]
-mod persist_sqlite_obligations;
-pub(crate) use persist_sqlite_obligations::*;
-#[path = "persist_native_test_completion.rs"]
-mod persist_native_test_completion;
-pub(crate) use persist_native_test_completion::*;
-#[path = "persist_test_request_custody.rs"]
-mod persist_test_request_custody;
-pub(crate) use persist_test_request_custody::*;
-include!("persist_direct_prompt.rs");
+mod metadata_units;
+pub(crate) use metadata_units::*;
+mod sqlite_schema;
+pub(crate) use sqlite_schema::*;
+mod sqlite_obligations;
+pub(crate) use sqlite_obligations::*;
+mod native_test_completion;
+pub(crate) use native_test_completion::*;
+mod test_request_custody;
+pub(crate) use test_request_custody::*;
+include!("direct_prompt.rs");
 
-#[path = "persist_sqlite_overview.rs"]
-mod persist_sqlite_overview;
-use persist_sqlite_overview::*;
-#[path = "persist_sqlite_messages.rs"]
-mod persist_sqlite_messages;
-pub(crate) use persist_sqlite_messages::*;
+mod sqlite_overview;
+use sqlite_overview::*;
+mod sqlite_messages;
+pub(crate) use sqlite_messages::*;
 #[cfg(test)]
-#[path = "persist_sqlite_overview_tests.rs"]
-mod persist_sqlite_overview_tests;
+mod sqlite_overview_tests;
 
 #[cfg(test)]
-#[path = "persist_sqlite_maintenance_tests.rs"]
-mod persist_sqlite_maintenance_tests;
+mod sqlite_maintenance_tests;
 
 #[cfg(test)]
-#[path = "persist_sqlite_messages_tests.rs"]
-mod persist_sqlite_messages_tests;
+mod sqlite_messages_tests;
 
 pub(crate) fn ensure_sqlite_state_schema_for_path(
     connection: &rusqlite::Connection,
@@ -1214,16 +1203,13 @@ pub(crate) fn ensure_sqlite_state_schema_for_load_path(
     finish_sqlite_state_file_setup(path, setup)
 }
 
-#[path = "persist_sqlite_schema_tests.rs"]
-mod persist_sqlite_schema_tests;
+mod sqlite_schema_tests;
 
 #[cfg(test)]
-#[path = "persist_sqlite_reader_floor_tests.rs"]
-mod persist_sqlite_reader_floor_tests;
+mod sqlite_reader_floor_tests;
 #[cfg(test)]
-pub(crate) use persist_sqlite_reader_floor_tests::*;
-#[path = "persist_sqlite_obligations_tests.rs"]
-mod persist_sqlite_obligations_tests;
+pub(crate) use sqlite_reader_floor_tests::*;
+mod sqlite_obligations_tests;
 
 fn load_state_from_sqlite_with_connection(
     path: &FsPath,
@@ -1373,9 +1359,8 @@ pub(crate) fn load_state_from_sqlite_with_timings(
     Ok((Some(inner), connection))
 }
 
-#[path = "persist_sqlite_transcript_read.rs"]
-mod persist_sqlite_transcript_read;
-pub(crate) use persist_sqlite_transcript_read::*;
+mod sqlite_transcript_read;
+pub(crate) use sqlite_transcript_read::*;
 
 #[cfg(test)]
 thread_local! {
@@ -1570,9 +1555,8 @@ pub(crate) fn load_delegation_records_with_fingerprint(
     ))
 }
 
-#[path = "persist_sqlite_transcript_write.rs"]
-mod persist_sqlite_transcript_write;
-pub(crate) use persist_sqlite_transcript_write::*;
+mod sqlite_transcript_write;
+pub(crate) use sqlite_transcript_write::*;
 
 fn remove_missing_persisted_delegations(
     tx: &rusqlite::Transaction<'_>,

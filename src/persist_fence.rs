@@ -1,7 +1,7 @@
 /*
 Content-specific persist acknowledgements.
 Owns fence identity, completion and worker batching alongside app_boot.rs and
-persist.rs. This is a new boundary, not a moved implementation. It does not own
+persist/mod.rs. This is a new boundary, not a moved implementation. It does not own
 delegation admission, provider delivery, SQL schema, or HTTP response policy.
 */
 

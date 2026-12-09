@@ -3,7 +3,7 @@
 //! `PersistedState` is the on-disk schema for TermAl's entire backend
 //! state: preferences, projects, remotes, sessions, orchestrators, and
 //! workspace layouts. Runtime persistence uses the SQLite-backed store in
-//! `src/persist.rs`, while schema-shape tests deserialize in memory when they
+//! `src/persist/mod.rs`, while schema-shape tests deserialize in memory when they
 //! need to corrupt individual fields deliberately.
 //!
 //! Schema validation on load is deliberately strict: any missing

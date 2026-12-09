@@ -1,4 +1,4 @@
-// Split out of persist.rs: owns the existing current-schema and authority
+// Split out of persist/mod.rs: owns the existing current-schema and authority
 // regressions, including validate-before-mutate and indexed paging checks.
 // Does not own production schema logic or the separate message-layout,
 // overview, permission-hardening and application persistence test suites.

@@ -2,8 +2,8 @@
 //
 // Owns the metadata-unit field inventories, the projection between metadata
 // and units, and the validated reads of stored metadata. Does not own the unit
-// types or the capture and write paths, which stay in persist_metadata_units.rs.
-// A child module of persist_metadata_units.rs, which included this file with
+// types or the capture and write paths, which stay in persist/metadata_units/mod.rs.
+// A child module of persist/metadata_units/mod.rs, which included this file with
 // include!() before.
 
 use super::{PersistMetadataUnits, legacy_metadata_units_to_value};

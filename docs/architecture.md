@@ -82,7 +82,7 @@ Retained inventory families are classified narrowly:
 | Classification | Current behavior and representative owners |
 | --- | --- |
 | Current temporal ordering | SSE reconnect/resnapshot fallback, exact revision and server-instance admission, late hydration/remote responses, mailbox cursor CAS, runtime/turn generations and interrupted-operation recovery. Owners include `app-live-state*`, `live-updates.ts`, `state-revision.ts`, `remote_state_events.rs`, `turn_lifecycle.rs` and their tests. An older event means an earlier event from this runtime, not an older client protocol. |
-| Current state movement | Pane scroll-position moves, tab routing, resident-history reveal/eviction, session-store materialization, source/shared Codex-home precedence, project/remote localization and derived SQLite overview/index maintenance. Owners include `pane-scroll-position-migration.ts`, `workspace*.ts`, transcript/marker hooks, `state/boot.rs`, `remote_sync.rs` and `persist_sqlite_overview.rs`. These move current state or rebuild derived data; they do not translate obsolete authoritative schemas. |
+| Current state movement | Pane scroll-position moves, tab routing, resident-history reveal/eviction, session-store materialization, source/shared Codex-home precedence, project/remote localization and derived SQLite overview/index maintenance. Owners include `pane-scroll-position-migration.ts`, `workspace*.ts`, transcript/marker hooks, `state/boot.rs`, `remote_sync.rs` and `persist/sqlite_overview.rs`. These move current state or rebuild derived data; they do not translate obsolete authoritative schemas. |
 | Current input/platform handling | Windows verbatim/case/separator path normalization; optional configuration and compact serde defaults; unknown/invalid-input rejection; Git patch-only document enrichment; bounded render-error/Markdown/Mermaid fallbacks; clipboard/caret/browser feature detection; CSS/viewport defaults; remote install platform selection; fixture text containing words such as “migration.” These do not accept a retired TermAl wire/storage shape. |
 | Explicit pinned external protocol | Advertised ACP v1 load/resume and permission kinds, Claude structural result status, Codex v2 methods/catalog fields and the 0.153.4 thread database. The [contract register](features/current-agent-contracts.md) supplies versioned evidence. A deprecated upstream method still advertised by that pin is different from a guessed old-protocol fallback. |
 | Current result-mode boundary | Human prose parsing in non-reviewer result handling is presentation for that mode, not recovery authority for reviewer delegations. Reviewer results require the validated structured submission; negative obsolete-shape and mirror-event tests guard against restoring removed authority. |
@@ -364,7 +364,7 @@ locks `inner`, collects the diff via
 removed id. Unchanged session rows stay untouched — a mutation on one
 session no longer rewrites every other session row every commit. See
 `src/state/persist_delta.rs` for `PersistRequest` / `PersistDelta` and
-`src/persist.rs` for `persist_delta_via_cache`.
+`src/persist/mod.rs` for `persist_delta_via_cache`.
 
 Mutation stamping is load-bearing: every session mutation must land
 through `StateInner::session_mut` / `session_mut_by_index` /
@@ -814,7 +814,7 @@ serializing and rewriting up to 512 KiB of user prompts. The normalized
 `session_prompt_histories` row is the only persisted prompt-history authority.
 This split lets the background persist thread write only the **changed** rows
 on each commit — see `collect_persist_delta`, `persist_delta_via_cache`, and
-`SqlitePersistConnectionCache` in `src/persist.rs`.
+`SqlitePersistConnectionCache` in `src/persist/mod.rs`.
 Global fields and collection members are independent units, with complete
 descriptors and an immutable captured predecessor to reject stale writers.
 `app_state.metadataState` remains upgrade provenance only. See
@@ -1610,7 +1610,7 @@ termal/
 |   |-- app_boot.rs          # AppState::new_with_paths — the heavy startup wiring
 |   |-- server_instance_lock.rs # server mode: data-directory instance lock, then boot
 |   |-- sse_broadcast.rs     # commit_locked + persist-wake + state/delta/file broadcast
-|   |-- persist.rs           # SQLite schema + persist_delta_via_cache + connection cache
+|   |-- persist/             # SQLite schema + persist_delta_via_cache + connection cache
 |   |-- persisted_state.rs   # disk-projection types (PersistedState / PersistedSessionRecord)
 |   |-- paths.rs             # path resolution, canonicalization, project-scoped guards
 |   |
@@ -1767,7 +1767,7 @@ Most backend files are Rust modules that `main.rs` declares with `mod`; until 20
 
 **Shared Codex app-server.** Codex threads already carry their own cwd and thread identity, so one shared app-server process can service many Codex sessions. That reduces process churn while keeping session state logically separate.
 
-**Module-split backend.** The backend is split across many focused files (see the Project Structure listing above). Most are modules that `main.rs` declares with `mod`. A few are child modules that another module declares (`remote_sync.rs` declares `remote_summary_compat.rs`), and some are files a module pulls into itself with `include!()` (`persist.rs` does this for seventeen files); an included file shares that module's private scope. Each file owns a specific concern — agent protocol driver, HTTP route group, wire DTO cluster, state sub-area, remote proxy family — so day-to-day edits touch one or two files instead of navigating a monolith. Rust's multiple-impl-blocks rule lets `AppState` / `StateInner` method clusters live in whichever file matches their domain. `main.rs` imports what each module shares, usually with `use x::*;`, and a module that needs the crate root starts with `use super::*;`, so types and helpers are still named without a path. What another module uses is normally marked `pub(crate)`; a private item, such as a function, type, constant or struct field with no visibility marker, can be used only inside its own module and that module's descendant modules. Until 2026-11-22 `main.rs` pasted nearly all of these files in with `include!()`, so their top-level functions, types and constants shared one namespace.
+**Module-split backend.** The backend is split across many focused files (see the Project Structure listing above). Most are modules that `main.rs` declares with `mod`. A few are child modules that another module declares (`remote_sync.rs` declares `remote_summary_compat.rs`), and some are files a module pulls into itself with `include!()` (`persist/mod.rs` does this for `direct_prompt.rs`); an included file shares that module's private scope. Each file owns a specific concern — agent protocol driver, HTTP route group, wire DTO cluster, state sub-area, remote proxy family — so day-to-day edits touch one or two files instead of navigating a monolith. Rust's multiple-impl-blocks rule lets `AppState` / `StateInner` method clusters live in whichever file matches their domain. `main.rs` imports what each module shares, usually with `use x::*;`, and a module that needs the crate root starts with `use super::*;`, so types and helpers are still named without a path. What another module uses is normally marked `pub(crate)`; a private item, such as a function, type, constant or struct field with no visibility marker, can be used only inside its own module and that module's descendant modules. Until 2026-11-22 `main.rs` pasted nearly all of these files in with `include!()`, so their top-level functions, types and constants shared one namespace.
 
 **Agent-agnostic UI message model.** Claude, Codex, Cursor, Gemini, and OpenCode are normalized into the same `Message` enum. Adding a new agent is mostly a runtime and normalization task rather than a frontend rewrite.
 

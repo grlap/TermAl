@@ -12,7 +12,7 @@ use crate::wire::Agent;
 use crate::wire::PendingPrompt;
 #[cfg(test)]
 pub(crate) fn metadata_units_rollback_sql() -> String {
-    include_str!("../scripts/state-metadata-units-rollback.sql")
+    include_str!("../../scripts/state-metadata-units-rollback.sql")
         .lines()
         .filter(|line| !line.starts_with('.'))
         .collect::<Vec<_>>()

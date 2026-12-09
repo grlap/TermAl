@@ -1,4 +1,4 @@
-// Split out of persist.rs: owns the current state schema inventory, validation,
+// Split out of persist/mod.rs: owns the current state schema inventory, validation,
 // initialization, metadata-authority checks and shared schema fixture seeds.
 // Does not own connection lifetimes, path locks, transaction orchestration,
 // physical message layout conversion, overview backfill or transcript reads.
@@ -727,7 +727,7 @@ pub(crate) fn replace_metadata_units_for_test(connection: &rusqlite::Connection,
 #[cfg(test)]
 pub(crate) fn seed_primary2_state_schema_for_test(connection: &rusqlite::Connection) {
     connection
-        .execute_batch(include_str!("tests/fixtures/state_schema2.sql"))
+        .execute_batch(include_str!("../tests/fixtures/state_schema2.sql"))
         .unwrap();
     for (key, value) in [
         ("schema_version", "2"),

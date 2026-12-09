@@ -5,8 +5,8 @@
 //
 // Owns PersistTracked, PersistMetadataStamp and PersistMetadataWatermarks. Does
 // not own the captures that read the stamps, which stay in
-// persist_metadata_units.rs. A child module of persist_metadata_units.rs; it was
-// an inline module in a file that persist_metadata_units.rs included.
+// persist/metadata_units/mod.rs. A child module of persist/metadata_units/mod.rs; it was
+// an inline module in a file that persist/metadata_units/mod.rs included.
 
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
