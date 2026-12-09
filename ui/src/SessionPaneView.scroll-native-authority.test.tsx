@@ -88,13 +88,16 @@ function renderNativeConversation(
     paneShouldStickToBottomRef: { current: { [key]: detachedRestoreTop === undefined } },
   };
   let state!: ReturnType<typeof useSessionPaneScrollState>;
-  let props = { visible: false, waiting: false, revision: 0, searching: false };
-  function Conversation({ visible, waiting, revision, searching }: typeof props) {
+  let props = { visible: false, waiting: false, revision: 0, searching: false, searchPendingPrompt: false };
+  function Conversation({ visible, waiting, revision, searching, searchPendingPrompt }: typeof props) {
     state = useSessionPaneScrollState({
       ...shared, activeSession, isActive: true, isSessionTabActive: visible,
       hasSessionFindQuery: searching,
       activeSessionSearchMatch: searching ? {
-        itemId: "search-message", itemKey: "search-message", itemKind: "message", snippet: "match",
+        itemId: "search-message",
+        itemKey: searchPendingPrompt ? "pendingPrompt:search-message" : "search-message",
+        itemKind: searchPendingPrompt ? "pendingPrompt" : "message",
+        snippet: "match",
       } : null,
       showWaitingIndicator: waiting,
       visibleContentSignature: `content-${revision}`,
@@ -412,6 +415,74 @@ describe("native scroll attachment authority", () => {
     expect(view.node.scrollTop).toBe(200);
     expect(view.node.scrollTop).not.toBe(747.75);
   });
+
+  it("scrolls to a selected pending prompt when its row mounts after the selection", () => {
+    const view = renderNativeConversation(false, 400, {
+      anchor: { messageId: "reader-message", viewportOffsetPx: 0 },
+      ordinary: true,
+    });
+    view.update({ searching: true, searchPendingPrompt: true });
+    const target = view.node.querySelector<HTMLElement>(".message-slot")!;
+    const scrollIntoView = vi.fn();
+    target.scrollIntoView = scrollIntoView;
+    const itemKey = "pendingPrompt:search-message";
+
+    act(() => view.state.handleConversationSearchItemMount(itemKey, target));
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "auto" });
+
+    act(() => {
+      view.state.handleConversationSearchItemMount(itemKey, null);
+      view.state.handleConversationSearchItemMount(itemKey, target);
+    });
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a newer top navigation when a selected pending prompt mounts late", () => {
+    const view = renderNativeConversation(false, 400, {
+      anchor: { messageId: "reader-message", viewportOffsetPx: 0 },
+      ordinary: true,
+    });
+    view.update({ searching: true, searchPendingPrompt: true });
+    act(() => view.state.scrollMessageStackToBoundary("top"));
+    expect(view.node.scrollTop).toBe(0);
+
+    // An unrelated transcript snapshot can recreate the same selected match.
+    view.update({ revision: 1 });
+    const target = view.node.querySelector<HTMLElement>(".message-slot")!;
+    const scrollIntoView = vi.fn(() => { view.node.scrollTop = 200; });
+    target.scrollIntoView = scrollIntoView;
+    act(() => view.state.handleConversationSearchItemMount("pendingPrompt:search-message", target));
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(view.node.scrollTop).toBe(0);
+  });
+
+  it.each(["before", "after"] as const)(
+    "lets renewed Find input reveal the same prompt %s its row mounts",
+    (editWhen) => {
+      const view = renderNativeConversation(false, 400, {
+        anchor: { messageId: "reader-message", viewportOffsetPx: 0 },
+        ordinary: true,
+      });
+      act(() => view.state.beginSearchNavigation());
+      view.update({ searching: true, searchPendingPrompt: true });
+      act(() => view.state.scrollMessageStackToBoundary("top"));
+      const target = view.node.querySelector<HTMLElement>(".message-slot")!;
+      const scrollIntoView = vi.fn();
+      target.scrollIntoView = scrollIntoView;
+      const edit = () => {
+        act(() => view.state.beginSearchNavigation());
+        view.update({ revision: 1 });
+      };
+      if (editWhen === "before") edit();
+      act(() => view.state.handleConversationSearchItemMount("pendingPrompt:search-message", target));
+      if (editWhen === "after") {
+        expect(scrollIntoView).not.toHaveBeenCalled();
+        edit();
+      }
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each(["wheel", "keyboard", "touch", "pointer"] as const)(
     "preserves real %s escape and its late native momentum", (input) => {

@@ -100,6 +100,49 @@ const NOOP_DELETE_CONVERSATION_MARKER = () => {};
 const NOOP_PIN_RESPONSE_BOARD_MESSAGE = () => {};
 const NOOP_OPEN_MAILBOX = () => {};
 const NOOP_RESUME_SESSION_QUEUE = () => {};
+const AMBIGUOUS_DELIVERY_NOTICE_DELAY_MS = 3000;
+
+function useVisibleAmbiguousDeliveries(deliveryKeys: ReadonlyMap<string, string>) {
+  const timersRef = useRef(new Map<string, number | null>());
+  const [visibleKeys, setVisibleKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  useLayoutEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        if (timer !== null) window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const timers = timersRef.current;
+    const activeKeys = new Set(deliveryKeys.values());
+    for (const [key, timer] of timers) {
+      if (!activeKeys.has(key)) {
+        if (timer !== null) window.clearTimeout(timer);
+        timers.delete(key);
+        setVisibleKeys(previous => previous.has(key)
+          ? new Set([...previous].filter(visibleKey => visibleKey !== key))
+          : previous);
+      }
+    }
+    // Preserve timers for deliveries that remain ambiguous across snapshots.
+    for (const key of activeKeys) {
+      if (!timers.has(key)) {
+        timers.set(key, window.setTimeout(() => {
+          timers.set(key, null);
+          setVisibleKeys(previous => new Set(previous).add(key));
+        }, AMBIGUOUS_DELIVERY_NOTICE_DELAY_MS));
+      }
+    }
+  }, [deliveryKeys]);
+
+  return visibleKeys;
+}
 
 // Preserve the transcript's existing virtualization threshold independently
 // of checkpoint presentation and bounded-history hydration.
@@ -572,6 +615,29 @@ const SessionConversationPage = memo(
       onPinResponseBoardMessage,
     );
     const pendingPrompts = session.pendingPrompts ?? EMPTY_PENDING_PROMPTS;
+    const deliveries = useMemo(() => new Map(
+      (session.promptDeliveries ?? []).map(delivery => [delivery.promptId, delivery]),
+    ), [session.promptDeliveries]);
+    // The page is keyed by session ID. Within it, each prompt attempt has its
+    // own delay, and a delivery without a queue row has no notice to show.
+    const ambiguousDeliveryKeys = useMemo(() => {
+      const keys = new Map<string, string>();
+      for (const { id } of pendingPrompts) {
+        const delivery = deliveries.get(id);
+        if (delivery?.disposition === "ambiguous") {
+          keys.set(id, JSON.stringify([id, delivery.attempt]));
+        }
+      }
+      return keys;
+    }, [deliveries, pendingPrompts]);
+    const visibleAmbiguousDeliveryKeys = useVisibleAmbiguousDeliveries(ambiguousDeliveryKeys);
+    const renderablePendingPrompts = useMemo(() => {
+      if (ambiguousDeliveryKeys.size === 0) return pendingPrompts;
+      return pendingPrompts.filter(({ id }) => {
+        const key = ambiguousDeliveryKeys.get(id);
+        return key === undefined || visibleAmbiguousDeliveryKeys.has(key);
+      });
+    }, [pendingPrompts, ambiguousDeliveryKeys, visibleAmbiguousDeliveryKeys]);
     const deferredMessages = useDeferredValue(session.messages);
     const visibleMarkers = session.markers ?? EMPTY_CONVERSATION_MARKERS;
     const baseVisibleMessages = isActive
@@ -627,7 +693,7 @@ const SessionConversationPage = memo(
     // owns reattachment to a bounded current tail.
     const visiblePendingPromptsBase = hasNewerHistory
       ? EMPTY_PENDING_PROMPTS
-      : pendingPrompts;
+      : renderablePendingPrompts;
     const visibleMessageIds = useMemo(
       () => new Set(visibleMessages.map((message) => message.id)),
       [visibleMessages],
@@ -1185,7 +1251,7 @@ const SessionConversationPage = memo(
 
     if (
       visibleMessages.length === 0 &&
-      visiblePendingPrompts.length === 0 &&
+      (hasNewerHistory || pendingPrompts.length === 0) &&
       !session.sourceTrackingRecovery
     ) {
       return (
@@ -1245,7 +1311,6 @@ const SessionConversationPage = memo(
     );
     // Queue state is ordinary backend state. Historical Engram flags do not
     // choose recovery controls or override canonical delivery receipts.
-    const deliveries = new Map((session.promptDeliveries ?? []).map(delivery => [delivery.promptId, delivery]));
     const deliveryIsHistorical = (promptId: string) => {
       const disposition = deliveries.get(promptId)?.disposition;
       return disposition === "ambiguous" || disposition === "accepted" || disposition === "handingOff";
@@ -1262,7 +1327,7 @@ const SessionConversationPage = memo(
         onRecover={() => onResumeSessionQueue?.(session.id)} />
     ) : null;
     const visiblePendingIds = new Set(visiblePendingPrompts.map(prompt => prompt.id));
-    const pendingPromptCards = pendingPrompts
+    const pendingPromptCards = renderablePendingPrompts
       .filter(prompt => visiblePendingIds.has(prompt.id)
         || (!hasNewerHistory && deliveryIsHistorical(prompt.id)))
       .map(prompt => {

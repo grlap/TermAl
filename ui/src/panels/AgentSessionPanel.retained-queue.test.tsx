@@ -328,6 +328,16 @@ function renderSessionPanelWithDefaults(
   return render(createAgentSessionPanelHarness(props)());
 }
 
+function advanceDeliveryNotice(ms = 3000) {
+  act(() => vi.advanceTimersByTime(ms));
+}
+
+function publishSessions(sessions: Session[]) {
+  act(() => {
+    syncComposerSessionsStore({ sessions, draftsBySessionId: {}, draftAttachmentsBySessionId: {} });
+  });
+}
+
 function renderNavigableMessageCard(message: Message) {
   return (
     <>
@@ -420,9 +430,91 @@ describe("AgentSessionPanel conversation caching", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders no queue row for brief ambiguity and shows the settled status immediately", () => {
+    vi.useFakeTimers();
+    const activeSession = makeSession("session-brief", {
+      messages: [{ id: "prompt", type: "text", author: "you", timestamp: "10:00", text: "Sent prompt" }],
+      pendingPrompts: [{ id: "prompt", timestamp: "10:00", text: "Sent prompt" }],
+      promptDeliveries: [{ promptId: "prompt", disposition: "ambiguous", attempt: 1 }],
+    });
+    const { container } = renderSessionPanelWithDefaults({
+      activeSession,
+      renderMessageCard: message => <article>{message.type === "text" ? message.text : message.id}</article>,
+    });
+
+    advanceDeliveryNotice(2999);
+    expect(screen.getByText("Sent prompt")).toBeVisible();
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+
+    publishSessions([{
+      ...activeSession,
+      promptDeliveries: [{ promptId: "prompt", disposition: "accepted", attempt: 1 }],
+    }]);
+    expect(screen.getByText("Prompt accepted by provider")).toBeVisible();
+    advanceDeliveryNotice();
+    expect(screen.queryByText("Delivery outcome unknown")).not.toBeInTheDocument();
+  });
+
+  it("shows each continuously ambiguous prompt on its own timer across session updates", () => {
+    vi.useFakeTimers();
+    const firstPrompt = { id: "first", timestamp: "10:00", text: "First prompt" };
+    const secondPrompt = { id: "second", timestamp: "10:01", text: "Second prompt" };
+    const firstDelivery = { promptId: "first", disposition: "ambiguous" as const, attempt: 1, reason: "First reason" };
+    const secondDelivery = { promptId: "second", disposition: "ambiguous" as const, attempt: 1, reason: "Second reason" };
+    const activeSession = makeSession("session-persistent", {
+      pendingPrompts: [firstPrompt],
+      promptDeliveries: [firstDelivery],
+    });
+    renderSessionPanelWithDefaults({ activeSession });
+    advanceDeliveryNotice(1000);
+    publishSessions([{
+      ...activeSession,
+      pendingPrompts: [firstPrompt, secondPrompt],
+      promptDeliveries: [{ ...firstDelivery }, secondDelivery],
+    }]);
+    advanceDeliveryNotice(1999);
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+    advanceDeliveryNotice(1);
+    expect(screen.getByLabelText("Prompt delivery status")).toHaveTextContent("First reason");
+    advanceDeliveryNotice(1000);
+    expect(screen.getAllByLabelText("Prompt delivery status")).toHaveLength(2);
+    expect(screen.getByText("Second reason")).toBeVisible();
+  });
+
+  it("restarts the delay when a delivery disappears, its attempt changes, or its session changes", () => {
+    vi.useFakeTimers();
+    const delivery = { promptId: "shared-id", disposition: "ambiguous" as const, attempt: 1 };
+    const sessionA = makeSession("session-a", {
+      pendingPrompts: [{ id: delivery.promptId, timestamp: "10:00", text: "Prompt A" }],
+      promptDeliveries: [delivery],
+    });
+    const sessionB = { ...sessionA, id: "session-b" };
+    const panel = createAgentSessionPanelHarness({ activeSession: sessionA });
+    publishSessions([sessionA, sessionB]);
+    const { rerender } = render(panel());
+
+    advanceDeliveryNotice(2000);
+    publishSessions([{ ...sessionA, pendingPrompts: [] }, sessionB]);
+    publishSessions([sessionA, sessionB]);
+    advanceDeliveryNotice(1000);
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+
+    publishSessions([{ ...sessionA, promptDeliveries: [{ ...delivery, attempt: 2 }] }, sessionB]);
+    advanceDeliveryNotice(2000);
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+
+    rerender(panel({ activeSessionId: sessionB.id }));
+    advanceDeliveryNotice(1000);
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+    advanceDeliveryNotice(2000);
+    expect(screen.getByText("Delivery outcome unknown")).toBeVisible();
+  });
+
   it.each(["ambiguous", "accepted", "handingOff"] as const)(
     "shows canonical %s delivery without a replay or cancellation action",
     disposition => {
+      if (disposition === "ambiguous") vi.useFakeTimers();
       const activeSession = makeSession("session-history", {
         status: "idle", queuePaused: true,
         messages: [{ id: "history", type: "text", author: "you", timestamp: "10:00", text: "Original exact prompt" }],
@@ -433,6 +525,7 @@ describe("AgentSessionPanel conversation caching", () => {
         renderMessageCard: message => <article>{message.type === "text" ? message.text : message.id}</article>,
         onResumeSessionQueue: vi.fn(), onCancelQueuedPrompt: vi.fn(),
       });
+      if (disposition === "ambiguous") advanceDeliveryNotice();
       expect(screen.getAllByText("Original exact prompt")).toHaveLength(1);
       const row = screen.getByLabelText("Prompt delivery status");
       expect(row).toHaveTextContent("Retained delivery evidence");
@@ -447,7 +540,7 @@ describe("AgentSessionPanel conversation caching", () => {
   ] as const)(
     "shows and dismisses a compact %s delivery row",
     async (disposition, label) => {
-      const user = userEvent.setup();
+      if (disposition === "ambiguous") vi.useFakeTimers();
       const onResumeSessionQueue = vi.fn();
       const onCancelQueuedPrompt = vi.fn();
       renderSessionPanelWithDefaults({
@@ -458,6 +551,11 @@ describe("AgentSessionPanel conversation caching", () => {
         }),
         onResumeSessionQueue, onCancelQueuedPrompt,
       });
+      if (disposition === "ambiguous") {
+        advanceDeliveryNotice();
+        vi.useRealTimers();
+      }
+      const user = userEvent.setup();
       const row = within(screen.getByLabelText("Prompt delivery status"));
       expect(row.getByText(label)).toBeInTheDocument();
       expect(row.getByText("This delivery record does not authorize sending the prompt again.")).toBeInTheDocument();
@@ -483,7 +581,7 @@ describe("AgentSessionPanel conversation caching", () => {
   );
 
   it("reveals the full delivery reason on keyboard focus or hover", async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers();
     const reason = "Earlier provider delivery could not be established; this historical queue entry will not be replayed.";
     renderSessionPanelWithDefaults({
       activeSession: makeSession("session-reason", {
@@ -492,6 +590,9 @@ describe("AgentSessionPanel conversation caching", () => {
         promptDeliveries: [{ promptId: "history", disposition: "ambiguous", attempt: 1, reason }],
       }),
     });
+    advanceDeliveryNotice();
+    vi.useRealTimers();
+    const user = userEvent.setup();
     const row = within(screen.getByLabelText("Prompt delivery status"));
     const reasonText = row.getByText(reason);
     expect(screen.queryByRole("tooltip", { hidden: true })).not.toBeInTheDocument();
@@ -517,7 +618,7 @@ describe("AgentSessionPanel conversation caching", () => {
   });
 
   it("closes the tooltip and releases Escape when the focused reason scrolls out of the transcript", async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers();
     const onEscape = vi.fn();
     const reason = "Earlier delivery could not be established.";
     const panel = createAgentSessionPanelHarness({
@@ -534,6 +635,9 @@ describe("AgentSessionPanel conversation caching", () => {
         {panel()}
       </div>,
     );
+    advanceDeliveryNotice();
+    vi.useRealTimers();
+    const user = userEvent.setup();
     const scrollport = screen.getByTestId("transcript");
     const trigger = screen.getByText(reason).parentElement!;
     vi.spyOn(scrollport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 20, 300, 100));
@@ -571,6 +675,7 @@ describe("AgentSessionPanel conversation caching", () => {
   });
 
   it("keeps an unknown original passive while generic Resume targets the ordinary queue", () => {
+    vi.useFakeTimers();
     const onResumeSessionQueue = vi.fn();
     const onCancelQueuedPrompt = vi.fn();
     renderSessionPanelWithDefaults({
@@ -586,6 +691,9 @@ describe("AgentSessionPanel conversation caching", () => {
         ],
       }), onResumeSessionQueue, onCancelQueuedPrompt,
     });
+    expect(screen.getByRole("button", { name: "Resume queued prompts" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel queued prompt" })).toBeEnabled();
+    advanceDeliveryNotice();
     const row = within(screen.getByLabelText("Prompt delivery status"));
     expect(row.queryByText("Original unknown A")).not.toBeInTheDocument();
     fireEvent.click(row.getByRole("button", { name: "Show prompt" }));
@@ -610,6 +718,7 @@ describe("AgentSessionPanel conversation caching", () => {
   });
 
   it("registers and highlights a canonical unknown prompt without a resident body", () => {
+    vi.useFakeTimers();
     const onConversationSearchItemMount = vi.fn();
     renderSessionPanelWithDefaults({ activeSession: makeSession("session-search", {
       status: "idle", messages: [],
@@ -618,6 +727,8 @@ describe("AgentSessionPanel conversation caching", () => {
     }), conversationSearchQuery: "original",
       conversationSearchMatchedItemKeys: new Set(["pendingPrompt:search-target"]),
       conversationSearchActiveItemKey: "pendingPrompt:search-target", onConversationSearchItemMount });
+    expect(onConversationSearchItemMount).not.toHaveBeenCalled();
+    advanceDeliveryNotice();
     expect(onConversationSearchItemMount).toHaveBeenCalledWith("pendingPrompt:search-target", expect.any(HTMLElement));
     const slot = document.querySelector('[data-session-search-item-key="pendingPrompt:search-target"]');
     expect(slot).toHaveClass("session-search-hit", "session-search-hit-active");
@@ -625,7 +736,7 @@ describe("AgentSessionPanel conversation caching", () => {
   });
 
   it("reveals an already mounted delivery match before scroll and reopens it for a new query", async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers();
     const itemKey = "pendingPrompt:search-target";
     const panel = createAgentSessionPanelHarness({
       activeSession: makeSession("session-search", {
@@ -651,6 +762,9 @@ describe("AgentSessionPanel conversation caching", () => {
     }
 
     const { rerender } = render(<SearchHarness query="original" active={false} />);
+    advanceDeliveryNotice();
+    vi.useRealTimers();
+    const user = userEvent.setup();
     const row = screen.getByLabelText("Prompt delivery status");
     expect(row.closest(".message-slot")).toHaveClass("session-search-hit");
     expect(within(row).getByRole("button", { name: "Show prompt" })).toHaveAttribute("aria-expanded", "false");

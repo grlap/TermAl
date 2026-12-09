@@ -439,6 +439,11 @@ export function useSessionPaneScrollState({
   const sessionSearchItemRefsRef = useRef<Record<string, HTMLElement | null>>(
     {},
   );
+  const pendingPromptSearchMountRef = useRef<{
+    itemKey: string;
+    scopeKey: string;
+    navigationGeneration: number;
+  } | null>(null);
   // Unseen tail activity is independent of the reader's FOLLOW/STAY choice.
   // Seeing the real tail clears this flag without granting follow authority.
   const [newResponseIndicatorByKey, setNewResponseIndicatorByKey] = useState<
@@ -883,6 +888,17 @@ export function useSessionPaneScrollState({
   ) {
     if (node) {
       sessionSearchItemRefsRef.current[itemKey] = node;
+      const pending = pendingPromptSearchMountRef.current;
+      if (
+        pending?.itemKey === itemKey &&
+        pending.scopeKey === scrollStateKey &&
+        hasSessionFindQuery &&
+        activeSessionSearchMatch?.itemKey === itemKey &&
+        isCurrentMessageStackNavigation(pending.scopeKey, pending.navigationGeneration)
+      ) {
+        pendingPromptSearchMountRef.current = null;
+        scrollToSessionSearchMatch(node);
+      }
       return;
     }
 
@@ -2231,7 +2247,11 @@ export function useSessionPaneScrollState({
   function beginSearchNavigation() {
     // Only Find input owns navigation. The derived active match can also
     // change when a minimap seek publishes a different history window.
-    beginMessageStackManualNavigation();
+    const generation = beginMessageStackManualNavigation();
+    const pending = pendingPromptSearchMountRef.current;
+    if (pending?.scopeKey === scrollStateKey) {
+      pending.navigationGeneration = generation;
+    }
     virtualizerHandleRef.current?.beginUserScrollNavigation();
   }
 
@@ -3261,19 +3281,7 @@ export function useSessionPaneScrollState({
     retryDetachedReaderRestore();
   });
 
-  useLayoutEffect(() => {
-    if (!hasSessionFindQuery || !activeSessionSearchMatch) {
-      return;
-    }
-
-    cancelDetachedMessageStackRestore();
-
-    const node =
-      sessionSearchItemRefsRef.current[activeSessionSearchMatch.itemKey];
-    if (!node) {
-      return;
-    }
-
+  function scrollToSessionSearchMatch(node: HTMLElement) {
     setTailFollowIntent(false);
     node.scrollIntoView({
       block: "center",
@@ -3291,6 +3299,40 @@ export function useSessionPaneScrollState({
       shouldStick: false,
     });
     setNewResponseIndicator(scrollStateKey, false);
+  }
+
+  useLayoutEffect(() => {
+    if (!hasSessionFindQuery || !activeSessionSearchMatch) {
+      pendingPromptSearchMountRef.current = null;
+      return;
+    }
+
+    const { itemKey, itemKind } = activeSessionSearchMatch;
+    const node = sessionSearchItemRefsRef.current[itemKey];
+    const pending = pendingPromptSearchMountRef.current;
+    if (
+      pending?.itemKey === itemKey &&
+      pending.scopeKey === scrollStateKey &&
+      (!node || !isCurrentMessageStackNavigation(pending.scopeKey, pending.navigationGeneration))
+    ) {
+      // A refreshed transcript may recreate the same match. Keep its original
+      // navigation generation so a newer transcript action still supersedes it.
+      return;
+    }
+
+    pendingPromptSearchMountRef.current = null;
+    cancelDetachedMessageStackRestore();
+
+    if (node) {
+      scrollToSessionSearchMatch(node);
+    } else if (itemKind === "pendingPrompt") {
+      // A delayed delivery row can mount without another selection or pane render.
+      pendingPromptSearchMountRef.current = {
+        itemKey,
+        scopeKey: scrollStateKey,
+        navigationGeneration: messageStackNavigationGenerationRef.current,
+      };
+    }
   }, [
     activeSessionSearchMatch,
     hasSessionFindQuery,
