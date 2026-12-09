@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published and served the three-second delay for the ambiguous prompt-delivery notice, preserving transcript and queue behavior, persistent reason/disclosure/dismiss, and Find navigation to delayed rows.",
+    "completed_at": "2026-12-09T05:31:22.734994300Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,30 @@
+{
+  "id": "01a25971-9b21-7810-8c20-0e8604b153e5",
+  "external_ref": null,
+  "title": "Bounded-read pipe collection: three low-severity diagnostic and test-hook follow-ups from review",
+  "outcome": "Three Low findings of the third review round on candidate 1dc274bc39aa611c5697bd3501cb3f141dcd6634 (bounded-read pipe collection on the read budget, item w-c72fe1237bf9) are resolved or rejected with reasons. They were introduced by that candidate, do not affect which reads succeed, and did not block its landing. (1) src/bounded_read/process.rs, receive_bounded_read_pipe: when the last timed receive slice ends at or after pipe_deadline the loop returns TimedOut without looking for the host's stop, so a stop published just before the deadline is reported as a timeout instead of \"capture cancelled by host shutdown\". (2) src/bounded_read/process.rs, bounded_read_pipe_observed: a reader thread that unwinds inside its read keeps the state \"reading\"; its receive fails with Disconnected (kind tells the cases apart), but pipe_readers= then names a dead reader as reading, also for the other pipe during a timeout. (3) src/bounded_read/process.rs, the cfg(test) floor hook put-back: the hook is taken out of its thread-local slot while it runs and put back with get_or_insert, so a callback that clears the slot would be reinstalled; no current callback clears it while running.",
+  "acceptance": [
+    "A host stop observed when the last receive slice ends at the collection deadline is reported as the capture's cancellation at stage pipe, without extending the wait; or the current report is kept with a recorded reason.",
+    "A pipe reader that unwound is distinguishable from one still inside its read in the pipe_readers diagnostic; or the current labels are kept with a recorded reason.",
+    "Clearing the collection floor test hook from inside its own callback stays effective; or the hook's contract says it cannot be cleared while running."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "bounded-reads",
+    "diagnostics",
+    "review-follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
