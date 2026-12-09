@@ -1,0 +1,29 @@
+{
+  "id": "01a25887-2782-74f1-bc72-a85652141635",
+  "external_ref": null,
+  "title": "Rewriting only a commit message opens a new source-mutation test obligation after a passing check",
+  "outcome": "Changing commit metadata while the bound source contents remain identical should not create a fresh source-mutation test obligation. Preserve existing exact-commit verification and any requirements for actual source changes.",
+  "acceptance": [
+    "A behavioral regression covers two clean commits with identical source contents and different messages in the same named root. When the later commit already has its own passing registered focused check, accounting for the commit-message-only transition does not add a source-mutation obligation.",
+    "Real content changes still create their normal obligations. The change does not transfer exact-commit check credit to a different commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "engram-host-adapter",
+    "source-observation",
+    "test-credit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

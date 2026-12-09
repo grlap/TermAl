@@ -1,0 +1,29 @@
+{
+  "id": "01a25887-27d2-7a00-ab38-06bdd2917bbb",
+  "external_ref": null,
+  "title": "A landing handoff wake can reach the recipient before the Engram offer is available",
+  "outcome": "A landing handoff message inviting acceptance reaches the recipient only after the corresponding Engram offer is confirmed available, or the offer sender explicitly describes a pending handoff and arranges a later actionable wake.",
+  "acceptance": [
+    "An observed handback or deterministic workflow witness confirms that its matching Engram offer to the exact recipient is available when an actionable acceptance wake arrives.",
+    "A refused or uncertain offer does not emit a wake asking the recipient to accept a nonexistent offer. The handoff can recover without duplicate offers or duplicate owner assignment."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "handoff",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

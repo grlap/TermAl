@@ -1,0 +1,31 @@
+{
+  "id": "01a25885-49f6-7801-b9b4-25c43794baa9",
+  "external_ref": null,
+  "title": "Move the telegram_* files under their parent module, src/telegram/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The Telegram relay is nine modules of src/, declared by main.rs one by one: telegram.rs (update, callback and prompt handling) and beside it telegram_clients.rs (Telegram and TermAl HTTP clients and wire projections), telegram_digest.rs (digest rendering, selection, command parsing), telegram_forwarding.rs (assistant-message forwarding state machine), telegram_messages.rs (send-message chunking), telegram_runtime.rs (relay lifecycle and configuration), telegram_settings.rs (settings HTTP surface), telegram_state.rs (persisted relay state and log redaction) and the directory module telegram_documents/ (the Markdown document route). main.rs globs settings and documents in production and the other seven under cfg(test). telegram.rs becomes src/telegram/mod.rs and the eight become its private children clients, digest, documents, forwarding, messages, runtime, settings and state; main.rs declares only the parent and imports by name what it uses itself; the parent re-exports by name what the rest of termal takes from the children. Behaviour does not change. Out of scope: the test files of src/tests/ named telegram*.rs beyond a path or file name they name, src/wire/telegram.rs, README.md (its tree is refreshed once after the moves), and any regrouping by responsibility inside the family. Based on the acp move (w-fb6a6c7648dd, candidate 65c1e3ba).",
+  "acceptance": [
+    "telegram.rs is src/telegram/mod.rs, and telegram_clients.rs, telegram_digest.rs, telegram_forwarding.rs, telegram_messages.rs, telegram_runtime.rs, telegram_settings.rs, telegram_state.rs and the directory telegram_documents/ are its private children clients, digest, forwarding, messages, runtime, settings, state and documents; main.rs no longer declares or globs the eight and declares only the parent, with the cfg(test) glob of it that it had, and names explicitly what it used through its production globs of settings and documents; the parent declares its children and re-exports by name what production code outside the module takes from them; with main.rs's glob of the parent the test tree reaches every name it reached through main.rs's globs of the children.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

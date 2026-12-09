@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The three bounded_read_* files are private children process, cleanup and retained of the new module src/bounded_read/; main.rs declares only the parent, which re-exports by name what production code outside takes. Landed as 8f17ea6e82b80d74266aa1de4590649877b0d744 on origin/master (the Merger's carry of reviewed candidate a6991a66, byte-equal delta and message). Review pair r4 clean; FULL test-944f2a8e-4061-46f3-b0ba-ffbb45c49181 PASS 6/6 on the exact commit; focused test-7ddfc6af-945a-45e6-bc3c-167396844f5a PASS 241/0/2 in the named root on the landed commit; independent acceptance evaluation delegation-e4aabac8-658f-4de5-be31-77912cb5e6be passed 3/3. Closure evidence 0652d2f5c9d246cfadce9b53314e9cf1.",
+    "completed_at": "2026-12-09T01:53:01.188033Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
