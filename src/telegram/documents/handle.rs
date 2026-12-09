@@ -4,7 +4,7 @@
 // admission are checked on the handle that supplies every uploaded byte.
 
 use crate::paths::normalize_user_facing_path;
-use crate::telegram_documents::TelegramDocumentError;
+use crate::telegram::documents::TelegramDocumentError;
 use anyhow::Result;
 use std::path::{Path as FsPath, PathBuf};
 use std::{fs, io};

@@ -35,12 +35,12 @@ use crate::api::{api_json_rejection, run_blocking_api};
 use crate::codex::resolve_termal_data_dir;
 use crate::output_encoding::Json;
 use crate::state::AppState;
-use crate::telegram_clients::{TelegramApiClient, TelegramApiError};
-use crate::telegram_forwarding::clear_forward_next_assistant_message_session_id;
-use crate::telegram_runtime::{
+use crate::telegram::clients::{TelegramApiClient, TelegramApiError};
+use crate::telegram::forwarding::clear_forward_next_assistant_message_session_id;
+use crate::telegram::runtime::{
     TELEGRAM_DEFAULT_POLL_TIMEOUT_SECS, TelegramBotConfig, TelegramRelayStatusSnapshot,
 };
-use crate::telegram_state::{
+use crate::telegram::state::{
     TelegramBotState, clear_telegram_project_scoped_state, sanitize_telegram_log_detail,
 };
 use crate::wire::{

@@ -11,11 +11,11 @@ does not currently expose project digests or digest actions.
 */
 
 use crate::delegations::MAX_DELEGATION_PROMPT_BYTES;
-use crate::telegram_clients::{
+use crate::telegram::clients::{
     TelegramActionClient, TelegramCallbackQuery, TelegramCallbackResponder, TelegramChatMessage,
     TelegramMessageSender, TelegramPromptClient, TelegramUpdate,
 };
-use crate::telegram_digest::{
+use crate::telegram::digest::{
     TelegramIncomingCommand, edit_telegram_digest_message, parse_telegram_command_for_bot,
     parse_telegram_digest_callback_data, resolve_telegram_digest_callback_project,
     select_telegram_project, select_telegram_project_session, send_fresh_telegram_digest,
@@ -24,13 +24,13 @@ use crate::telegram_digest::{
     telegram_callback_action_error_text, telegram_command_mentions_other_bot, telegram_help_text,
     telegram_prompt_error_text,
 };
-use crate::telegram_forwarding::{
+use crate::telegram::forwarding::{
     apply_assistant_forwarding_plan, ensure_selected_session_forwarding_baseline,
     forward_relevant_assistant_messages, prepare_assistant_forwarding_for_telegram_prompt,
     resolve_telegram_project_prompt_session,
 };
-use crate::telegram_runtime::TelegramBotConfig;
-use crate::telegram_state::{
+use crate::telegram::runtime::TelegramBotConfig;
+use crate::telegram::state::{
     TelegramBotState, effective_telegram_chat_id, log_telegram_error,
     resolve_telegram_active_project_id, telegram_active_project_id,
 };

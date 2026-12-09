@@ -5,19 +5,19 @@ Tracks assistant text cursors, chunk retry state, footer delivery, and selected
 session baselines for Telegram-originated prompts.
 */
 
-use crate::telegram_clients::{
+use crate::telegram::clients::{
     TelegramDigestMessageSender, TelegramMessageSender, TelegramPromptClient,
     TelegramSessionFetchMessage, TelegramSessionReader, TelegramSessionStatus,
     termal_error_is_session_not_found,
 };
-use crate::telegram_digest::{
+use crate::telegram::digest::{
     edit_or_send_telegram_digest, find_latest_telegram_project_prompt_session,
     find_telegram_project_prompt_session, find_telegram_project_session, remember_telegram_digest,
     telegram_digest_hash,
 };
-use crate::telegram_messages::chunk_telegram_message_text;
-use crate::telegram_runtime::TelegramBotConfig;
-use crate::telegram_state::{
+use crate::telegram::messages::chunk_telegram_message_text;
+use crate::telegram::runtime::TelegramBotConfig;
+use crate::telegram::state::{
     TelegramAssistantForwardingCursor, TelegramBotState, log_telegram_error,
     resolve_telegram_active_project_id,
 };

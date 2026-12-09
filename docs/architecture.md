@@ -1709,17 +1709,19 @@ termal/
 |   |-- windows_launch.rs    # typed native launch, retained handles and separate job lease
 |   |-- workspace_queries.rs # workspace layout CRUD + agent command listing
 |   |-- workspace_watch/     # workspace file watcher threads
-|   |-- telegram_runtime.rs  # Telegram relay lifecycle and environment config
-|   |-- telegram_state.rs    # Telegram relay persisted state and redaction
-|   |-- telegram_clients.rs  # Telegram/TermAl API clients and wire DTOs
-|   |-- telegram_messages.rs # Telegram send-message chunking helpers
-|   |-- telegram_forwarding.rs # assistant reply forwarding state machine
-|   |-- telegram_digest.rs   # project/session digest rendering and command replies
-|   |-- telegram.rs          # Telegram update/callback/prompt handling
-|   |-- telegram_documents/  # session API: send a Markdown file to the linked chat
-|   |   |-- files.rs         # Markdown document path/type/size admission
-|   |   |-- handle.rs        # platform handle path and namespace checks
-|   |   |-- upload.rs        # multipart `sendDocument` upload + test seam
+|   |-- telegram/            # Telegram relay; mod.rs declares and re-exports its children
+|   |   |-- runtime.rs       # Telegram relay lifecycle and environment config
+|   |   |-- state.rs         # Telegram relay persisted state and redaction
+|   |   |-- clients.rs       # Telegram/TermAl API clients and wire DTOs
+|   |   |-- messages.rs      # Telegram send-message chunking helpers
+|   |   |-- forwarding.rs    # assistant reply forwarding state machine
+|   |   |-- digest.rs        # project/session digest rendering and command replies
+|   |   |-- updates.rs       # Telegram update/callback/prompt handling
+|   |   |-- settings.rs      # Telegram settings HTTP surface (config/status/test)
+|   |   |-- documents/       # session API: send a Markdown file to the linked chat
+|   |   |   |-- files.rs     # Markdown document path/type/size admission
+|   |   |   |-- handle.rs    # platform handle path and namespace checks
+|   |   |   |-- upload.rs    # multipart `sendDocument` upload + test seam
 |   |
 |   `-- tests/               # backend regression tests, split by domain
 |       |-- mod.rs           # shared fixtures: TestRecorder, HTTP test server, handle factories

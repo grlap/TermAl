@@ -11,7 +11,7 @@ and upload.
 
 Deliberately does not own: file admission rules (`files.rs`),
 the multipart upload (`upload.rs`), Telegram settings or the
-relay loop (`telegram_settings.rs`, `telegram_runtime.rs`). Nothing here runs
+relay loop (`telegram/settings.rs`, `telegram/runtime.rs`). Nothing here runs
 on its own: a document is sent only by an explicit call to this route.
 
 Secrets: the bot token is read from the OS credential store into
@@ -37,9 +37,9 @@ pub(crate) use self::{files::*, upload::*};
 use crate::output_encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;
-use crate::telegram_clients::{TelegramApiClient, TelegramApiError};
-use crate::telegram_settings::telegram_settings_file_guard;
-use crate::telegram_state::sanitize_telegram_log_detail;
+use crate::telegram::clients::{TelegramApiClient, TelegramApiError};
+use crate::telegram::settings::telegram_settings_file_guard;
+use crate::telegram::state::sanitize_telegram_log_detail;
 use crate::turns::LOCAL_REMOTE_ID;
 use anyhow::Result;
 #[cfg(test)]

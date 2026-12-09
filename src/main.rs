@@ -15,7 +15,7 @@ Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
 pub mod exports. The behavior is split across
 src/api.rs, src/state/, src/runtime.rs, src/turns.rs, src/remote.rs,
-src/orchestrators.rs, and the Telegram relay modules named below.
+src/orchestrators.rs, and the Telegram relay in src/telegram/.
 */
 
 #[global_allocator]
@@ -1619,8 +1619,13 @@ use app_boot::*;
 mod server_instance_lock;
 #[cfg(test)]
 use server_instance_lock::*;
-mod telegram_settings;
-use telegram_settings::*;
+mod telegram;
+#[cfg(test)]
+use telegram::*;
+use telegram::{
+    get_telegram_status, send_session_telegram_document, test_telegram_connection,
+    update_telegram_config,
+};
 mod agent_readiness;
 #[cfg(test)]
 use agent_readiness::*;
@@ -1690,29 +1695,6 @@ mod orchestrator_lifecycle;
 mod orchestrator_transitions;
 #[cfg(test)]
 use orchestrator_transitions::*;
-mod telegram_runtime;
-#[cfg(test)]
-use telegram_runtime::*;
-mod telegram_state;
-#[cfg(test)]
-use telegram_state::*;
-mod telegram_clients;
-#[cfg(test)]
-use telegram_clients::*;
-mod telegram_messages;
-#[cfg(test)]
-use telegram_messages::*;
-mod telegram_forwarding;
-#[cfg(test)]
-use telegram_forwarding::*;
-mod telegram_digest;
-#[cfg(test)]
-use telegram_digest::*;
-mod telegram;
-#[cfg(test)]
-use telegram::*;
-mod telegram_documents;
-use telegram_documents::*;
 
 /// Marks the listening socket as non-inheritable so child processes (agent
 /// runtimes) do not keep the server port locked after the parent exits.

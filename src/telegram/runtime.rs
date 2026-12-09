@@ -7,22 +7,22 @@ in-process relay supervision out of the update handling module.
 
 use crate::codex::resolve_termal_data_dir;
 use crate::state::AppState;
-use crate::telegram::handle_telegram_update;
-use crate::telegram_clients::{
+use crate::telegram::clients::{
     TelegramActionClient, TelegramCallbackResponder, TelegramPromptClient, TelegramUpdate,
 };
 #[cfg(not(test))]
-use crate::telegram_clients::{TelegramApiClient, TermalApiClient};
-use crate::telegram_forwarding::{sync_telegram_assistant_replies, sync_telegram_digest};
-use crate::telegram_state::{
+use crate::telegram::clients::{TelegramApiClient, TermalApiClient};
+use crate::telegram::forwarding::{sync_telegram_assistant_replies, sync_telegram_digest};
+use crate::telegram::state::{
     TelegramBotState, effective_telegram_chat_id, log_telegram_error,
     persist_telegram_update_cursor_after_update,
 };
 #[cfg(not(test))]
-use crate::telegram_state::{
+use crate::telegram::state::{
     load_telegram_bot_state, persist_dirty_telegram_state_after_poll_error,
     persist_telegram_bot_state, resolve_telegram_active_project_id, sanitize_telegram_log_detail,
 };
+use crate::telegram::updates::handle_telegram_update;
 use crate::wire::{TelegramLifecycle, TelegramUiConfig};
 use anyhow::Result;
 #[cfg(not(test))]

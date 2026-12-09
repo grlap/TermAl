@@ -8,7 +8,7 @@ built here because the crate's reqwest build has no `multipart` feature.
 
 Deliberately does not own: file admission (`files.rs`), link
 state or the HTTP route (`mod.rs`), or the shared JSON
-request/envelope decoding (`telegram_clients.rs`).
+request/envelope decoding (`telegram/clients.rs`).
 
 Secrets: the bot token stays inside `TelegramApiClient::api_base_url`. Errors
 that leave this module still carry that URL inside reqwest's text, so callers
@@ -18,7 +18,7 @@ them.
 Provenance: new module; nothing was moved here from another file.
 */
 
-use crate::telegram_clients::{TelegramApiClient, decode_telegram_api_response};
+use crate::telegram::clients::{TelegramApiClient, decode_telegram_api_response};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use uuid::Uuid;

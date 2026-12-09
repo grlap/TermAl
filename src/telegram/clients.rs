@@ -6,9 +6,9 @@ responses, keeping transport details separate from update handling.
 */
 
 use crate::remote_ssh::encode_uri_component;
-use crate::telegram_runtime::TELEGRAM_API_BASE_URL;
+use crate::telegram::runtime::TELEGRAM_API_BASE_URL;
 #[cfg(not(test))]
-use crate::telegram_runtime::TELEGRAM_GET_UPDATES_LIMIT;
+use crate::telegram::runtime::TELEGRAM_GET_UPDATES_LIMIT;
 use crate::wire::ProjectDigestResponse;
 #[cfg(not(test))]
 use crate::wire::StateResponse;
@@ -191,7 +191,7 @@ impl TelegramApiClient {
 
 /// Decodes one Telegram Bot API response envelope. Shared by the JSON request
 /// path above and the multipart document upload in
-/// `telegram_documents/upload.rs`.
+/// `documents/upload.rs`.
 pub(crate) fn decode_telegram_api_response<T: DeserializeOwned>(
     method: &str,
     response: BlockingHttpResponse,

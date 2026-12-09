@@ -6,9 +6,9 @@ and token redaction used by runtime/client error paths.
 */
 
 use crate::orchestrators::is_false;
-use crate::telegram_forwarding::clear_forward_next_assistant_message_session_id;
-use crate::telegram_runtime::TelegramBotConfig;
-use crate::telegram_settings::{
+use crate::telegram::forwarding::clear_forward_next_assistant_message_session_id;
+use crate::telegram::runtime::TelegramBotConfig;
+use crate::telegram::settings::{
     harden_telegram_bot_file_permissions, telegram_settings_file_guard, write_telegram_bot_file,
 };
 use anyhow::{Context, Result};

@@ -29,7 +29,7 @@ use crate::state::mutex::StateMutex;
 use crate::state::persist_delta::PersistRequest;
 use crate::state::readiness::AgentReadinessCache;
 use crate::state::remote_delta_replay::{RemoteDeltaHydrationKey, RemoteDeltaReplayCache};
-use crate::telegram_runtime::TelegramRelayRuntime;
+use crate::telegram::TelegramRelayRuntime;
 use crate::test_run::TestRunPhaseTraces;
 #[cfg(test)]
 use crate::test_temp_root::TestTempRoot;

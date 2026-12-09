@@ -17,8 +17,8 @@ Provenance: new module; nothing was moved here from another file.
 */
 
 use crate::paths::normalize_user_facing_path;
-use crate::telegram_documents::TelegramDocumentError;
-use crate::telegram_documents::handle::{
+use crate::telegram::documents::TelegramDocumentError;
+use crate::telegram::documents::handle::{
     open_telegram_document, refuse_telegram_document_namespace, telegram_document_file_error,
     telegram_document_is_reparse, validate_telegram_document_handle,
 };
