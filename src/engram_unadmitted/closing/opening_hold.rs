@@ -80,9 +80,9 @@ impl EngramClosingFocusHold {
 /// once it is acknowledged. A name acknowledged earlier stays one while a
 /// later call for the same item runs, and so does a newer name of the same
 /// claim that another call installed and returned from while an older call
-/// is still in flight: each call hides only the name it installed. Whether the item's authority is ready
-/// for an opening is not asked here: it may settle before the closing read,
-/// and the publication decides it.
+/// is still in flight: each call hides only the name it installed. Whether
+/// the item's authority is ready for an opening is not asked here: it may
+/// settle before the closing read, and the publication decides it.
 pub(crate) fn engram_session_named_another_root(
     inner: &StateInner,
     session_id: &str,

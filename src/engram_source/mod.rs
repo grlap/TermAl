@@ -109,14 +109,14 @@ pub(crate) use self::roots::{
     acceptance_evaluation_token_in_flight_context_locked,
     acknowledge_engram_source_root_notices_locked, apply_engram_named_root_selection_locked,
     engram_end_orphaned_work_source_roots, engram_evaluation_source_root,
-    engram_named_predecessor_status, engram_named_selection_capture_pending,
-    engram_source_root_common_dir, engram_source_root_display,
-    engram_source_root_evaluation_notice_locked, engram_source_root_unconfirmed_line,
-    engram_source_root_withheld_line, engram_turn_capture_pending,
-    engram_work_source_root_for_claim, engram_work_source_root_for_work,
-    finish_engram_named_root_selection_locked, name_engram_source_root,
-    refresh_engram_source_root_notices_locked, refresh_engram_source_root_prompt_locked,
-    settle_engram_named_predecessor_locked,
+    engram_named_predecessor_status, engram_named_root_selection_applicable_locked,
+    engram_named_selection_capture_pending, engram_source_root_common_dir,
+    engram_source_root_display, engram_source_root_evaluation_notice_locked,
+    engram_source_root_unconfirmed_line, engram_source_root_withheld_line,
+    engram_turn_capture_pending, engram_work_source_root_for_claim,
+    engram_work_source_root_for_work, finish_engram_named_root_selection_locked,
+    name_engram_source_root, refresh_engram_source_root_notices_locked,
+    refresh_engram_source_root_prompt_locked, settle_engram_named_predecessor_locked,
 };
 pub(crate) use self::sightings::EngramSourceSightingOwner;
 

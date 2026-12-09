@@ -704,8 +704,8 @@ impl AppState {
                 // The prompt was saved and the state lock released before
                 // this dispatch. Another drain of the destination's queue,
                 // such as the end of a wait for its closing read, may have
-                // started that very prompt in between: the transition is
-                // delivered, and the pass goes on.
+                // started that very prompt in between: the transition has
+                // started, and the pass goes on.
                 if self.orchestrator_prompt_was_started(&destination_session_id, &prompt_id) {
                     return Ok(true);
                 }

@@ -12,6 +12,7 @@
 // enqueued without a hold behave exactly as before. New module beside
 // session/interaction.rs and turn_dispatch.rs.
 
+use crate::acceptance::retire_unsaved_named_root_continuation_on_record;
 use crate::api::TurnDispatchDeliveryOutcome;
 #[cfg(test)]
 use crate::engram_budget::EngramBudgetClock;
@@ -270,6 +271,9 @@ enum QueuedPromptDurabilitySettlement {
     Acknowledged,
     /// The acknowledgement failed; the entry stays held with this reason.
     Failed(String),
+    /// The acknowledgement failed for a host-owned named-root continuation,
+    /// which left the queue with a transcript notice of this reason.
+    Retired(String),
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -416,14 +420,38 @@ impl AppState {
                 // No hold, or a later one: this outcome settles nothing.
                 _ => QueuedPromptDurabilitySettlement::Stale,
             };
-            match settlement {
+            // A failed hold waits for its sender to cancel the entry. A
+            // host-owned continuation has no sender, so it would hold every
+            // later prompt of the session behind it: it leaves the queue.
+            let settlement = match settlement {
+                QueuedPromptDurabilitySettlement::Failed(reason)
+                    if record
+                        .engram
+                        .named_root_continuations
+                        .contains_key(prompt_id) =>
+                {
+                    QueuedPromptDurabilitySettlement::Retired(reason)
+                }
+                settlement => settlement,
+            };
+            match &settlement {
                 QueuedPromptDurabilitySettlement::Stale => return,
                 QueuedPromptDurabilitySettlement::Orphaned => {
                     record.queued_prompt_durability_holds.remove(prompt_id);
                 }
                 QueuedPromptDurabilitySettlement::Acknowledged
                 | QueuedPromptDurabilitySettlement::Changed
-                | QueuedPromptDurabilitySettlement::Failed(_) => {}
+                | QueuedPromptDurabilitySettlement::Failed(_)
+                | QueuedPromptDurabilitySettlement::Retired(_) => {}
+            }
+            if let QueuedPromptDurabilitySettlement::Retired(reason) = &settlement {
+                let message_id = inner.next_message_id();
+                let record = inner
+                    .session_mut_by_index(index)
+                    .expect("session index should be valid");
+                retire_unsaved_named_root_continuation_on_record(
+                    record, prompt_id, reason, message_id,
+                );
             }
             if let Err(error) = self.commit_locked(&mut inner) {
                 eprintln!(
@@ -450,6 +478,17 @@ impl AppState {
             QueuedPromptDurabilitySettlement::Failed(reason) => eprintln!(
                 "queued prompt durability> `{prompt_id}` in session `{session_id}` stays held: {reason}"
             ),
+            QueuedPromptDurabilitySettlement::Retired(reason) => {
+                eprintln!(
+                    "queued prompt durability> retired named-root continuation `{prompt_id}` in session `{session_id}`: {reason}"
+                );
+                #[cfg(test)]
+                test_queued_prompt_settlement_boundary("retired");
+                // The prompts it held back are free to run.
+                self.dispatch_released_queued_prompt(session_id, prompt_id);
+                #[cfg(test)]
+                test_queued_prompt_settlement_boundary("released");
+            }
             QueuedPromptDurabilitySettlement::Stale
             | QueuedPromptDurabilitySettlement::Orphaned => {}
         }
@@ -458,7 +497,7 @@ impl AppState {
     /// The ordinary drain a released hold dispatches. It never passes a
     /// paused queue: a Resume that met the head held was refused, so the
     /// paused queue waits for the next explicit Resume.
-    fn dispatch_released_queued_prompt(&self, session_id: &str, prompt_id: &str) {
+    pub(crate) fn dispatch_released_queued_prompt(&self, session_id: &str, prompt_id: &str) {
         match self.dispatch_next_queued_turn_with_prompt(session_id, false) {
             Ok(Some(started)) => {
                 if let TurnDispatchDeliveryOutcome::Rejected(error) =

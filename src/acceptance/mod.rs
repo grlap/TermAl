@@ -67,14 +67,18 @@ pub(crate) use self::evidence_selection::AcceptanceSelectedEvidence;
 pub(crate) use self::named_root_sighting::{
     EngramNamedRootContinuation, EngramNamedRootContinuationKind, EngramNamedRootSettledKey,
     EngramNamingInFlightEntry, EngramNamingWorkInFlightGuard, EngramRootNamedInTurn,
-    NamedRootContinuationDrainContext, NamedRootContinuationLockedGate,
-    NamedRootContinuationOffLockStep, engram_has_ready_named_root_continuation_for_boot,
+    NamedRootContinuationDrainContext, NamedRootContinuationDropCause,
+    NamedRootContinuationDropOutcome, NamedRootContinuationLockedGate,
+    NamedRootContinuationOffLockStep, RetiredNamedRootContinuationQueue,
+    engram_has_ready_named_root_continuation_for_boot,
     engram_has_settled_named_root_continuation_wait,
     engram_named_root_continuation_authority_unresolved_locked,
     engram_named_root_continuation_matches_local_locked, engram_named_root_continuation_waiting,
+    engram_named_root_naming_continuation_notice,
     ensure_named_root_continuation_opening_binding_locked,
     prune_invalid_named_root_continuations_for_work_locked, record_engram_root_named_in_turn,
-    record_settled_named_root_continuation,
+    record_settled_named_root_continuation, retire_named_root_continuations_for_association_reset,
+    retire_unsaved_named_root_continuation_on_record,
 };
 pub(crate) use self::retired_checks::{
     AcceptanceRetiredCheckReceipt, AcceptanceRetiredCheckSnapshot,

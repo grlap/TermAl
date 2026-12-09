@@ -1131,7 +1131,50 @@ happens elsewhere. The agent therefore names the item's worktree once with
   rather than evicting one or promising a slot or successful retry.
 - **When it takes effect.** At the session's next turn: the turn
   running when the name is given keeps the root it began with, and its tests
-  and basis are not moved.
+  and basis are not moved. When the name is given during an observed turn
+  that did not open in it, for the session's only focused held claim, the
+  host starts a turn in the named root itself: it queues one host-owned
+  prompt behind whatever the session's queue already holds, and the
+  naming's answer says so. The agent then ends its turn and needs neither a
+  prompt from the user nor a wake from a peer. Prompts queued earlier run
+  first, so the host's prompt opens a turn in the named root after them,
+  not necessarily the very next one, and says there that the named root is
+  in effect; where the turn is measured is said by the turn's own
+  source-basis line, as for any turn. It is the same one-shot continuation
+  an acceptance evaluation requested in the naming turn uses, so such a
+  request adds no second one. A newer name or a cleared one removes it
+  without a notice of its own, since that naming's answer speaks for it,
+  and a paused queue keeps it until Resume. Otherwise the host retires it
+  without starting a turn, and the session's next prompt then opens its
+  next turn, in these cases, each of which says so:
+  - what it was queued for no longer holds for the session when it comes
+    up for dispatch, for example the claim was released or is no longer
+    the only focused one (transcript notice, except for a session that is
+    hidden, archived, stopping, deleting its observation or being reset);
+  - the live focused claim or the opening in the named root could not be
+    verified (transcript notice with the reason);
+  - the session's binding or root changed after the naming, so the next
+    opening would not install the staged name (transcript notice that says
+    to name the root again);
+  - the prompt could not be confirmed saved, or its hand-off record could
+    not be requested or confirmed saved (transcript notice with the reason;
+    the prompts it held back run, a paused queue at its Resume; the
+    retirement holds for the running host even when it cannot itself be
+    saved);
+  - the session's Engram association ended (one line, carried into the
+    session's next prompt, that names every continuation retired). A
+    continuation already promoted then is no longer in the queue; it stays
+    one-shot, so a host shutdown before it reaches the runtime retires it
+    as it does without the reset, and never queues it again.
+
+  A name that queues nothing leaves the next turn to the session's next
+  prompt, and its answer mentions no continuation: one given between turns
+  or while runtime observation is off, also when it was switched off during
+  that turn, for a claim that is not the session's only focused held claim,
+  again in a turn that already opened in it, by a delegated child or a
+  session that is not local, or in a session that is neither active nor
+  waiting for an approval. Runtime observation switched off after the
+  continuation was queued does not remove it.
 - **What moves to the root.** A turn on that claim takes its closing basis
   there; a recognised test is attributed to the claim only when it ran in
   the root (the command is still read from the session's workdir, where its
@@ -1566,7 +1609,14 @@ happens elsewhere. The agent therefore names the item's worktree once with
   session already had, and its prompt carries the notice that no future
   source root was installed. A refusal of the ended turn because its own
   claim had ended is carried into the next prompt as well; a report whose
-  preparation finally failed is recorded in the transcript only.
+  preparation finally failed is recorded in the transcript only. When the
+  session named the focused item's root in the ended turn itself, nothing
+  is published either, because that name waits for its own next opening;
+  the notice then says that the session has already named that root and
+  needs no second naming, that the first opening after the naming installs
+  it if the session's binding and root are still the ones the naming
+  replaced, and that no capture is promised until its authority is
+  confirmed.
   The wait also ends when a closing pass fails before any pass has found the
   focus moved, when the closing job is terminal or gone, while a naming owns
   the binding unless the ended turn's publication is already under way, and
@@ -1579,14 +1629,15 @@ happens elsewhere. The agent therefore names the item's worktree once with
   orchestrator transition to a session whose opening waits stays queued
   until the wait ends; a pause on that session's queue continues to block
   the transition afterwards. A transition prompt that the end of a wait
-  starts before the orchestrator's own dispatch reaches it is delivered, and
-  the orchestrator's pass goes on. A session with no other acknowledged named root
-  never waits, and no opening waits on the runtime's reader. A new name that
-  a naming call still in flight has installed is not acknowledged until that
-  call returns, whichever other call for the same item is still running; a
-  name acknowledged earlier stays so while a later naming call for the same
-  item runs, and a call still in flight never hides a newer name of the same
-  claim that another call installed and returned from.
+  starts before the orchestrator's own dispatch reaches it has started, and
+  the orchestrator's pass goes on. A session with no other acknowledged
+  named root never waits, and no opening waits on the runtime's reader. A
+  new name that a naming call still in flight has installed is not
+  acknowledged until that call returns, whichever other call for the same
+  item is still running; a name acknowledged earlier stays so while a later
+  naming call for the same item runs, and a call still in flight never
+  hides a newer name of the same claim that another call installed and
+  returned from.
   A forward work-revision change can also refresh a later opening when the
   work, run, root execution, claim and claim fence are unchanged. This path
   requires settled authority and the same acknowledged named root and

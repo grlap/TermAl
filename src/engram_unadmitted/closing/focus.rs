@@ -9,7 +9,8 @@ use crate::engram_check::engram_exact_path_key;
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_held_claims::{EngramBindingPreference, EngramHeldClaims};
 use crate::engram_host_adapter::{
-    EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding, parse_engram_result,
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding,
+    EngramSessionState, parse_engram_result,
 };
 use crate::engram_named_root::{
     EngramNamedRootKind, EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture,
@@ -639,15 +640,65 @@ fn closing_focus_is_on_own_item(
         .is_some_and(|own| own.work_id == focused.work_id)
 }
 
+/// What the closing read of a turn whose focus moved left for the session's
+/// next opening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EngramFocusNoticeRemedy {
+    /// The focused item's association was published for a later opening.
+    Refreshed,
+    /// Nothing was published, and the session has itself named the focused
+    /// item's root: that name waits for its own next opening.
+    NameStaged,
+    /// Nothing was published and no name of the focused item waits.
+    NotInstalled,
+}
+
+impl EngramFocusNoticeRemedy {
+    /// The remedy of a closing read that published the focus (`refreshed`)
+    /// or did not, for a session whose staged name is for `focused` or not.
+    pub(crate) fn of(
+        engram: &EngramSessionState,
+        store: &EngramAuthorityStoreKey,
+        focused: &EngramControlWorkBinding,
+        refreshed: bool,
+    ) -> Self {
+        if refreshed {
+            return Self::Refreshed;
+        }
+        let staged = engram
+            .pending_naming_selection
+            .as_ref()
+            .is_some_and(|selection| {
+                selection.applied_in_generation.is_none()
+                    && selection.store == *store
+                    && selection.binding.work_id == focused.work_id
+                    && selection.binding.claim_id == focused.claim_id
+                    && selection.binding.claim_fence == focused.claim_fence
+                    && matches!(&selection.root, EngramNamedRootState::Bound { .. })
+            });
+        if staged {
+            Self::NameStaged
+        } else {
+            Self::NotInstalled
+        }
+    }
+}
+
 pub(crate) fn runtime_observation_focus_notice(
     turn: &str,
     named_work: Option<&str>,
-    refreshed: bool,
+    remedy: EngramFocusNoticeRemedy,
 ) -> String {
-    let remedy = if refreshed {
-        "The session's source association was refreshed for a later opening. Start another ordinary turn; that earlier turn remains uncaptured."
-    } else {
-        "No future source root was installed. Name that work's root for a later turn, then continue; no capture is promised until its authority is confirmed."
+    let remedy = match remedy {
+        EngramFocusNoticeRemedy::Refreshed => {
+            "The session's source association was refreshed for a later opening. Start another ordinary turn; that earlier turn remains uncaptured."
+        }
+        EngramFocusNoticeRemedy::NameStaged => {
+            "This session has already named that work's root, and it needs no second naming: the first opening after the naming installs it if the session's binding and root are still the ones the naming replaced, and a turn's own source-basis line says where it is measured. No capture is promised until its authority is confirmed. That earlier turn remains uncaptured."
+        }
+        EngramFocusNoticeRemedy::NotInstalled => {
+            "No future source root was installed. Name that work's root for a later turn, then continue; no capture is promised until its authority is confirmed."
+        }
     };
     focus_notice_with(turn, named_work, remedy)
 }

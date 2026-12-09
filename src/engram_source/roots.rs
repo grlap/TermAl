@@ -14,8 +14,8 @@
 // New file.
 
 use crate::acceptance::{
-    EngramNamingWorkInFlightGuard, prune_invalid_named_root_continuations_for_work_locked,
-    record_engram_root_named_in_turn,
+    EngramNamingWorkInFlightGuard, engram_named_root_naming_continuation_notice,
+    prune_invalid_named_root_continuations_for_work_locked, record_engram_root_named_in_turn,
 };
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::capture_lifetime::CaptureLifetime;
@@ -3429,6 +3429,31 @@ impl AppState {
         let notice = match engram_retained_runs_notice_locked(&inner, &store, &claim.work_id) {
             Some(retained) => format!("{notice} {retained}"),
             None => notice,
+        };
+        drop(inner);
+        // A name given during a turn that did not open in it takes effect at
+        // the next turn. The host queues that turn itself, so the agent needs
+        // neither a prompt from the user nor a wake from a peer, and the
+        // turn's own prompt says the root is in effect. The queue stays
+        // parked while this naming is in flight and is woken as it returns.
+        let notice = if root.is_some() {
+            let another_held_focused = held
+                .items
+                .iter()
+                .any(|other| other.focused && other.claim_id != claim.claim_id);
+            let continuation = self.queue_named_root_opening_continuation(
+                session_id,
+                &store,
+                &claim,
+                another_held_focused,
+                generation,
+            );
+            format!(
+                "{notice}{}",
+                engram_named_root_naming_continuation_notice(continuation)
+            )
+        } else {
+            notice
         };
         Ok(EngramSourceRootResponse {
             work_ref: claim.short_ref,

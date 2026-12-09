@@ -18,9 +18,10 @@ use crate::engram_unadmitted::capture::{
     engram_recorded_closing_baseline, unadmitted_observation_timestamp,
 };
 use crate::engram_unadmitted::closing::{
-    closing_focus_moved, closing_focus_publication_allowed, mark_closing_focus_publishing,
-    retire_closing_focus_worker, runtime_observation_deferred_focus_notice,
-    runtime_observation_focus_notice, runtime_observation_scope_changed,
+    EngramFocusNoticeRemedy, closing_focus_moved, closing_focus_publication_allowed,
+    mark_closing_focus_publishing, retire_closing_focus_worker,
+    runtime_observation_deferred_focus_notice, runtime_observation_focus_notice,
+    runtime_observation_scope_changed,
 };
 use crate::engram_unadmitted::delivery::{
     ENGRAM_IDEMPOTENCY_CONFLICT_CODE, EngramRuntimeObservationDelivery,
@@ -858,7 +859,12 @@ impl AppState {
                     let notice = runtime_observation_focus_notice(
                         &expected.trace.host_turn_ref,
                         focus_label.as_deref(),
-                        refreshed,
+                        EngramFocusNoticeRemedy::of(
+                            state,
+                            &expected.scope.store,
+                            &binding,
+                            refreshed,
+                        ),
                     );
                     state.set_pending_source_root_line(notice.clone());
                     notice

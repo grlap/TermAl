@@ -16,6 +16,8 @@ fn uuid_control_work_binding(seed: u128, revision: i64) -> EngramControlWorkBind
 }
 
 struct ContinuationPersistControl {
+    fail_durability: AtomicBool,
+    fail_write_ahead: AtomicBool,
     hold_after_write_ahead: AtomicBool,
     write_ahead_persisted: AtomicBool,
     held_delta_tx: Mutex<Option<mpsc::Sender<()>>>,
@@ -26,6 +28,8 @@ impl ContinuationPersistControl {
         let (tx, rx) = mpsc::channel::<PersistRequest>();
         state.persist_tx = tx;
         let control = Arc::new(Self {
+            fail_durability: AtomicBool::new(false),
+            fail_write_ahead: AtomicBool::new(false),
             hold_after_write_ahead: AtomicBool::new(false),
             write_ahead_persisted: AtomicBool::new(false),
             held_delta_tx: Mutex::new(None),
@@ -46,6 +50,28 @@ impl ContinuationPersistControl {
                     if shutdown {
                         fences.fail(PersistFenceError::WorkerStopped);
                         break;
+                    }
+                    let fail_durability = worker_control.fail_durability.load(Ordering::SeqCst);
+                    let fail_write_ahead = worker_control.fail_write_ahead.load(Ordering::SeqCst);
+                    if fail_durability || fail_write_ahead {
+                        // The writer reports that it could not confirm a
+                        // queued prompt, or its hand-off record, saved;
+                        // every other fence proceeds.
+                        let (failed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut fences.pending)
+                            .into_iter()
+                            .partition(|fence| match fence.target {
+                                PersistFenceTarget::QueuedPromptDurability { .. } => {
+                                    fail_durability
+                                }
+                                PersistFenceTarget::PromptDeliveryWriteAhead { .. } => {
+                                    fail_write_ahead
+                                }
+                                _ => false,
+                            });
+                        fences.pending = kept;
+                        for fence in failed {
+                            fence.finish(Err(PersistFenceError::Deadline));
+                        }
                     }
                     if worker_control.hold_after_write_ahead.load(Ordering::SeqCst)
                         && worker_control.write_ahead_persisted.load(Ordering::SeqCst)
@@ -185,6 +211,22 @@ impl ContinuationFixture {
         fixture
     }
 
+    /// Switches the project's runtime observation, as its settings would.
+    fn set_runtime_observation(&self, enabled: bool) {
+        let mut inner = self.turn.state.inner.lock().unwrap();
+        let index = inner
+            .find_session_index(&self.turn.session_id)
+            .expect("fixture session");
+        let project_id = inner.sessions[index].session.project_id.clone();
+        inner
+            .projects
+            .iter_mut()
+            .find(|project| Some(&project.id) == project_id.as_ref())
+            .and_then(|project| project.engram.as_mut())
+            .expect("fixture engram settings")
+            .execution_observability = enabled;
+    }
+
     fn wait_for_queued_durability_settled(&self) {
         if let Some(rx) = self.durability_settled_rx.lock().unwrap().take() {
             phase_sync::receive(&rx, "queued continuation durability settlement");
@@ -277,17 +319,31 @@ impl ContinuationFixture {
         dir
     }
 
+    /// Names the root. A naming given during a turn queues the host's
+    /// continuation itself; its durability settlement is then the one
+    /// `wait_for_queued_durability_settled` waits for.
     fn name_root(&self, work_id: &str, path: Option<&FsPath>) -> EngramSourceRootResponse {
-        self.turn
-            .state
-            .name_engram_source_root(
-                &self.turn.session_id,
-                EngramSourceRootRequest {
-                    work: work_id.to_owned(),
-                    path: path.map(|path| Some(path.to_string_lossy().into_owned())),
-                },
-            )
-            .expect("source-root naming should succeed")
+        let (tx, rx) = mpsc::channel();
+        TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| {
+            *slot.borrow_mut() = Some(Arc::new(move |phase| {
+                if phase == "released" {
+                    let _ = tx.send(());
+                }
+            }));
+        });
+        let result = self.turn.state.name_engram_source_root(
+            &self.turn.session_id,
+            EngramSourceRootRequest {
+                work: work_id.to_owned(),
+                path: path.map(|path| Some(path.to_string_lossy().into_owned())),
+            },
+        );
+        let consumed =
+            TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| slot.borrow_mut().take().is_none());
+        if consumed {
+            *self.durability_settled_rx.lock().unwrap() = Some(rx);
+        }
+        result.expect("source-root naming should succeed")
     }
 
     fn request_evaluation(
@@ -566,9 +622,15 @@ fn real_naming_turn_pending_advances_through_host_continuation_and_admits_evalua
     let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
     let named_root = named.root.clone().expect("named root path");
     assert!(named.generation > 0);
+    assert!(
+        named.notice.contains("queued a one-shot host continuation"),
+        "{}",
+        named.notice
+    );
 
     // Same-turn acceptance request hits 409 named_root_turn_pending, starts no
-    // evaluator, makes zero sighting reads, and queues ONE host continuation.
+    // evaluator, makes zero sighting reads, and finds the ONE host continuation
+    // the naming queued.
     let held_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
     let first_error = fixture.refuse_evaluation(
         &fixture.work_ref,
@@ -585,9 +647,7 @@ fn real_naming_turn_pending_advances_through_host_continuation_and_admits_evalua
     assert_eq!(first_error.status, StatusCode::CONFLICT);
     assert!(
         first_error.message.contains("(named_root_turn_pending)")
-            && first_error
-                .message
-                .contains("queued a one-shot host continuation"),
+            && first_error.message.contains("already queued"),
         "{}",
         first_error.message
     );
@@ -1053,6 +1113,21 @@ fn changed_expired_or_unfocused_claim_does_not_authorize_or_dispatch_old_continu
             assert!(record.queued_prompts.is_empty());
             assert!(record.engram.named_root_continuations.is_empty());
             assert_eq!(record.session.status, SessionStatus::Idle);
+            // The naming's answer said a continuation was queued, so the
+            // transcript says that the host retired it and starts no turn.
+            assert!(
+                record.session.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Text {
+                        author: Author::System,
+                        text,
+                        ..
+                    } if text.contains("was dropped without running")
+                        && text.contains("no longer holds for this session")
+                        && text.contains("starts no turn")
+                )),
+                "a retired opening continuation leaves a transcript notice"
+            );
         });
     }
 
@@ -1111,7 +1186,13 @@ fn changed_expired_or_unfocused_claim_does_not_authorize_or_dispatch_old_continu
             .begin("Turn 1 when Engram focus is on an unclaimed item.");
         let turn1_ref = observed_turn_ref(&fixture.turn);
         let wt = fixture.add_clean_worktree("wt-unclaimed-focus");
-        let _named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        let named = fixture.name_root(&fixture.binding.work_id, Some(&wt));
+        assert!(
+            !named.notice.contains("host continuation"),
+            "{}",
+            named.notice
+        );
+        assert!(fixture.turn.record(|r| r.queued_prompts.is_empty()));
         let unfocused_json = ContinuationFixture::held_json_for(std::slice::from_ref(&claim));
         let err = fixture.refuse_evaluation(
             &fixture.work_ref,
@@ -1184,8 +1265,12 @@ fn changed_expired_or_unfocused_claim_does_not_authorize_or_dispatch_old_continu
         let turn1_ref = observed_turn_ref(&fixture.turn);
         let wt_a = fixture.add_clean_worktree("wt-focus-a");
         let wt_b = fixture.add_clean_worktree("wt-unfocus-b");
-        let _named_b = fixture.name_root(&binding_b.work_id, Some(&wt_b));
-        let _named_a = fixture.name_root(&fixture.binding.work_id, Some(&wt_a));
+        let named_b = fixture.name_root(&binding_b.work_id, Some(&wt_b));
+        assert!(
+            !named_b.notice.contains("host continuation"),
+            "{}",
+            named_b.notice
+        );
         let held_json =
             ContinuationFixture::held_json_for(&[claim_a.clone(), claim_b_unfocused.clone()]);
 
@@ -1208,11 +1293,15 @@ fn changed_expired_or_unfocused_claim_does_not_authorize_or_dispatch_old_continu
         );
         assert!(fixture.turn.record(|r| r.queued_prompts.is_empty()));
 
+        // The focused claim's naming queues its continuation; its evaluation
+        // request of the same turn adds no second one.
+        let _named_a = fixture.name_root(&fixture.binding.work_id, Some(&wt_a));
+        assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
         let err_a = fixture.refuse_evaluation(
             &fixture.work_ref,
             &fixture.binding,
             held_json,
-            "focused A refuses and queues continuation",
+            "focused A refuses and finds its continuation queued",
         );
         assert_eq!(
             err_a.kind,
@@ -1248,12 +1337,15 @@ fn changed_expired_or_unfocused_claim_does_not_authorize_or_dispatch_old_continu
 
 #[test]
 fn superseded_or_cleared_named_root_invalidates_queued_continuation() {
-    // Subcase A: naming a newer root supersedes and prunes the old continuation.
+    // Subcase A: naming a newer root supersedes and prunes the old
+    // continuation; the one left is the newer name's own, and the next turn
+    // opens in that root.
     {
         let fixture = ContinuationFixture::new("superseded-root-prunes");
         let claim = fixture.focused_claim();
         fixture.set_held_claims(vec![claim.clone()]);
         fixture.turn.begin("Turn 1 before root rename.");
+        let turn1_ref = observed_turn_ref(&fixture.turn);
         let wt1 = fixture.add_clean_worktree("wt-first");
         let wt2 = fixture.add_clean_worktree("wt-second");
         let named1 = fixture.name_root(&fixture.binding.work_id, Some(&wt1));
@@ -1262,22 +1354,38 @@ fn superseded_or_cleared_named_root_invalidates_queued_continuation() {
             &fixture.work_ref,
             &fixture.binding,
             held_json,
-            "same-turn request queues gen 1 continuation",
+            "same-turn request finds the gen 1 continuation",
         );
         assert_eq!(fixture.turn.record(|r| r.queued_prompts.len()), 1);
+        fixture.wait_for_queued_durability_settled();
 
         let named2 = fixture.name_root(&fixture.binding.work_id, Some(&wt2));
         assert!(named2.generation > named1.generation);
         fixture.turn.record(|record| {
-            assert!(
-                record.queued_prompts.is_empty(),
+            assert_eq!(
+                record.queued_prompts.len(),
+                1,
                 "superseded root must immediately prune old continuation"
             );
-            assert!(record.engram.named_root_continuations.is_empty());
+            let continuations: Vec<_> = record.engram.named_root_continuations.values().collect();
+            assert_eq!(continuations.len(), 1);
+            assert_eq!(continuations[0].generation, named2.generation);
         });
+        fixture.wait_for_queued_durability_settled();
         fixture.turn.end();
-        fixture.wait_for_idle_worker();
-        fixture.assert_no_provider_prompt_dispatched();
+        let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+        let _ = fixture.receive_next_prompt("continuation of the newer name");
+        fixture.turn.record(|record| {
+            let source_root = record
+                .engram
+                .unadmitted_active_turn
+                .as_ref()
+                .and_then(|trace| trace.opening_root.as_ref())
+                .and_then(|opening| opening.source_root.as_ref())
+                .expect("the next turn opens in a named root");
+            assert_eq!(Some(&source_root.root), named2.root.as_ref());
+            assert_eq!(source_root.generation, named2.generation);
+        });
     }
 
     // Subcase B: clearing the named root invalidates and prunes the continuation.
@@ -1790,6 +1898,9 @@ fn nonfinal_observation_persist_failure_rolls_back_waiting_continuation_state() 
         held_json,
         "same-turn evaluation queues waiting continuation",
     );
+    // The writer is stopped below: the continuation must be known saved
+    // first, or its save check fails and the host retires it.
+    fixture.wait_for_queued_durability_settled();
 
     // Seed a two-envelope pending observation report for Turn 1 and inject a
     // persistence failure on the FIRST (non-final) envelope so continuation_released
@@ -2307,7 +2418,7 @@ fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_drop
                 &mut bypass_intact,
                 &mut activation_edited,
                 true,
-                None,
+                NamedRootContinuationDropCause::Stale,
             );
         assert_eq!(
             outcome,
@@ -2927,6 +3038,36 @@ fn boot_gives_continuation_single_startup_owner_so_human_successor_never_strands
     });
 }
 
+/// Promotes the continuation at the head of the queue and leaves it handing
+/// off, before its prompt is sent to the runtime. Returns its prompt id and
+/// the started turn.
+fn promote_the_queued_continuation_unsent(
+    fixture: &ContinuationFixture,
+) -> (String, StartedQueuedTurn) {
+    let cont_prompt_id = fixture.turn.record_mut(|record| {
+        let id = record.queued_prompts[0].pending_prompt.id.clone();
+        record.session.status = SessionStatus::Idle;
+        record.engram.unadmitted_active_turn = None;
+        for cont in record.engram.named_root_continuations.values_mut() {
+            cont.wait_for_turn_ref = None;
+        }
+        for delivery in record.prompt_deliveries.values_mut() {
+            delivery.disposition = PromptDeliveryDisposition::HandingOff;
+            delivery.write_ahead_acknowledged = true;
+        }
+        id
+    });
+    let started = fixture
+        .turn
+        .state
+        .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+        .unwrap()
+        .expect("continuation promotes after acknowledged write-ahead");
+    assert!(started.is_named_root_continuation);
+    assert_eq!(started.queued.pending_prompt.id, cont_prompt_id);
+    (cont_prompt_id, started)
+}
+
 #[test]
 fn graceful_shutdown_retires_promoted_continuation_instead_of_restoring_unscoped_prompt() {
     let fixture = ContinuationFixture::new("graceful-shutdown-retires-continuation");
@@ -2947,30 +3088,9 @@ fn graceful_shutdown_retires_promoted_continuation_instead_of_restoring_unscoped
     );
     fixture.wait_for_queued_durability_settled();
 
-    let cont_prompt_id = fixture.turn.record_mut(|record| {
-        let id = record.queued_prompts[0].pending_prompt.id.clone();
-        record.session.status = SessionStatus::Idle;
-        record.engram.unadmitted_active_turn = None;
-        for cont in record.engram.named_root_continuations.values_mut() {
-            cont.wait_for_turn_ref = None;
-        }
-        for delivery in record.prompt_deliveries.values_mut() {
-            delivery.disposition = PromptDeliveryDisposition::HandingOff;
-            delivery.write_ahead_acknowledged = true;
-        }
-        id
-    });
-
     // Promote the receipted continuation (leaving it HandingOff before provider
     // send) and invoke graceful shutdown retention.
-    let started = fixture
-        .turn
-        .state
-        .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
-        .unwrap()
-        .expect("continuation promotes after acknowledged write-ahead");
-    assert!(started.is_named_root_continuation);
-    assert_eq!(started.queued.pending_prompt.id, cont_prompt_id);
+    let (cont_prompt_id, started) = promote_the_queued_continuation_unsent(&fixture);
 
     fixture
         .turn
@@ -3107,14 +3227,21 @@ fn cross_claim_rename_keeps_stale_continuation_as_barrier_until_selection_staged
     assert!(boundary_hit.load(Ordering::SeqCst));
     assert_ne!(named_b2.generation, named_b1.generation);
 
+    // The newer name's own continuation is queued behind the successor.
     fixture.turn.record(|record| {
         assert_eq!(
             record.queued_prompts.len(),
-            1,
+            2,
             "stale B continuation is pruned once wt_b2 selection staging succeeds"
         );
         assert_eq!(record.queued_prompts[0].pending_prompt.id, successor_id);
-        assert!(record.engram.named_root_continuations.is_empty());
+        let continuation = record
+            .engram
+            .named_root_continuations
+            .get(&record.queued_prompts[1].pending_prompt.id)
+            .expect("the newer name's continuation follows the successor");
+        assert_eq!(continuation.generation, named_b2.generation);
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
         let pending = record
             .engram
             .pending_naming_selection
@@ -3125,5 +3252,1105 @@ fn cross_claim_rename_keeps_stale_continuation_as_barrier_until_selection_staged
             &pending.root,
             EngramNamedRootState::Bound { generation, .. } if *generation == named_b2.generation as i64
         ));
+    });
+}
+
+// A root named during a turn takes effect at the next one. The host starts
+// that turn itself: no prompt of the user's, no mailbox wake, and the turn's
+// own prompt says the root is in effect.
+#[test]
+fn a_root_named_during_a_turn_opens_the_next_turn_in_it_without_a_prompt_or_a_wake() {
+    let fixture = ContinuationFixture::new("naming-opens-next-turn");
+    fixture
+        .turn
+        .begin("Turn 1 claims the work and names its worktree.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let worktree = fixture.add_clean_worktree("wt-naming-opens");
+
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    let named_root = named.root.clone().expect("named root path");
+    assert!(
+        named.notice.contains("queued a one-shot host continuation")
+            && named.notice.contains("end this turn"),
+        "{}",
+        named.notice
+    );
+    // The naming asked for no evaluation and read no sighting.
+    assert_eq!(fixture.sighting_read_count(), 0);
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        assert_eq!(
+            record.queued_prompts[0].source,
+            QueuedPromptSource::Orchestrator
+        );
+        let continuation = record
+            .engram
+            .named_root_continuations
+            .get(&record.queued_prompts[0].pending_prompt.id)
+            .expect("the queued prompt is the naming's continuation");
+        assert_eq!(
+            continuation.kind,
+            EngramNamedRootContinuationKind::OpenNamedRoot
+        );
+        assert_eq!(continuation.generation, named.generation);
+        assert_eq!(continuation.claim_id, fixture.binding.claim_id);
+        assert_eq!(
+            continuation.wait_for_turn_ref.as_deref(),
+            Some(turn1_ref.as_str())
+        );
+    });
+    // The running turn keeps the root it began with.
+    fixture.assert_no_provider_prompt_dispatched();
+
+    // Naming the same root again in this turn adds no second continuation.
+    let again = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert_eq!(again.generation, named.generation);
+    assert!(again.notice.contains("already queued"), "{}", again.notice);
+    assert_eq!(fixture.turn.record(|record| record.queued_prompts.len()), 1);
+
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let next_prompt = fixture.receive_next_prompt("the naming's own continuation");
+    assert!(
+        next_prompt.prompt.contains(&fixture.work_ref)
+            && next_prompt.prompt.contains("is in effect"),
+        "{}",
+        next_prompt.prompt
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Active);
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Turn 2 opened with an observed root");
+        assert_eq!(opening.binding.claim_id, fixture.binding.claim_id);
+        let source_root = opening.source_root.as_ref().expect("Turn 2 source root");
+        assert_eq!(source_root.root, named_root);
+        assert_eq!(source_root.generation, named.generation);
+    });
+
+    // Turn 2 opened in the root, so naming it again there queues nothing.
+    let kept = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert_eq!(kept.generation, named.generation);
+    assert!(
+        !kept.notice.contains("host continuation"),
+        "{}",
+        kept.notice
+    );
+    assert!(
+        fixture
+            .turn
+            .record(|record| record.queued_prompts.is_empty())
+    );
+}
+
+// Between turns there is no running turn to wait out: whatever starts the
+// next turn opens it in the named root, and the host queues nothing.
+#[test]
+fn a_root_named_between_turns_queues_no_continuation() {
+    let fixture = ContinuationFixture::new("naming-between-turns");
+    let worktree = fixture.add_clean_worktree("wt-between-turns");
+
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    let named_root = named.root.clone().expect("named root path");
+    assert!(
+        !named.notice.contains("host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+
+    fixture
+        .turn
+        .begin("The next turn, started by its own prompt.");
+    fixture.turn.record(|record| {
+        let source_root = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .and_then(|opening| opening.source_root.as_ref())
+            .expect("the next turn opens in the named root");
+        assert_eq!(source_root.root, named_root);
+        assert_eq!(source_root.generation, named.generation);
+    });
+}
+
+// A paused queue stays paused: the continuation is queued behind it and the
+// naming's answer says what releases it.
+#[test]
+fn a_root_named_under_a_paused_queue_says_the_continuation_waits_for_the_queue() {
+    let fixture = ContinuationFixture::new("naming-paused-queue");
+    fixture
+        .turn
+        .begin("Turn 1 names its worktree under a paused queue.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let worktree = fixture.add_clean_worktree("wt-paused-queue");
+    fixture.turn.record_mut(|record| {
+        record.orchestrator_auto_dispatch_blocked = true;
+    });
+
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(
+        named.notice.contains("paused queue") && named.notice.contains("resume the queue"),
+        "{}",
+        named.notice
+    );
+    assert_eq!(fixture.turn.record(|record| record.queued_prompts.len()), 1);
+
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+    fixture.assert_no_provider_prompt_dispatched();
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
+        assert!(record.orchestrator_auto_dispatch_blocked);
+    });
+}
+
+// The ended turn belonged to an item the session no longer holds, and in it
+// the session claimed another item and named its root. That turn is not
+// captured, and its refusal must not ask for the root to be named again: the
+// name is installed and the host's own continuation opens the next turn in it.
+#[test]
+fn a_focus_change_to_an_item_named_in_the_ended_turn_asks_for_no_second_naming() {
+    let fixture = ContinuationFixture::new("staged-name-focus-notice");
+    let claim_a = fixture.focused_claim();
+    let binding_b = uuid_control_work_binding(5, 1);
+    let work_ref_b = "w-staged-b".to_owned();
+    let claim_b = EngramHeldClaim {
+        work_id: binding_b.work_id.clone(),
+        short_ref: work_ref_b.clone(),
+        claim_id: binding_b.claim_id.clone(),
+        claim_fence: binding_b.claim_fence,
+        focused: true,
+        control_binding: Some(binding_b.clone()),
+    };
+    fixture.turn.transport.register_named_root_run(&binding_b);
+    fixture.set_held_claims(vec![claim_a]);
+    fixture
+        .turn
+        .begin("Turn 1 finishes item A and takes item B.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+
+    // Item A is completed and released; item B is claimed, focused and named.
+    fixture.set_held_claims(vec![claim_b.clone()]);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(binding_b.clone()));
+    let worktree_b = fixture.add_clean_worktree("wt-staged-b");
+    let named_b = fixture.name_root(&binding_b.work_id, Some(&worktree_b));
+    let root_b = named_b.root.clone().expect("named root B");
+    assert!(
+        named_b
+            .notice
+            .contains("queued a one-shot host continuation"),
+        "{}",
+        named_b.notice
+    );
+    fixture.wait_for_queued_durability_settled();
+
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let prompt = fixture.receive_next_prompt("Turn 2 opens in item B's named root");
+    assert!(
+        prompt
+            .prompt
+            .contains("not captured because focus moved to w-staged-b")
+            && prompt.prompt.contains("needs no second naming")
+            && prompt.prompt.contains("is in effect")
+            && !prompt
+                .prompt
+                .contains("No future source root was installed")
+            && !prompt.prompt.contains("Name that work's root"),
+        "{}",
+        prompt.prompt
+    );
+    fixture.turn.record(|record| {
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Turn 2 opened with an observed root");
+        assert_eq!(opening.binding.claim_id, binding_b.claim_id);
+        assert_eq!(opening.source_root.as_ref().unwrap().root, root_b);
+    });
+}
+
+// The same change of focus to an item the session has not named: the host
+// starts no turn of its own, and the refusal says that the next ordinary turn
+// belongs to the newly focused item.
+#[test]
+fn a_focus_change_to_an_item_without_a_name_refreshes_the_next_opening_for_it() {
+    let fixture = ContinuationFixture::new("unnamed-focus-notice");
+    let claim_a = fixture.focused_claim();
+    let binding_b = uuid_control_work_binding(6, 1);
+    let claim_b = EngramHeldClaim {
+        work_id: binding_b.work_id.clone(),
+        short_ref: "w-unnamed-b".to_owned(),
+        claim_id: binding_b.claim_id.clone(),
+        claim_fence: binding_b.claim_fence,
+        focused: true,
+        control_binding: Some(binding_b.clone()),
+    };
+    fixture.turn.transport.register_named_root_run(&binding_b);
+    fixture.set_held_claims(vec![claim_a]);
+    fixture
+        .turn
+        .begin("Turn 1 finishes item A and takes item B.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+
+    fixture.set_held_claims(vec![claim_b]);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(binding_b.clone()));
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+    // Nothing was named, so the host starts no turn of its own.
+    fixture.assert_no_provider_prompt_dispatched();
+    assert!(
+        fixture
+            .turn
+            .record(|record| record.queued_prompts.is_empty())
+    );
+
+    let prompt = fixture
+        .turn
+        .begin_prompt("The next prompt carries the ended turn's refusal.")
+        .prompt;
+    assert!(
+        prompt.contains("not captured because focus moved")
+            && prompt.contains("refreshed for a later opening")
+            && prompt.contains("Start another ordinary turn")
+            && !prompt.contains("No future source root was installed"),
+        "{prompt}"
+    );
+    fixture.turn.record(|record| {
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Turn 2 opened with an observed root");
+        assert_eq!(opening.binding.claim_id, binding_b.claim_id);
+        assert!(opening.source_root.is_none());
+    });
+}
+
+// The naming answers for the root generation it acknowledged. A name that
+// replaced it since is another naming's to answer for, so the stale one
+// queues nothing, while the acknowledged one finds its continuation queued.
+#[test]
+fn a_naming_queues_nothing_for_a_root_generation_it_did_not_acknowledge() {
+    let fixture = ContinuationFixture::new("naming-generation-filter");
+    fixture.turn.begin("Turn 1 names its worktree.");
+    let worktree = fixture.add_clean_worktree("wt-generation-filter");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(
+        named
+            .notice
+            .contains("after any prompts already queued for this session"),
+        "{}",
+        named.notice
+    );
+    let store = fixture.store_key();
+    let claim = fixture.focused_claim();
+    let state = &fixture.turn.state;
+    assert_eq!(
+        state.queue_named_root_opening_continuation(
+            &fixture.turn.session_id,
+            &store,
+            &claim,
+            false,
+            named.generation + 1,
+        ),
+        EngramNamedRootContinuationQueueOutcome::NotEligible
+    );
+    assert_eq!(
+        state.queue_named_root_opening_continuation(
+            &fixture.turn.session_id,
+            &store,
+            &claim,
+            false,
+            named.generation,
+        ),
+        EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: false }
+    );
+    assert_eq!(fixture.turn.record(|record| record.queued_prompts.len()), 1);
+    fixture.wait_for_queued_durability_settled();
+}
+
+// A session that holds nothing when its turn opens claims an item and names
+// its worktree in that turn. Nothing of that turn precedes the name, and the
+// host still opens the next turn in the named root by itself.
+#[test]
+fn a_session_that_claims_and_names_in_one_turn_opens_the_next_turn_in_the_named_root() {
+    let fixture = ContinuationFixture::new("claim-and-name-one-turn");
+    fixture.turn.record_mut(|record| {
+        record.engram.work_binding = None;
+    });
+    fixture.turn.transport.set_current_work_binding(None);
+    fixture.set_held_claims(Vec::new());
+    fixture
+        .turn
+        .begin("Turn 1 claims the work and names its worktree.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+
+    fixture.set_held_claims(vec![fixture.focused_claim()]);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(fixture.binding.clone()));
+    let worktree = fixture.add_clean_worktree("wt-claim-and-name");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    let named_root = named.root.clone().expect("named root path");
+    assert!(
+        named.notice.contains("queued a one-shot host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        let continuation = record
+            .engram
+            .named_root_continuations
+            .get(&record.queued_prompts[0].pending_prompt.id)
+            .expect("the queued prompt is the naming's continuation");
+        assert_eq!(
+            continuation.kind,
+            EngramNamedRootContinuationKind::OpenNamedRoot
+        );
+        assert_eq!(continuation.claim_id, fixture.binding.claim_id);
+        assert_eq!(continuation.generation, named.generation);
+    });
+
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let prompt = fixture.receive_next_prompt("Turn 2 opens in the named root");
+    assert!(prompt.prompt.contains("is in effect"), "{}", prompt.prompt);
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        let opening = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .expect("Turn 2 opened with an observed root");
+        assert_eq!(opening.binding.claim_id, fixture.binding.claim_id);
+        let source_root = opening.source_root.as_ref().expect("Turn 2 source root");
+        assert_eq!(source_root.root, named_root);
+        assert_eq!(source_root.generation, named.generation);
+    });
+}
+
+/// Turn 1 of a session bound to item A, in which it focuses item B and names
+/// B's worktree, so the name is staged for the session's next opening.
+/// Returns Turn 1's ref and the naming's answer.
+fn stage_a_name_for_another_item(
+    fixture: &ContinuationFixture,
+    paused: bool,
+) -> (String, EngramSourceRootResponse) {
+    let claim_a = fixture.focused_claim();
+    let binding_b = uuid_control_work_binding(7, 1);
+    let claim_b = EngramHeldClaim {
+        work_id: binding_b.work_id.clone(),
+        short_ref: "w-discarded-b".to_owned(),
+        claim_id: binding_b.claim_id.clone(),
+        claim_fence: binding_b.claim_fence,
+        focused: true,
+        control_binding: Some(binding_b.clone()),
+    };
+    fixture.turn.transport.register_named_root_run(&binding_b);
+    fixture.set_held_claims(vec![claim_a.clone()]);
+    fixture.turn.begin("Turn 1 under item A.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    if paused {
+        fixture.turn.record_mut(|record| {
+            record.orchestrator_auto_dispatch_blocked = true;
+        });
+    }
+
+    let mut claim_a_unfocused = claim_a;
+    claim_a_unfocused.focused = false;
+    fixture.set_held_claims(vec![claim_b, claim_a_unfocused]);
+    let worktree_b = fixture.add_clean_worktree("wt-discarded-b");
+    let named_b = fixture.name_root(&binding_b.work_id, Some(&worktree_b));
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.record(|record| {
+        assert!(record.engram.pending_naming_selection.is_some());
+    });
+    (turn1_ref, named_b)
+}
+// The session's binding moves on after it staged a name for another item, so
+// the next opening would discard the staged name. The host must not start a
+// turn whose prompt says the named root is in effect: the continuation
+// leaves the queue with a notice and the queue is not left parked on it.
+#[test]
+fn a_staged_name_the_next_opening_would_discard_starts_no_turn_in_its_name() {
+    let fixture = ContinuationFixture::new("staged-name-discarded");
+    let (turn1_ref, named_b) = stage_a_name_for_another_item(&fixture, false);
+    assert!(
+        named_b
+            .notice
+            .contains("queued a one-shot host continuation"),
+        "{}",
+        named_b.notice
+    );
+    // Item A's work revision moves forward: the binding the naming replaced
+    // is no longer the session's.
+    fixture.turn.record_mut(|record| {
+        let binding = record
+            .engram
+            .work_binding
+            .as_mut()
+            .expect("Turn 1 runs under item A");
+        binding.work_revision += 1;
+    });
+
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+    assert!(
+        fixture
+            .turn
+            .state
+            .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+            .unwrap()
+            .is_none()
+    );
+    fixture.assert_no_provider_prompt_dispatched();
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(
+            record.session.messages.iter().any(|message| matches!(
+                message,
+                Message::Text {
+                    author: Author::System,
+                    text,
+                    ..
+                } if text.contains("was dropped without running")
+                    && text.contains("cannot install the named root")
+                    && text.contains("Name the root again")
+                    && !text.contains("termal_evaluate_acceptance")
+            )),
+            "the transcript says why the host started no turn"
+        );
+    });
+}
+
+// The writer cannot confirm the continuation saved. Nothing promotes a
+// prompt that is not known saved and nobody sent this one, so it must not
+// stay at the head of the queue: it leaves with a notice, and the session's
+// next prompt opens the next turn in the named root.
+#[test]
+fn a_continuation_that_cannot_be_confirmed_saved_leaves_the_queue_with_a_notice() {
+    let fixture = ContinuationFixture::new("naming-unsaved-continuation");
+    fixture
+        .turn
+        .begin("Turn 1 names its worktree while saves cannot be confirmed.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let worktree = fixture.add_clean_worktree("wt-unsaved");
+    fixture
+        .persist_control
+        .fail_durability
+        .store(true, Ordering::SeqCst);
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    let named_root = named.root.clone().expect("named root path");
+    assert!(
+        named.notice.contains("queued a one-shot host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.wait_for_queued_durability_settled();
+    fixture
+        .persist_control
+        .fail_durability
+        .store(false, Ordering::SeqCst);
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(record.queued_prompt_durability_holds.is_empty());
+        assert!(
+            record.session.messages.iter().any(|message| matches!(
+                message,
+                Message::Text {
+                    author: Author::System,
+                    text,
+                    ..
+                } if text.contains("could not confirm it was saved")
+                    && text.contains("Deadline")
+                    && text.contains("starts no turn")
+            )),
+            "the transcript says why the host started no turn"
+        );
+    });
+
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+    assert!(
+        fixture
+            .turn
+            .state
+            .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+            .unwrap()
+            .is_none()
+    );
+    fixture.assert_no_provider_prompt_dispatched();
+
+    fixture
+        .turn
+        .begin("The next prompt opens the next turn itself.");
+    fixture.turn.record(|record| {
+        let source_root = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .and_then(|opening| opening.source_root.as_ref())
+            .expect("the next turn opens in the named root");
+        assert_eq!(source_root.root, named_root);
+        assert_eq!(source_root.generation, named.generation);
+    });
+}
+
+/// Turn 1 of a session that named its worktree, with the naming's
+/// continuation saved and an ordinary prompt queued behind it. Returns
+/// Turn 1's ref and the naming's answer.
+fn named_turn_with_a_prompt_behind_the_continuation(
+    fixture: &ContinuationFixture,
+    worktree: &str,
+) -> (String, EngramSourceRootResponse) {
+    fixture.turn.begin("Turn 1 names its worktree.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let worktree = fixture.add_clean_worktree(worktree);
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(
+        named.notice.contains("queued a one-shot host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.wait_for_queued_durability_settled();
+    let queued = fixture
+        .turn
+        .state
+        .dispatch_turn(
+            &fixture.turn.session_id,
+            SendMessageRequest {
+                text: "An ordinary prompt queued behind the continuation.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source_session_id: None,
+                source_mailbox: None,
+            },
+        )
+        .expect("the prompt queues behind the continuation");
+    assert!(matches!(queued, DispatchTurnResult::Queued));
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 2);
+        assert!(
+            record
+                .engram
+                .named_root_continuations
+                .contains_key(&record.queued_prompts[0].pending_prompt.id),
+            "the continuation is ahead of the ordinary prompt"
+        );
+    });
+    (turn1_ref, named)
+}
+
+/// The continuation left the queue unrun, the transcript says why with
+/// `reason`, and the prompt it held back opened the next turn, in the named
+/// root.
+fn assert_unsent_continuation_released_the_prompt_behind_it(
+    fixture: &ContinuationFixture,
+    named: &EngramSourceRootResponse,
+    reason: &str,
+) {
+    let prompt = fixture.receive_next_prompt("the prompt behind the retired continuation");
+    assert!(
+        prompt
+            .prompt
+            .contains("An ordinary prompt queued behind the continuation."),
+        "{}",
+        prompt.prompt
+    );
+    assert!(!prompt.prompt.contains("is in effect"), "{}", prompt.prompt);
+    let named_root = named.root.clone().expect("named root path");
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(
+            record.session.messages.iter().any(|message| matches!(
+                message,
+                Message::Text {
+                    author: Author::System,
+                    text,
+                    ..
+                } if text.contains("could not confirm its hand-off record was saved")
+                    && text.contains(reason)
+                    && text.contains("starts no turn")
+            )),
+            "the transcript says why the host started no turn"
+        );
+        let source_root = record
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .and_then(|trace| trace.opening_root.as_ref())
+            .and_then(|opening| opening.source_root.as_ref())
+            .expect("the next turn opens in the named root");
+        assert_eq!(source_root.root, named_root);
+        assert_eq!(source_root.generation, named.generation);
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+// The continuation was saved and its turn came up, but the record of its
+// hand-off could not be confirmed saved, so it was not sent. Left pending it
+// would wait for a drain nobody was told to bring, with every later prompt
+// behind it: it leaves the queue with a notice, and the prompt queued behind
+// it opens the next turn.
+#[test]
+fn a_continuation_whose_hand_off_record_cannot_be_saved_leaves_the_queue_with_a_notice() {
+    let fixture = ContinuationFixture::new("naming-unsaved-hand-off");
+    let (turn1_ref, named) =
+        named_turn_with_a_prompt_behind_the_continuation(&fixture, "wt-unsaved-hand-off");
+    fixture
+        .persist_control
+        .fail_write_ahead
+        .store(true, Ordering::SeqCst);
+
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    assert_unsent_continuation_released_the_prompt_behind_it(&fixture, &named, "Deadline");
+    fixture
+        .persist_control
+        .fail_write_ahead
+        .store(false, Ordering::SeqCst);
+}
+
+// The writer is gone when the continuation's turn comes up, so the record
+// of its hand-off cannot even be asked for. The outcome is the same: the
+// continuation leaves the queue with a notice, and the prompt queued behind
+// it opens the next turn.
+#[test]
+fn a_continuation_whose_hand_off_record_cannot_be_requested_leaves_the_queue_with_a_notice() {
+    let fixture = ContinuationFixture::new("naming-unrequested-hand-off");
+    let (turn1_ref, named) =
+        named_turn_with_a_prompt_behind_the_continuation(&fixture, "wt-unrequested-hand-off");
+    // The writer stops while the host keeps running, so saves are made in
+    // place and a request to the writer is refused at once.
+    fixture.turn.state.shutdown_persist_blocking();
+    fixture.turn.state.persist_settlement_lifetime.reopen();
+
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    assert_unsent_continuation_released_the_prompt_behind_it(&fixture, &named, "WorkerStopped");
+}
+
+// Neither the record of the continuation's hand-off nor its retirement can
+// be saved. Put back, it would wait at the head of the queue for a drain
+// nothing brings, so it stays retired for the running host, with its notice.
+#[test]
+fn an_unsent_continuation_stays_retired_when_its_retirement_cannot_be_saved() {
+    let fixture = ContinuationFixture::new("naming-unsaved-retirement");
+    fixture.turn.begin("Turn 1 names its worktree.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    fixture.turn.record_mut(|record| {
+        record.orchestrator_auto_dispatch_blocked = true;
+    });
+    let worktree = fixture.add_clean_worktree("wt-unsaved-retirement");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(named.notice.contains("paused queue"), "{}", named.notice);
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+
+    // The writer stops, so saves are made in place, and the session's row
+    // refuses every one of them.
+    let state = &fixture.turn.state;
+    state.shutdown_persist_blocking();
+    state.persist_settlement_lifetime.reopen();
+    let connection = rusqlite::Connection::open(state.persistence_path.as_path()).unwrap();
+    connection
+        .execute_batch(&format!(
+            "CREATE TRIGGER refuse_session_row BEFORE UPDATE ON sessions WHEN NEW.id='{}' BEGIN SELECT RAISE(ABORT,'session row fault'); END;",
+            fixture.turn.session_id
+        ))
+        .unwrap();
+    drop(connection);
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&fixture.turn.session_id)
+            .expect("fixture session");
+        let prompt_id = inner.sessions[index].queued_prompts[0]
+            .pending_prompt
+            .id
+            .clone();
+        assert!(
+            !state.begin_prompt_delivery_write_ahead_locked(
+                &mut inner, index, &prompt_id, false, None
+            ),
+            "a hand-off whose record cannot be requested does not begin"
+        );
+    }
+
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(
+            record.session.messages.iter().any(|message| matches!(
+                message,
+                Message::Text {
+                    author: Author::System,
+                    text,
+                    ..
+                } if text.contains("could not confirm its hand-off record was saved")
+                    && text.contains("WorkerStopped")
+                    && text.contains("starts no turn")
+            )),
+            "the transcript says why the host started no turn"
+        );
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+// Runtime observation is switched off while Turn 1 runs. A turn that opened
+// observed keeps its trace, but the naming promises its continuation only
+// under observation, so it queues nothing and promises nothing.
+#[test]
+fn a_naming_after_runtime_observation_was_switched_off_queues_nothing() {
+    let fixture = ContinuationFixture::new("naming-observation-off-mid-turn");
+    fixture.turn.begin("Turn 1 opens observed.");
+    fixture.set_runtime_observation(false);
+    let worktree = fixture.add_clean_worktree("wt-observation-off-mid-turn");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(
+        !named.notice.contains("host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+// Runtime observation is switched off after the naming queued its
+// continuation. The continuation was promised, so it still opens the next
+// turn, and its prompt promises no measurement.
+#[test]
+fn a_queued_continuation_still_runs_after_runtime_observation_is_switched_off() {
+    let fixture = ContinuationFixture::new("naming-observation-off-after-queue");
+    fixture.turn.begin("Turn 1 names its worktree.");
+    let worktree = fixture.add_clean_worktree("wt-observation-off-after-queue");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(
+        named.notice.contains("queued a one-shot host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.wait_for_queued_durability_settled();
+    fixture.set_runtime_observation(false);
+
+    fixture.turn.end();
+    let prompt = fixture.receive_next_prompt("the continuation promised by the naming");
+    assert!(prompt.prompt.contains("is in effect"), "{}", prompt.prompt);
+    assert!(
+        prompt.prompt.contains("source-basis line"),
+        "{}",
+        prompt.prompt
+    );
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+    });
+}
+/// A paused session that named its worktree in a turn and has an ordinary
+/// prompt queued ahead of the naming's continuation, after that turn ended.
+fn paused_queue_with_a_prompt_and_a_continuation(label: &str) -> (ContinuationFixture, String) {
+    let fixture = ContinuationFixture::new(label);
+    fixture.turn.begin("Turn 1 names its worktree.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let queued = fixture
+        .turn
+        .state
+        .dispatch_turn(
+            &fixture.turn.session_id,
+            SendMessageRequest {
+                text: "An ordinary prompt queued during Turn 1.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source_session_id: None,
+                source_mailbox: None,
+            },
+        )
+        .expect("the prompt queues behind the running turn");
+    assert!(matches!(queued, DispatchTurnResult::Queued));
+    fixture.turn.record_mut(|record| {
+        record.orchestrator_auto_dispatch_blocked = true;
+    });
+    let worktree = fixture.add_clean_worktree("wt-association-reset");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(named.notice.contains("paused queue"), "{}", named.notice);
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 2);
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
+    });
+    let project_id = fixture.turn.record(|record| {
+        record
+            .session
+            .project_id
+            .clone()
+            .expect("the session has a project")
+    });
+    (fixture, project_id)
+}
+
+// The project's Engram association ends while the continuation is still
+// queued. The continuation belongs to the ended association: left queued it
+// would run as an ordinary prompt saying that a root of that association is
+// in effect. It leaves the queue with the association; the ordinary prompt
+// stays, and the session's next prompt carries the line that says so.
+#[test]
+fn an_association_reset_retires_the_queued_continuation_and_keeps_ordinary_prompts() {
+    let (fixture, project_id) =
+        paused_queue_with_a_prompt_and_a_continuation("naming-association-reset");
+    fixture
+        .turn
+        .state
+        .update_project_engram_settings(
+            &project_id,
+            EngramProjectSettings {
+                enabled: false,
+                ..EngramProjectSettings::default()
+            },
+        )
+        .expect("disabling Engram should succeed");
+
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        assert_eq!(
+            record.queued_prompts[0].pending_prompt.text,
+            "An ordinary prompt queued during Turn 1."
+        );
+        assert!(record.engram.named_root_continuations.is_empty());
+        assert!(
+            record
+                .queued_prompt_durability_holds
+                .keys()
+                .all(|prompt_id| *prompt_id == record.queued_prompts[0].pending_prompt.id),
+            "no hold is left for the retired continuation"
+        );
+        let line = record
+            .engram
+            .pending_source_root_line
+            .clone()
+            .expect("the next prompt carries the reset's lines");
+        assert!(
+            line.contains("Named-root continuation for")
+                && line.contains("Engram association ended")
+                && line.contains("starts no turn"),
+            "{line}"
+        );
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+// The settings write fails, so the association did not end: the continuation
+// is back in the queue behind the ordinary prompt, still a continuation.
+#[test]
+fn an_association_reset_that_fails_to_save_puts_the_queued_continuation_back() {
+    let (fixture, project_id) =
+        paused_queue_with_a_prompt_and_a_continuation("naming-association-reset-rollback");
+    let before = fixture.turn.record(|record| {
+        (
+            serde_json::to_value(&record.queued_prompts).unwrap(),
+            record.engram.named_root_continuations.clone(),
+        )
+    });
+    // With the writer stopped the settings write is made in place, so its
+    // failure comes back to the caller.
+    fixture.turn.state.shutdown_persist_blocking();
+    let connection =
+        rusqlite::Connection::open(fixture.turn.state.persistence_path.as_path()).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_association_reset BEFORE UPDATE ON state_metadata_units
+        WHEN NEW.field_name='projects' BEGIN SELECT RAISE(ABORT,'association reset fault'); END;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let error = match fixture.turn.state.update_project_engram_settings(
+        &project_id,
+        EngramProjectSettings {
+            enabled: false,
+            ..EngramProjectSettings::default()
+        },
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("the settings write must fail"),
+    };
+    assert!(
+        error.message.contains("association reset fault"),
+        "{}",
+        error.message
+    );
+    fixture.turn.record(|record| {
+        assert_eq!(
+            serde_json::to_value(&record.queued_prompts).unwrap(),
+            before.0
+        );
+        assert_eq!(record.engram.named_root_continuations, before.1);
+        assert!(record.engram.work_binding.is_some());
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+// The reset has other lines for the next prompt, here four turns whose
+// capture it cut short, and only a few lines are kept. The line that says
+// the continuation was dropped is among them.
+#[test]
+fn an_association_reset_keeps_the_retirement_line_among_its_other_lines() {
+    let fixture = ContinuationFixture::new("naming-association-reset-lines");
+    let (turn1_ref, named_b) = stage_a_name_for_another_item(&fixture, true);
+    assert!(
+        named_b.notice.contains("paused queue"),
+        "{}",
+        named_b.notice
+    );
+    fixture.turn.end();
+    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
+    fixture.wait_for_idle_worker();
+    let project_id = fixture.turn.record_mut(|record| {
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
+        let selection = record
+            .engram
+            .pending_naming_selection
+            .as_mut()
+            .expect("the name is still staged");
+        for turn in 0..4 {
+            selection.predecessors.push(EngramNamingPredecessor {
+                turn_ref: format!("uncaptured-turn-{turn}"),
+                scope: None,
+                adoptable: false,
+                capture_durable: false,
+                terminal_no_report: None,
+            });
+        }
+        record
+            .session
+            .project_id
+            .clone()
+            .expect("the session has a project")
+    });
+
+    fixture
+        .turn
+        .state
+        .update_project_engram_settings(
+            &project_id,
+            EngramProjectSettings {
+                enabled: false,
+                ..EngramProjectSettings::default()
+            },
+        )
+        .expect("disabling Engram should succeed");
+
+    fixture.turn.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        let line = record
+            .engram
+            .pending_source_root_line
+            .clone()
+            .expect("the next prompt carries the reset's lines");
+        assert!(line.contains("uncaptured-turn-3"), "{line}");
+        assert!(
+            line.contains("Named-root continuation for")
+                && line.contains("Engram association ended")
+                && line.contains("starts no turn"),
+            "{line}"
+        );
+    });
+}
+
+// The association ends after the continuation was promoted and before its
+// prompt reached the runtime, and the host then shuts down. The unsent
+// continuation stays one-shot: it is retired, as it is without the reset,
+// not put back in the queue as an ordinary prompt saying that a root of the
+// ended association is in effect.
+#[test]
+fn an_association_reset_keeps_a_promoted_continuation_one_shot_through_shutdown() {
+    let fixture = ContinuationFixture::new("association-reset-promoted-continuation");
+    fixture.turn.begin("Turn 1 names its worktree.");
+    let worktree = fixture.add_clean_worktree("wt-reset-promoted");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    assert!(
+        named.notice.contains("queued a one-shot host continuation"),
+        "{}",
+        named.notice
+    );
+    fixture.wait_for_queued_durability_settled();
+    let (cont_prompt_id, started) = promote_the_queued_continuation_unsent(&fixture);
+    let project_id = fixture.turn.record(|record| {
+        record
+            .session
+            .project_id
+            .clone()
+            .expect("the session has a project")
+    });
+
+    fixture
+        .turn
+        .state
+        .update_project_engram_settings(
+            &project_id,
+            EngramProjectSettings {
+                enabled: false,
+                ..EngramProjectSettings::default()
+            },
+        )
+        .expect("disabling Engram should succeed");
+    fixture
+        .turn
+        .state
+        .hold_unsent_dispatch_for_shutdown(&started.dispatch);
+
+    fixture.turn.record(|record| {
+        assert!(
+            record.queued_prompts.is_empty(),
+            "the unsent continuation is not put back as an ordinary prompt"
+        );
+        let delivery = record
+            .prompt_deliveries
+            .get(&cont_prompt_id)
+            .expect("the retired continuation keeps its terminal receipt");
+        assert_eq!(delivery.disposition, PromptDeliveryDisposition::Rejected);
+        assert!(delivery.entry.is_none());
     });
 }

@@ -1764,6 +1764,117 @@ fn a_new_name_whose_naming_is_still_in_flight_does_not_hold_the_successor() {
     f.turn.state.runtime_observation_lifetime.stop_and_join();
 }
 
+// The same through the host's own naming call. A rename of the first item's
+// root has installed the new name and has not returned: the successor of the
+// turn that ends meanwhile is not held. Once the call has returned the name
+// is acknowledged, and the successor of the next turn waits for the closing
+// read.
+#[test]
+fn a_rename_holds_no_successor_before_it_returns_and_holds_the_next_one_after() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let label = "focus-queued-successor-real-rename";
+    let f = queued_successor(label);
+    let renamed = f.turn.root.join(".worktrees").join("renamed");
+    run_git_test_command(
+        &f.turn.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "renamed",
+            renamed.to_str().unwrap(),
+        ],
+    );
+    f.turn
+        .begin("Work under the second item, then rename the first item's root.");
+    let previous_ref = observed_turn_ref(&f.turn);
+    focus(&f.turn, &f.held, &f.first);
+    queue_behind_the_active_turn(&f.turn, "Queued successor beside a rename in flight.");
+    // The observation worker is occupied elsewhere while these turns end.
+    f.turn
+        .record_mut(|record| record.engram.unadmitted_worker_running = true);
+
+    let earlier_name = first_items_name(&f);
+    let (parked_tx, parked_rx) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let parked_at = gate.clone();
+    f.turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = Some(Arc::new(move |boundary| {
+        if boundary == "after_naming_publication" {
+            parked_tx.send(()).unwrap();
+            phase_sync::wait_for_gate(&parked_at, true);
+        }
+    }));
+    let second_ref = std::thread::scope(|scope| {
+        let renaming = scope.spawn(|| {
+            f.turn.state.name_engram_source_root(
+                &f.turn.session_id,
+                EngramSourceRootRequest {
+                    work: format!("w-{label}"),
+                    path: Some(Some(renamed.to_string_lossy().into_owned())),
+                },
+            )
+        });
+        receive(
+            &parked_rx,
+            "the rename installed its name and has yet to return",
+        );
+        assert_ne!(
+            first_items_name(&f),
+            earlier_name,
+            "the rename installed a new name"
+        );
+        f.turn.end();
+        let prompt = delivered_naming_prompt(&f.turn);
+        assert!(prompt.contains("Queued successor beside a rename in flight."));
+        assert_eq!(
+            successor_opening(&f.turn, &previous_ref).binding,
+            f.second,
+            "no closing read ran, so no other focus was published"
+        );
+        let second_ref = observed_turn_ref(&f.turn);
+        phase_sync::set_gate(&gate, true);
+        renaming
+            .join()
+            .unwrap()
+            .expect("the rename of the first item's root succeeds");
+        second_ref
+    });
+    f.turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_engram_authority_ack_boundary = None;
+
+    // The call has returned: the new name is acknowledged like any other.
+    queue_behind_the_active_turn(&f.turn, "Queued successor after the rename returned.");
+    f.turn.end();
+    still_waiting(
+        &f,
+        "a name whose naming call had returned did not hold the next successor",
+    );
+
+    f.turn
+        .record_mut(|record| record.engram.unadmitted_worker_running = false);
+    f.turn
+        .state
+        .start_runtime_observation_worker(&f.turn.session_id);
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(prompt.contains("Queued successor after the rename returned."));
+    assert_eq!(
+        successor_opening(&f.turn, &second_ref).binding,
+        f.first,
+        "the successor opened on the item its predecessor had already left"
+    );
+    f.turn.state.runtime_observation_lifetime.stop_and_join();
+}
+
 #[test]
 fn a_retiring_host_ends_the_wait_without_starting_the_successor() {
     let _placement = TestTempRootDirectoryScope::repository_local();

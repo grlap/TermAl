@@ -31,7 +31,10 @@
 // codex/, codex_*.rs, acp/), which report here. New module beside
 // queued_prompt_durability.rs.
 
-use crate::acceptance::{EngramNamedRootContinuationKind, engram_named_root_continuation_waiting};
+use crate::acceptance::{
+    EngramNamedRootContinuationKind, NamedRootContinuationDropCause,
+    NamedRootContinuationDropOutcome, engram_named_root_continuation_waiting,
+};
 use crate::api::{
     HandoffPreparedTurnDispatchOutcome, TurnDispatchDeliveryOutcome, deliver_turn_dispatch,
 };
@@ -1159,7 +1162,12 @@ impl AppState {
     /// continuation of the explicit Resume of the paused queue that began it.
     /// Returns `false` if persistence shutdown has retired settlement spawning
     /// (preventing a stranded `HandingOff` receipt that boot would mark
-    /// `Ambiguous` even though nothing reached the runtime).
+    /// `Ambiguous` even though nothing reached the runtime). It also returns
+    /// `false` when the writer cannot be reached, with the prompt back to
+    /// pending. A named-root continuation then leaves the queue with a
+    /// notice, and the drain of what it held back starts on another thread
+    /// once the caller releases the lock: a caller must not count on the head
+    /// still being queued after this call.
     pub(crate) fn begin_prompt_delivery_write_ahead_locked(
         &self,
         inner: &mut StateInner,
@@ -1237,9 +1245,71 @@ impl AppState {
                 &write_ahead,
                 &PersistFenceError::WorkerStopped,
             );
+            if self.retire_unsent_named_root_continuation_locked(
+                inner,
+                index,
+                prompt_id,
+                &PersistFenceError::WorkerStopped,
+            ) {
+                // The caller holds the state lock, so the drain of what the
+                // continuation held back runs on another thread.
+                let state = self.clone();
+                let released = prompt_id.to_owned();
+                let session = session_id.clone();
+                if let Err(error) = self
+                    .capture_lifetime
+                    .spawn_observer("termal-named-root-continuation-release", move || {
+                        state.dispatch_released_queued_prompt(&session, &released)
+                    })
+                {
+                    eprintln!(
+                        "prompt delivery> could not start the drain after retiring named-root continuation `{prompt_id}` in session `{session_id}`: {error}"
+                    );
+                }
+            }
             return false;
         }
         true
+    }
+
+    /// Retires a host-owned named-root continuation whose hand-off record
+    /// could not be confirmed saved, once
+    /// `return_write_ahead_to_pending_locked` has made it provably unsent. A
+    /// returned prompt waits for the next drain, and a continuation was
+    /// promised without a prompt or a wake, so nothing would bring that
+    /// drain: it leaves the queue with a notice, also when that retirement
+    /// cannot be saved. Returns whether it did; the caller then drains what
+    /// it held back. Every other prompt keeps the returned-to-pending state.
+    fn retire_unsent_named_root_continuation_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        prompt_id: &str,
+        error: &PersistFenceError,
+    ) -> bool {
+        let record = &inner.sessions[index];
+        let unsent_continuation = record
+            .engram
+            .named_root_continuations
+            .contains_key(prompt_id)
+            && record
+                .prompt_deliveries
+                .get(prompt_id)
+                .is_some_and(|delivery| delivery.disposition == PromptDeliveryDisposition::Pending);
+        unsent_continuation
+            && matches!(
+                self.drop_stale_named_root_continuation_locked(
+                    inner,
+                    index,
+                    prompt_id,
+                    &mut None,
+                    &mut None,
+                    &mut None,
+                    false,
+                    NamedRootContinuationDropCause::HandOffUnsaved(&format!("{error:?}")),
+                ),
+                NamedRootContinuationDropOutcome::Dropped { .. }
+            )
     }
 
     fn return_write_ahead_to_pending_locked(
@@ -1462,6 +1532,7 @@ impl AppState {
         write_ahead: &str,
         result: PersistFenceResult,
     ) {
+        let mut retired_continuation = false;
         let release = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
@@ -1509,6 +1580,11 @@ impl AppState {
                         write_ahead,
                         &error,
                     );
+                    // A named-root continuation leaves the queue here, and
+                    // what it held back runs once the lock is released.
+                    retired_continuation = self.retire_unsent_named_root_continuation_locked(
+                        &mut inner, index, prompt_id, &error,
+                    );
                     None
                 }
             }
@@ -1516,6 +1592,8 @@ impl AppState {
         if let Some(resume_owner) = release {
             self.dispatch_after_write_ahead(session_id, prompt_id, write_ahead, resume_owner);
             self.return_unpromoted_write_ahead_to_pending(session_id, prompt_id, write_ahead);
+        } else if retired_continuation {
+            self.dispatch_released_queued_prompt(session_id, prompt_id);
         }
     }
 

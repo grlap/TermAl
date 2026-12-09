@@ -373,6 +373,33 @@ impl AppState {
     }
 }
 
+/// Whether an opening would still install a staged selection: the session's
+/// authority, binding and root are the ones the naming replaced, and the
+/// registry still holds the root the naming acknowledged. An opening discards
+/// a selection this refuses, so a turn promised to open in the staged root
+/// must not start on one.
+pub(crate) fn engram_named_root_selection_applicable_locked(
+    inner: &StateInner,
+    index: usize,
+    selection: &EngramPendingNamingSelection,
+) -> bool {
+    let record = &inner.sessions[index];
+    AppState::engram_source_root_target_locked(inner, &record.session.id)
+        .ok()
+        .flatten()
+        .is_some_and(|target| {
+            target
+                .connection
+                .same_observation_authority(&selection.connection)
+                && target.settings.authority_store_key.as_ref() == Some(&selection.store)
+                && target.work_binding == selection.previous
+                && record.engram.named_root == selection.previous_root
+        })
+        && !engram_authority_work_unresolved(inner, &selection.store, &selection.binding.work_id)
+        && named_selection_root_locked(inner, &selection.store, &selection.binding)
+            == selection.root
+}
+
 pub(crate) fn apply_engram_named_root_selection_locked(
     inner: &mut StateInner,
     index: usize,
@@ -391,21 +418,7 @@ pub(crate) fn apply_engram_named_root_selection_locked(
     {
         return;
     }
-    let current = AppState::engram_source_root_target_locked(inner, &record.session.id)
-        .ok()
-        .flatten()
-        .is_some_and(|target| {
-            target
-                .connection
-                .same_observation_authority(&selection.connection)
-                && target.settings.authority_store_key.as_ref() == Some(&selection.store)
-                && target.work_binding == selection.previous
-                && record.engram.named_root == selection.previous_root
-        })
-        && !engram_authority_work_unresolved(inner, &selection.store, &selection.binding.work_id)
-        && named_selection_root_locked(inner, &selection.store, &selection.binding)
-            == selection.root;
-    if !current {
+    if !engram_named_root_selection_applicable_locked(inner, index, &selection) {
         inner
             .session_mut_by_index(index)
             .expect("opening session exists")

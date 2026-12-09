@@ -1,14 +1,17 @@
-// Host-owned one-shot continuation when acceptance evaluation needs a later
-// turn (or closing sighting settlement) in a newly named source root.
-// Reuses the session's existing Orchestrator pending-prompt queue without
+// Host-owned one-shot continuation when a newly named source root needs a
+// later turn: one that opens in it after a naming given during a turn, or one
+// that follows the closing sighting settlement an acceptance evaluation waits
+// for. Reuses the session's existing Orchestrator pending-prompt queue without
 // starting an evaluator outside `termal_evaluate_acceptance` or bypassing
 // any Stop, pause, FIFO, claim, root or sighting check.
 
+use super::acceptance_named_root_turn_pending_locked;
 use crate::acceptance::evaluation::AcceptanceEvaluationTask;
 use crate::engram_control_mode::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
     session_resource_reset_in_progress,
 };
+use crate::engram_held_claims::EngramHeldClaim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
 };
@@ -17,15 +20,18 @@ use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_root_authority::engram_authority_work_unresolved_reason;
 use crate::engram_source::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
-    engram_source_root_display, engram_work_source_root_for_claim,
+    engram_named_root_selection_applicable_locked, engram_source_root_display,
+    engram_work_source_root_for_claim,
 };
 use crate::engram_unadmitted::ordinary_runtime_observation_enabled;
 use crate::messages::push_message_on_record;
 use crate::prompt_delivery::{
-    QUEUE_REMOVAL_UNSENT_REASON, handing_off_head, queue_receipted_orchestrator_prompt_on_record,
-    settle_removed_handing_off_head,
+    PromptDelivery, QUEUE_REMOVAL_UNSENT_REASON, handing_off_head,
+    queue_receipted_orchestrator_prompt_on_record, settle_removed_handing_off_head,
 };
-use crate::queued_prompt_durability::queued_prompt_held_for_durability;
+use crate::queued_prompt_durability::{
+    QueuedPromptDurabilityHold, queued_prompt_held_for_durability,
+};
 use crate::session::{
     QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_pending_prompts,
 };
@@ -34,13 +40,14 @@ use crate::turn_dispatch::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_
 use crate::turns::stamp_now;
 use crate::wire::{Author, Message, PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum EngramNamedRootContinuationKind {
-    /// Queued when an evaluation request arrives during the turn that named
-    /// the root (`named_root_turn_pending`).
+    /// Queued by a naming given during a turn that did not open in the root,
+    /// or by an evaluation request of that turn
+    /// (`named_root_turn_pending`), whichever comes first.
     OpenNamedRoot,
     /// Queued at most once per `(store, claim_id, generation)` when an
     /// eligible turn has already opened in the named root, its closing report
@@ -139,6 +146,20 @@ pub(crate) enum NamedRootContinuationDropOutcome {
     PersistFailed,
 }
 
+/// Why a queued named-root continuation leaves the queue without running.
+/// Each cause has its own transcript notice.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NamedRootContinuationDropCause<'a> {
+    /// What it was queued for no longer holds for the session.
+    Stale,
+    /// The live focused claim or the opening could not be verified.
+    Unverified(&'a str),
+    /// The next opening would discard the staged name it waits for.
+    StagedNameDiscarded,
+    /// Its hand-off record could not be confirmed saved; it was not sent.
+    HandOffUnsaved(&'a str),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngramNamedRootContinuationQueueOutcome {
     NotEligible,
@@ -152,6 +173,7 @@ pub(crate) enum NamedRootContinuationDispatchCheck {
     WaitingForObservation,
     DropStale,
     DropUnverified(String),
+    DropStagedNameDiscarded,
 }
 
 pub(crate) fn engram_turn_observation_delivery_pending(
@@ -542,6 +564,20 @@ pub(crate) fn engram_named_root_continuation_authority_unresolved_locked(
     )
 }
 
+/// Whether the session's next opening runs under a matching staged
+/// selection's binding and root: an applied one is already installed, an
+/// unapplied one must still be applicable.
+fn named_root_continuation_selection_opens_locked(
+    inner: &StateInner,
+    index: usize,
+    selection: &EngramPendingNamingSelection,
+) -> bool {
+    if selection.applied_in_generation.is_some() {
+        return inner.sessions[index].engram.work_binding.as_ref() == Some(&selection.binding);
+    }
+    engram_named_root_selection_applicable_locked(inner, index, selection)
+}
+
 /// Restores a reloaded session's runtime `work_binding` and `named_root` right
 /// before promoting a validated named-root continuation so `EngramHost::turn_started`
 /// opens the turn in the exact verified claim and named root. Requires settled
@@ -580,26 +616,24 @@ pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
     ) {
         return false;
     }
-    if inner.sessions[index]
+    if let Some(selection) = inner.sessions[index]
         .engram
         .pending_naming_selection
-        .is_some()
+        .as_ref()
     {
-        return inner.sessions[index]
-            .engram
-            .pending_naming_selection
-            .as_ref()
-            .is_some_and(|selection| {
-                pending_selection_matches_continuation(
-                    selection,
-                    &continuation.store,
-                    &continuation.work_id,
-                    &continuation.claim_id,
-                    continuation.claim_fence,
-                    &continuation.root,
-                    continuation.generation,
-                )
-            });
+        // The opening installs a staged selection only while it still
+        // applies, and discards it otherwise: the turn would then open under
+        // the binding the naming replaced while its prompt says the named
+        // root is in effect.
+        return pending_selection_matches_continuation(
+            selection,
+            &continuation.store,
+            &continuation.work_id,
+            &continuation.claim_id,
+            continuation.claim_fence,
+            &continuation.root,
+            continuation.generation,
+        ) && named_root_continuation_selection_opens_locked(inner, index, selection);
     }
     let previous_binding = inner.sessions[index].engram.work_binding.clone();
     let previous_root = inner.sessions[index].engram.named_root.clone();
@@ -695,11 +729,22 @@ pub(crate) fn prune_invalid_named_root_continuations_for_work_locked(
 fn build_named_root_continuation_prompt(continuation: &EngramNamedRootContinuation) -> String {
     let display_root = engram_source_root_display(&continuation.root);
     match continuation.kind {
+        // Queued by the naming itself or by an evaluation request of the
+        // naming turn, whichever came first, so the one text serves both. It
+        // states the binding the host installed for this turn and promises
+        // no measurement: runtime observation may be off by now, and the
+        // turn's own source-basis line says where it is measured.
         EngramNamedRootContinuationKind::OpenNamedRoot => format!(
             "[TermAl] Host-owned continuation for `{}` (named source root generation {}): \
-             this turn opened in {display_root}. Retry `termal_evaluate_acceptance` for `{}` \
-             now if you still hold the focused claim and are ready to evaluate.",
-            continuation.work_ref, continuation.generation, continuation.work_ref
+             this turn opened under the named root {display_root}, so the named root is in \
+             effect. A turn's own source-basis line says where its work is measured. \
+             Continue the work for `{}`. If an acceptance evaluation was waiting for this \
+             turn, retry `termal_evaluate_acceptance` for `{}` now, while you still hold the \
+             focused claim.",
+            continuation.work_ref,
+            continuation.generation,
+            continuation.work_ref,
+            continuation.work_ref
         ),
         EngramNamedRootContinuationKind::SettleSighting => format!(
             "[TermAl] Host-owned continuation for `{}` (named source root generation {}): \
@@ -709,6 +754,135 @@ fn build_named_root_continuation_prompt(continuation: &EngramNamedRootContinuati
             continuation.work_ref, continuation.generation, continuation.work_ref
         ),
     }
+}
+
+/// Retires a queued named-root continuation whose save check failed. Nothing
+/// promotes a prompt that is not known saved, and a host-owned continuation
+/// has no sender to cancel or retry it, so it would hold every later prompt
+/// of the session behind it. The transcript says why the host starts no turn.
+pub(crate) fn retire_unsaved_named_root_continuation_on_record(
+    record: &mut SessionRecord,
+    prompt_id: &str,
+    reason: &str,
+    message_id: String,
+) -> bool {
+    let Some(continuation) = record.engram.named_root_continuations.remove(prompt_id) else {
+        return false;
+    };
+    record
+        .queued_prompts
+        .retain(|queued| queued.pending_prompt.id != prompt_id);
+    record.queued_prompt_durability_holds.remove(prompt_id);
+    record.prompt_deliveries.remove(prompt_id);
+    record
+        .engram
+        .non_requeueable_named_root_receipts
+        .remove(prompt_id);
+    sync_pending_prompts(record);
+    push_message_on_record(
+        record,
+        Message::Text {
+            attachments: Vec::new(),
+            id: message_id,
+            timestamp: stamp_now(),
+            author: Author::System,
+            text: format!(
+                "Named-root continuation for `{}` (generation {}) was dropped without running \
+                 because TermAl could not confirm it was saved: {reason}. The host starts no \
+                 turn for it: the session's next prompt opens its next turn.",
+                continuation.work_ref, continuation.generation
+            ),
+            expanded_text: None,
+            source: None,
+        },
+    );
+    true
+}
+
+/// The queue state an association reset replaced when it retired a session's
+/// named-root continuations, kept so a reset whose commit failed puts it back.
+pub(crate) struct RetiredNamedRootContinuationQueue {
+    queued_prompts: VecDeque<QueuedPromptRecord>,
+    durability_holds: BTreeMap<String, QueuedPromptDurabilityHold>,
+    deliveries: BTreeMap<String, PromptDelivery>,
+}
+
+impl RetiredNamedRootContinuationQueue {
+    /// Puts the queue back as it was. The caller restores the session's
+    /// Engram state, which holds the continuations' metadata, first.
+    pub(crate) fn restore(self, record: &mut SessionRecord) {
+        record.queued_prompts = self.queued_prompts;
+        record.queued_prompt_durability_holds = self.durability_holds;
+        record.prompt_deliveries = self.deliveries;
+        sync_pending_prompts(record);
+    }
+}
+
+/// Takes every queued named-root continuation out of a session's queue as
+/// its Engram association ends. The reset drops the metadata that makes such
+/// a prompt a continuation, and what stayed queued would run as an ordinary
+/// prompt saying that a root of the ended association is in effect. Returns
+/// the replaced queue state for a rollback and one line naming every retired
+/// continuation for the session's next prompt, or nothing when none was
+/// queued. It is one line so that the retirements cannot push each other out
+/// of the few lines kept for that prompt.
+pub(crate) fn retire_named_root_continuations_for_association_reset(
+    record: &mut SessionRecord,
+) -> Option<(RetiredNamedRootContinuationQueue, String)> {
+    let retired = record
+        .queued_prompts
+        .iter()
+        .filter_map(|queued| {
+            let prompt_id = &queued.pending_prompt.id;
+            record
+                .engram
+                .named_root_continuations
+                .get(prompt_id)
+                .map(|continuation| (prompt_id.clone(), continuation.clone()))
+        })
+        .collect::<Vec<_>>();
+    if retired.is_empty() {
+        return None;
+    }
+    let previous = RetiredNamedRootContinuationQueue {
+        queued_prompts: record.queued_prompts.clone(),
+        durability_holds: record.queued_prompt_durability_holds.clone(),
+        deliveries: record.prompt_deliveries.clone(),
+    };
+    let several = retired.len() > 1;
+    let mut named = Vec::with_capacity(retired.len());
+    for (prompt_id, continuation) in retired {
+        let removed_head = handing_off_head(record).filter(|(head, _)| *head == prompt_id);
+        record
+            .queued_prompts
+            .retain(|queued| queued.pending_prompt.id != prompt_id);
+        record.queued_prompt_durability_holds.remove(&prompt_id);
+        record.engram.named_root_continuations.remove(&prompt_id);
+        // The one-shot marker stays while a receipt does, so a head settled
+        // here as unsent keeps no entry to queue again; it is pruned with
+        // the receipt.
+        settle_removed_handing_off_head(record, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
+        // Two kinds of continuation may wait for one work and generation.
+        let name = format!(
+            "`{}` (generation {})",
+            continuation.work_ref, continuation.generation
+        );
+        if !named.contains(&name) {
+            named.push(name);
+        }
+    }
+    sync_pending_prompts(record);
+    let (subject, verb, object) = if !several {
+        ("continuation", "was", "it")
+    } else {
+        ("continuations", "were", "them")
+    };
+    let line = format!(
+        "Named-root {subject} for {} {verb} dropped without running because the session's \
+         Engram association ended. The host starts no turn for {object}.",
+        named.join(", ")
+    );
+    Some((previous, line))
 }
 
 pub(crate) fn engram_named_root_continuation_notice_suffix(
@@ -769,6 +943,34 @@ pub(crate) fn engram_named_root_continuation_notice_suffix(
     }
 }
 
+/// What a naming's answer says of the continuation the host queued, so the
+/// agent ends its turn and neither asks for a prompt nor waits for a peer.
+/// The continuation runs after any prompt queued before it, so the text
+/// promises a turn in the named root, not the very next one.
+pub(crate) fn engram_named_root_naming_continuation_notice(
+    outcome: EngramNamedRootContinuationQueueOutcome,
+) -> &'static str {
+    match outcome {
+        EngramNamedRootContinuationQueueOutcome::NotEligible => "",
+        EngramNamedRootContinuationQueueOutcome::Queued { paused: false } => {
+            " TermAl queued a one-shot host continuation that opens a turn in the named root, \
+             after any prompts already queued for this session, and tells you there that the \
+             root is in effect; end this turn without asking the user for a manual prompt and \
+             without asking a peer for a wake."
+        }
+        EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: false } => {
+            " A one-shot host continuation that opens a turn in the named root, after any \
+             prompts queued before it, is already queued; end this turn without asking the \
+             user for a manual prompt and without asking a peer for a wake."
+        }
+        EngramNamedRootContinuationQueueOutcome::Queued { paused: true }
+        | EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused: true } => {
+            " A one-shot host continuation that opens a turn in the named root is queued \
+             behind your paused queue; resume the queue when ready."
+        }
+    }
+}
+
 impl AppState {
     pub(crate) fn queue_named_root_acceptance_continuation(
         &self,
@@ -786,6 +988,73 @@ impl AppState {
         }) else {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
         };
+        self.queue_named_root_continuation(
+            parent_session_id,
+            store,
+            &task.work_ref,
+            current_claim.claim_fence,
+            root,
+            kind,
+            false,
+        )
+    }
+
+    /// Queues the continuation that opens a turn of the naming session in the
+    /// root it named during its running turn, when that turn did not open in
+    /// it. `claim` is the claim the naming's own held read listed,
+    /// `another_held_focused` whether that read listed another focused claim
+    /// (the same positive focus an evaluation request needs, so a name given
+    /// for an unfocused claim queues nothing), and `generation` the root
+    /// generation this naming acknowledged, so a name that replaced it since
+    /// queues nothing here.
+    pub(crate) fn queue_named_root_opening_continuation(
+        &self,
+        session_id: &str,
+        store: &EngramAuthorityStoreKey,
+        claim: &EngramHeldClaim,
+        another_held_focused: bool,
+        generation: u64,
+    ) -> EngramNamedRootContinuationQueueOutcome {
+        if !claim.focused || another_held_focused {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
+        let root = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(root) = engram_work_source_root_for_claim(
+                &inner.engram_work_source_roots,
+                store,
+                &claim.work_id,
+                &claim.claim_id,
+            )
+            .filter(|entry| entry.named_by_session == session_id && entry.generation == generation)
+            .map(AcceptanceEvaluationSourceRoot::from_entry) else {
+                return EngramNamedRootContinuationQueueOutcome::NotEligible;
+            };
+            root
+        };
+        self.queue_named_root_continuation(
+            session_id,
+            store,
+            &claim.short_ref,
+            claim.claim_fence,
+            &root,
+            EngramNamedRootContinuationKind::OpenNamedRoot,
+            true,
+        )
+    }
+
+    /// Queues the continuation for `root`. `naming` says the naming itself
+    /// asks for it, not an evaluation request.
+    fn queue_named_root_continuation(
+        &self,
+        parent_session_id: &str,
+        store: &EngramAuthorityStoreKey,
+        work_ref: &str,
+        claim_fence: i64,
+        root: &AcceptanceEvaluationSourceRoot,
+        kind: EngramNamedRootContinuationKind,
+        naming: bool,
+    ) -> EngramNamedRootContinuationQueueOutcome {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_visible_session_index(parent_session_id) else {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
@@ -800,7 +1069,7 @@ impl AppState {
             entry.named_by_session == parent_session_id
                 && entry.generation == root.generation
                 && entry.root == root.root
-                && entry.claim_fence == current_claim.claim_fence
+                && entry.claim_fence == claim_fence
         })
         .cloned() else {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
@@ -814,6 +1083,12 @@ impl AppState {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
         }
         let observation_enabled = ordinary_runtime_observation_enabled(&inner, parent_session_id);
+        // A naming queues its own continuation only under runtime observation,
+        // read under the lock that inserts the prompt: a turn that opened
+        // before observation was switched off still carries its trace.
+        if naming && !observation_enabled {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
         let record = &inner.sessions[index];
         if !record.is_local_session()
             || !matches!(
@@ -830,6 +1105,14 @@ impl AppState {
         let Some(origin_turn_ref) = record.engram.observed_turn_ref().map(str::to_owned) else {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
         };
+        // Decided under the lock that takes the origin turn and inserts the
+        // prompt: a turn that opened in the root since the caller looked
+        // needs no turn opened for it.
+        if kind == EngramNamedRootContinuationKind::OpenNamedRoot
+            && !acceptance_named_root_turn_pending_locked(&inner, store, root)
+        {
+            return EngramNamedRootContinuationQueueOutcome::NotEligible;
+        }
         let matches_binding = record.engram.work_binding.as_ref().is_some_and(|binding| {
             binding_matches_continuation(
                 binding,
@@ -911,7 +1194,7 @@ impl AppState {
         let continuation = EngramNamedRootContinuation {
             store: store.clone(),
             work_id: entry.work_id.clone(),
-            work_ref: task.work_ref.clone(),
+            work_ref: work_ref.to_owned(),
             claim_id: entry.claim_id.clone(),
             claim_fence: entry.claim_fence,
             generation: entry.generation,
@@ -1120,6 +1403,29 @@ impl AppState {
                         return NamedRootContinuationDispatchCheck::DropUnverified(reason);
                     }
                 }
+                // A staged selection the next opening would discard cannot
+                // open this turn in the named root: retire the head with a
+                // notice instead of parking it at the promotion lock.
+                let staged_cannot_open = inner.sessions[index]
+                    .engram
+                    .pending_naming_selection
+                    .as_ref()
+                    .is_some_and(|selection| {
+                        pending_selection_matches_continuation(
+                            selection,
+                            &continuation.store,
+                            &continuation.work_id,
+                            &continuation.claim_id,
+                            continuation.claim_fence,
+                            &continuation.root,
+                            continuation.generation,
+                        ) && !named_root_continuation_selection_opens_locked(
+                            &inner, index, selection,
+                        )
+                    });
+                if staged_cannot_open {
+                    return NamedRootContinuationDispatchCheck::DropStagedNameDiscarded;
+                }
                 if inner.sessions[index]
                     .engram
                     .pending_naming_selection
@@ -1158,7 +1464,7 @@ impl AppState {
         bypass_owner: &mut Option<QueuedTurnOwner>,
         activation_owner: &mut Option<QueuedTurnOwner>,
         allow_blocked_dispatch: bool,
-        unverified_reason: Option<&str>,
+        cause: NamedRootContinuationDropCause<'_>,
     ) -> NamedRootContinuationDropOutcome {
         let Some(position) = inner.sessions[index]
             .queued_prompts
@@ -1176,21 +1482,64 @@ impl AppState {
             .named_root_continuations
             .get(prompt_id)
             .cloned();
-        let notice_message = unverified_reason.and_then(|reason| {
-            continuation.as_ref().map(|cont| Message::Text {
-                attachments: Vec::new(),
-                id: inner.next_message_id(),
-                timestamp: stamp_now(),
-                author: Author::System,
-                text: format!(
-                    "Named-root acceptance continuation for `{}` (generation {}) was dropped \
-                     without running because TermAl could not verify the live focused claim: \
-                     {reason}. Retry `termal_evaluate_acceptance` when Engram is reachable.",
-                    cont.work_ref, cont.generation
-                ),
-                expanded_text: None,
-                source: None,
-            })
+        // A naming's answer told the agent to end its turn and wait for this
+        // continuation, so the transcript says when the host retires it
+        // unrun, and why. The stale case names no cause, since several end
+        // it, and is written only for an opening continuation of a visible
+        // session that is not stopping, deleting its observation, being
+        // reset or archived.
+        let notice_text = continuation.as_ref().and_then(|cont| match cause {
+            NamedRootContinuationDropCause::Unverified(reason) => Some(format!(
+                "Named-root continuation for `{}` (generation {}) was dropped without \
+                 running because TermAl could not verify the live focused claim or its \
+                 opening: {reason}. The host starts no turn for it: the session's next \
+                 prompt opens its next turn, and `termal_evaluate_acceptance` can be \
+                 retried there when Engram is reachable.",
+                cont.work_ref, cont.generation
+            )),
+            NamedRootContinuationDropCause::StagedNameDiscarded => Some(format!(
+                "Named-root continuation for `{}` (generation {}) was dropped without \
+                 running because the session's binding or root changed after the naming, \
+                 so the next opening cannot install the named root. The host starts no \
+                 turn for it: the session's next prompt opens its next turn outside that \
+                 root. Name the root again there, with the claim focused, to put it in \
+                 effect.",
+                cont.work_ref, cont.generation
+            )),
+            NamedRootContinuationDropCause::HandOffUnsaved(reason) => Some(format!(
+                "Named-root continuation for `{}` (generation {}) was dropped without \
+                 running because TermAl could not confirm its hand-off record was saved: \
+                 {reason}. It was not sent, and the host starts no turn for it: the \
+                 session's next prompt opens its next turn.",
+                cont.work_ref, cont.generation
+            )),
+            NamedRootContinuationDropCause::Stale => {
+                let record = &inner.sessions[index];
+                let quiet = cont.kind != EngramNamedRootContinuationKind::OpenNamedRoot
+                    || inner.find_visible_session_index(&record.session.id) != Some(index)
+                    || record.runtime_stop_in_progress
+                    || record.engram.observation_delete_requested
+                    || session_resource_reset_in_progress(inner, record)
+                    || record_has_archived_codex_thread(record);
+                (!quiet).then(|| {
+                    format!(
+                        "Named-root continuation for `{}` (generation {}) was dropped \
+                         without running because what it was queued for no longer holds \
+                         for this session. The host starts no turn for it: the session's \
+                         next prompt opens its next turn.",
+                        cont.work_ref, cont.generation
+                    )
+                })
+            }
+        });
+        let notice_message = notice_text.map(|text| Message::Text {
+            attachments: Vec::new(),
+            id: inner.next_message_id(),
+            timestamp: stamp_now(),
+            author: Author::System,
+            text,
+            expanded_text: None,
+            source: None,
         });
         let record = inner
             .session_mut_by_index(index)
@@ -1239,6 +1588,16 @@ impl AppState {
         advance_owner(activation_owner, &original_activation_owner, false);
         let session_id = inner.sessions[index].session.id.clone();
         if let Err(error) = self.commit_session_locked(inner, &session_id) {
+            // A continuation whose hand-off record could not be saved leaves
+            // the queue even when this retirement cannot be saved either: put
+            // back, it would wait at the queue head for a drain nothing
+            // brings. The saved row may keep it until the next save.
+            if matches!(cause, NamedRootContinuationDropCause::HandOffUnsaved(_)) {
+                eprintln!(
+                    "acceptance evaluation> failed persisting the retirement of an unsent named-root continuation for `{session_id}`; it stays retired in memory: {error:#}"
+                );
+                return NamedRootContinuationDropOutcome::Dropped { owner_invalidated };
+            }
             inner.sessions[index] = original;
             *automatic_owner = original_automatic_owner;
             *bypass_owner = original_bypass_owner;
@@ -1276,7 +1635,11 @@ impl AppState {
         }
         if !engram_named_root_continuation_matches_local_locked(inner, session_id, continuation) {
             return self.drop_and_decide_named_root_continuation_locked(
-                inner, index, prompt_id, ctx, None,
+                inner,
+                index,
+                prompt_id,
+                ctx,
+                NamedRootContinuationDropCause::Stale,
             );
         }
         if !inner.boot_queue_predecessors_ready
@@ -1301,7 +1664,7 @@ impl AppState {
                     index,
                     prompt_id,
                     ctx,
-                    Some(&reason),
+                    NamedRootContinuationDropCause::Unverified(&reason),
                 );
             }
         }
@@ -1343,7 +1706,7 @@ impl AppState {
                     prompt_id,
                     continuation,
                     ctx,
-                    None,
+                    NamedRootContinuationDropCause::Stale,
                 ),
             NamedRootContinuationDispatchCheck::DropUnverified(reason) => self
                 .apply_off_lock_named_root_continuation_drop(
@@ -1351,7 +1714,15 @@ impl AppState {
                     prompt_id,
                     continuation,
                     ctx,
-                    Some(&reason),
+                    NamedRootContinuationDropCause::Unverified(&reason),
+                ),
+            NamedRootContinuationDispatchCheck::DropStagedNameDiscarded => self
+                .apply_off_lock_named_root_continuation_drop(
+                    session_id,
+                    prompt_id,
+                    continuation,
+                    ctx,
+                    NamedRootContinuationDropCause::StagedNameDiscarded,
                 ),
         }
     }
@@ -1362,7 +1733,7 @@ impl AppState {
         prompt_id: &str,
         continuation: &EngramNamedRootContinuation,
         ctx: &mut NamedRootContinuationDrainContext<'_>,
-        unverified_reason: Option<&str>,
+        cause: NamedRootContinuationDropCause<'_>,
     ) -> NamedRootContinuationOffLockStep {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_session_index(session_id) else {
@@ -1387,11 +1758,7 @@ impl AppState {
             return NamedRootContinuationOffLockStep::Retry;
         }
         match self.drop_and_decide_named_root_continuation_locked(
-            &mut inner,
-            index,
-            prompt_id,
-            ctx,
-            unverified_reason,
+            &mut inner, index, prompt_id, ctx, cause,
         ) {
             NamedRootContinuationLockedGate::Done => NamedRootContinuationOffLockStep::Done,
             NamedRootContinuationLockedGate::ReenterHumanDrain(next_owner) => {
@@ -1411,7 +1778,7 @@ impl AppState {
         index: usize,
         prompt_id: &str,
         ctx: &mut NamedRootContinuationDrainContext<'_>,
-        unverified_reason: Option<&str>,
+        cause: NamedRootContinuationDropCause<'_>,
     ) -> NamedRootContinuationLockedGate {
         match self.drop_stale_named_root_continuation_locked(
             inner,
@@ -1421,7 +1788,7 @@ impl AppState {
             ctx.bypass_owner,
             ctx.activation_owner,
             ctx.allow_blocked_dispatch,
-            unverified_reason,
+            cause,
         ) {
             NamedRootContinuationDropOutcome::PersistFailed
             | NamedRootContinuationDropOutcome::Dropped {

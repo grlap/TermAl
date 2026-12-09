@@ -323,8 +323,10 @@ uses Engram through its MCP tools; the same words exist on the command line
    card).
 2. Claim the item and, in the same turn, name the worktree for it once
    (`termal_name_source_root`); one item per worktree, never two. Then end the
-   turn: naming takes effect at the next turn. Edit nothing and run no test in
-   the naming turn.
+   turn: naming takes effect at the next turn. When the naming's answer says
+   TermAl queued a continuation, TermAl starts a turn in the named root
+   itself, after any prompts already queued; otherwise the next prompt
+   starts it. Edit nothing and run no test in the naming turn.
 3. In a fresh turn, work in the named worktree. TermAl measures it and
    reports the turn's source and checks there.
 4. Run the declared test in the agent's run form (section 4), in the

@@ -43,6 +43,9 @@
 // change. Orchestrator instances that reference the project also
 // have their `project_id` cleared for the same reason.
 
+use crate::acceptance::{
+    RetiredNamedRootContinuationQueue, retire_named_root_continuations_for_association_reset,
+};
 use crate::api::deliver_turn_dispatch;
 use crate::app_boot::{
     process_pending_coordination_scope_deletions,
@@ -197,18 +200,28 @@ fn engram_settings_change_ends_session_associations(
     store_changed || (current.enabled && (!next.enabled || current.binary_path != next.binary_path))
 }
 
+/// What `reset_engram_session_associations_locked` replaced in one session.
+struct EngramSessionAssociationReset {
+    session_id: String,
+    engram: EngramSessionState,
+    /// The queue as it was, when the reset retired named-root continuations.
+    retired_queue: Option<RetiredNamedRootContinuationQueue>,
+}
+
 /// Ends the ordinary claim association of each of `session_ids`: its work
 /// binding, named root, carried and running checks, and the host lines about
 /// them. Holders of carried checks are told first. Observation custody (the
 /// historical checkpoint, active trace, closing jobs, reports and a pending
 /// Delete), in-flight worker counters, and ordinary queue facts (operator
-/// pause, the Stop-held head) stay with the session. Returns each session's
-/// previous state, so a failed commit can restore it.
+/// pause, the Stop-held head) stay with the session, except the queued
+/// named-root continuations: they belong to the ended association and leave
+/// the queue with it. Returns each session's previous state, so a failed
+/// commit can restore it.
 fn reset_engram_session_associations_locked(
     inner: &mut StateInner,
     session_ids: &[String],
     why: &str,
-) -> Vec<(String, EngramSessionState)> {
+) -> Vec<EngramSessionAssociationReset> {
     let mut previous = Vec::new();
     for session_id in session_ids {
         let Some(index) = inner.find_session_index(session_id) else {
@@ -217,6 +230,8 @@ fn reset_engram_session_associations_locked(
         let record = &mut inner.sessions[index];
         let mut lines = EngramHost::carried_checks_association_reset_lines(record, why);
         let old = record.engram.clone();
+        let (retired_queue, retired_line) =
+            retire_named_root_continuations_for_association_reset(record).unzip();
         let mut closing_jobs = old.unadmitted_closing_jobs.clone();
         if let Some(selection) = old.pending_naming_selection.as_ref() {
             for member in &selection.predecessors {
@@ -242,7 +257,23 @@ fn reset_engram_session_associations_locked(
                 lines.push(diagnostic);
             }
         }
+        // Added last, so it is the newest of the few lines kept for the next
+        // prompt and no other line of this reset pushes it out.
+        lines.extend(retired_line);
+        // A continuation already promoted has left the queue and keeps its
+        // receipt until its delivery settles. It stays one-shot through the
+        // reset: a shutdown before it reaches the runtime retires it, and
+        // does not put it back as an ordinary prompt of the ended
+        // association. The marker is pruned with its receipt.
+        let one_shot_receipts = record
+            .engram
+            .non_requeueable_named_root_receipts
+            .iter()
+            .filter(|prompt_id| record.prompt_deliveries.contains_key(*prompt_id))
+            .cloned()
+            .collect();
         record.engram = EngramSessionState {
+            non_requeueable_named_root_receipts: one_shot_receipts,
             historical_control: old.historical_control.clone(),
             observation_delete_requested: old.observation_delete_requested,
             capture_workers: old.capture_workers.clone(),
@@ -280,7 +311,11 @@ fn reset_engram_session_associations_locked(
         // its undelivered mark; its line goes back before the next prompt.
         AppState::present_undelivered_settlements_locked(inner, Some(session_id.as_str()));
         inner.stamp_session_at_index(index);
-        previous.push((session_id.clone(), old));
+        previous.push(EngramSessionAssociationReset {
+            session_id: session_id.clone(),
+            engram: old,
+            retired_queue,
+        });
     }
     previous
 }
@@ -289,11 +324,14 @@ fn reset_engram_session_associations_locked(
 /// replaced, after the commit that would have saved the reset failed.
 fn restore_engram_session_associations_locked(
     inner: &mut StateInner,
-    previous: Vec<(String, EngramSessionState)>,
+    previous: Vec<EngramSessionAssociationReset>,
 ) {
-    for (session_id, engram) in previous {
-        if let Some(index) = inner.find_session_index(&session_id) {
-            inner.sessions[index].engram = engram;
+    for reset in previous {
+        if let Some(index) = inner.find_session_index(&reset.session_id) {
+            inner.sessions[index].engram = reset.engram;
+            if let Some(queue) = reset.retired_queue {
+                queue.restore(&mut inner.sessions[index]);
+            }
             // The restored image must reach a delta writer past its old stamp.
             inner.stamp_session_at_index(index);
         }
