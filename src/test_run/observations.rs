@@ -8,9 +8,9 @@ use crate::claude_outstanding_work::{
     claude_observation_disposition,
 };
 use crate::declared_run::DeclaredRunReservation;
-use crate::engram_check_paths::{engram_check_worktree_from, engram_launcher_observation_worktree};
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramCommandExit, engram_is_launch_only_focused_command,
+use crate::engram_check::{
+    EngramCheckCommand, EngramCommandExit, engram_check_worktree_from,
+    engram_is_launch_only_focused_command, engram_launcher_observation_worktree,
     engram_observed_focused_launch,
 };
 use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_start};

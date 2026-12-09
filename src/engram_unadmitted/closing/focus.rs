@@ -4,7 +4,7 @@
 // while the same session is still between turns.
 
 use super::runtime_observation_same_root;
-use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_check::engram_exact_path_key;
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::{

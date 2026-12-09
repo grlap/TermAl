@@ -5,10 +5,9 @@
 
 use crate::claude::claude_bash_command_preserves_carried_checks;
 use crate::claude_outstanding_work::ClaudeHazardCause;
-use crate::engram_check_paths::{engram_network_path, engram_path_key};
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramCommandExit, engram_check_fingerprint, engram_program_name,
-    engram_shell_words, engram_truncate_utf8,
+use crate::engram_check::{
+    EngramCheckCommand, EngramCommandExit, engram_check_fingerprint, engram_network_path,
+    engram_path_key, engram_program_name, engram_shell_words, engram_truncate_utf8,
 };
 use crate::engram_claude_interference::engram_interference_tick;
 #[cfg(test)]

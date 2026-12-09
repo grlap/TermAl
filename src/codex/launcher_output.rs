@@ -11,11 +11,10 @@ use crate::codex::terminal_ownership::{
     CODEX_DEFERRED_TERMINAL_BYTES, CODEX_DEFERRED_TERMINAL_LIMIT,
     apply_owned_shared_codex_notification,
 };
-use crate::engram_check_paths::{
-    engram_command_directories, engram_launcher_observation_worktree, engram_network_path,
-};
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramCommandExit, engram_observed_focused_launch, engram_truncate_utf8,
+use crate::engram_check::{
+    EngramCheckCommand, EngramCommandExit, engram_command_directories,
+    engram_launcher_observation_worktree, engram_network_path, engram_observed_focused_launch,
+    engram_truncate_utf8,
 };
 use crate::engram_declared_tests::engram_declared_start;
 use crate::engram_host::EngramHost;

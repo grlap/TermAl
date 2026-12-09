@@ -4,7 +4,7 @@
 
 use super::{TestRunCommandObservation, test_run_runtime_identity};
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_check::EngramCommandExit;
 use crate::engram_declared_tests::{
     EngramDeclaredBinding, engram_declared_candidate, engram_declared_words,
 };

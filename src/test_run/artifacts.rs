@@ -7,8 +7,10 @@
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::engram_carried_checks::ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS;
-use crate::engram_check_paths::{engram_dart_worktree_matches, engram_network_path};
-use crate::engram_check_recognition::{engram_focused_launcher, engram_observed_focused_launch};
+use crate::engram_check::{
+    engram_dart_worktree_matches, engram_focused_launcher, engram_network_path,
+    engram_observed_focused_launch,
+};
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
 use crate::state::{AppState, StateInner};

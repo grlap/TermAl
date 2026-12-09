@@ -6,14 +6,13 @@ use crate::engram_carried_checks::{
     ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS, engram_git_run_directory, engram_parse_time,
     engram_read_launcher_record,
 };
-use crate::engram_check_paths::{engram_exact_path_key, engram_network_path};
 #[cfg(test)]
-use crate::engram_check_recognition::engram_truncate_utf8;
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramCommandExit, engram_first_command, engram_focused_launcher_words,
+use crate::engram_check::engram_truncate_utf8;
+use crate::engram_check::{
+    EngramCheckCommand, EngramCommandExit, engram_exact_path_key, engram_first_command,
+    engram_focused_launcher_words, engram_network_path, engram_plain_toolchain_name,
     engram_program_name,
 };
-use crate::engram_check_toolchain::engram_plain_toolchain_name;
 use crate::engram_launcher_stages::{
     engram_launcher_first_verdict, engram_launcher_is_focused_request,
 };

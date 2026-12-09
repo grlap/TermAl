@@ -23,7 +23,7 @@ use crate::declared_run::declared_run_opening_notice;
 use crate::delegations::MAX_DELEGATION_CWD_CHARS;
 use crate::engram_budget::EngramBudgetClock;
 use crate::engram_carried_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
-use crate::engram_check_paths::{
+use crate::engram_check::{
     EngramShellMove, engram_canonical_path_key, engram_exact_path_key, engram_msys_drive_path,
     engram_network_path, engram_shell_move,
 };

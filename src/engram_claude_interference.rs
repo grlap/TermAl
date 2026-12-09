@@ -34,8 +34,7 @@ use crate::claude_outstanding_work::{
     ClaudeHazardCause, ClaudeOutstandingWork, claude_mark_observation_mixed,
 };
 use crate::engram_carried_checks::engram_is_simple_full_launcher;
-use crate::engram_check_paths::engram_path_key;
-use crate::engram_check_recognition::EngramCheckCommand;
+use crate::engram_check::{EngramCheckCommand, engram_path_key};
 use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_turn_checks::{
     engram_session_may_write, engram_session_worktree, engram_worktrees_may_hold,

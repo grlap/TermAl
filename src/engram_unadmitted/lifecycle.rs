@@ -1,7 +1,7 @@
 use crate::acceptance::evaluation_closing_checkpoint;
 use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
 use crate::engram_carried_checks::EngramWriterAct;
-use crate::engram_check_recognition::EngramCheckCommand;
+use crate::engram_check::EngramCheckCommand;
 use crate::engram_claude_interference::engram_reconcile_claude_consumer;
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_declared_tests::EngramDeclaredBinding;

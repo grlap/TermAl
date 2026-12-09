@@ -3,11 +3,11 @@
 // path keys and resolution, worktree roots and their short-lived cache, the
 // tracking of a shell that keeps a `cd` between commands, network-path
 // guards, and the judgement of which worktree a recognised check tested.
-// Does not own command recognition (`engram_check_recognition.rs`), overlap
+// Does not own command recognition (`recognition.rs`), overlap
 // marking and the recorder hooks (`engram_turn_checks.rs`), or the toolchain
-// label (`engram_check_toolchain.rs`). Split out of `engram_turn_checks.rs`.
+// label (`toolchain.rs`). Split out of `engram_turn_checks.rs`.
 
-use crate::engram_check_recognition::{
+use crate::engram_check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_line,
     engram_program_name, engram_shell_words_as,
 };

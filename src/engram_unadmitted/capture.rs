@@ -4,7 +4,7 @@
 // New module beside observation.rs.
 
 use crate::engram_carried_checks::{EngramLaunchDisposition, engram_launch_disposition};
-use crate::engram_check_recognition::{
+use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_check_command, engram_check_command_like,
     engram_check_result_lines,
 };

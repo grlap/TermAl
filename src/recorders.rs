@@ -45,7 +45,7 @@
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::diff_change_set_id;
-use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_check::EngramCommandExit;
 use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::runtime::{
     AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,

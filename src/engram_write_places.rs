@@ -9,17 +9,16 @@
 // (`EngramLostMove`, `engram_resolve_lost_move`, `engram_line_lost_move`) and
 // the places a command may write in (`EngramCommandPlaces`,
 // `engram_command_write_places`). Does not own following a shell
-// (`engram_shell_move`, `EngramShellDirectory` in `engram_check_paths.rs`),
+// (`engram_shell_move`, `EngramShellDirectory` in `engram_check/paths.rs`),
 // where a test is credited (a lost shell credits none), or overlap marking
 // itself (`engram_turn_checks.rs`). New module.
 
-use crate::engram_check_paths::{
+use crate::engram_check::{
     ENGRAM_LOST_PLACES_LIMIT, EngramShellCommands, EngramShellMove, engram_change_names_target,
     engram_changes_directory, engram_command_directories, engram_directory_shortcut,
-    engram_literal_directory, engram_msys_drive_path, engram_resolve_shell_move,
-    engram_shell_commands, engram_word_changes_directory,
+    engram_literal_directory, engram_msys_drive_path, engram_program_name,
+    engram_resolve_shell_move, engram_shell_commands, engram_word_changes_directory,
 };
-use crate::engram_check_recognition::engram_program_name;
 use crate::state::SessionRecord;
 use std::path::Path as FsPath;
 

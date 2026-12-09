@@ -2,7 +2,7 @@
 // Base-service authority; ordinary observation admission is not a prerequisite.
 // Acceptance's historical revision capture remains a separate consumer.
 
-use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_check::engram_exact_path_key;
 use crate::engram_host_adapter::{
     EngramBindingTarget, EngramExecutionSourceBasis, engram_operation_timeout,
 };

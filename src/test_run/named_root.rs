@@ -18,7 +18,7 @@
 // module, split beside src/test_run/registration.rs to keep it from growing.
 
 use crate::engram_budget::EngramBudgetClock;
-use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_check::engram_exact_path_key;
 use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,

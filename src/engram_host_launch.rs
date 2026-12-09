@@ -2,7 +2,7 @@
 // This launch policy is runtime-private; durable intents keep their original
 // project/store/session authority and acquire the policy at the adapter boundary.
 
-use crate::engram_check_paths::engram_exact_path_key;
+use crate::engram_check::engram_exact_path_key;
 use crate::engram_host_adapter::EngramTransportError;
 #[cfg(not(windows))]
 use crate::engram_host_adapter::engram_command;

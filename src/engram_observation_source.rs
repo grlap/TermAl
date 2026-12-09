@@ -2,7 +2,7 @@
 // only for decoding saved requests/checkpoints; new captures never invent it.
 
 use crate::capture_lifetime::without_capture_cancellation;
-use crate::engram_check_paths::{engram_exact_path_key, engram_worktree_root_path};
+use crate::engram_check::{engram_exact_path_key, engram_worktree_root_path};
 use crate::engram_host_adapter::{EngramExecutionSourceBasis, engram_operation_timeout};
 use crate::engram_host_launch::engram_host_workdir;
 use crate::engram_source::{

@@ -34,10 +34,9 @@ use crate::engram_carried_checks::{
     ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, engram_carry_refusal,
     engram_launcher_words, engram_new_carried_check, engram_push_carried_check,
 };
-use crate::engram_check_paths::engram_path_key;
-use crate::engram_check_recognition::{
+use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_check_command_like, engram_check_fingerprint,
-    engram_check_result_lines, engram_check_showed_passing_tests,
+    engram_check_result_lines, engram_check_showed_passing_tests, engram_path_key,
 };
 use crate::engram_claude_interference::engram_interference_tick;
 use crate::engram_focused_node_checks::{

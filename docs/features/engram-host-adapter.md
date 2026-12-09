@@ -2038,7 +2038,7 @@ counts and what fences it, and so what a turn's report says about a check.
   host cannot judge is reported as `indeterminate`, never as `passed`.
 - **Environment.** No environment or toolchain evidence is sent to Engram.
   TermAl still takes a check's toolchain label as the check starts
-  (`src/engram_check_toolchain.rs`: only for `cargo` run by name, resolved
+  (`src/engram_check/toolchain.rs`: only for `cargo` run by name, resolved
   outside the worktree without running anything the workspace chose) and
   keeps it with the check, locally.
 

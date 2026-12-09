@@ -20,19 +20,18 @@ use crate::engram_carried_checks::{
     engram_launch_disposition, engram_launcher_words, engram_note_observed_launch_location,
     engram_note_unmatched_launch, engram_retire_changed_check,
 };
-use crate::engram_check_paths::{
-    EngramCheckTarget, EngramShellMove, engram_check_worktree_from, engram_command_directories,
+use crate::engram_check::{
+    EngramCheckCommand, EngramCheckTarget, EngramCommandExit, EngramShellDialect, EngramShellMove,
+    engram_check_command, engram_check_command_in, engram_check_command_like,
+    engram_check_fingerprint, engram_check_worktree_from, engram_command_directories,
     engram_exact_path_key, engram_launcher_observation_worktree, engram_note_shell_move,
-    engram_path_key, engram_resolve_shell_move, engram_settle_shell_move, engram_shell_move,
-    engram_shell_position, engram_worktree_root, engram_worktree_root_path,
-};
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command,
-    engram_check_command_in, engram_check_command_like, engram_check_fingerprint,
-    engram_observed_focused_launch, engram_unwrap_shell_command, engram_wrapper_sets_directory,
+    engram_observed_focused_launch, engram_path_key, engram_resolve_shell_move,
+    engram_settle_shell_move, engram_shell_move, engram_shell_position,
+    engram_unwrap_shell_command, engram_worktree_root, engram_worktree_root_path,
+    engram_wrapper_sets_directory,
 };
 #[cfg(test)]
-use crate::engram_check_toolchain::{engram_cargo_toolchain_selector, engram_toolchain_label};
+use crate::engram_check::{engram_cargo_toolchain_selector, engram_toolchain_label};
 use crate::engram_claude_interference::{
     engram_claude_start_cause, engram_interference_tick, engram_reconcile_claude_consumer,
     engram_reconcile_claude_work,

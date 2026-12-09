@@ -1284,9 +1284,9 @@ use engram_reported_ends::*;
 mod engram_claude_interference;
 #[cfg(test)]
 use engram_claude_interference::*;
-mod engram_check_recognition;
+mod engram_check;
 #[cfg(test)]
-use engram_check_recognition::*;
+use engram_check::*;
 mod engram_build_checks;
 #[cfg(test)]
 use engram_build_checks::*;
@@ -1311,15 +1311,9 @@ use engram_dart_artifact::*;
 mod engram_declared_diagnostics;
 #[cfg(test)]
 use engram_declared_diagnostics::*;
-mod engram_check_paths;
-#[cfg(test)]
-use engram_check_paths::*;
 mod engram_write_places;
 #[cfg(test)]
 use engram_write_places::*;
-mod engram_check_toolchain;
-#[cfg(test)]
-use engram_check_toolchain::*;
 
 mod engram_readiness;
 use engram_readiness::*;

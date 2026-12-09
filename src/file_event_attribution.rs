@@ -6,7 +6,7 @@
 // live only as long as the turn or its captures.
 
 use crate::api_sse::{FileChangeSummaryEntry, WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
-use crate::engram_check_paths::{engram_path_key, engram_path_within};
+use crate::engram_check::{engram_path_key, engram_path_within};
 use crate::engram_host_adapter::EngramAuthorityStoreKey;
 use crate::engram_source::EngramTurnSourceRoot;
 use crate::messages::{

@@ -8,7 +8,7 @@
 use crate::acceptance::engram_control_request_frame_limit;
 use crate::api::file_content_hash;
 use crate::declared_run::{DeclaredRunReservation, declared_run_result_state};
-use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_check::EngramCommandExit;
 use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_words};
 use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramControlRequest;

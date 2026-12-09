@@ -6,7 +6,7 @@ use crate::engram_build_checks::{
     EngramBuildDiagnostic, EngramBuildRejection, engram_pipe_rejection,
     engram_validated_focused_stage_result,
 };
-use crate::engram_check_recognition::{
+use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command_in,
     engram_focused_launch_dialect, engram_focused_launch_env_prefix_len, engram_focused_launcher,
     engram_focused_launcher_words, engram_has_unquoted_line_break, engram_is_test_command,

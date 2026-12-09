@@ -4,14 +4,14 @@
 // and their check fingerprint, the exit a runtime's end reports and the
 // outcome it may honestly claim, the result lines kept from a test's output,
 // and the summary and references a verification record carries. Does not own
-// where a check ran (`engram_check_paths.rs`), the check lifecycle, overlap
+// where a check ran (`paths.rs`), the check lifecycle, overlap
 // marking and turn report (`engram_turn_checks.rs`), or the toolchain label
-// (`engram_check_toolchain.rs`). Split out of `engram_turn_checks.rs`.
+// (`toolchain.rs`). Split out of `engram_turn_checks.rs`.
 
 use crate::acp::acp_kimi_tool_output_text;
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::engram_build_checks::engram_is_build_command;
-use crate::engram_check_paths::engram_network_path;
+use crate::engram_check::paths::engram_network_path;
 use crate::engram_focused_node_checks::{engram_focused_node_words, engram_is_direct_vitest_run};
 use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
 #[cfg(test)]

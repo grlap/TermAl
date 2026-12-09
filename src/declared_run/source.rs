@@ -3,8 +3,7 @@
 // inventory or measures local policy metadata separately from source_id.
 // Measurements run off StateInner locks within the caller's deadline.
 
-use crate::engram_check_paths::{engram_canonical_path, engram_exact_path_key};
-use crate::engram_check_recognition::EngramCheckCommand;
+use crate::engram_check::{EngramCheckCommand, engram_canonical_path, engram_exact_path_key};
 use crate::engram_declared_tests::{
     ENGRAM_DECLARATION_FILE, EngramDeclaration, EngramDeclaredBinding,
     engram_declaration_unchanged, engram_declared_candidate, engram_declared_words,

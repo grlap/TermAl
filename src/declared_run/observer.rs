@@ -15,8 +15,7 @@ use crate::declared_run::source::{
     declared_run_source,
 };
 use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
-use crate::engram_check_paths::engram_exact_path_key;
-use crate::engram_check_recognition::{EngramCheckCommand, EngramCommandExit};
+use crate::engram_check::{EngramCheckCommand, EngramCommandExit, engram_exact_path_key};
 use crate::engram_declared_tests::{
     ENGRAM_DECLARATION_FILE, EngramDeclaredBinding, engram_declared_candidate,
     engram_declared_words,

@@ -32,7 +32,7 @@
 // (src/test_run/registration.rs, src/test_run/named_root.rs); the launcher's
 // committed-input classification (src/test_run/committed_input.rs,
 // scripts/test-launcher.mjs); command recognition and the check fingerprint
-// (src/engram_check_recognition.rs via `EngramHost::check_fingerprint`); the
+// (src/engram_check/recognition.rs via `EngramHost::check_fingerprint`); the
 // control transport and its capability reading (src/engram_host_adapter.rs,
 // src/engram_capabilities.rs); the tick thread (src/engram_retry_schedule.rs);
 // any credit, acceptance or tracker decision, which stay Engram's.

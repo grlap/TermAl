@@ -4,7 +4,7 @@
 
 use super::test_run_runtime_identity;
 use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
-use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_check::EngramCommandExit;
 use crate::engram_declared_tests::{engram_declared_candidate, engram_declared_words};
 use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
 use crate::engram_trx_artifact::{

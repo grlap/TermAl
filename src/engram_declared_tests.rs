@@ -11,17 +11,15 @@
 // declaration's hash and the artifact's start image. Does not own the
 // artifact's inspection or the TRX reading (`engram_trx_artifact.rs`), the
 // built-in recognition, which wins and is unchanged
-// (`engram_check_recognition.rs`), or the check lifecycle that calls in here
+// (`engram_check/recognition.rs`), or the check lifecycle that calls in here
 // (`engram_turn_checks.rs`). New module: the declared route is kept apart
 // from the built-in recognition rather than growing it.
 
-use crate::engram_check_paths::{
-    EngramCheckTarget, engram_canonical_path, engram_check_worktree_from, engram_exact_path_key,
-    engram_path_within, engram_worktree_root_path,
-};
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramShellDialect, engram_check_command, engram_collapse_whitespace,
-    engram_program_name, engram_unwrap_shell_command,
+use crate::engram_check::{
+    EngramCheckCommand, EngramCheckTarget, EngramShellDialect, engram_canonical_path,
+    engram_check_command, engram_check_worktree_from, engram_collapse_whitespace,
+    engram_exact_path_key, engram_path_within, engram_program_name, engram_unwrap_shell_command,
+    engram_worktree_root_path,
 };
 use crate::engram_host_adapter::sha256_hex;
 use crate::engram_one_call::engram_one_call_prefix;

@@ -2,11 +2,11 @@
 // check command, the admitted counts, and the classification of a stage as
 // a test, build or lint check, with the stages that are none of them. Does
 // not own command recognition or the check fingerprint
-// (src/engram_check_recognition.rs). New file, split from
+// (src/engram_check/recognition.rs). New file, split from
 // engram_verification_record.rs.
 
 use crate::engram_build_checks::engram_is_build_command;
-use crate::engram_check_recognition::{
+use crate::engram_check::{
     EngramCheckCommand, EngramShellDialect, engram_is_test_command, engram_program_name,
 };
 use crate::engram_focused_node_checks::engram_is_direct_vitest_run;

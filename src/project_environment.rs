@@ -10,7 +10,7 @@ use crate::api::run_blocking_api;
 use crate::claude_spawn::spawn_claude_runtime_with_environment;
 #[cfg(test)]
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
-use crate::engram_check_paths::engram_worktree_root_path;
+use crate::engram_check::engram_worktree_root_path;
 use crate::engram_declared_tests::{
     EngramDeclaration, EngramDeclaredBinding, engram_load_declaration,
 };

@@ -11,9 +11,9 @@
 // outcome is withheld, reported or told (`engram_turn_checks.rs`). New
 // module beside `engram_declared_tests.rs`.
 
-use crate::engram_check_paths::{engram_exact_path_key, engram_path_within};
-use crate::engram_check_recognition::{
-    EngramCheckCommand, EngramCommandExit, engram_truncate_utf8,
+use crate::engram_check::{
+    EngramCheckCommand, EngramCommandExit, engram_exact_path_key, engram_path_within,
+    engram_truncate_utf8,
 };
 use crate::engram_dart_artifact::{
     EngramDeclaredArtifactFormat, engram_declared_counter_description,

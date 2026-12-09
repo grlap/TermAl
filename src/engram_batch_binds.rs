@@ -4,8 +4,7 @@
 use crate::engram_carried_checks::{
     EngramLaunchDisposition, engram_check_is_launcher_full, engram_launch_disposition,
 };
-use crate::engram_check_paths::engram_path_key;
-use crate::engram_check_recognition::EngramCommandExit;
+use crate::engram_check::{EngramCommandExit, engram_path_key};
 use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::{EngramTransportError, engram_project_for_session_locked};
 use crate::engram_source::engram_work_source_root_for_claim;

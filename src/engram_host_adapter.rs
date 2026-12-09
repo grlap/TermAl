@@ -20,7 +20,7 @@ use crate::engram_carried_checks::EngramCarriedCheck;
 #[cfg(test)]
 use crate::engram_causal_failure::EngramRemoteApplication;
 use crate::engram_causal_failure::{EngramCausalFailure, engram_causal_unpublished};
-use crate::engram_check_paths::EngramShellDirectory;
+use crate::engram_check::EngramShellDirectory;
 use crate::engram_connection_reset::EngramProjectResetClaim;
 use crate::engram_control::{EngramControlProcessEvidence, ProcessEngramControlTransport};
 #[cfg(test)]

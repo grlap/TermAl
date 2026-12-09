@@ -11,7 +11,7 @@
 //! Does not own the checks, their captures, the overlap marking, the carried
 //! facts or observation delivery: those stay in the modules
 //! `engram_turn_checks.rs`, `engram_carried_checks.rs`, `engram_reported_ends.rs`,
-//! `engram_check_recognition.rs`, `engram_launcher_stages.rs` and
+//! `engram_check/recognition.rs`, `engram_launcher_stages.rs` and
 //! `engram_one_call.rs`, which only the
 //! component and this facade name. Source roots, ordinary dispatch and
 //! project settings keep their own entry points.
@@ -22,7 +22,7 @@ use crate::engram_carried_checks::{
     engram_check_is_launcher_full, engram_git_run_directory, engram_is_simple_full_launcher,
     engram_launch_disposition, engram_launcher_words, engram_parse_time,
 };
-use crate::engram_check_recognition::{
+use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_acp_command_exit, engram_check_command,
     engram_check_fingerprint, engram_claude_command_exit, engram_codex_command_exit,
     engram_normalized_check_fingerprint, engram_observed_focused_launch,

@@ -9,7 +9,7 @@ use crate::acceptance::evaluation::{
 use crate::acceptance::evaluation_api::{
     ACCEPTANCE_SOURCE_CAPTURE_LIMIT, validate_acceptance_evaluation_command_size,
 };
-use crate::engram_check_paths::{engram_exact_path_key, engram_worktree_root_path};
+use crate::engram_check::{engram_exact_path_key, engram_worktree_root_path};
 use crate::engram_host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramCliOutput,
     EngramConnectionConfig, EngramControlRequest, EngramTransportError,
