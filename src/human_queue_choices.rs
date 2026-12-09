@@ -5,6 +5,7 @@
 use crate::api::deliver_turn_dispatch;
 use crate::engram_control_mode::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::engram_queued_admission::QueuedTurnOwner;
+use crate::engram_unadmitted::ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL;
 use crate::human_prompts::{HumanPromptDrain, HumanPromptOwnerChanged};
 use crate::persist_fence::PersistSessionWriteStamp;
 use crate::prompt_delivery::receipted_prompt_intent;
@@ -172,6 +173,11 @@ impl AppState {
             Ok(HumanPromptDrain::Started(started)) => {
                 deliver_turn_dispatch(self, started.dispatch).into_public_result()?;
                 Ok(self.snapshot())
+            }
+            // The ended turn is still closing: say so, because the same
+            // Resume succeeds once its focus has been read.
+            Ok(HumanPromptDrain::Held) if self.closing_focus_is_pending(session_id) => {
+                Err(ApiError::conflict(ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL))
             }
             Ok(HumanPromptDrain::Absent | HumanPromptDrain::Held) => Err(ApiError::conflict(
                 "the selected Human prompt changed or is held; Resume did not start a replacement",

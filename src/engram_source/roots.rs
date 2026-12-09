@@ -3069,6 +3069,18 @@ impl AppState {
             let engram = &mut inner.sessions[index].engram;
             let naming_turn = engram.observed_turn_ref().map(str::to_owned);
             record_engram_root_named_in_turn(engram, &store, event, naming_turn);
+            // Until this call returns, the new name is installed and not
+            // yet published. It is known by the generation of the root just
+            // installed, so a later name of this claim is not taken for it.
+            if let Some(generation) = engram_work_source_root_for_work(
+                &inner.engram_work_source_roots,
+                &store,
+                &claim.work_id,
+            )
+            .map(|root| root.generation)
+            {
+                _naming_in_flight.mark_staged_name_locked(&mut inner, generation);
+            }
         }
         let previous_journal = inner.engram_named_root_journal.clone();
         for journal in &mut inner.engram_named_root_journal {

@@ -34,7 +34,7 @@ use crate::turn_dispatch::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_
 use crate::turns::stamp_now;
 use crate::wire::{Author, Message, PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -352,12 +352,21 @@ pub(crate) enum NamedRootContinuationAuthorityState {
 pub(crate) struct EngramNamingInFlightEntry {
     pub(crate) count: usize,
     pub(crate) wake_sessions: BTreeSet<String>,
+    /// The new names a call still in flight has installed, each by the
+    /// generation its root carries, with the number of such calls. A name's
+    /// publication is not complete before the call that installed it
+    /// returns. A later name of the same claim has another generation and
+    /// is not among them.
+    pub(crate) staged_names: BTreeMap<u64, usize>,
 }
 
 pub(crate) struct EngramNamingWorkInFlightGuard {
     state: AppState,
     key: (EngramAuthorityStoreKey, String),
     session_id: String,
+    /// The names this call staged. They leave the entry with this call,
+    /// also while another call for the same work is still in flight.
+    staged: std::sync::Mutex<BTreeSet<u64>>,
 }
 
 impl EngramNamingWorkInFlightGuard {
@@ -380,6 +389,22 @@ impl EngramNamingWorkInFlightGuard {
             state: state.clone(),
             key,
             session_id: session_id.to_owned(),
+            staged: std::sync::Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    /// This call installed the new name whose root carries `generation` and
+    /// has yet to publish it.
+    pub(crate) fn mark_staged_name_locked(&self, inner: &mut StateInner, generation: u64) {
+        let mut staged = match self.staged.lock() {
+            Ok(staged) => staged,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(entry) = inner.engram_naming_in_flight.get_mut(&self.key) else {
+            return;
+        };
+        if staged.insert(generation) {
+            *entry.staged_names.entry(generation).or_default() += 1;
         }
     }
 
@@ -397,6 +422,20 @@ impl Drop for EngramNamingWorkInFlightGuard {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
+            let staged = match self.staged.get_mut() {
+                Ok(staged) => std::mem::take(staged),
+                Err(poisoned) => std::mem::take(poisoned.into_inner()),
+            };
+            if let Some(entry) = inner.engram_naming_in_flight.get_mut(&self.key) {
+                for name in staged {
+                    if let Some(calls) = entry.staged_names.get_mut(&name) {
+                        *calls = calls.saturating_sub(1);
+                        if *calls == 0 {
+                            entry.staged_names.remove(&name);
+                        }
+                    }
+                }
+            }
             let settled_wakes = match inner.engram_naming_in_flight.get_mut(&self.key) {
                 Some(entry) if entry.count > 1 => {
                     entry.count -= 1;

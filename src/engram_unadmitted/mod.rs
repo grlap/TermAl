@@ -21,11 +21,12 @@
 //   and the preparation of the immutable requests;
 // - closing: the capture of the report at the close of a turn, on the
 //   observation worker, and the check that the scope did not change;
-//   with two children of its own: focus, the refresh of the focus a
-//   closing read discovers and the notice of its refusal, and
-//   adopted_predecessor, which preserves what was already observed of
-//   an adopted successor's predecessor under that predecessor's own
-//   opening;
+//   with three children of its own: focus, the refresh of the focus a
+//   closing read discovers and the notice of its refusal; opening_hold,
+//   which keeps the next opening waiting until that read has decided
+//   the focus; and adopted_predecessor, which preserves what was
+//   already observed of an adopted successor's predecessor under that
+//   predecessor's own opening;
 // - delivery: the durable state of a report: its immutable pairs of
 //   request and receipt, the checks that a report and a session's row
 //   are durable, the settlement of a definitive refusal, and one
@@ -66,6 +67,11 @@ pub(crate) use self::capture::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeClosingScope,
     EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot, RuntimeScopeMismatch,
     runtime_observed_command_needs_completion, unadmitted_observation_timestamp,
+};
+pub(crate) use self::closing::{
+    ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, EngramClosingFocusHold, engram_closing_focus_pending,
+    engram_closing_focus_refuses_explicit_start, engram_opening_waits_for_predecessor,
+    mark_closing_focus_row_refused,
 };
 pub(crate) use self::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,

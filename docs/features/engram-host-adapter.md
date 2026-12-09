@@ -1528,6 +1528,65 @@ happens elsewhere. The agent therefore names the item's worktree once with
   event, grant or verification credit is created. A later quiet turn can then
   supply a sighting without a command or another name; the refused earlier
   turn is never rewritten or credited.
+  A session that holds an acknowledged named root for another claim may have
+  moved to it during the turn, so its next opening waits for the ended turn's
+  closing read. A prompt queued behind that turn, or sent while the read is in
+  flight, opens once the read shows the focus unchanged, without waiting for
+  the ended turn's report, or once the publication the read starts has been
+  attempted. After an unchanged focus the prompt is started apart from the
+  closing pass, so nothing that opening waits for, such as the store's
+  acknowledgement of a Human prompt, is spent from the report's budget. A
+  focus that moved while the ended turn's own claim is still held
+  is published only after that turn's report is recorded in the session and
+  handed to the store, without waiting for the store's read-back, or after
+  the closing job has ended by a failure, because the report is prepared
+  under the association the turn opened with; the wait lasts that long,
+  through the closing job's bounded retries, including a retry that fails
+  before it has read the focus again. A pass whose result is not installed,
+  because the closing job changed while it ran, decides nothing, also when
+  that pass failed; the job's next pass does. When the closing job ends by a
+  failure after one of its passes had found the focus on another item,
+  nothing that pass read is used: the focus is read again within one call's
+  budget of the publication's own, and once more as the last step before it
+  is installed, after the focused item's root has been read and after any
+  wait for that item's authority to be saved. A focus that is on the ended
+  turn's item again leaves the session's association as it is. No answer, or
+  a focus that changes during the publication, publishes nothing and is a
+  refusal. This publication belongs to the wait: once the session's next
+  opening no longer waits for that closing job, the job publishes nothing
+  and says nothing. While the next opening waits for one turn's closing job,
+  no other turn's closing job publishes a focus or posts that notice: the
+  awaited job's own read decides, and its report is prepared under the
+  association the session has. A refusal of that other turn because its own
+  claim had ended is recorded in the transcript only, saying that another
+  turn's closing read decides the session's association: it gives the next
+  prompt no advice the awaited job may already have made untrue.
+  When the publication succeeds, the next turn opens on the item the tracker
+  focuses. When it is refused, the next turn opens on the association the
+  session already had, and its prompt carries the notice that no future
+  source root was installed. A refusal of the ended turn because its own
+  claim had ended is carried into the next prompt as well; a report whose
+  preparation finally failed is recorded in the transcript only.
+  The wait also ends when a closing pass fails before any pass has found the
+  focus moved, when the closing job is terminal or gone, while a naming owns
+  the binding unless the ended turn's publication is already under way, and
+  when the store has refused the session row that carries
+  the closing job and holds no saved copy of that job, because the closing
+  read starts only from a saved job. A host that is stopping ends the wait
+  without starting the prompt, which stays queued. While the wait lasts on a
+  paused queue, an explicit Resume or Send is refused with a conflict and
+  starts nothing, because the end of the wait never passes a pause. An
+  orchestrator transition to a session whose opening waits stays queued
+  until the wait ends; a pause on that session's queue continues to block
+  the transition afterwards. A transition prompt that the end of a wait
+  starts before the orchestrator's own dispatch reaches it is delivered, and
+  the orchestrator's pass goes on. A session with no other acknowledged named root
+  never waits, and no opening waits on the runtime's reader. A new name that
+  a naming call still in flight has installed is not acknowledged until that
+  call returns, whichever other call for the same item is still running; a
+  name acknowledged earlier stays so while a later naming call for the same
+  item runs, and a call still in flight never hides a newer name of the same
+  claim that another call installed and returned from.
   A forward work-revision change can also refresh a later opening when the
   work, run, root execution, claim and claim fence are unchanged. This path
   requires settled authority and the same acknowledged named root and

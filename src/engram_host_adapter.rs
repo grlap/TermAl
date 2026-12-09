@@ -68,8 +68,9 @@ use crate::engram_source::{
 use crate::engram_test_child_temp::engram_test_child_temp_env;
 use crate::engram_turn_checks::{EngramTurnCheck, EngramUnendedClosure};
 use crate::engram_unadmitted::{
-    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
-    EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot, RuntimeScopeMismatch,
+    EngramClosingFocusHold, EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob,
+    EngramRuntimeObservationReport, EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot,
+    RuntimeScopeMismatch,
 };
 use crate::engram_verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
 use crate::host_command::Command;
@@ -2529,6 +2530,10 @@ pub(crate) struct EngramSessionState {
     /// with the host, so a report from before a restart cannot pass for a
     /// later turn that reached the same number.
     pub(crate) runtime_closed_turn_ref: Option<String>,
+    /// The closed turn whose closing read has not yet decided the focus; the
+    /// next opening waits for it (`engram_unadmitted/closing/opening_hold.rs`).
+    /// In memory only.
+    pub(crate) closing_focus_hold: Option<EngramClosingFocusHold>,
     pub(crate) named_root: Option<EngramNamedRootState>,
     /// The new names this session gave during its current turn, one per
     /// claim, each with that turn's grant (`engram_source/roots.rs`): while
@@ -2668,6 +2673,7 @@ impl Default for EngramSessionState {
             unadmitted_reports: Vec::new(),
             unadmitted_worker_running: false,
             runtime_closed_turn_ref: None,
+            closing_focus_hold: None,
             named_root: None,
             roots_named_in_turn: Vec::new(),
             named_root_continuations: BTreeMap::new(),

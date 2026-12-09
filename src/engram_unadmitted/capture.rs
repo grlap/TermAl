@@ -756,6 +756,16 @@ pub(crate) enum EngramRuntimeClosingOutcome {
         binding: EngramControlWorkBinding,
         deadline: std::time::Instant,
     },
+    // The focus moved to another held item, and the report this turn keeps
+    // under its own item could not be prepared. Process-local as above: the
+    // failure is installed first, and the focus is published only once the
+    // job has no further attempt that needs its original association.
+    FailedWithFocus {
+        error: EngramTransportError,
+        target: Box<EngramBindingTarget>,
+        binding: EngramControlWorkBinding,
+        deadline: std::time::Instant,
+    },
 }
 
 // An unmeasured closing cut still bounds the observed outcome/check facts.

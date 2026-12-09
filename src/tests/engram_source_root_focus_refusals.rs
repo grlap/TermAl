@@ -524,17 +524,87 @@ fn a_workdir_change_during_the_proof_read_cannot_publish_a_future_root() {
 }
 
 #[test]
-fn a_new_opening_during_the_proof_read_keeps_its_original_scope() {
+fn a_send_during_the_proof_read_waits_and_opens_on_the_published_focus() {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let f = fixture("focus-opening-race");
     focus(&f.turn, &f.held, &f.first);
     f.turn
-        .begin("Finish before the next opening races the root proof.");
+        .begin("Finish before the next send races the root proof.");
     let turn_ref = observed_turn_ref(&f.turn);
     let state = f.turn.state.clone();
     let session = f.turn.session_id.clone();
-    let (opened_tx, opened_rx) = mpsc::channel();
+    let (sent_tx, sent_rx) = mpsc::channel();
     *f.transport.root_read_hook.lock().unwrap() = Some(Box::new(move || {
+        let queued = matches!(
+            state
+                .dispatch_turn(
+                    &session,
+                    SendMessageRequest {
+                        text: "A send during the proof read opens on the focus it decides."
+                            .to_owned(),
+                        expanded_text: None,
+                        attachments: Vec::new(),
+                        source_session_id: None,
+                        source_mailbox: None,
+                    },
+                )
+                .unwrap(),
+            DispatchTurnResult::Queued
+        );
+        sent_tx.send(queued).unwrap();
+    }));
+    f.turn.end();
+    assert!(
+        receive(&sent_rx, "the send arrives while the proof is being read"),
+        "a send during the closing focus read opened before its decision"
+    );
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(prompt.contains("A send during the proof read opens on the focus it decides."));
+    // The ended turn's own refusal reaches the turn that follows it.
+    assert!(prompt.contains("not captured because focus moved"));
+    assert!(prompt.contains("refreshed for a later opening"));
+    assert_private_focus_notice(&prompt, &[&f.first, &f.second]);
+    f.turn.record(|record| {
+        assert_eq!(record.engram.observed_opening().unwrap().binding, f.first);
+        assert!(
+            record
+                .engram
+                .unadmitted_closing_jobs
+                .iter()
+                .any(|job| job.trace.host_turn_ref == turn_ref
+                    && job.terminal_failure.is_some()
+                    && job.scope.binding.as_ref() == Some(&f.second)),
+            "the ended turn keeps its own refusal"
+        );
+    });
+    assert_focused_name_confirmed(&f);
+    f.turn.end();
+    settle_close(&f.turn);
+}
+
+#[test]
+fn an_opening_during_a_revision_proof_read_keeps_its_original_scope() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let label = "revision-opening-race";
+    let (turn, path) = confirmation_root(label);
+    let transport = FocusSelectingTransport::new(turn.transport.clone());
+    turn.state.install_control_test_transport(transport.clone());
+    let mut held = naming_claim(label);
+    let first = held.items[0].control_binding.clone().unwrap();
+    request_naming(&turn, label, Some(&path), vec![held.clone()]).unwrap();
+    turn.begin("Finish before the next opening races the revision proof.");
+    let turn_ref = observed_turn_ref(&turn);
+    let mut revised = first.clone();
+    revised.work_revision = 2;
+    held.items[0].control_binding = Some(revised.clone());
+    turn.transport.register_named_root_run(&revised);
+    focus(&turn, &held, &revised);
+    let state = turn.state.clone();
+    let session = turn.session_id.clone();
+    let (opened_tx, opened_rx) = mpsc::channel();
+    // This session holds one acknowledged root, so none of its openings
+    // waits for a closing read: a send during the proof read opens at once.
+    *transport.root_read_hook.lock().unwrap() = Some(Box::new(move || {
         let dispatch = match state
             .dispatch_turn(
                 &session,
@@ -550,18 +620,20 @@ fn a_new_opening_during_the_proof_read_keeps_its_original_scope() {
         {
             DispatchTurnResult::Dispatched(dispatch)
             | DispatchTurnResult::DispatchedAfterQueue(dispatch) => dispatch,
-            DispatchTurnResult::Queued => panic!("the completed turn must leave an idle session"),
+            DispatchTurnResult::Queued => {
+                panic!("a session with one acknowledged root waited for the closing read")
+            }
         };
         assert!(!deliver_turn_dispatch(&state, dispatch).is_err());
         opened_tx.send(()).unwrap();
     }));
-    f.turn.end();
+    turn.end();
     receive(
         &opened_rx,
         "the next provider prompt is delivered before the proof returns",
     );
     let guard = phase_sync::PollGuard::new();
-    while !f.turn.record(|record| {
+    while !turn.record(|record| {
         record
             .engram
             .unadmitted_closing_jobs
@@ -570,11 +642,20 @@ fn a_new_opening_during_the_proof_read_keeps_its_original_scope() {
     }) {
         guard.wait("the earlier refusal is installed without changing the active opening");
     }
-    assert_not_refreshed(&f, &turn_ref);
-    f.turn
-        .record(|record| assert_eq!(record.engram.observed_opening().unwrap().binding, f.second));
-    f.turn.end();
-    settle_close(&f.turn);
+    turn.record(|record| {
+        assert_eq!(
+            record.engram.observed_opening().unwrap().binding,
+            first,
+            "a late publication relabelled an opening that had already happened"
+        );
+        assert_eq!(
+            record.engram.work_binding.as_ref(),
+            Some(&first),
+            "a publication was installed although another turn owned its opening"
+        );
+    });
+    turn.end();
+    settle_close(&turn);
 }
 
 #[test]

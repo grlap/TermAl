@@ -4,10 +4,16 @@ use super::*;
 
 #[path = "engram_source_root_focus_refusals.rs"]
 mod refusals;
+#[path = "engram_source_root_focus_successor.rs"]
+mod successor;
 
 struct FocusSelectingTransport {
     inner: Arc<ScriptedEngramControlTransport>,
     root_read_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Answers to the next root reads, in order, in place of the producer's.
+    root_read_errors: Mutex<VecDeque<EngramTransportError>>,
+    /// Runs once, while the next focus read is under way.
+    focus_read_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FocusSelectingTransport {
@@ -15,6 +21,8 @@ impl FocusSelectingTransport {
         Arc::new(Self {
             inner,
             root_read_hook: Mutex::new(None),
+            root_read_errors: Mutex::new(VecDeque::new()),
+            focus_read_hook: Mutex::new(None),
         })
     }
 }
@@ -30,6 +38,9 @@ impl EngramControlTransport for FocusSelectingTransport {
             let hook = self.root_read_hook.lock().unwrap().take();
             if let Some(hook) = hook {
                 hook();
+            }
+            if let Some(error) = self.root_read_errors.lock().unwrap().pop_front() {
+                return Err(error);
             }
         }
         self.inner.request(connection, request, timeout)
@@ -60,6 +71,10 @@ impl EngramControlTransport for FocusSelectingTransport {
         preference: EngramBindingPreference<'_>,
         timeout: Duration,
     ) -> Result<Option<EngramControlWorkBinding>, EngramTransportError> {
+        let hook = self.focus_read_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         let held = self.read_held_claims(connection, timeout)?;
         Ok(select_engram_held_binding(
             held.items,

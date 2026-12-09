@@ -4,7 +4,10 @@
 // its prospective successor refresh follows installation of the old report.
 
 use crate::engram_held_claims::{EngramBindingPreference, select_engram_held_binding};
-use crate::engram_host_adapter::{EngramControlRequest, EngramTransportError, parse_engram_result};
+use crate::engram_host_adapter::{
+    EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding, EngramTransportError,
+    parse_engram_result,
+};
 use crate::engram_named_root::{
     EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
     engram_named_at_matches,
@@ -12,7 +15,8 @@ use crate::engram_named_root::{
 use crate::engram_observation_source::EngramObservationSourceRefusal;
 use crate::engram_source::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, EngramBasisPlace, EngramMeasuredSighting,
-    EngramObservationRootBasis, EngramTurnSourceRoot, engram_work_source_root_for_claim,
+    EngramObservationPolicyBasis, EngramObservationRootBasis, EngramTurnSourceRoot,
+    engram_work_source_root_for_claim,
 };
 use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,
@@ -30,6 +34,8 @@ use std::time::Duration;
 
 mod focus;
 pub(crate) use focus::*;
+mod opening_hold;
+pub(crate) use opening_hold::*;
 mod adopted_predecessor;
 
 /// The test build's diagnostic line for one closing-capture attempt: the
@@ -198,6 +204,13 @@ impl AppState {
                 "connection or binding absent",
             ));
         };
+        if job.scope.binding.as_ref() == Some(&binding) {
+            // The focus did not move: nothing will be published, so a
+            // waiting prompt opens now and not after this turn's report.
+            self.release_closing_focus_hold_unchanged(session_id, &job.trace.host_turn_ref);
+        } else if current.work_id != binding.work_id {
+            self.note_closing_focus_moved(session_id, &job.trace.host_turn_ref);
+        }
         let mut prospective_focus = None;
         if job.scope.binding.as_ref() != Some(&binding) && current.work_id != binding.work_id {
             let held = target.adapter.read_held_claims(connection, timeout()?)?;
@@ -272,6 +285,49 @@ impl AppState {
                 Some(RuntimeScopeMismatch::binding(current, &binding));
             return Err(error);
         }
+        let prepared = self.prepare_runtime_observation_report(
+            session_id, job, &target, binding, policy, deadline,
+        );
+        match (prepared, prospective_focus) {
+            (Ok(EngramRuntimeClosingOutcome::Report(report, source_refusal)), Some(binding)) => {
+                Ok(EngramRuntimeClosingOutcome::ReportWithFocus {
+                    report,
+                    source_refusal,
+                    target: Box::new(target),
+                    binding,
+                    deadline,
+                })
+            }
+            // The focus read succeeded although the report did not. The
+            // failure is installed under this turn's own item, and the focus
+            // it found is not lost with it.
+            (Err(error), Some(binding)) => Ok(EngramRuntimeClosingOutcome::FailedWithFocus {
+                error,
+                target: Box::new(target),
+                binding,
+                deadline,
+            }),
+            (prepared, _) => prepared,
+        }
+    }
+
+    /// The report of a closed turn whose association is still the one it
+    /// opened with: the canonical root proof, the source measurement and the
+    /// observer's identity, within the budget of the pass that read the focus.
+    fn prepare_runtime_observation_report(
+        &self,
+        session_id: &str,
+        job: &EngramRuntimeClosingJob,
+        target: &EngramBindingTarget,
+        binding: EngramControlWorkBinding,
+        policy: &EngramObservationPolicyBasis,
+        deadline: std::time::Instant,
+    ) -> Result<EngramRuntimeClosingOutcome, EngramTransportError> {
+        let connection = &job.scope.connection;
+        let timeout = || target.rpc_timeout_until(deadline);
+        let store = target.settings.authority_store_key.clone().ok_or_else(|| {
+            EngramTransportError::local_state("runtime closing capture has no verified store")
+        })?;
         let root = target
             .adapter
             .request(
@@ -476,19 +532,7 @@ impl AppState {
             observer,
             target.settings.call_timeout(),
         )
-        .map(|report| {
-            if let Some(binding) = prospective_focus {
-                EngramRuntimeClosingOutcome::ReportWithFocus {
-                    report,
-                    source_refusal,
-                    target: Box::new(target),
-                    binding,
-                    deadline,
-                }
-            } else {
-                EngramRuntimeClosingOutcome::Report(report, source_refusal)
-            }
-        })
+        .map(|report| EngramRuntimeClosingOutcome::Report(report, source_refusal))
     }
 }
 

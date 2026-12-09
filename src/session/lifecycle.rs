@@ -58,6 +58,10 @@ use crate::engram_source::{
     source_observation_removal_blocker, source_observation_removal_set,
     source_observation_terminal_removal_notice,
 };
+use crate::engram_unadmitted::{
+    ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_pending,
+    engram_closing_focus_refuses_explicit_start,
+};
 use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};
 use crate::human_queue_choices::selected_ordinary_resume_matches;
@@ -688,8 +692,16 @@ impl AppState {
                 {
                     return Ok(());
                 }
-                let reason = inner.find_visible_session_index(session_id)
-                    .and_then(|index| queued_head_durability_resume_refusal(&inner.sessions[index]))
+                let record = inner
+                    .find_visible_session_index(session_id)
+                    .map(|index| &inner.sessions[index]);
+                let reason = record
+                    .and_then(queued_head_durability_resume_refusal)
+                    .or_else(|| {
+                        record
+                            .filter(|record| engram_closing_focus_pending(record))
+                            .map(|_| ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL.to_owned())
+                    })
                     .unwrap_or_else(|| "the human prompt is held by its runtime, reset, Stop or delivery owner; Resume did not start a turn".to_owned());
                 return Err(ApiError::conflict(reason));
             }
@@ -842,6 +854,15 @@ impl AppState {
             }
             if !engram_queue && !record.orchestrator_auto_dispatch_blocked {
                 return Ok(None);
+            }
+            // The ended turn's closing read is still deciding the focus. A
+            // Resume of a paused head cannot be kept until it has, and its
+            // release never passes a pause: refuse now, so no Resume
+            // succeeds having started nothing.
+            if ordinary_queue_position(record).is_some()
+                && engram_closing_focus_refuses_explicit_start(record)
+            {
+                return Err(ApiError::conflict(ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL));
             }
             if let Some(position) = ordinary_queue_position(record)
                 && let Some(reason) = queued_prompt_durability_resume_refusal(

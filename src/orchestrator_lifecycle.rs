@@ -37,6 +37,7 @@
 // machinery.
 
 use crate::api::deliver_turn_dispatch;
+use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
 use crate::orchestrator_transitions::{
     acknowledge_pending_orchestrator_transition, build_orchestrator_destination_prompt,
     mark_deadlocked_orchestrator_instances, next_pending_transition_action,
@@ -521,6 +522,28 @@ impl AppState {
         stop_result
     }
 
+    /// Whether the transition prompt `prompt_id` has left the destination's
+    /// queue as a started turn: it is no longer queued and its message is in
+    /// the session's transcript.
+    fn orchestrator_prompt_was_started(&self, session_id: &str, prompt_id: &str) -> bool {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        inner
+            .find_session_index(session_id)
+            .map(|index| &inner.sessions[index])
+            .is_some_and(|record| {
+                !record
+                    .queued_prompts
+                    .iter()
+                    .any(|queued| queued.pending_prompt.id == prompt_id)
+                    && record
+                        .session
+                        .messages
+                        .iter()
+                        .rev()
+                        .any(|message| message.id() == prompt_id)
+            })
+    }
+
     /// Resumes pending orchestrator transitions.
     pub(crate) fn resume_pending_orchestrator_transitions(&self) -> Result<()> {
         #[cfg(test)]
@@ -633,8 +656,15 @@ impl AppState {
                         .is_empty()
                         && !record_has_archived_codex_thread(
                             &inner.sessions[destination_session_index],
+                        )
+                        // A destination whose next opening waits for a
+                        // predecessor keeps the prompt queued; the release
+                        // of that wait dispatches it.
+                        && !engram_opening_waits_for_predecessor(
+                            &inner.sessions[destination_session_index],
                         );
                     let message_id = inner.next_message_id();
+                    let prompt_id = message_id.clone();
                     queue_orchestrator_prompt_on_record(
                         inner
                             .session_mut_by_index(destination_session_index)
@@ -660,17 +690,29 @@ impl AppState {
                     }
                     self.commit_locked(&mut inner)?;
 
-                    should_dispatch_now.then(|| destination_session_id)
+                    should_dispatch_now.then(|| (destination_session_id, prompt_id))
                 }
             }
         };
 
-        if let Some(destination_session_id) = dispatch_destination_session_id {
-            let dispatch = self
-                .dispatch_next_queued_turn(&destination_session_id, false)?
-                .ok_or_else(|| {
-                    anyhow!("queued orchestrator transition prompt disappeared before dispatch")
-                })?;
+        if let Some((destination_session_id, prompt_id)) = dispatch_destination_session_id {
+            #[cfg(test)]
+            self.runtime_observation_lifetime
+                .observe("orchestrator_transition_accepted");
+            let Some(dispatch) = self.dispatch_next_queued_turn(&destination_session_id, false)?
+            else {
+                // The prompt was saved and the state lock released before
+                // this dispatch. Another drain of the destination's queue,
+                // such as the end of a wait for its closing read, may have
+                // started that very prompt in between: the transition is
+                // delivered, and the pass goes on.
+                if self.orchestrator_prompt_was_started(&destination_session_id, &prompt_id) {
+                    return Ok(true);
+                }
+                return Err(anyhow!(
+                    "queued orchestrator transition prompt disappeared before dispatch"
+                ));
+            };
             if let Err(err) = deliver_turn_dispatch(self, dispatch)
                 .into_background_result("orchestrator lifecycle")
             {

@@ -18,6 +18,8 @@ use crate::engram_unadmitted::capture::{
     engram_recorded_closing_baseline, unadmitted_observation_timestamp,
 };
 use crate::engram_unadmitted::closing::{
+    closing_focus_moved, closing_focus_publication_allowed, mark_closing_focus_publishing,
+    retire_closing_focus_worker, runtime_observation_deferred_focus_notice,
     runtime_observation_focus_notice, runtime_observation_scope_changed,
 };
 use crate::engram_unadmitted::delivery::{
@@ -358,6 +360,9 @@ impl AppState {
             .stopping
             .load(std::sync::atomic::Ordering::Acquire)
         {
+            // A retired lifetime reads no focus, so nothing may wait for it.
+            // The hold ends without starting anything: the host is stopping.
+            self.release_closing_focus_hold(session_id);
             return;
         }
         {
@@ -391,11 +396,16 @@ impl AppState {
                 state.run_runtime_observation_worker(&worker_session)
             });
         if let Err(error) = spawned {
-            let mut inner = self.inner.lock().expect("state mutex poisoned");
-            if let Some(index) = inner.find_session_index(session_id) {
-                inner.sessions[index].engram.unadmitted_worker_running = false;
-            }
+            let released = {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                inner.find_session_index(session_id).is_some_and(|index| {
+                    retire_closing_focus_worker(&mut inner.sessions[index].engram)
+                })
+            };
             eprintln!("engram> observation worker for {session_id} did not start: {error}");
+            if released {
+                self.dispatch_after_closing_focus_hold(session_id);
+            }
         }
     }
 
@@ -412,6 +422,8 @@ impl AppState {
         let wake = self
             .runtime_observation_lifetime
             .register_worker(session_id);
+        // Set when the entry just taken had no saved copy in the store.
+        let mut held_job_first = false;
         while !*shutdown.borrow()
             && !self
                 .runtime_observation_lifetime
@@ -439,12 +451,37 @@ impl AppState {
                     .iter()
                     .filter(|job| !capture_waits && job.terminal_failure.is_none())
                     .map(EngramRuntimeObservationWork::Capture);
-                let pending = pending
-                    .into_iter()
-                    .chain(closing)
-                    .min_by(|left, right| left.due().cmp(right.due()));
+                // After an entry the store had no saved copy of, the closing
+                // job a queued prompt waits for goes first once it is due.
+                // An entry that is never saved, for example in a row the
+                // store refuses, must not keep the worker from that job.
+                let held = std::mem::take(&mut held_job_first)
+                    .then_some(state.closing_focus_hold.as_ref())
+                    .flatten()
+                    .and_then(|hold| {
+                        state.unadmitted_closing_jobs.iter().find(|job| {
+                            !capture_waits
+                                && job.terminal_failure.is_none()
+                                && job.trace.host_turn_ref == hold.turn_ref
+                                && runtime_observation_retry_wait(&job.retry_at, now).is_none()
+                        })
+                    });
+                let held_first = held.is_some();
+                let pending = match held {
+                    Some(job) => Some(EngramRuntimeObservationWork::Capture(job)),
+                    None => pending
+                        .into_iter()
+                        .chain(closing)
+                        .min_by(|left, right| left.due().cmp(right.due())),
+                };
                 let Some(work) = pending else {
-                    state.unadmitted_worker_running = false;
+                    // Whatever is left cannot decide a focus any more, for
+                    // example a capture that waits for a root binding.
+                    let released = retire_closing_focus_worker(state);
+                    drop(inner);
+                    if released {
+                        self.dispatch_after_closing_focus_hold(session_id);
+                    }
                     #[cfg(test)]
                     self.runtime_observation_lifetime.observe("idle");
                     return;
@@ -457,9 +494,9 @@ impl AppState {
                     continue;
                 }
                 let work = work.claim();
-                (inner.engram_host_adapter.clone(), work)
+                (inner.engram_host_adapter.clone(), work, held_first)
             };
-            let (adapter, work) = candidate;
+            let (adapter, work, held_first) = candidate;
             #[cfg(test)]
             self.runtime_observation_lifetime.observe("retry_claimed");
             if let EngramRuntimeObservationWork::Capture(job) = work {
@@ -473,6 +510,10 @@ impl AppState {
                 )
                 .unwrap_or(false)
                 {
+                    // A row the store refused never becomes durable here:
+                    // the next opening must not wait for this closing read.
+                    self.release_closing_focus_hold_refused_by_store(session_id);
+                    held_job_first = !held_first;
                     wake.wait(Duration::from_millis(100));
                     continue;
                 }
@@ -484,9 +525,24 @@ impl AppState {
                 if *shutdown.borrow() {
                     break;
                 }
-                if let Err(error) = self.install_runtime_closing_result(session_id, &job, result) {
-                    eprintln!("engram> runtime closing capture was not saved: {error:#}");
-                }
+                // What the install left decides the hold, not what the pass
+                // returned: a result that was not installed, because the job
+                // changed while the pass ran, has published nothing and has
+                // charged the job no failure, and the job's next pass reads
+                // the focus again. A failure that was installed holds nothing
+                // unless a pass of this job has found the focus moved.
+                let failed = result.is_err();
+                let installed = self
+                    .install_runtime_closing_result(session_id, &job, result)
+                    .unwrap_or_else(|error| {
+                        eprintln!("engram> runtime closing capture was not saved: {error:#}");
+                        true
+                    });
+                self.settle_closing_focus_hold(
+                    session_id,
+                    &job.trace.host_turn_ref,
+                    failed && installed,
+                );
                 continue;
             }
             let EngramRuntimeObservationWork::Deliver(report) = work else {
@@ -500,6 +556,10 @@ impl AppState {
                     self.release_named_selection_after_durable_capture(session_id, &report);
                 }
                 Ok(false) | Err(_) => {
+                    // The same refused row also carries the closing job a
+                    // later opening may wait for.
+                    self.release_closing_focus_hold_refused_by_store(session_id);
+                    held_job_first = !held_first;
                     wake.wait(Duration::from_millis(100));
                     continue;
                 }
@@ -555,9 +615,12 @@ impl AppState {
                     .observe("delivery_installed");
             }
         }
+        // The loop ends only when the host retires. A remaining hold ends
+        // with this worker and starts nothing: no closing read decided it,
+        // and the queued prompt is kept for the next start.
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(index) = inner.find_session_index(session_id) {
-            inner.sessions[index].engram.unadmitted_worker_running = false;
+            retire_closing_focus_worker(&mut inner.sessions[index].engram);
         }
     }
 
@@ -627,16 +690,20 @@ impl AppState {
         }
     }
 
+    /// Installs what one closing pass returned on the job it ran from, and
+    /// answers whether it did: `false` when the job changed or left while
+    /// the pass ran, or when nothing may be installed now, so that the
+    /// result was dropped and the job stands as it was.
     pub(crate) fn install_runtime_closing_result(
         &self,
         session_id: &str,
         expected: &EngramRuntimeClosingJob,
         result: Result<EngramRuntimeClosingOutcome, EngramTransportError>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let Some(_install) = self.runtime_observation_lifetime.enter("capture") else {
-            return Ok(());
+            return Ok(false);
         };
-        let (result, prospective_focus) = match result {
+        let (result, mut prospective_focus) = match result {
             Ok(EngramRuntimeClosingOutcome::ReportWithFocus {
                 report,
                 source_refusal,
@@ -647,11 +714,18 @@ impl AppState {
                 Ok(EngramRuntimeClosingOutcome::Report(report, source_refusal)),
                 Some((target, binding, deadline)),
             ),
+            Ok(EngramRuntimeClosingOutcome::FailedWithFocus {
+                error,
+                target,
+                binding,
+                deadline,
+            }) => (Err(error), Some((target, binding, deadline))),
             result => (result, None),
         };
+        let reported = result.is_ok();
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_session_index(session_id) else {
-            return Ok(());
+            return Ok(false);
         };
         let original_for_continuation_rollback = (!inner.sessions[index]
             .engram
@@ -662,7 +736,7 @@ impl AppState {
         // Its completion re-kicks this worker; do not spend an attempt or
         // install a stale policy/report/error while that fence is raised.
         if Self::runtime_observation_capture_waits_for_binding(&inner.sessions[index]) {
-            return Ok(());
+            return Ok(false);
         }
         // A definitive off-lock refusal belongs to the captured scope only.
         // If that scope moved, retain the existing scope-change diagnosis
@@ -696,7 +770,7 @@ impl AppState {
             )
             .map_err(anyhow::Error::msg)?;
             if scope.mismatch(&current).is_some() {
-                return Ok(());
+                return Ok(false);
             }
         }
         if matches!(&result, Ok(EngramRuntimeClosingOutcome::Report(..)))
@@ -717,7 +791,7 @@ impl AppState {
                 .any(|job| job == expected)
             {
                 self.persist_session_internal_locked(&inner, session_id)?;
-                return Ok(());
+                return Ok(false);
             }
         }
         let focus_label = match &result {
@@ -738,11 +812,15 @@ impl AppState {
             .iter()
             .position(|job| job == expected)
         else {
-            return Ok(());
+            return Ok(false);
         };
         let mut diagnostic = None;
+        // Set when the job ends by a failure after a pass of it found the
+        // focus on another item: with that pass's target, or without one
+        // when the last pass got no further than its own reads.
+        let mut terminal_focus = None;
         match result {
-            Ok(EngramRuntimeClosingOutcome::BindingRecoveryPending) => return Ok(()),
+            Ok(EngramRuntimeClosingOutcome::BindingRecoveryPending) => return Ok(false),
             Ok(EngramRuntimeClosingOutcome::Unclaimed) => {
                 state.unadmitted_closing_jobs.remove(position);
             }
@@ -768,12 +846,28 @@ impl AppState {
                 let mut failed = expected.failed(session_id, &error);
                 failed.terminal_failure = Some(error.message);
                 state.unadmitted_closing_jobs[position] = failed;
-                let notice = runtime_observation_focus_notice(
+                // While the next opening waits for another turn's closing
+                // job, this one could publish nothing, and that job's read
+                // decides the association: the transcript says so, and the
+                // next prompt is told by that job alone.
+                let notice = if closing_focus_publication_allowed(
+                    state,
                     &expected.trace.host_turn_ref,
-                    focus_label.as_deref(),
-                    refreshed,
-                );
-                state.set_pending_source_root_line(notice.clone());
+                    false,
+                ) {
+                    let notice = runtime_observation_focus_notice(
+                        &expected.trace.host_turn_ref,
+                        focus_label.as_deref(),
+                        refreshed,
+                    );
+                    state.set_pending_source_root_line(notice.clone());
+                    notice
+                } else {
+                    runtime_observation_deferred_focus_notice(
+                        &expected.trace.host_turn_ref,
+                        focus_label.as_deref(),
+                    )
+                };
                 diagnostic = Some(notice);
             }
             Ok(EngramRuntimeClosingOutcome::Report(report, source_refusal)) => {
@@ -802,9 +896,17 @@ impl AppState {
                     }
                     state.unadmitted_reports.push(report);
                 }
+                if prospective_focus.is_some() {
+                    // The job leaves with its report; the focus it found is
+                    // published below, and the next opening waits for that.
+                    mark_closing_focus_publishing(state, &expected.trace.host_turn_ref);
+                }
                 state.unadmitted_closing_jobs.remove(position);
             }
-            Ok(EngramRuntimeClosingOutcome::ReportWithFocus { .. }) => unreachable!(),
+            Ok(
+                EngramRuntimeClosingOutcome::ReportWithFocus { .. }
+                | EngramRuntimeClosingOutcome::FailedWithFocus { .. },
+            ) => unreachable!(),
             Err(error) => {
                 let failed = expected.failed(session_id, &error);
                 let definitive = matches!(
@@ -841,10 +943,32 @@ impl AppState {
                     let mut failed = failed;
                     failed.terminal_failure = Some(error.message);
                     state.unadmitted_closing_jobs[position] = failed;
+                    // No further attempt needs the association this turn
+                    // opened with. A focus that a pass of this job found on
+                    // another item is published below, from a fresh read and
+                    // within a budget of its own: the read that found it is
+                    // as old as the failed attempts, and this last pass may
+                    // have read no focus at all. Only the job a later opening
+                    // waits for does so (`closing_focus_publication_allowed`).
+                    let found = prospective_focus.take();
+                    if closing_focus_moved(state, &expected.trace.host_turn_ref) {
+                        terminal_focus = Some(found.map(|(target, _, _)| target));
+                        mark_closing_focus_publishing(state, &expected.trace.host_turn_ref);
+                    }
                 } else {
                     state.unadmitted_closing_jobs[position] = failed;
+                    // The retry prepares the report under the association
+                    // this turn opened with, and reads the focus again:
+                    // nothing is published from this pass.
+                    prospective_focus = None;
                 }
             }
+        }
+        if let Some(target @ None) = terminal_focus.as_mut() {
+            *target = Self::engram_source_root_target_locked(&inner, session_id)
+                .ok()
+                .flatten()
+                .map(Box::new);
         }
         let predecessor_released = settle_engram_named_predecessor_locked(&mut inner, index, None);
         let continuation_released = engram_has_settled_named_root_continuation_wait(
@@ -891,21 +1015,39 @@ impl AppState {
         // Both fields live in the same session row: a prospective cache
         // publication must retain the old immutable report in that row too.
         // A crash must never leave only a moved cache and an unprepared job.
-        if let Some((target, binding, deadline)) = prospective_focus
-            && let Err(error) = self.refresh_runtime_observation_focus(
-                session_id, expected, &target, &binding, deadline,
-            )
-        {
+        let after_failure = terminal_focus.is_some();
+        let refused = match (prospective_focus, terminal_focus) {
+            (Some((target, binding, deadline)), _) => self
+                .refresh_runtime_observation_focus(
+                    session_id, expected, &target, &binding, deadline,
+                )
+                .err(),
+            (None, Some(target)) => self
+                .refresh_runtime_observation_focus_after_failure(
+                    session_id,
+                    expected,
+                    target.as_deref(),
+                )
+                .err(),
+            (None, None) => None,
+        };
+        if let Some(error) = refused {
             eprintln!(
                 "engram> prospective observation focus refresh refused: {}",
                 error.message
             );
-            self.notice_runtime_observation_focus_refusal(session_id, expected, focus_generation)?;
+            self.notice_runtime_observation_focus_refusal(
+                session_id,
+                expected,
+                focus_generation,
+                reported,
+                after_failure,
+            )?;
         }
         #[cfg(test)]
         self.runtime_observation_lifetime
             .observe("closing_installed");
-        Ok(())
+        Ok(true)
     }
 
     // Only this immutable historical entry changes, older discharged reports

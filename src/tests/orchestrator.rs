@@ -3487,6 +3487,257 @@ fn failed_orchestrator_transition_dispatch_becomes_a_visible_destination_error()
     );
 }
 
+// A destination whose next opening waits for its ended turn's closing read
+// keeps the transition prompt queued instead of failing the pass: the
+// transition is acknowledged, nothing is dispatched while the wait lasts, and
+// the end of the wait dispatches the prompt.
+#[test]
+fn orchestrator_transition_to_a_destination_that_waits_for_its_closing_read_stays_queued() {
+    let state = test_app_state();
+    let project_root = state
+        .test_temp_root_path()
+        .expect("orchestrator tests should own a shared test temp root")
+        .join(format!("orchestrator-transition-held-{}", Uuid::new_v4()));
+    fs::create_dir_all(&project_root).expect("held transition project root should exist");
+    let project_id = create_test_project(&state, &project_root, "Transition Held Project");
+    let template = state
+        .create_orchestrator_template(sample_orchestrator_template_draft())
+        .expect("template should be created")
+        .template;
+    let orchestrator = state
+        .create_orchestrator_instance(CreateOrchestratorInstanceRequest {
+            template_id: template.id,
+            project_id: Some(project_id),
+            template: None,
+        })
+        .expect("orchestrator instance should be created")
+        .orchestrator;
+    let session_of = |template_session: &str| {
+        orchestrator
+            .session_instances
+            .iter()
+            .find(|instance| instance.template_session_id == template_session)
+            .expect("template session should be mapped")
+            .session_id
+            .clone()
+    };
+    let planner_session_id = session_of("planner");
+    let builder_session_id = session_of("builder");
+    let (runtime, input_rx) = test_codex_runtime_handle("orchestrator-transition-held");
+
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let planner_index = inner
+            .find_session_index(&planner_session_id)
+            .expect("planner session should exist");
+        let builder_index = inner
+            .find_session_index(&builder_session_id)
+            .expect("builder session should exist");
+        inner.sessions[builder_index].runtime = SessionRuntime::Codex(runtime);
+        // The builder's ended turn is still publishing the focus it read.
+        inner.sessions[builder_index].engram.closing_focus_hold = Some(EngramClosingFocusHold {
+            publishing: true,
+            ..EngramClosingFocusHold::of("ended-builder-turn")
+        });
+        let message_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[planner_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: message_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Implement the panel dragging changes.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        inner.sessions[planner_index].session.status = SessionStatus::Idle;
+        let completion_revision = inner.revision + 1;
+        schedule_orchestrator_transitions_for_completed_session(
+            &mut inner,
+            &HashMap::new(),
+            &planner_session_id,
+            completion_revision,
+        );
+        state.commit_locked(&mut inner).unwrap();
+    }
+
+    state
+        .resume_pending_orchestrator_transitions()
+        .expect("a destination that waits for its closing read has not lost the prompt");
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let builder = inner
+            .sessions
+            .iter()
+            .find(|record| record.session.id == builder_session_id)
+            .expect("builder session should exist");
+        assert_eq!(builder.queued_prompts.len(), 1);
+        assert_eq!(builder.session.status, SessionStatus::Idle);
+        assert!(
+            inner.orchestrator_instances[0]
+                .pending_transitions
+                .is_empty()
+        );
+    }
+    assert!(
+        input_rx.try_recv().is_err(),
+        "the transition prompt opened before the closing read had decided"
+    );
+
+    state.release_closing_focus_hold(&builder_session_id);
+    match input_rx
+        .try_recv()
+        .expect("the end of the wait dispatches the queued transition prompt")
+    {
+        CodexRuntimeCommand::Prompt { command, .. } => {
+            assert!(
+                command
+                    .prompt
+                    .contains("Implement the panel dragging changes.")
+            );
+        }
+        _ => panic!("expected the transition prompt"),
+    }
+}
+
+// The end of a destination's wait for its closing read drains that session's
+// queue on a thread of its own. When that drain starts the transition prompt
+// the orchestrator has just saved, before the orchestrator's own dispatch
+// reaches it, the transition is delivered: the pass does not fail as if the
+// prompt were lost, and the prompt is started once.
+#[test]
+fn orchestrator_transition_prompt_started_by_the_end_of_a_wait_is_not_lost() {
+    let state = test_app_state();
+    let project_root = state
+        .test_temp_root_path()
+        .expect("orchestrator tests should own a shared test temp root")
+        .join(format!("orchestrator-transition-raced-{}", Uuid::new_v4()));
+    fs::create_dir_all(&project_root).expect("raced transition project root should exist");
+    let project_id = create_test_project(&state, &project_root, "Transition Raced Project");
+    let template = state
+        .create_orchestrator_template(sample_orchestrator_template_draft())
+        .expect("template should be created")
+        .template;
+    let orchestrator = state
+        .create_orchestrator_instance(CreateOrchestratorInstanceRequest {
+            template_id: template.id,
+            project_id: Some(project_id),
+            template: None,
+        })
+        .expect("orchestrator instance should be created")
+        .orchestrator;
+    let session_of = |template_session: &str| {
+        orchestrator
+            .session_instances
+            .iter()
+            .find(|instance| instance.template_session_id == template_session)
+            .expect("template session should be mapped")
+            .session_id
+            .clone()
+    };
+    let planner_session_id = session_of("planner");
+    let builder_session_id = session_of("builder");
+    let (runtime, input_rx) = test_codex_runtime_handle("orchestrator-transition-raced");
+
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let planner_index = inner
+            .find_session_index(&planner_session_id)
+            .expect("planner session should exist");
+        let builder_index = inner
+            .find_session_index(&builder_session_id)
+            .expect("builder session should exist");
+        inner.sessions[builder_index].runtime = SessionRuntime::Codex(runtime);
+        let message_id = inner.next_message_id();
+        push_message_on_record(
+            &mut inner.sessions[planner_index],
+            Message::Text {
+                attachments: Vec::new(),
+                id: message_id,
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "Implement the panel dragging changes.".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        inner.sessions[planner_index].session.status = SessionStatus::Idle;
+        let completion_revision = inner.revision + 1;
+        schedule_orchestrator_transitions_for_completed_session(
+            &mut inner,
+            &HashMap::new(),
+            &planner_session_id,
+            completion_revision,
+        );
+        state.commit_locked(&mut inner).unwrap();
+    }
+
+    // The builder's wait for its closing read has just ended, and the drain
+    // that follows runs after the orchestrator has saved the prompt and
+    // before the orchestrator dispatches it.
+    let drained = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let state_in_hook = state.clone();
+        let builder = builder_session_id.clone();
+        let drained = drained.clone();
+        *state
+            .runtime_observation_lifetime
+            .install_hook
+            .lock()
+            .unwrap() = Some(Arc::new(move |phase| {
+            if phase == "orchestrator_transition_accepted"
+                && !drained.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                state_in_hook.dispatch_after_closing_focus_hold(&builder);
+            }
+        }));
+    }
+    let passed = state.resume_pending_orchestrator_transitions();
+    *state
+        .runtime_observation_lifetime
+        .install_hook
+        .lock()
+        .unwrap() = None;
+    assert!(
+        drained.load(std::sync::atomic::Ordering::SeqCst),
+        "the end of the wait drained the builder's queue between the save and the dispatch"
+    );
+    passed.expect("a transition prompt another drain started has not been lost");
+
+    match input_rx
+        .try_recv()
+        .expect("the transition prompt was started")
+    {
+        CodexRuntimeCommand::Prompt { command, .. } => {
+            assert!(
+                command
+                    .prompt
+                    .contains("Implement the panel dragging changes.")
+            );
+        }
+        _ => panic!("expected the transition prompt"),
+    }
+    assert!(
+        input_rx.try_recv().is_err(),
+        "the transition prompt was started twice"
+    );
+    let inner = state.inner.lock().expect("state mutex poisoned");
+    let builder = inner
+        .sessions
+        .iter()
+        .find(|record| record.session.id == builder_session_id)
+        .expect("builder session should exist");
+    assert!(builder.queued_prompts.is_empty());
+    assert_eq!(builder.session.status, SessionStatus::Active);
+    assert!(
+        inner.orchestrator_instances[0]
+            .pending_transitions
+            .is_empty()
+    );
+}
+
 // Pins the cross-instance isolation: with two orchestrator instances
 // waiting on transitions and only instance A's delivery failing, the
 // resume pass still delivers instance B's prompt to its builder and

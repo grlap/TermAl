@@ -20,8 +20,10 @@ use crate::engram_mcp_config::{
     session_is_read_only_delegation_child_locked,
 };
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::engram_source::{
-    engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
+use crate::engram_source::finish_engram_named_root_selection_locked;
+use crate::engram_unadmitted::{
+    ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_refuses_explicit_start,
+    engram_opening_waits_for_predecessor,
 };
 use crate::human_queue_choices::HumanResumeOwner;
 use crate::orchestrator_transitions::{
@@ -406,7 +408,7 @@ fn human_start_is_held(
     explicit: bool,
 ) -> bool {
     let record = &inner.sessions[index];
-    engram_named_selection_capture_pending(record)
+    engram_opening_waits_for_predecessor(record)
         || !record.is_local_session()
         || delegated_child_dispatch_is_blocked_locked(inner, index)
         || matches!(
@@ -573,6 +575,13 @@ impl AppState {
                 return Err(ApiError::conflict(
                     "the runtime's terminal identity must be resolved before sending",
                 ));
+            }
+            // On a paused queue only this Send itself could start its prompt,
+            // and it cannot while the ended turn is still closing. Refused
+            // before intake, the draft stays with its sender; accepted, it
+            // would sit behind the pause that the release never passes.
+            if engram_closing_focus_refuses_explicit_start(record) {
+                return Err(ApiError::conflict(ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL));
             }
             if let Some(template) =
                 orchestrator_template_session_for_runtime_session(&inner, session_id)

@@ -23,6 +23,9 @@ use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingJob, EngramRuntimeClosingScope, EngramRuntimeObservedTurn,
     EngramRuntimeOpeningRoot,
 };
+use crate::engram_unadmitted::closing::{
+    EngramClosingFocusHold, engram_session_named_another_root,
+};
 use crate::file_event_attribution::freeze_active_turn_file_change_scope;
 use crate::messages::{push_message_on_record, session_message_count};
 use crate::session::{RuntimeToken, SessionRuntime};
@@ -470,6 +473,9 @@ impl AppState {
             .ok()
             .map(|scope| registered_closing_baselines_locked(inner, index, registered, scope))
             .unwrap_or_default();
+        let focus_may_have_moved = scope
+            .as_ref()
+            .is_ok_and(|scope| engram_session_named_another_root(inner, &session_id, scope));
         let (mut notices, correlated) = registered_check_notices_locked(inner, index, registered);
         let record = &mut inner.sessions[index];
         notices.extend(engram_carry_running_codex_checks(
@@ -528,6 +534,19 @@ impl AppState {
                 {
                     let mut job = EngramRuntimeClosingJob::new(trace, baseline, scope);
                     job.registered_check_baselines = check_baselines;
+                    if focus_may_have_moved
+                        && !self
+                            .runtime_observation_lifetime
+                            .stopping
+                            .load(std::sync::atomic::Ordering::Acquire)
+                    {
+                        // A prompt already waiting opens only after this
+                        // job's closing read has decided the focused item.
+                        // A retired worker lifetime reads no focus, so
+                        // nothing waits for it.
+                        record.engram.closing_focus_hold =
+                            Some(EngramClosingFocusHold::of(&job.trace.host_turn_ref));
+                    }
                     record.engram.unadmitted_closing_jobs.push(job);
                 }
                 // The kick waits for this lock to be released. Delivery still
@@ -540,6 +559,8 @@ impl AppState {
                     })
                 {
                     eprintln!("engram> observation worker kick failed: {error}");
+                    // No worker will read the focus: nothing may wait for it.
+                    record.engram.closing_focus_hold = None;
                 }
             }
             Err(reason) => {

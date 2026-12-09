@@ -384,6 +384,57 @@ fn human_prompt_selected_resume_never_starts_a_concurrent_replacement() {
     }
 }
 
+#[test]
+fn human_prompt_selected_resume_says_the_previous_turn_is_still_closing() {
+    let turn = ordinary_selection_fixture();
+    let (state, session, receiver) = (turn.state.clone(), turn.session.clone(), &turn.receiver);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&session).unwrap();
+        let record = &mut inner.sessions[index];
+        record.queued_prompts[0].source = QueuedPromptSource::Human;
+        // The ended turn is still publishing the focus its closing read found.
+        record.engram.closing_focus_hold = Some(EngramClosingFocusHold {
+            publishing: true,
+            ..EngramClosingFocusHold::of("ended-turn")
+        });
+        sync_pending_prompts(record);
+        inner.stamp_session_at_index(index);
+        state.commit_locked(&mut inner).unwrap();
+    }
+    let error = state
+        .resume_selected_human_prompt(&session, selected_head(&state, &session))
+        .err()
+        .expect("a Resume cannot start while the previous turn is closing");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    assert_eq!(
+        error.message, ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL,
+        "the refusal must say that the same Resume works after the closing read"
+    );
+    assert!(receiver.try_recv().is_err());
+    {
+        let inner = state.inner.lock().unwrap();
+        let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
+        assert!(record.orchestrator_auto_dispatch_blocked);
+        assert!(record.human_prompt_turn.is_none());
+        assert_eq!(record.queued_prompts.len(), 1);
+    }
+
+    // The closing read decides. Its release does not pass the pause; the
+    // same selection, repeated, starts the prompt.
+    state.release_closing_focus_hold(&session);
+    assert!(receiver.try_recv().is_err());
+    let selected = selected_head(&state, &session);
+    let expected = selected.prompt.text.clone();
+    state
+        .resume_selected_human_prompt(&session, selected)
+        .unwrap_or_else(|error| panic!("the repeated Resume failed: {}", error.message));
+    assert!(
+        matches!(phase_sync::receive(receiver, "the repeated selected Resume"),
+        CodexRuntimeCommand::Prompt { command, .. } if command.prompt.contains(&expected))
+    );
+}
+
 #[tokio::test]
 async fn human_prompt_failed_initial_sql_commit_restores_queue_before_http_retry() {
     let turn = ordinary_selection_fixture();

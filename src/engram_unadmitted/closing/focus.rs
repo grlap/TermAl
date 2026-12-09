@@ -3,10 +3,11 @@
 // report. Validate one prospective root off-thread; publish its cache only
 // while the same session is still between turns.
 
+use super::closing_focus_publication_allowed;
 use super::runtime_observation_same_root;
 use crate::engram_check::engram_exact_path_key;
 use crate::engram_control_mode::session_resource_reset_in_progress;
-use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_held_claims::{EngramBindingPreference, EngramHeldClaims};
 use crate::engram_host_adapter::{
     EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding, parse_engram_result,
 };
@@ -125,6 +126,51 @@ impl AppState {
         binding: &EngramControlWorkBinding,
         deadline: std::time::Instant,
     ) -> Result<(), ApiError> {
+        self.refresh_runtime_observation_focus_checked(
+            session, job, target, binding, deadline, false,
+        )
+        .map(|_| ())
+    }
+
+    /// The tracker's focus as a closing pass of `job` reads it.
+    fn read_closing_focus(
+        job: &EngramRuntimeClosingJob,
+        target: &EngramBindingTarget,
+        deadline: std::time::Instant,
+    ) -> Result<Option<EngramControlWorkBinding>, ApiError> {
+        target
+            .adapter
+            .read_work_binding(
+                &job.scope.connection,
+                EngramBindingPreference {
+                    current: job.scope.binding.as_ref(),
+                },
+                target
+                    .rpc_timeout_until(deadline)
+                    .map_err(|_| ApiError::conflict("focus refresh spent its closing budget"))?,
+            )
+            .map_err(|_| ApiError::conflict("the focus could not be read again"))
+    }
+
+    /// Publishes `binding` as the session's association for a later
+    /// opening. Nothing is published while the session's next opening waits
+    /// for another turn's closing job (`closing_focus_publication_allowed`).
+    /// `revalidate` is the publication after the closing job of a held turn
+    /// ended by a failure. It goes on only while the next opening waits for
+    /// that very job, and it reads the focus once more as its last step
+    /// before the installation, after the focused item's root proof and
+    /// after any wait for that item's authority image: a tracker-only change
+    /// during either is seen by no local fence. A focus that is then on the
+    /// closed turn's own item again publishes nothing and answers `false`.
+    fn refresh_runtime_observation_focus_checked(
+        &self,
+        session: &str,
+        job: &EngramRuntimeClosingJob,
+        target: &EngramBindingTarget,
+        binding: &EngramControlWorkBinding,
+        deadline: std::time::Instant,
+        revalidate: bool,
+    ) -> Result<bool, ApiError> {
         let store = &job.scope.store;
         let recovering_unbound = job.scope.binding.is_none();
         let revision_only = job
@@ -187,6 +233,11 @@ impl AppState {
                     SessionStatus::Idle | SessionStatus::Error
                 )
                 && record.engram.unadmitted_active_turn.is_none()
+                && closing_focus_publication_allowed(
+                    &record.engram,
+                    &job.trace.host_turn_ref,
+                    revalidate,
+                )
                 && !engram_named_selection_capture_pending(record)
                 && record.engram.source_root_bind_owner.is_none()
                 && !record.runtime_stop_in_progress
@@ -391,6 +442,19 @@ impl AppState {
                 ));
             }
         }
+        if revalidate {
+            // Every remote read and every wait for the store lies behind
+            // this read; only the installation under the state lock follows.
+            let focused = Self::read_closing_focus(job, target, deadline)?;
+            if focused.as_ref() != Some(binding) {
+                if focused.is_some_and(|focused| closing_focus_is_on_own_item(job, &focused)) {
+                    return Ok(false);
+                }
+                return Err(ApiError::conflict(
+                    "the focus changed again during its publication",
+                ));
+            }
+        }
         // Remote proof/recovery work must not hold the retirement barrier.
         // Only the final cache mutation and its persistence need to drain
         // before restore; a stopped worker cannot enter this publication.
@@ -443,7 +507,39 @@ impl AppState {
             .engram
             .clear_unheld_work_binding_matching(&binding);
         mark_stale_other_claim_holders_unheld_locked(&mut inner, store, session, binding);
-        Ok(())
+        Ok(true)
+    }
+
+    /// Publishes the tracker's focus after the closing job of a turn ended
+    /// by a failure, when a pass of that job had found the focus on another
+    /// item. What that pass read is as old as the failed attempts, and the
+    /// last pass may have read no focus at all, so nothing of it is used:
+    /// the focus is read now, within one call's budget of this publication's
+    /// own, and once more as the last step before the installation. A focus
+    /// on the closed turn's own item leaves nothing to publish, and the
+    /// session's association stands. No answer, no focused item, or a focus
+    /// that changes during the publication publishes nothing and is a
+    /// refusal, as is a session that has no connection left to ask. Once
+    /// the session's next opening no longer waits for this job, nothing is
+    /// published and nothing is said: a later turn's closing read decides.
+    pub(crate) fn refresh_runtime_observation_focus_after_failure(
+        &self,
+        session: &str,
+        job: &EngramRuntimeClosingJob,
+        target: Option<&EngramBindingTarget>,
+    ) -> Result<(), ApiError> {
+        let target =
+            target.ok_or_else(|| ApiError::conflict("the session cannot read the focus again"))?;
+        let deadline = target.budget_clock.now() + target.settings.call_timeout();
+        let focused = Self::read_closing_focus(job, target, deadline)?
+            .ok_or_else(|| ApiError::conflict("no held item is focused any more"))?;
+        if closing_focus_is_on_own_item(job, &focused) {
+            return Ok(());
+        }
+        self.refresh_runtime_observation_focus_checked(
+            session, job, target, &focused, deadline, true,
+        )
+        .map(|_| ())
     }
 
     pub(crate) fn notice_runtime_observation_focus_refusal(
@@ -451,6 +547,8 @@ impl AppState {
         session: &str,
         job: &EngramRuntimeClosingJob,
         generation: u64,
+        reported: bool,
+        after_failure: bool,
     ) -> Result<()> {
         let Some(_install) = self.runtime_observation_lifetime.enter("focus_notice") else {
             return Ok(());
@@ -476,6 +574,13 @@ impl AppState {
             || record.engram.observation_delete_requested
             || session_resource_reset_in_progress(&inner, record)
             || job.scope.require_current(&inner, session).is_err()
+            // It speaks to the prompt that waits for this job, and to no
+            // later turn's successor.
+            || !closing_focus_publication_allowed(
+                &record.engram,
+                &job.trace.host_turn_ref,
+                after_failure,
+            )
         {
             return Ok(());
         }
@@ -498,8 +603,10 @@ impl AppState {
                 "[TermAl] Prospective focus publication is pending: acknowledged predecessor captures {} are waiting for durable report readback or their own terminal outcome. The current source association is retained. The observation worker continues its existing retries; the named root can apply at a later opening after these captures settle.",
                 waiting.join(", ")
             )
-        } else {
+        } else if reported {
             "[TermAl] The previous turn's report is retained under its original item. No future source root was installed after the focus change. Name or confirm the focused item's root for a later turn; until then the session's source association still refers to the previous item.".to_owned()
+        } else {
+            "[TermAl] The previous turn was not reported, and no future source root was installed after the focus change. Name or confirm the focused item's root for a later turn; until then the session's source association still refers to the previous item.".to_owned()
         };
         inner.sessions[index]
             .engram
@@ -519,11 +626,46 @@ impl AppState {
     }
 }
 
+/// Whether `focused` is the item the closed turn of `job` belongs to. A
+/// change within that item, such as a new revision, is not a move to another
+/// item and keeps its own refusal.
+fn closing_focus_is_on_own_item(
+    job: &EngramRuntimeClosingJob,
+    focused: &EngramControlWorkBinding,
+) -> bool {
+    job.scope
+        .binding
+        .as_ref()
+        .is_some_and(|own| own.work_id == focused.work_id)
+}
+
 pub(crate) fn runtime_observation_focus_notice(
     turn: &str,
     named_work: Option<&str>,
     refreshed: bool,
 ) -> String {
+    let remedy = if refreshed {
+        "The session's source association was refreshed for a later opening. Start another ordinary turn; that earlier turn remains uncaptured."
+    } else {
+        "No future source root was installed. Name that work's root for a later turn, then continue; no capture is promised until its authority is confirmed."
+    };
+    focus_notice_with(turn, named_work, remedy)
+}
+
+/// The same refusal for a turn whose closing job could publish nothing
+/// because the session's next opening waits for another turn's closing job.
+pub(crate) fn runtime_observation_deferred_focus_notice(
+    turn: &str,
+    named_work: Option<&str>,
+) -> String {
+    focus_notice_with(
+        turn,
+        named_work,
+        "The closing read of another turn decides the session's source association; the turn named here remains uncaptured.",
+    )
+}
+
+fn focus_notice_with(turn: &str, named_work: Option<&str>, remedy: &str) -> String {
     let turn: String = turn
         .chars()
         .filter(|ch| !ch.is_control())
@@ -541,11 +683,6 @@ pub(crate) fn runtime_observation_focus_notice(
         "another held item"
     } else {
         &work
-    };
-    let remedy = if refreshed {
-        "The session's source association was refreshed for a later opening. Start another ordinary turn; that earlier turn remains uncaptured."
-    } else {
-        "No future source root was installed. Name that work's root for a later turn, then continue; no capture is promised until its authority is confirmed."
     };
     format!(
         "[TermAl] Runtime-started turn {turn} not reported to Engram (runtime_observation_scope_changed): source scope changed; not captured because focus moved to {work}. {remedy}"

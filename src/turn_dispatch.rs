@@ -75,9 +75,8 @@ use crate::engram_mcp_config::{
 };
 use crate::engram_named_root::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::engram_source::{
-    engram_named_selection_capture_pending, finish_engram_named_root_selection_locked,
-};
+use crate::engram_source::finish_engram_named_root_selection_locked;
+use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
 use crate::federation_executor::FederationExecutorLiveOwner;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 #[cfg(test)]
@@ -184,7 +183,7 @@ pub(crate) fn ordinary_queue_dispatch_is_held(
     record: &SessionRecord,
     allow_blocked_dispatch: bool,
 ) -> bool {
-    engram_named_selection_capture_pending(record)
+    engram_opening_waits_for_predecessor(record)
         || session_resource_reset_in_progress(inner, record)
         || record.engram.observation_delete_requested
         || record.runtime_stop_in_progress
@@ -416,7 +415,7 @@ impl AppState {
         validated_named_root_continuation: Option<(&str, &EngramControlWorkBinding)>,
     ) -> Result<Option<StartedTurn>> {
         let record = &inner.sessions[index];
-        if engram_named_selection_capture_pending(record)
+        if engram_opening_waits_for_predecessor(record)
             || session_resource_reset_in_progress(inner, record)
             || record.engram.observation_delete_requested
             || record.runtime_stop_in_progress
@@ -1750,7 +1749,7 @@ impl AppState {
         // A head held for its durability acknowledgement keeps the queue,
         // and the prompt just committed behind it, queued; the
         // acknowledgement dispatches them (queued_prompt_durability.rs).
-        if engram_named_selection_capture_pending(&inner.sessions[index])
+        if engram_opening_waits_for_predecessor(&inner.sessions[index])
             || queued_head_held_for_durability(&inner.sessions[index])
         {
             return Ok(None);
@@ -2495,7 +2494,7 @@ impl AppState {
                 prompt = rendered_prompt;
             }
         }
-        let session_is_busy = engram_named_selection_capture_pending(&inner.sessions[index])
+        let session_is_busy = engram_opening_waits_for_predecessor(&inner.sessions[index])
             || matches!(
                 inner.sessions[index].session.status,
                 SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping

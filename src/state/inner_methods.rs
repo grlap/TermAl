@@ -44,6 +44,7 @@ use crate::engram_host_adapter::EngramSessionState;
 use crate::engram_named_root::{EngramRootRetirement, engram_root_journal};
 use crate::engram_retained_run_settlement::engram_run_retired;
 use crate::engram_source::{engram_end_orphaned_work_source_roots, source_observation_removal_set};
+use crate::engram_unadmitted::mark_closing_focus_row_refused;
 use crate::federation_mailbox::new_federation_native_creation_id;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
 use crate::mailboxes::MailboxContinuationCoverage;
@@ -1338,6 +1339,13 @@ pub(crate) fn retain_unpersisted_session_changes(
         if state.sessions[index].hidden {
             continue;
         }
+        // A closing job in the refused row never reaches the store, so the
+        // closing read that starts from the saved job cannot run: the next
+        // opening must not wait for it.
+        mark_closing_focus_row_refused(
+            &mut state.sessions[index].engram,
+            &captured.engram_unadmitted_closing_jobs,
+        );
         if state.sessions[index].mutation_stamp <= delta.watermark {
             // No successor change is overwritten, and no rejected content is
             // installed. Only the existing dirty-row selection clock advances.
