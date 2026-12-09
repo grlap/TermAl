@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "git.rs is src/git/mod.rs and git_status.rs is src/git/status.rs, the parent's private child status, declared without a #[path] attribute and re-exported as before; behaviour unchanged. Landed as 29312e2dda3f971df4c97079a035e60efe8a5d31 on origin/master (the reviewed candidate unchanged; the exact second of the push is unknown, live confirmation 2026-12-09T08:50:16Z per the Merger's settlement note 56a12de4590c4efaaee492d2b2ba9f70). Review round 2 pair clean (manifest note 987112fb4a084befae07470689013c1e); Merger FULL test-221bb4d2 PASS, release build test-6483ca9b PASS, binary installed, host not restarted. Closure check on the landed commit in the named root: test-39f28994-0807-43b7-aafe-d7c114023c50 PASS 96/0/2, record 040737327d7e4a0a833048efbd7269e8 (closure note a54d26fd6f9d433ab2c2882c00799763). Independent acceptance evaluation delegation-ca09dfd3-99b2-4703-8269-5c8534c88d2e: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-09T08:58:41.782079400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
