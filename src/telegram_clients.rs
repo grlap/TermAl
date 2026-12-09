@@ -191,7 +191,7 @@ impl TelegramApiClient {
 
 /// Decodes one Telegram Bot API response envelope. Shared by the JSON request
 /// path above and the multipart document upload in
-/// `telegram_document_upload.rs`.
+/// `telegram_documents/upload.rs`.
 pub(crate) fn decode_telegram_api_response<T: DeserializeOwned>(
     method: &str,
     response: BlockingHttpResponse,

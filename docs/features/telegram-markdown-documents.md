@@ -109,11 +109,11 @@ Every refusal returns `{ "error": "<message>", "code": "<code>" }`:
 
 ## Implementation
 
-- `src/telegram_documents.rs`: the route, typed errors, session roots and
+- `src/telegram_documents/mod.rs`: the route, typed errors, session roots and
   Telegram link checks.
-- `src/telegram_document_files.rs`: path, type and size admission.
-- `src/telegram_document_handle.rs`: platform handle and namespace checks.
-- `src/telegram_document_upload.rs`: the multipart `sendDocument` upload and
+- `src/telegram_documents/files.rs`: path, type and size admission.
+- `src/telegram_documents/handle.rs`: platform handle and namespace checks.
+- `src/telegram_documents/upload.rs`: the multipart `sendDocument` upload and
   the `TelegramDocumentSender` seam.
 - Tests: `src/tests/telegram_documents.rs` and its child module
   `src/tests/telegram_document_safety.rs`, using a fake sender. No test reaches

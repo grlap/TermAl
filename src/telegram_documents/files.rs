@@ -10,18 +10,18 @@ opened file must remain inside one of the session's allowed roots, be a regular
 valid UTF-8 text without NUL bytes.
 
 Deliberately does not own: which roots a session may use, Telegram link state,
-the HTTP route, or the upload itself; those live in `telegram_documents.rs` and
-`telegram_document_upload.rs`.
+the HTTP route, or the upload itself; those live in `mod.rs` and
+`upload.rs`.
 
 Provenance: new module; nothing was moved here from another file.
 */
 
 use crate::paths::normalize_user_facing_path;
-use crate::telegram_document_handle::{
+use crate::telegram_documents::TelegramDocumentError;
+use crate::telegram_documents::handle::{
     open_telegram_document, refuse_telegram_document_namespace, telegram_document_file_error,
     telegram_document_is_reparse, validate_telegram_document_handle,
 };
-use crate::telegram_documents::TelegramDocumentError;
 use anyhow::Result;
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};

@@ -1726,14 +1726,6 @@ mod telegram;
 use telegram::*;
 mod telegram_documents;
 use telegram_documents::*;
-mod telegram_document_files;
-#[cfg(test)]
-use telegram_document_files::*;
-mod telegram_document_handle;
-
-mod telegram_document_upload;
-#[cfg(test)]
-use telegram_document_upload::*;
 
 /// Marks the listening socket as non-inheritable so child processes (agent
 /// runtimes) do not keep the server port locked after the parent exits.

@@ -6,8 +6,8 @@ production implementation on `TelegramApiClient`, and the hand-built
 `multipart/form-data` body Telegram requires for a file upload. The body is
 built here because the crate's reqwest build has no `multipart` feature.
 
-Deliberately does not own: file admission (`telegram_document_files.rs`), link
-state or the HTTP route (`telegram_documents.rs`), or the shared JSON
+Deliberately does not own: file admission (`files.rs`), link
+state or the HTTP route (`mod.rs`), or the shared JSON
 request/envelope decoding (`telegram_clients.rs`).
 
 Secrets: the bot token stays inside `TelegramApiClient::api_base_url`. Errors

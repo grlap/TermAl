@@ -9,8 +9,8 @@ and, for a local project session, the project root), the Telegram link checks
 (token saved, relay enabled, chat linked), and the orchestration of admission
 and upload.
 
-Deliberately does not own: file admission rules (`telegram_document_files.rs`),
-the multipart upload (`telegram_document_upload.rs`), Telegram settings or the
+Deliberately does not own: file admission rules (`files.rs`),
+the multipart upload (`upload.rs`), Telegram settings or the
 relay loop (`telegram_settings.rs`, `telegram_runtime.rs`). Nothing here runs
 on its own: a document is sent only by an explicit call to this route.
 
@@ -22,14 +22,22 @@ passed through `sanitize_telegram_log_detail` before it is logged or returned.
 Provenance: new module; nothing was moved here from another file.
 */
 
+mod files;
+mod handle;
+mod upload;
+
+pub(crate) use self::files::{
+    AdmittedTelegramDocument, TELEGRAM_DOCUMENT_MAX_BYTES, admit_telegram_markdown_document,
+};
+pub(crate) use self::upload::{TelegramDocumentSender, TelegramDocumentUpload};
+
+#[cfg(test)]
+pub(crate) use self::{files::*, upload::*};
+
 use crate::output_encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;
 use crate::telegram_clients::{TelegramApiClient, TelegramApiError};
-use crate::telegram_document_files::{
-    AdmittedTelegramDocument, TELEGRAM_DOCUMENT_MAX_BYTES, admit_telegram_markdown_document,
-};
-use crate::telegram_document_upload::{TelegramDocumentSender, TelegramDocumentUpload};
 use crate::telegram_settings::telegram_settings_file_guard;
 use crate::telegram_state::sanitize_telegram_log_detail;
 use crate::turns::LOCAL_REMOTE_ID;

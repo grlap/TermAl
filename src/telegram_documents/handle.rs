@@ -1,5 +1,5 @@
 // Owns platform handle admission for Telegram documents, split from
-// telegram_document_files.rs. Does not own roots, wire types or uploads.
+// files.rs. Does not own roots, wire types or uploads.
 // A checked pathname is never reopened for reading: path and regular-file
 // admission are checked on the handle that supplies every uploaded byte.
 

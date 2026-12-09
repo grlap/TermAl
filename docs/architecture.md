@@ -1716,10 +1716,10 @@ termal/
 |   |-- telegram_forwarding.rs # assistant reply forwarding state machine
 |   |-- telegram_digest.rs   # project/session digest rendering and command replies
 |   |-- telegram.rs          # Telegram update/callback/prompt handling
-|   |-- telegram_documents.rs # session API: send a Markdown file to the linked chat
-|   |-- telegram_document_files.rs # Markdown document path/type/size admission
-|   |-- telegram_document_handle.rs # platform handle path and namespace checks
-|   |-- telegram_document_upload.rs # multipart `sendDocument` upload + test seam
+|   |-- telegram_documents/  # session API: send a Markdown file to the linked chat
+|   |   |-- files.rs         # Markdown document path/type/size admission
+|   |   |-- handle.rs        # platform handle path and namespace checks
+|   |   |-- upload.rs        # multipart `sendDocument` upload + test seam
 |   |
 |   `-- tests/               # backend regression tests, split by domain
 |       |-- mod.rs           # shared fixtures: TestRecorder, HTTP test server, handle factories
