@@ -1,6 +1,6 @@
 // Git status reads and submodule file summaries. Replaces the v1 parser
 // formerly in git.rs with NUL-delimited porcelain v2. Diff previews and
-// mutations stay in git.rs.
+// mutations stay in the parent, mod.rs.
 
 use super::{
     git_command, git_mode_is_submodule, normalize_git_status_code, normalize_git_workdir_path,

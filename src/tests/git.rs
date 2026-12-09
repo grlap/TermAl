@@ -22,13 +22,13 @@
 //! process. Status tests cover the parent file pipeline and the
 //! submodule commit and working-tree file groups.
 //!
-//! All production surfaces live in `src/git.rs` (extracted earlier
+//! All production surfaces live in `src/git/mod.rs` (extracted earlier
 //! this session): `load_git_diff_for_request`,
 //! `load_git_diff_document_content`, `read_git_diff_document_side`,
 //! `read_git_worktree_text`, `git_diff_document_enrichment_note`,
 //! `should_degrade_git_diff_document_enrichment_error`,
 //! `push_git_repo` and `sync_git_repo`. Status reads live in
-//! `src/git_status.rs`.
+//! `src/git/status.rs`.
 
 use super::*;
 

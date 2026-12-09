@@ -169,9 +169,8 @@ where
     })
 }
 
-#[path = "git_status.rs"]
-mod git_status;
-pub(crate) use git_status::*;
+mod status;
+pub(crate) use status::*;
 
 /// Normalizes Git working directory path.
 pub(crate) fn normalize_git_workdir_path(path: &FsPath) -> Result<PathBuf, ApiError> {

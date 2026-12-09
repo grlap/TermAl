@@ -1704,7 +1704,7 @@ termal/
 |   |
 |   |-- # Misc subsystems
 |   |-- instructions.rs      # instruction search graph traversal + document classification
-|   |-- git.rs               # git diff loading, status parsing, worktree readers, repo sync
+|   |-- git/                 # git diff loading, status parsing, worktree readers, repo sync
 |   |-- terminal.rs          # terminal run/stream, process-tree lifecycle, output buffer
 |   |-- windows_launch.rs    # typed native launch, retained handles and separate job lease
 |   |-- workspace_queries.rs # workspace layout CRUD + agent command listing

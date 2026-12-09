@@ -11,7 +11,7 @@
 //    so the operation runs on the remote host where the checkout
 //    actually lives.
 // 2. Otherwise resolve the session's workdir and delegate to the
-//    git backend in `src/git.rs` via `run_blocking_api` (shells out
+//    git backend in `src/git/` via `run_blocking_api` (shells out
 //    to `git` — blocking, kept off the async runtime).
 //
 // The router wiring that binds URL paths to these handlers lives in
