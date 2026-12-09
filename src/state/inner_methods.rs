@@ -8,7 +8,7 @@
 //   `StateInner::create_session` are the under-lock constructors
 //   that actually append rows to the `projects` and `sessions`
 //   vectors. The `AppState::create_session` public surface in
-//   `session_crud.rs` is a thin wrapper that resolves defaults,
+//   `session/crud.rs` is a thin wrapper that resolves defaults,
 //   refreshes the readiness cache, and then calls these.
 //
 // - **Codex thread discovery**:
@@ -57,8 +57,7 @@ use crate::persist_observer::persist_collect_locked;
 use crate::persisted_state::{PersistedSessionRecord, PersistedState};
 use crate::project_environment::{AppliedProjectEnvironment, ProjectEnvironment};
 use crate::prompt_delivery::ProviderHandoffObservations;
-use crate::session_body_sequence::SessionBodySequence;
-use crate::session_runtime::SessionRuntime;
+use crate::session::{SessionBodySequence, SessionRuntime};
 use crate::state::{
     PersistCandidateMaterialization, PersistDelegationCandidate, PersistDelta, PersistDeltaPlan,
     PersistSessionCandidate, SessionRecord, StateInner, StateMutex,
@@ -90,7 +89,7 @@ pub(crate) fn generated_session_name(agent: Agent, session_id: &str) -> String {
 impl StateInner {
     /// Appends a new [`Project`] record to `self.projects` and
     /// returns a clone. The public `AppState::create_project` in
-    /// `session_crud.rs` handles remote proxying, workdir
+    /// `session/crud.rs` handles remote proxying, workdir
     /// normalization, idempotence checks, and broadcast; this helper
     /// is the under-lock critical-section.
     pub(crate) fn create_project(
@@ -150,7 +149,7 @@ impl StateInner {
 
     /// Appends a new [`SessionRecord`] to `self.sessions`. Callers
     /// outside this file go through [`AppState::create_session`] in
-    /// `session_crud.rs`, which resolves defaults, pre-refreshes the
+    /// `session/crud.rs`, which resolves defaults, pre-refreshes the
     /// readiness cache, and broadcasts. This helper is the under-
     /// lock critical-section that actually builds the record +
     /// appends it.

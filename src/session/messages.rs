@@ -31,7 +31,7 @@
 // but any future reorder would invalidate it). Each mutation may also
 // update `session.preview` (the sidebar summary); pending-interaction
 // callers rely on `latest_pending_interaction_preview` from
-// `src/session_interaction.rs` to override the preview when an approval
+// `src/session/interaction.rs` to override the preview when an approval
 // / user-input / elicitation is outstanding.
 //
 // Runtime dispatch paths: Claude NDJSON in `src/claude.rs`, Codex

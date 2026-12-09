@@ -8,7 +8,7 @@
 // turn live so the user can choose retry vs. abort.
 //
 // Every state transition is gated by a `RuntimeToken` match (see
-// `src/session_runtime.rs` for `RuntimeToken` + `KillableRuntime` +
+// `src/session/runtime.rs` for `RuntimeToken` + `KillableRuntime` +
 // `DeferredStopCallback`). Each runtime spawn stamps a fresh token on the
 // `SessionRuntime` handle. If a runtime crashes or the user stops and
 // restarts a session, stray in-flight events from the torn-down runtime
@@ -36,10 +36,10 @@
 // under. The pending store is consumed from `src/state.rs` by
 // `update_approval`, `submit_codex_user_input`,
 // `submit_codex_mcp_elicitation`, and `submit_codex_app_request`;
-// `src/session_interaction.rs` owns the record-level interaction-state
+// `src/session/interaction.rs` owns the record-level interaction-state
 // transitions and preview-text projections that fire once a pending
-// entry resolves. Cross-refs: `src/session_runtime.rs` (RuntimeToken),
-// `src/session_interaction.rs` (sync_session_interaction_state),
+// entry resolves. Cross-refs: `src/session/runtime.rs` (RuntimeToken),
+// `src/session/interaction.rs` (sync_session_interaction_state),
 // `src/tests/session_stop.rs` + `src/tests/session_stop_runtime.rs`
 // (invariant pins for deferred replay + stop lifecycle).
 
@@ -72,15 +72,15 @@ use crate::runtime::{
     AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
     CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput,
 };
-use crate::session_interaction::{
-    QueuedPromptSource, approval_preview_text, clear_all_pending_requests,
-    clear_queued_prompts_by_source, set_approval_decision_on_record,
-    set_record_external_session_id, set_user_input_request_state_on_record,
-    sync_session_interaction_state, user_input_request_preview_text,
-};
 #[cfg(windows)]
-use crate::session_runtime::kill_child_process;
-use crate::session_runtime::{DeferredStopCallback, KillableRuntime, RuntimeToken, SessionRuntime};
+use crate::session::kill_child_process;
+use crate::session::{
+    DeferredStopCallback, KillableRuntime, QueuedPromptSource, RuntimeToken, SessionRuntime,
+    approval_preview_text, clear_all_pending_requests, clear_queued_prompts_by_source,
+    set_approval_decision_on_record, set_record_external_session_id,
+    set_user_input_request_state_on_record, sync_session_interaction_state,
+    user_input_request_preview_text,
+};
 use crate::state::{AppState, RuntimeStopOwnerKind, SessionRecord, StateInner, StopSessionOptions};
 use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,

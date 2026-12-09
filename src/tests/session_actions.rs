@@ -580,7 +580,7 @@ async fn update_session_settings_route_sets_edits_and_clears_session_role() {
 
     // Accept exact 120 UTF-16 code units (60 supplementary-plane emoji) and
     // reject control characters or >120 UTF-16 code units without mutating role.
-    let emoji_limit_role = "😀".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS / 2);
+    let emoji_limit_role = "😀".repeat(crate::session::MAX_SESSION_ROLE_UTF16_UNITS / 2);
     let emoji_limit_body = serde_json::to_vec(&json!({ "role": emoji_limit_role }))
         .expect("emoji boundary role payload should serialize");
     let (status, response): (StatusCode, StateResponse) = request_json(
@@ -620,8 +620,8 @@ async fn update_session_settings_route_sets_edits_and_clears_session_role() {
 
     for invalid_role in [
         "Line1\nLine2".to_owned(),
-        "r".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS + 1),
-        "😀".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS / 2 + 1),
+        "r".repeat(crate::session::MAX_SESSION_ROLE_UTF16_UNITS + 1),
+        "😀".repeat(crate::session::MAX_SESSION_ROLE_UTF16_UNITS / 2 + 1),
     ] {
         let invalid_body = serde_json::to_vec(&json!({ "role": invalid_role }))
             .expect("invalid role payload should serialize");

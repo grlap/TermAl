@@ -16,7 +16,7 @@ use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::runtime::{
     AcpConfigRefreshError, AcpPendingRequestMap, AcpPromptCommand, AcpRuntimeState,
 };
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use anyhow::{Result, bail};
 use std::io::Write;

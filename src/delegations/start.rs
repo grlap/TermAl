@@ -13,7 +13,7 @@ use crate::delegations::lifecycle::{
 };
 use crate::delegations::waits::refresh_delegation_waits_locked;
 use crate::runtime::DispatchTurnResult;
-use crate::session_runtime::shutdown_removed_runtime;
+use crate::session::shutdown_removed_runtime;
 use crate::state::AppState;
 use crate::wire::{ApiError, SendMessageRequest};
 use anyhow::Result;

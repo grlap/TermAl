@@ -18,7 +18,7 @@ use crate::paths::{
     ScopedPathMode, normalize_user_facing_path, resolve_project_scoped_requested_path,
 };
 use crate::remote_terminal::forward_remote_terminal_stream_response;
-use crate::session_runtime::{kill_child_process, wait_for_shared_child_exit_timeout};
+use crate::session::{kill_child_process, wait_for_shared_child_exit_timeout};
 use crate::state::{
     AppState, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT, TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT,
 };

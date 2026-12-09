@@ -47,7 +47,7 @@ use crate::orchestrators::{
     OrchestratorTransitionTrigger, PendingTransition, PendingTransitionAction,
     stamp_orchestrator_template_now,
 };
-use crate::session_interaction::clear_stopped_orchestrator_queued_prompts;
+use crate::session::clear_stopped_orchestrator_queued_prompts;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::test_run_card_preview_text;
 use crate::turns::{make_preview, prompt_preview_text};

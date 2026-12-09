@@ -42,7 +42,7 @@ use crate::queued_prompt_durability::{
     queued_head_held_for_durability, queued_prompt_held_for_durability,
 };
 use crate::runtime::{DispatchTurnResult, TurnDispatch};
-use crate::session_interaction::{
+use crate::session::{
     QueuedPromptRecord, QueuedPromptSource, prioritize_user_queued_prompts,
     queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
 };

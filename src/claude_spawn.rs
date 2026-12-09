@@ -7,7 +7,7 @@
 // subprocess's stdin.
 //
 // `spawn_claude_runtime` is the entry point. Called from
-// `session_crud.rs` on first-prompt dispatch for a Claude session.
+// `session/crud.rs` on first-prompt dispatch for a Claude session.
 // It builds the argv (via `claude_cli_*_args` in `claude_args.rs`),
 // spawns the child, wraps stdout in the NDJSON reader, and returns
 // a `ClaudeRuntimeHandle` the caller parks on `SessionRuntime::Claude`.
@@ -64,7 +64,7 @@ use crate::runtime_process_tree::{
 };
 #[cfg(windows)]
 use crate::runtime_process_tree::{RuntimeProcessTree, root_exit_provider_error};
-use crate::session_runtime::{ClaudeRuntimeHandle, RuntimeToken, kill_child_process};
+use crate::session::{ClaudeRuntimeHandle, RuntimeToken, kill_child_process};
 use crate::state::{AppState, normalize_local_user_facing_path};
 use crate::wire::{ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption};
 use anyhow::{Context, Result, anyhow};

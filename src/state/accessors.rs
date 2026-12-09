@@ -6,8 +6,8 @@
 // Everything here either returns a value to a caller without
 // mutating state, or performs targeted session-record cleanup
 // (`clear_runtime`). Mutation-heavy routes live in their dedicated
-// files — session CRUD in `session_crud.rs`, turn dispatch in
-// `turn_dispatch.rs`, settings sync in `session_sync.rs`, and the
+// files — session CRUD in `session/crud.rs`, turn dispatch in
+// `turn_dispatch.rs`, settings sync in `session/sync.rs`, and the
 // commit/broadcast pipeline in `sse_broadcast.rs`.
 //
 // Snapshot semantics. `snapshot()` and `snapshot_from_inner()` both
@@ -43,10 +43,10 @@ use crate::gemini::GeminiReasoning;
 use crate::messages::session_message_count;
 use crate::queue_pause_reason::QueuePauseReason;
 use crate::remote::RemoteConnection;
-use crate::session_body_sequence::normalize_body_sequence_pair;
-use crate::session_history::SessionHistorySelector;
-use crate::session_interaction::{projected_pending_prompt_identities, projected_pending_prompts};
-use crate::session_runtime::RuntimeToken;
+use crate::session::{
+    RuntimeToken, SessionHistorySelector, normalize_body_sequence_pair,
+    projected_pending_prompt_identities, projected_pending_prompts,
+};
 use crate::state::broadcast::filter_state_response_native_only;
 use crate::state::{AppState, SessionRecord, StateInner, collect_workspace_layout_summaries};
 #[cfg(test)]
@@ -1547,7 +1547,7 @@ impl AppState {
     /// Compares the session's current `SessionRuntime` handle against
     /// an expected `RuntimeToken`. Used by the `_if_runtime_matches`
     /// guard wrappers in `turn_lifecycle.rs` to drop stray events
-    /// from torn-down runtimes (see `session_runtime.rs` for the
+    /// from torn-down runtimes (see `session/runtime.rs` for the
     /// token lifecycle).
     pub(crate) fn session_matches_runtime_token(
         &self,

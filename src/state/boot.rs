@@ -43,7 +43,7 @@ use crate::messages::{
     push_message_on_record, recover_interrupted_session_record, session_needs_interruption_recovery,
 };
 use crate::paths::normalize_optional_identifier;
-use crate::session_restart_recovery::{SessionRestartRecovery, restart_recovery_is_suppressed};
+use crate::session::{SessionRestartRecovery, restart_recovery_is_suppressed};
 use crate::state::{
     StateInner, normalize_local_user_facing_path, normalize_workspace_layout_paths,
 };
@@ -180,7 +180,7 @@ impl StateInner {
             // but communicates that we do not need the `&mut
             // SessionRecord`. Mirrors the pattern used by
             // `create_session` + `create_session_from_fork` in
-            // `src/session_crud.rs`.
+            // `src/session/crud.rs`.
             if let Some(index) = self.find_session_index(&record.session.id) {
                 if let Some(slot) = self.sessions.get_mut(index) {
                     *slot = record;

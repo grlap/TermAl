@@ -26,7 +26,7 @@
 // Also owns the separate bounded process-local provider-channel observation
 // view. Those rows never create receipts or authorize delivery/retry.
 // Does not own the queue or its hold
-// (session_interaction.rs, queued_prompt_durability.rs), promotion and
+// (session/interaction.rs, queued_prompt_durability.rs), promotion and
 // hand-off (turn_dispatch.rs, api.rs) or the runtimes' events (claude_*.rs,
 // codex/, codex_*.rs, acp/), which report here. New module beside
 // queued_prompt_durability.rs.
@@ -52,8 +52,10 @@ use crate::queued_prompt_durability::{
 };
 use crate::remote_prompt::RemotePromptPrimaryAssociation;
 use crate::runtime::{DispatchTurnResult, PromptImageAttachment, TurnDispatch};
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
-use crate::session_runtime::{DeferredStopCallback, RuntimeToken};
+use crate::session::{
+    DeferredStopCallback, QueuedPromptRecord, QueuedPromptSource, RuntimeToken,
+    sync_pending_prompts,
+};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner, StateMutexGuard};
 use crate::turn_dispatch::ordinary_queue_dispatch_is_held;
 use crate::turns::stamp_now;

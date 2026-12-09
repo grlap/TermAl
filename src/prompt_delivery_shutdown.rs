@@ -10,7 +10,7 @@ use crate::queued_prompt_durability::{
     QueuedPromptDurabilityHold, queued_prompt_durability_content,
 };
 use crate::runtime::TurnDispatch;
-use crate::session_interaction::sync_pending_prompts;
+use crate::session::sync_pending_prompts;
 use crate::state::AppState;
 use crate::wire::SessionStatus;
 use uuid::Uuid;

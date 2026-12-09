@@ -7,10 +7,10 @@
 // content), the predicate every promotion path consults, the request for the
 // acknowledgement, its settlement off the writer thread, and how a Resume of a
 // paused queue that a held head stops is refused. Does not own the
-// queue itself (session_interaction.rs), promotion (turn_dispatch.rs), the
+// queue itself (session/interaction.rs), promotion (turn_dispatch.rs), the
 // fence's read-back (persist_fence.rs) or any producer's own record. Prompts
 // enqueued without a hold behave exactly as before. New module beside
-// session_interaction.rs and turn_dispatch.rs.
+// session/interaction.rs and turn_dispatch.rs.
 
 use crate::api::TurnDispatchDeliveryOutcome;
 #[cfg(test)]
@@ -20,7 +20,7 @@ use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::persist_fence::{PersistFence, PersistFenceResult, PersistFenceTarget};
 use crate::persisted_state::{PersistedSessionRecord, session_flag_is_false};
 use crate::runtime::PromptImageAttachment;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::{AppState, PersistRequest, SessionRecord};
 use crate::turn_dispatch::StartedQueuedTurn;
 use crate::wire::{ApiError, PendingPrompt};

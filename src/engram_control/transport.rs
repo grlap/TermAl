@@ -31,8 +31,8 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_host_launch::engram_host_command;
 #[cfg(test)]
-use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
-use crate::session_runtime::kill_child_process;
+use crate::session::TEST_PHASE_DEADLOCK_GUARD;
+use crate::session::kill_child_process;
 use crate::terminal::configure_terminal_process_tree;
 use anyhow::Result;
 use serde_json::Value;

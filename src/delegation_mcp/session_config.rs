@@ -24,7 +24,7 @@ use crate::engram_mcp_config::{
 use crate::project_environment::{
     AppliedProjectEnvironment, project_environment_for_session_locked, project_environment_key,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::wire::{Agent, CodexApprovalPolicy};
 use anyhow::{Context, Result, anyhow, bail};

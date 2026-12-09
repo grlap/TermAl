@@ -24,7 +24,7 @@ use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::gemini::configure_gemini_acp_session;
 use crate::kimi::discover_kimi_thinking_config;
 use crate::runtime::{AcpCapabilities, AcpPendingRequestMap, AcpPromptCommand, AcpRuntimeState};
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use crate::turns::default_cursor_mode;
 use crate::wire::CursorMode;

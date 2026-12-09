@@ -4,7 +4,7 @@
 
 use crate::engram_check_recognition::EngramCommandExit;
 use crate::recorders::{SessionRecorder, TurnRecorder};
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use crate::wire::CommandStatus;
 use anyhow::Result;
 use serde_json::Value;

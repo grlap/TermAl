@@ -36,7 +36,7 @@
 // degrade gracefully when new / unknown fields appear.
 
 use crate::claude_read_only_git::read_only_git_environment;
-use crate::session_interaction::dedupe_agent_commands;
+use crate::session::dedupe_agent_commands;
 use crate::wire::{
     AgentCommand, AgentCommandKind, ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption,
 };

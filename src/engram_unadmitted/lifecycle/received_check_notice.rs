@@ -23,7 +23,7 @@ use crate::engram_verification_record::{
     engram_verification_record_digest_answers, engram_verification_record_frozen,
     engram_verification_record_is_host_body, engram_verification_record_receipt_check,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
 use crate::test_run::{TestRunRegistration, test_run_registered_disk_matches};
 use crate::test_runs::TestRunState;

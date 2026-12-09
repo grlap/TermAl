@@ -1,7 +1,7 @@
 // The options of a session stop, and the kind, runtime token and
 // generation of the owner of a runtime stop. New file, split from state.rs.
 
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 
 /// Holds stop session options.
 #[derive(Clone)]

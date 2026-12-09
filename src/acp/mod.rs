@@ -77,7 +77,7 @@
 // wake up — no response can be lost in the dead-process path. A
 // `JsonRpcMessage` command is written as it is, with no entry: TermAl's
 // answers to the agent's requests, and the `session/set_config_option`
-// requests session_config.rs sends for a live settings change, whose
+// requests session/config.rs sends for a live settings change, whose
 // replies no caller awaits.
 //
 // Timeouts

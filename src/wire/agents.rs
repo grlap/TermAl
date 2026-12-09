@@ -3,7 +3,7 @@
 // the session settings request that carries them (sessions.rs) or agent
 // readiness (state/readiness.rs). New file, split from wire.rs.
 
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 

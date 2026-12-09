@@ -11,7 +11,7 @@ use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::runtime::{
     CodexPromptCommand, CodexResponseError, SharedCodexSessionMap, SharedCodexThreadMap,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use std::time::Duration;
 

@@ -41,10 +41,10 @@ use crate::remote::{
     REMOTE_STREAM_LIVE, REMOTE_STREAM_OUTPUT_LIMIT, REMOTE_STREAM_PENDING, RemoteConnection,
     RemoteRegistry,
 };
-use crate::session_body_sequence::{SessionBodySequence, normalize_body_sequence_pair};
-use crate::session_interaction::{clear_all_pending_requests, sync_codex_thread_state};
-use crate::session_markers::normalize_conversation_marker_color;
-use crate::session_runtime::SessionRuntime;
+use crate::session::{
+    SessionBodySequence, SessionRuntime, clear_all_pending_requests, normalize_body_sequence_pair,
+    normalize_conversation_marker_color, sync_codex_thread_state,
+};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::{
     RemoteConfig, RemoteTransport, default_codex_approval_policy, default_codex_reasoning_effort,
@@ -1302,7 +1302,7 @@ fn localize_remote_orchestrator_instance(
     local_project_ids_by_remote_project_id: &HashMap<RemoteProjectId, LocalProjectId>,
     remote_sessions_by_id: Option<&HashMap<&str, &StateSessionSummary>>,
 ) -> Result<Option<OrchestratorInstance>, anyhow::Error> {
-    // `delete_project` (`src/session_crud.rs`) clears
+    // `delete_project` (`src/session/crud.rs`) clears
     // `OrchestratorInstance.project_id` to `""` for any orchestrator bound to
     // the deleted project rather than removing the orchestrator outright.
     // Treat that detached-after-delete

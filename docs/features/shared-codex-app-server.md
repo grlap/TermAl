@@ -11,9 +11,9 @@ Primary implementation:
 - `src/codex/thread_recovery.rs` — definitive lost-rollout recovery on resume
 - `src/codex/events.rs` — inbound event routing and per-session state mutation
 - `src/runtime.rs` — `SharedCodexSessionState`, `CodexRuntimeCommand`, the type defs
-- `src/session_runtime.rs` — `SharedCodexRuntime`, `RuntimeToken`, detach
+- `src/session/runtime.rs` — `SharedCodexRuntime`, `RuntimeToken`, detach
 - `src/state/boot.rs` — `import_discovered_codex_threads` (boot-time discovery)
-- `src/session_lifecycle.rs` — `kill_session` (removal + rediscovery suppression)
+- `src/session/lifecycle.rs` — `kill_session` (removal + rediscovery suppression)
 
 Related briefs: [agent-delegation-sessions.md](./agent-delegation-sessions.md),
 [sqlite-session-storage.md](./sqlite-session-storage.md). Architecture overview:
@@ -504,7 +504,7 @@ not lost. This feature is also how orphans become visible clutter:
   session**. (`tm-91c`, `tm-y22`.)
 - Suppression is `ignored_discovered_codex_thread_ids` (the "ignore set").
   `kill_session` adds a killed Codex session's thread to it
-  (`session_lifecycle.rs`, `ignore_discovered_codex_thread`), so a removed phantom is
+  (`session/lifecycle.rs`, `ignore_discovered_codex_thread`), so a removed phantom is
   not re-imported on the next scan. This is not an unconditional forever guarantee:
   boot-time import prunes the ignore set to threads still present in the current scan
   (`retain`), and discovery is capped per home — so a suppressed thread that later

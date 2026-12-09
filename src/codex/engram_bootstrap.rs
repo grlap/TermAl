@@ -23,7 +23,7 @@ use crate::runtime::{
     CodexPendingRequestMap, CodexResponseError, CodexRuntimeCommand, SharedCodexSessionMap,
     SharedCodexThreadMap,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use anyhow::Result;
 use serde_json::{Value, json};

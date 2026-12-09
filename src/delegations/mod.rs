@@ -21,7 +21,7 @@
 
 use crate::codex::CodexDelegationReleaseTicket;
 use crate::paths::normalize_optional_identifier;
-use crate::session_runtime::KillableRuntime;
+use crate::session::KillableRuntime;
 use crate::state::StateInner;
 use crate::wire::{
     ApiError, DelegationHold, DelegationRecord, DelegationResult, DelegationStatus,

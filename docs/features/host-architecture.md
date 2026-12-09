@@ -128,7 +128,7 @@ file is a place to put code, not a boundary:
 
 - Outside the `engram_*` fragments and the tests, a field of a session's
   Engram state is read or written directly 118 times in 9 files.
-  `src/session_crud.rs` has 57 of them and `src/turn_dispatch.rs` has 27. The
+  `src/session/crud.rs` has 57 of them and `src/turn_dispatch.rs` has 27. The
   SSE publisher has two (`src/sse_broadcast.rs:580` and `:582`,
   `active_turn_source_root` and `active_grant_id`).
 - The tests do the same 804 times in 27 files.
@@ -207,7 +207,7 @@ field. They belong to seven concerns:
 Further Engram state sits on `SessionRecord` (six more fields), on
 `StateInner` (ten), on `AppState` (`engram_carried_poll_lock`), on each
 `QueuedPromptRecord` (four retained-intent fields,
-`session_interaction.rs:163` to `:169`), and in two client views derived at
+`session/interaction.rs:163` to `:169`), and in two client views derived at
 serialisation (section 6.3).
 
 ### 2.4 Case study: one feature, twelve existing files
@@ -217,7 +217,7 @@ there are 29 such call sites in 9 files outside the `engram_*` fragments:
 
 - `recorders.rs` (7) reports command starts, ends, descriptions,
   abandonments and edits;
-- `turn_dispatch.rs` (5) and `session_lifecycle.rs` (1) report turn starts
+- `turn_dispatch.rs` (5) and `session/lifecycle.rs` (1) report turn starts
   and the session's worktree;
 - `terminal.rs` (4), `api_git.rs` (6) and `api_files.rs` (2) report host
   writes;
@@ -233,13 +233,13 @@ change twelve existing source files: the last two call sites above
 (`workspace_watch.rs`, `test_runs.rs`); the checkpoint in
 `engram_host_adapter.rs`; `engram_turn_checks.rs`,
 `engram_check_recognition.rs` and `engram_source_roots.rs`; and
-`persisted_state.rs`, `session_crud.rs`, `session_lifecycle.rs`, `state.rs`,
+`persisted_state.rs`, `session/crud.rs`, `session/lifecycle.rs`, `state.rs`,
 `app_boot.rs` and `main.rs` for its state, its reset and its lock.
 
 ### 2.5 The state lock and the client stream
 
 - **Revision and publication are two steps.** `push_message`
-  (`session_messages.rs:51`) takes the revision under the state lock (`:91`),
+  (`session/messages.rs:51`) takes the revision under the state lock (`:91`),
   releases the lock, and then calls `publish_delta` (`:103`). So do
   `insert_message_before` (`:184`, `:196`), `append_text_delta` (`:292`),
   `replace_text_message` (`:387`), `upsert_command_message` (`:533`, `:549`,
@@ -251,7 +251,7 @@ change twelve existing source files: the last two call sites above
   These are the sites this brief read, not a complete list. Outside the
   tests, `publish_delta` and `publish_message_created_delta_parts` are
   called at about 60 places in 17 files (`delegations.rs` 13,
-  `remote_delta_apply.rs` 12, `session_messages.rs` 8, and fourteen more
+  `remote_delta_apply.rs` 12, `session/messages.rs` 8, and fourteen more
   files). They were not each checked for where their revision is taken, and
   the step that changes this (section 4.11) has to size itself on all of
   them.
@@ -887,7 +887,7 @@ Names are provisional. Each row is a module under one `engram_host` parent.
 | `source_root` | Named roots: validation, the selection per work and store, generations, host lines about roots; the named-root binding to Engram (target, section 5.4) | `engram_source_roots.rs` |
 | `verification` | Checks and carried checks; recognition, places and toolchain; the source basis at begin and close; the report, its cache and fallback; the checkpoint | `engram_turn_checks.rs`, `engram_check_*.rs`, `engram_write_places.rs`, `engram_one_call.rs`, `engram_carried_checks.rs`, `engram_turn_observations.rs`, `checkpoint_engram_turn_off_lock` and `finish_engram_checkpoint_record` |
 | `recovery` | Boot recovery, uncertain grants, absence inspection | the boot-recovery functions, `engram_session_reconciliation.rs` |
-| `settings` | Project and host settings, readiness and audit, the settings-transition fence | From `engram_host_adapter.rs`: `EngramProjectSettings`, the enablement and path validation, and the doctor and diagnostic runners (`run_engram_doctor_result_within`, `run_engram_diagnostic_within` and their output readers). `engram_readiness.rs`. The Engram parts of `session_crud.rs` |
+| `settings` | Project and host settings, readiness and audit, the settings-transition fence | From `engram_host_adapter.rs`: `EngramProjectSettings`, the enablement and path validation, and the doctor and diagnostic runners (`run_engram_doctor_result_within`, `run_engram_diagnostic_within` and their output readers). `engram_readiness.rs`. The Engram parts of `session/crud.rs` |
 | `context` | Engram MCP composition, the orientation read | `engram_mcp_config.rs`, `codex_engram_bootstrap.rs` |
 
 Acceptance evaluation (`acceptance_evaluation*.rs`) stays a separate area
@@ -1189,7 +1189,7 @@ included; it should be named for what it is when its owner is extracted.
 | `StateInner` | `engram_work_source_roots`, `engram_source_root_generation`, `engram_source_root_validations_live` | `source_root` |
 | `StateInner` | `engram_turn_basis_captures_live` | `verification` |
 | `AppState` | `engram_carried_poll_lock` | `verification` |
-| `QueuedPromptRecord` (`session_interaction.rs:163` to `:169`) | `engram_waiting`, `engram_bind`, `engram_evaluate`, `engram_interrupted`: the retained intents and the interrupted marker of a queued prompt | `admission` |
+| `QueuedPromptRecord` (`session/interaction.rs:163` to `:169`) | `engram_waiting`, `engram_bind`, `engram_evaluate`, `engram_interrupted`: the retained intents and the interrupted marker of a queued prompt | `admission` |
 | Derived at serialisation | `pending_engram_mcp_revocation_session_ids` on the host-level state response (`wire/state.rs:130`); `engram_operator_disabled` per project (`wire/projects.rs:46`) | `context`; `settings` |
 
 ### 6.4 What is persisted and what the client sees
@@ -1308,7 +1308,7 @@ result are separate facts: initiating job teardown does not prove every
 process has exited.
 
 The target removes mutable process resources from the cloned runtime handles
-in `src/session_runtime.rs`; protocol writers retain only the input channels
+in `src/session/runtime.rs`; protocol writers retain only the input channels
 they require and an opaque supervisor identity. Stop requests name that
 identity and runtime generation. A stale request cannot stop a replacement
 runtime.

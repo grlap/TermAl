@@ -9,7 +9,7 @@ use crate::delegation_mcp::{
 use crate::delegations::delegation_submission_recorded;
 use crate::messages::push_message_on_record;
 use crate::runtime::CodexRuntimeCommand;
-use crate::session_runtime::{DeferredStopCallback, RuntimeToken, SessionRuntime};
+use crate::session::{DeferredStopCallback, RuntimeToken, SessionRuntime};
 use crate::state::{AppState, RuntimeStopOwnerKind, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{Author, DelegationMode, DelegationStatus, Message, SessionStatus};

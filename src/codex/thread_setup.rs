@@ -29,7 +29,7 @@ use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::runtime::{
     CodexPendingRequestMap, CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexThreadMap,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, RuntimeMatchOutcome};
 use crate::wire::{CodexApprovalPolicy, CodexSandboxMode};
 use anyhow::{Context, Result};

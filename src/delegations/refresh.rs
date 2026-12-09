@@ -36,9 +36,7 @@ use crate::delegations::{
     ParentDelegationCardDelta,
 };
 use crate::messages::{global_message_index, push_message_on_record, session_message_count};
-use crate::session_runtime::{
-    shutdown_removed_runtime, shutdown_terminal_delegation_child_runtime,
-};
+use crate::session::{shutdown_removed_runtime, shutdown_terminal_delegation_child_runtime};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{

@@ -560,7 +560,7 @@ impl AppState {
         }
         let effective_role = if roles_included {
             if let Some(role) = root.role.as_deref() {
-                if crate::session_config::normalize_session_role(role)
+                if crate::session::normalize_session_role(role)
                     .ok()
                     .flatten()
                     .as_deref()

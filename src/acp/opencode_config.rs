@@ -18,7 +18,7 @@ use crate::runtime::{
     OpenCodeConfigOptionUpdate, OpenCodeConfigSelections, OpenCodeConfigUpdate,
     matching_session_model_option_value,
 };
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{Author, Message, SessionModelOption};

@@ -10,7 +10,7 @@ use crate::mailboxes::acknowledged_wake::rewrite_queued_wake_as_continuation;
 use crate::mailboxes::wake_queue::mailbox_notification_text;
 use crate::mailboxes::{FrontMailboxHead, FrontMailboxRevalidation, MailboxWakeupRecovery};
 use crate::queued_prompt_durability::queued_prompt_has_durability_hold;
-use crate::session_interaction::{QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{MailboxMessageSource, MessageSource};

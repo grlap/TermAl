@@ -26,7 +26,7 @@ use crate::runtime::{
     AcpPendingRequestMap, AcpResponseError, AcpRuntimeCommand, AcpRuntimeState, AcpTurnState,
     GeminiConfigReply, json_rpc_result_response_message,
 };
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use crate::turns::default_cursor_mode;
 use crate::wire::{CursorMode, GeminiApprovalMode, SessionStatus};

@@ -20,7 +20,7 @@ use crate::mailboxes::{
     MailboxMessage, MailboxStore, mailbox_api_error, mailbox_relay_current_status_summary,
 };
 use crate::queued_prompt_durability::queued_prompt_held_for_durability;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, SessionStatus};
 use anyhow::Result;

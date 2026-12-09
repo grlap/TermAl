@@ -11,7 +11,7 @@
 // needed bookkeeping.
 //
 // Queue semantics. Each session has a FIFO of `QueuedPromptRecord`
-// entries (see `session_interaction.rs`). When the session is idle
+// entries (see `session/interaction.rs`). When the session is idle
 // and a prompt comes in, we dispatch immediately; otherwise we append
 // to the queue and drain it one turn at a time as the session
 // transitions back to `Idle`. `dispatch_next_queued_turn` is the drain
@@ -115,13 +115,13 @@ use crate::runtime::{
     codex_fast_service_tier_value,
 };
 use crate::runtime_process_tree::RuntimeResetPreparation;
-use crate::session_interaction::{
-    QueuedPromptRecord, QueuedPromptSource, prioritize_user_queued_prompts,
-    queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
-};
 #[cfg(test)]
-use crate::session_runtime::TestAcpRuntimeOverride;
-use crate::session_runtime::{AcpAgent, AcpRuntimeHandle, RuntimeToken, SessionRuntime};
+use crate::session::TestAcpRuntimeOverride;
+use crate::session::{
+    AcpAgent, AcpRuntimeHandle, QueuedPromptRecord, QueuedPromptSource, RuntimeToken,
+    SessionRuntime, prioritize_user_queued_prompts, queue_prompt_on_record_with_source,
+    record_has_archived_codex_thread, sync_pending_prompts,
+};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::{
     default_claude_approval_mode, default_claude_effort, parse_prompt_image_attachments,

@@ -1,8 +1,8 @@
 use super::operation::{BrowserChallenge, StartReply};
 use crate::runtime::{CodexPendingRequestMap, CodexResponseError, codex_request_id_key};
+use crate::session::SharedCodexRuntime;
 #[cfg(test)]
-use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
-use crate::session_runtime::SharedCodexRuntime;
+use crate::session::TEST_PHASE_DEADLOCK_GUARD;
 use crate::state::AppState;
 use anyhow::Result;
 use serde_json::{Value, json};

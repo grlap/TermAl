@@ -8,7 +8,7 @@ use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::prompt_delivery::PromptDeliveryDisposition;
 use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::turns::summarize_error;
 use crate::wire::{Agent, SessionStatus};

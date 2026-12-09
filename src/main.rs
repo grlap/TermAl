@@ -1445,15 +1445,12 @@ mod engram_remote_verification;
 
 mod test_runs_api;
 use test_runs_api::*;
-mod session_runtime;
+mod session;
 #[cfg(test)]
-use session_runtime::*;
+use session::*;
 mod runtime_process_tree;
 #[cfg(test)]
 use runtime_process_tree::*;
-mod session_interaction;
-#[cfg(test)]
-use session_interaction::*;
 mod queued_prompt_durability;
 #[cfg(test)]
 use queued_prompt_durability::*;
@@ -1560,24 +1557,10 @@ use owned_codex_server::*;
 mod turn_lifecycle;
 #[cfg(test)]
 use turn_lifecycle::*;
-mod session_lifecycle;
-#[cfg(test)]
-use session_lifecycle::*;
-mod session_stop_idle_wait;
 
-mod session_messages;
-
-mod session_config;
-
-mod session_markers;
-#[cfg(test)]
-use session_markers::*;
 mod turn_dispatch;
 #[cfg(test)]
 use turn_dispatch::*;
-mod session_crud;
-#[cfg(test)]
-use session_crud::*;
 mod project_environment;
 use project_environment::*;
 mod sse_broadcast;
@@ -1591,18 +1574,7 @@ use shared_codex_profile::*;
 mod workspace_queries;
 #[cfg(test)]
 use workspace_queries::*;
-mod session_identity;
 
-mod session_sync;
-
-mod session_history;
-#[cfg(test)]
-use session_history::*;
-mod session_body_sequence;
-
-mod session_restart_recovery;
-#[cfg(test)]
-use session_restart_recovery::*;
 mod cold_transcript;
 #[cfg(test)]
 use cold_transcript::*;

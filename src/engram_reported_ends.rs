@@ -56,7 +56,7 @@ use crate::engram_turn_checks::{
     engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,
     engram_unrecorded_check_line,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
 use crate::wire::Agent;
 use std::sync::Arc;

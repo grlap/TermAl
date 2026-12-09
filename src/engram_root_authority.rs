@@ -43,7 +43,7 @@ use crate::persist::{
 };
 use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::persisted_state::PersistedState;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 #[cfg(test)]
 use crate::state::collect_persist_delta_from_shared_state;
 use crate::state::{

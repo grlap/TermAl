@@ -38,10 +38,10 @@ use crate::runtime::{
 };
 #[cfg(windows)]
 use crate::runtime_process_tree::RetainedDedicatedOwner;
-use crate::session_body_sequence::SessionBodySequence;
-use crate::session_interaction::{QueuedPromptRecord, sync_pending_prompts};
-use crate::session_restart_recovery::SessionRestartRecovery;
-use crate::session_runtime::{DeferredStopCallback, RuntimeToken, SessionRuntime};
+use crate::session::{
+    DeferredStopCallback, QueuedPromptRecord, RuntimeToken, SessionBodySequence,
+    SessionRestartRecovery, SessionRuntime, sync_pending_prompts,
+};
 use crate::shared_codex_profile::SharedCodexProfile;
 #[cfg(doc)]
 use crate::state::inner::StateInner;

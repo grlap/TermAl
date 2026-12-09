@@ -17,7 +17,7 @@ use crate::mailbox_relay::{
 };
 use crate::mailboxes::mailbox_api_error;
 use crate::runtime::MailboxNotificationDelivery;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
 use crate::test_run::causal_completion::read_native_completion_unit;
 #[cfg(test)]

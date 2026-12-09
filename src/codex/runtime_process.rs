@@ -48,7 +48,7 @@ use crate::runtime::{
     codex_json_rpc_response_message, json_rpc_notification_message, write_codex_json_rpc_message,
 };
 use crate::runtime_process_tree::{DedicatedRuntimeChild, spawn_dedicated_runtime};
-use crate::session_runtime::{
+use crate::session::{
     RuntimeToken, SharedCodexRuntime, SharedCodexStdoutActivityState, kill_child_process,
 };
 use crate::shared_codex_profile::SharedCodexProfile;

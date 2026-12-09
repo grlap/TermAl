@@ -44,11 +44,10 @@ use crate::orchestrator_transitions::{
 use crate::orchestrators::{
     OrchestratorInstanceStatus, PendingTransitionAction, stamp_orchestrator_template_now,
 };
-use crate::session_interaction::{
-    QueuedPromptSource, clear_stopped_orchestrator_queued_prompts,
+use crate::session::{
+    QueuedPromptSource, SessionRuntime, clear_stopped_orchestrator_queued_prompts,
     queue_orchestrator_prompt_on_record, record_has_archived_codex_thread,
 };
-use crate::session_runtime::SessionRuntime;
 use crate::state::{AppState, SESSION_NOT_RUNNING_CONFLICT_MESSAGE, StopSessionOptions};
 use crate::turns::stamp_now;
 use crate::wire::{ApiError, PendingPrompt, SessionStatus, StateResponse};
@@ -342,7 +341,7 @@ impl AppState {
                 // through `session_by_index` (rather than the
                 // direct `inner.sessions[…]` index) for
                 // consistency with the sibling read-first
-                // callers in `session_sync.rs`.
+                // callers in `session/sync.rs`.
                 let has_orchestrator_prompt = inner
                     .session_by_index(session_index)
                     .expect("session index should be valid")

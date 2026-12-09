@@ -21,7 +21,7 @@ use crate::prompt_delivery::PromptDeliveryOutcome;
 use crate::runtime::{
     AcpPendingRequestMap, AcpPromptCommand, AcpRuntimeState, AcpTurnLifecycle, JSON_RPC_VERSION,
 };
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use crate::wire::SessionStatus;
 use anyhow::Result;

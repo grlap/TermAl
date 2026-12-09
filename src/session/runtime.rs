@@ -31,7 +31,7 @@ use crate::runtime::{
 #[cfg(windows)]
 use crate::runtime_process_tree::RuntimeProcessTree;
 #[cfg(test)]
-use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
+use crate::session::lifecycle::TEST_PHASE_DEADLOCK_GUARD;
 use crate::shared_codex_profile::SharedCodexProfile;
 use crate::wire::{
     Agent, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, CodexThreadState,

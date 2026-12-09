@@ -4,8 +4,8 @@
 
 use crate::mailbox_relay::{mailbox_fifo_prefix, mailbox_fifo_protected_floor};
 use crate::queued_prompt_durability::queue_durable_orchestrator_prompt_on_record;
-use crate::session_interaction::sync_pending_prompts;
-use crate::session_runtime::SessionRuntime;
+use crate::session::interaction::sync_pending_prompts;
+use crate::session::runtime::SessionRuntime;
 use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
 use crate::wire::{PendingPrompt, SessionStatus};

@@ -6,7 +6,7 @@
 // New module; the pause writer it serves is SessionRecord::pause_auto_dispatch
 // in state/session_record.rs.
 
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 

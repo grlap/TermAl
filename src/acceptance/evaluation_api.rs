@@ -97,9 +97,9 @@ use crate::orchestrators::is_false;
 use crate::output_encoding::Json;
 use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::session::SessionRuntime;
 #[cfg(test)]
-use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
-use crate::session_runtime::SessionRuntime;
+use crate::session::TEST_PHASE_DEADLOCK_GUARD;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner};
 use crate::turns::stamp_now;

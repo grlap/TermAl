@@ -29,7 +29,7 @@ use crate::federation_executor::FederationExecutorHandoffIdentity;
 use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
 use crate::kimi::KimiReadOnlyObservations;
 use crate::prompt_delivery::CodexPromptReceipt;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::turns::summarize_error;
 use crate::wire::{

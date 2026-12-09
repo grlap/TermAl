@@ -13,7 +13,7 @@ use crate::runtime::{
     CodexPendingRequestMap, CodexPromptCommand, CodexResponseError, CodexRuntimeCommand,
     PendingCodexJsonRpcRequest, SharedCodexSessionMap,
 };
-use crate::session_runtime::{DeferredStopCallback, RuntimeToken};
+use crate::session::{DeferredStopCallback, RuntimeToken};
 use crate::state::AppState;
 #[cfg(test)]
 use crate::tests;

@@ -42,7 +42,7 @@ use crate::engram_unadmitted::{
     mark_runtime_observation_source_uncertain, observe_runtime_unadmitted_command,
 };
 use crate::human_prompts::human_prompt_turn_is_current;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{Author, Message};

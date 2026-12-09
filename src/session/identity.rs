@@ -27,8 +27,8 @@ use crate::acp::{GeminiConfigRefreshDeferred, GeminiPromptDeferred, GeminiRefres
 use crate::gemini::{GeminiConversationState, GeminiResetConfirmation, gemini_refresh_matches};
 use crate::persist::open_sqlite_state_read_connection;
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
-use crate::session_interaction::{normalized_codex_thread_state, set_record_external_session_id};
-use crate::session_runtime::RuntimeToken;
+use crate::session::interaction::{normalized_codex_thread_state, set_record_external_session_id};
+use crate::session::runtime::RuntimeToken;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, RuntimeMatchOutcome, SessionRecord};
 use crate::wire::CodexThreadState;

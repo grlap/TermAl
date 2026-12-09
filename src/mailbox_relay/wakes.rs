@@ -25,7 +25,7 @@ use crate::mailboxes::{
 use crate::output_encoding::Json;
 use crate::queued_prompt_durability::queued_prompt_kept_standalone;
 use crate::runtime::MailboxNotificationDelivery;
-use crate::session_interaction::{QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::wire::{Agent, ApiError};
 use anyhow::{Result, anyhow};

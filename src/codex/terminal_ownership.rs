@@ -9,7 +9,7 @@ use crate::provider_capacity_retry::{clear_provider_capacity_retry, is_typed_pro
 use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
 use crate::recorders::BorrowedSessionRecorder;
 use crate::runtime::{SharedCodexSessionState, SharedCodexThreadMap};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::turns::{codex_error_will_retry, is_retryable_connectivity_error};
 use crate::wire::SessionStatus;

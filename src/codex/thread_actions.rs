@@ -49,7 +49,7 @@ use crate::messages::{
 };
 use crate::prompt_delivery::session_has_runnable_queued_prompt;
 use crate::runtime::{CodexResponseError, codex_fast_service_tier};
-use crate::session_interaction::{
+use crate::session::{
     record_has_archived_codex_thread, set_record_codex_thread_state, set_record_external_session_id,
 };
 use crate::shared_codex_profile::SharedCodexProfile;

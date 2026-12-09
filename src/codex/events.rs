@@ -48,7 +48,7 @@
 // stdout line reads; `src/codex/rpc.rs` owns `send_codex_json_rpc_request`
 // and `wait_for_codex_json_rpc_response`; `src/codex/validation.rs`
 // validates request bodies before dispatch; `src/state/` +
-// `src/session_interaction.rs` define the record-mutation pattern the
+// `src/session/interaction.rs` define the record-mutation pattern the
 // recorders use.
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
@@ -98,8 +98,7 @@ use crate::runtime::{
     SharedCodexSessionState, SharedCodexThreadMap, codex_request_id_key,
     summarize_codex_json_rpc_error,
 };
-use crate::session_interaction::set_record_codex_thread_state;
-use crate::session_runtime::{RuntimeToken, SessionRuntime};
+use crate::session::{RuntimeToken, SessionRuntime, set_record_codex_thread_state};
 use crate::state::{AppState, SessionRecord};
 use crate::turns::{codex_error_will_retry, log_unhandled_codex_event, stamp_now, summarize_error};
 use crate::wire::{

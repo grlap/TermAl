@@ -26,7 +26,7 @@ use crate::engram_turn_checks::{
 use crate::engram_unadmitted::runtime_observation_check_owner;
 use crate::messages::{insert_message_on_record, message_index_on_record};
 use crate::runtime::{CodexTurnState, SharedCodexSessionState, SharedCodexThreadMap};
-use crate::session_runtime::{RuntimeToken, SessionRuntime};
+use crate::session::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, StateInner};
 use crate::test_run::{
     LauncherOutputOwner, TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCommandOrigin,

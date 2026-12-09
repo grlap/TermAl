@@ -82,11 +82,11 @@ Source: [CreateSessionRequest](../../src/wire/sessions.rs#L406), `src/wire/sessi
 
 | Field | Accepted value and behavior |
 | --- | --- |
-| `agent` | Case-sensitive `Codex`, `Claude`, `Cursor`, `Gemini`, `OpenCode`, `Kimi`; omitted defaults to `Codex`. The lowercase CLI spellings are not JSON enum values (`src/wire/agents.rs:12`, `src/session_crud.rs:3749`). |
-| `name` | String; trimmed, with blank treated as absent. Absence generates a name (`src/session_crud.rs:3795`, `src/state/inner_methods.rs:113`). |
+| `agent` | Case-sensitive `Codex`, `Claude`, `Cursor`, `Gemini`, `OpenCode`, `Kimi`; omitted defaults to `Codex`. The lowercase CLI spellings are not JSON enum values (`src/wire/agents.rs:12`, `src/session/crud.rs:3749`). |
+| `name` | String; trimmed, with blank treated as absent. Absence generates a name (`src/session/crud.rs:3795`, `src/state/inner_methods.rs:113`). |
 | `workdir` | String naming an existing directory; trimmed, resolved and normalized. Empty or non-directory paths fail. Use an absolute path in coordinator requests (`src/paths.rs:354`, `src/paths.rs:381`). |
-| `projectId` | String matching an existing project. With no workdir, the project's root is used. With both, a local workdir must be inside that project. With workdir alone, the host infers a containing project; without either, it uses its default workdir (`src/session_crud.rs:3775–3835`). |
-| `model` | String. TermAl trims it and treats a blank value as absent. Absence uses the app's configured default for the agent. Creation does not validate model membership in a provider catalog. OpenCode additionally limits nonblank models to 200 characters and rejects control characters (`src/session_crud.rs:1388–1398`, `src/state/inner_methods.rs:119–120`, `src/opencode.rs:17`). |
+| `projectId` | String matching an existing project. With no workdir, the project's root is used. With both, a local workdir must be inside that project. With workdir alone, the host infers a containing project; without either, it uses its default workdir (`src/session/crud.rs:3775–3835`). |
+| `model` | String. TermAl trims it and treats a blank value as absent. Absence uses the app's configured default for the agent. Creation does not validate model membership in a provider catalog. OpenCode additionally limits nonblank models to 200 characters and rejects control characters (`src/session/crud.rs:1388–1398`, `src/state/inner_methods.rs:119–120`, `src/opencode.rs:17`). |
 
 If a Codex request omits `model`, TermAl uses the saved `defaultCodexModel`
 preference (`src/state/inner_methods.rs:119–120`, `src/turns.rs:508–534`). When that
@@ -95,7 +95,7 @@ preference is unset, blank or set to `default`, the built-in fallback is
 supplies the available model choices.
 
 Agent-specific fields, validated against `src/wire/agents.rs:150–368` and
-`src/session_crud.rs:3750–3773`, `src/session_crud.rs:3841–3985`:
+`src/session/crud.rs:3750–3773`, `src/session/crud.rs:3841–3985`:
 
 | Agent | Fields and JSON values |
 | --- | --- |
@@ -123,7 +123,7 @@ not a task revision or an admission grant.
 
 The creation path checks blocking agent readiness, creates the record and
 publishes `SessionCreated` (`src/agent_readiness.rs:42`,
-`src/session_crud.rs:3835`, `src/session_crud.rs:3941–4023`). Persistence normally
+`src/session/crud.rs:3835`, `src/session/crud.rs:3941–4023`). Persistence normally
 queues a background delta; the 201 receipt is not a synchronous SQLite commit
 acknowledgment (`src/sse_broadcast.rs:159–181`). Creation has no prompt and does
 not authorize a turn, prove provider/model availability or claim an Engram item.
@@ -142,21 +142,21 @@ Extractor rejections are plain text; handler `ApiError` responses are JSON
 | Missing or unsupported JSON content type | 415, plain text `Expected request with \`Content-Type: application/json\``. |
 | JSON request body exceeds 16 MiB | 413, plain text beginning `Failed to buffer the request body`, with limit detail (`src/main.rs:67`, `src/main.rs:597`; `axum-core` 0.5.6 `src/extract/rejection.rs:40–47`). |
 | Unknown model string | No catalog rejection at creation; normally 201 if the other checks pass. A later provider turn can fail. OpenCode's length/control-character validation is the exception described above. |
-| Unknown explicit project | 400, JSON error `unknown project \`<id>\`` (`src/session_crud.rs:3803`, also rechecked at `src/session_crud.rs:3910`). |
+| Unknown explicit project | 400, JSON error `unknown project \`<id>\`` (`src/session/crud.rs:3803`, also rechecked at `src/session/crud.rs:3910`). |
 | Empty workdir / non-directory | 400, JSON error `session workdir cannot be empty` / `\`<path>\` is not a directory` (`src/paths.rs:354–367`). |
-| Workdir outside the explicitly selected local project | 400, JSON error `session workdir \`<cwd>\` must stay inside project \`<name>\`` (`src/session_crud.rs:3828`). |
-| Existing workdir outside every project, with no projectId | Can succeed as a projectless root. The coordinator procedure still requires a project record; supply `projectId` to enforce containment (`src/session_crud.rs:3807–3818`, `src/session_crud.rs:3938`). |
-| Agent readiness is blocking | 400, JSON error containing the readiness detail (`src/agent_readiness.rs:49`, `src/session_crud.rs:3835`). Nonblocking warnings do not reject creation. |
-| Wrong agent-specific settings | 400, JSON error describing supported settings; for example `opencodeApprovalMode is only supported by OpenCode` (`src/session_crud.rs:3750`, `src/session_crud.rs:3841`). |
-| Explicit project's root or remote ownership changes during preflight | 409, JSON error `project changed while creating the session` (`src/session_crud.rs:3923–3930`). An inferred attachment that disappears or changes is dropped, leaving a projectless root (`src/session_crud.rs:3916–3934`). |
-| Fallback persistence or blocking task fails | 500, JSON error beginning `failed to persist session:` or `blocking task failed:` (`src/session_crud.rs:4001`, `src/api.rs:1371`). |
+| Workdir outside the explicitly selected local project | 400, JSON error `session workdir \`<cwd>\` must stay inside project \`<name>\`` (`src/session/crud.rs:3828`). |
+| Existing workdir outside every project, with no projectId | Can succeed as a projectless root. The coordinator procedure still requires a project record; supply `projectId` to enforce containment (`src/session/crud.rs:3807–3818`, `src/session/crud.rs:3938`). |
+| Agent readiness is blocking | 400, JSON error containing the readiness detail (`src/agent_readiness.rs:49`, `src/session/crud.rs:3835`). Nonblocking warnings do not reject creation. |
+| Wrong agent-specific settings | 400, JSON error describing supported settings; for example `opencodeApprovalMode is only supported by OpenCode` (`src/session/crud.rs:3750`, `src/session/crud.rs:3841`). |
+| Explicit project's root or remote ownership changes during preflight | 409, JSON error `project changed while creating the session` (`src/session/crud.rs:3923–3930`). An inferred attachment that disappears or changes is dropped, leaving a projectless root (`src/session/crud.rs:3916–3934`). |
+| Fallback persistence or blocking task fails | 500, JSON error beginning `failed to persist session:` or `blocking task failed:` (`src/session/crud.rs:4001`, `src/api.rs:1371`). |
 
 Extractor status/body sources are the pinned Axum 0.8.8 dependency
 (`Cargo.lock:247`): `axum/src/extract/rejection.rs:11–39`; plain-text conversion
 is in `axum-core` 0.5.6, `src/macros.rs:61–75,120–133`. These are dependency
 source locations, not TermAl's JSON error wrapper. Parse-detail suffixes vary
 with the bad input. An explicitly selected remote project takes the remote
-proxy path (`src/session_crud.rs:3820`); this local-root procedure does not
+proxy path (`src/session/crud.rs:3820`); this local-root procedure does not
 establish a remote creation or capacity policy.
 
 ## Limitations

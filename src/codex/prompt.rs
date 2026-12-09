@@ -16,7 +16,7 @@ use crate::runtime::{
     CodexPendingRequestMap, CodexPromptCommand, CodexResponseError, CodexRuntimeCommand,
     PendingCodexThreadSetup, SharedCodexSessionMap, SharedCodexThreadMap,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use anyhow::{Result, anyhow};
 use std::io::Write;
@@ -82,7 +82,7 @@ pub(crate) fn handle_shared_codex_prompt_command(
             //     — so it can only ever become THIS setup's thread.
             //   * Anything that would give the session a *different* thread identity
             //     goes through stop/detach, and `interrupt_and_detach` calls
-            //     `detach()` UNCONDITIONALLY (`session_runtime.rs`) — even when the
+            //     `detach()` UNCONDITIONALLY (`session/runtime.rs`) — even when the
             //     interrupt itself fails. `detach()` removes the whole shared-session
             //     entry, and with it this setup. There is nothing left to park on.
             //     (`try_detach` is the one detach that can decline: it returns `false`

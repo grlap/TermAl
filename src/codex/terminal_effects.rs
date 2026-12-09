@@ -8,7 +8,7 @@ use crate::queue_pause_reason::TurnFailureKind;
 use crate::runtime::{
     SharedCodexCompletedTurnCleanup, SharedCodexSessionMap, SharedCodexSessionState,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::test_run::TEST_RUN_REGISTRATION_DURABILITY_BUDGET;
 use anyhow::Result;

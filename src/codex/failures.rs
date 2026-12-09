@@ -6,7 +6,7 @@
 
 use crate::codex::rpc::shared_codex_runtime_command_error_detail;
 use crate::runtime::CodexResponseError;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use anyhow::{Result, anyhow};
 use std::time::Duration;

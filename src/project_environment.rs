@@ -21,7 +21,7 @@ use crate::output_encoding::Json;
 #[cfg(test)]
 use crate::runtime::PromptImageAttachment;
 #[cfg(test)]
-use crate::session_runtime::{AcpAgent, AcpRuntimeHandle, ClaudeRuntimeHandle};
+use crate::session::{AcpAgent, AcpRuntimeHandle, ClaudeRuntimeHandle};
 #[cfg(test)]
 use crate::state::SessionRecord;
 use crate::state::{AppState, StateInner};

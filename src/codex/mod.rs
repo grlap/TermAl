@@ -7,7 +7,7 @@
 // request plumbing, routing a user's answers back, thread discovery,
 // recovery and actions, the reviewer MCP gate, a delegation's keeper and
 // release, and the account operation. Does not own the protocol and
-// session-state types (runtime.rs, session_runtime.rs), the slot that holds
+// session-state types (runtime.rs, session/runtime.rs), the slot that holds
 // a profile's shared runtime (shared_codex_mgr.rs) or a delegation's own
 // server (owned_codex_server.rs).
 //

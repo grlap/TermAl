@@ -94,20 +94,20 @@ Legend:
 | `src/remote_routes.rs:474` | fold remote orchestrator route state | May import remote full sessions | Remote full state today | Split summary sync from targeted remote transcript hydration. |
 | `src/remote_routes.rs:504` | apply remote state snapshot | May import remote full sessions | Remote full state today | Split summary sync from targeted remote transcript hydration. |
 | `src/remote_session_proxies.rs:197` | remote session kill/remove | Removes session | Full state today | Add summary removal handling; no transcript payload needed. |
-| `src/session_config.rs:323` | update session settings | No | Full state today | Summary update is enough. |
-| `src/session_crud.rs:399` | app settings update | No | Full state today | Summary/global metadata only. |
-| `src/session_crud.rs:464` | create project | No | Full state in `CreateProjectResponse` | Summary/global metadata only. |
-| `src/session_crud.rs:519` | delete project/detach sessions | No | Full state today | Summary update is enough. |
-| `src/session_identity.rs:57` | set external session id | No | Full state today | Summary update is enough. |
-| `src/session_identity.rs:91` | runtime-guarded external session id | No | Full state today | Summary update is enough. |
-| `src/session_identity.rs:130` | clear external session id | No | Full state today | Summary update is enough. |
-| `src/session_identity.rs:174` | set Codex thread state | No | Full state today | Summary update is enough. |
-| `src/session_lifecycle.rs:114` | kill/remove session | Removes sessions | Full state today | Summary removal handling required. |
-| `src/session_lifecycle.rs:171` | cancel queued prompt | No message write, pending prompts only | Full state today | Pending prompt summary must be bounded and updated. |
-| `src/session_lifecycle.rs:397` | stop active turn | Yes, cancels pending interaction messages and appends stop/file-change messages | No | Add cancel/message-created deltas or targeted hydration invalidation. |
-| `src/session_sync.rs:69` | sync Claude approval mode | No | Full state today | Summary update is enough. |
-| `src/session_sync.rs:116` | sync Claude effort | No | Full state today | Summary update is enough. |
-| `src/session_sync.rs:160` | sync Cursor mode | No | Full state today | Summary update is enough. |
+| `src/session/config.rs:323` | update session settings | No | Full state today | Summary update is enough. |
+| `src/session/crud.rs:399` | app settings update | No | Full state today | Summary/global metadata only. |
+| `src/session/crud.rs:464` | create project | No | Full state in `CreateProjectResponse` | Summary/global metadata only. |
+| `src/session/crud.rs:519` | delete project/detach sessions | No | Full state today | Summary update is enough. |
+| `src/session/identity.rs:57` | set external session id | No | Full state today | Summary update is enough. |
+| `src/session/identity.rs:91` | runtime-guarded external session id | No | Full state today | Summary update is enough. |
+| `src/session/identity.rs:130` | clear external session id | No | Full state today | Summary update is enough. |
+| `src/session/identity.rs:174` | set Codex thread state | No | Full state today | Summary update is enough. |
+| `src/session/lifecycle.rs:114` | kill/remove session | Removes sessions | Full state today | Summary removal handling required. |
+| `src/session/lifecycle.rs:171` | cancel queued prompt | No message write, pending prompts only | Full state today | Pending prompt summary must be bounded and updated. |
+| `src/session/lifecycle.rs:397` | stop active turn | Yes, cancels pending interaction messages and appends stop/file-change messages | No | Add cancel/message-created deltas or targeted hydration invalidation. |
+| `src/session/sync.rs:69` | sync Claude approval mode | No | Full state today | Summary update is enough. |
+| `src/session/sync.rs:116` | sync Claude effort | No | Full state today | Summary update is enough. |
+| `src/session/sync.rs:160` | sync Cursor mode | No | Full state today | Summary update is enough. |
 | `src/sse_broadcast.rs:368` | late active-turn file-change summary | Yes, appends file-change message | No | Publish message-created/file-change delta. |
 | `src/state/accessors.rs:297` | clear runtime state | No direct message write | Full state today | Verify pending request cleanup does not need transcript delta. |
 | `src/turn_dispatch.rs:418` | dispatch queued prompt | Yes, `start_turn_on_record` adds user message | No explicit delta | Send response or delta must carry user prompt; do not rely on state. |
@@ -127,14 +127,14 @@ Legend:
 Already-delta-backed paths to preserve (`commit_persisted_delta_locked`
 sites, not in the table above):
 
-- `src/session_messages.rs:80, 154, 443, 572` — push / append / replace /
+- `src/session/messages.rs:80, 154, 443, 572` — push / append / replace /
   update helpers publish `MessageCreated`, `TextDelta`, `TextReplace`,
   `CommandUpdate`, and `ParallelAgentsUpdate`.
 - `src/remote_routes.rs:603, 820, 927, 998` — apply remote deltas and
   republish localized deltas.
 - `src/orchestrator_lifecycle.rs:64, 102, 458` — persisted delta commits
   for orchestrator status changes.
-- `src/session_sync.rs:175, 208` — `note_codex_rate_limits` and
+- `src/session/sync.rs:175, 208` — `note_codex_rate_limits` and
   `note_codex_notice` publish narrow `CodexUpdated` deltas.
 
 ## `StateResponse`-Returning Endpoint Inventory

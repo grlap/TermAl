@@ -4,7 +4,7 @@
 // pending-request owner keeps provider payloads and opaque decision IDs
 // unchanged.
 
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use serde_json::Value;
 
 const MAX_ACP_APPROVAL_TITLE_CHARS: usize = 1_000;

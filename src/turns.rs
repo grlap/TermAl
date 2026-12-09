@@ -27,8 +27,7 @@ use crate::runtime::{
     PromptImageAttachment, TurnConfig, codex_fast_service_tier_value, codex_sandbox_policy_value,
     json_rpc_notification_message, unresolved_codex_fast_error, write_codex_json_rpc_message,
 };
-use crate::session_crud::{MAX_DEFAULT_MODEL_CHARS, validate_claude_default_model_preference};
-use crate::session_runtime::AcpAgent;
+use crate::session::{AcpAgent, MAX_DEFAULT_MODEL_CHARS, validate_claude_default_model_preference};
 use crate::state::normalize_local_user_facing_path;
 use crate::wire::{
     Agent, ApiError, ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy,

@@ -105,7 +105,7 @@ enum CreateSessionResponse {
 
 - Updated the Rust DTO in `src/wire.rs`.
 - Updated all current construction sites:
-  - `src/session_crud.rs`
+  - `src/session/crud.rs`
   - `src/codex_thread_actions.rs`
   - `src/remote_create_proxies.rs`
   - `src/remote_codex_proxies.rs`

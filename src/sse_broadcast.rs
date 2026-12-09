@@ -660,7 +660,7 @@ impl AppState {
     /// the returned revision via [`Self::publish_delta_locked`] before
     /// releasing this same state lock. Revision allocation and enqueue
     /// therefore follow one commit order. Used from
-    /// the per-session mutation helpers in `session_messages.rs` and
+    /// the per-session mutation helpers in `session/messages.rs` and
     /// `turn_lifecycle.rs` where full snapshots would be overkill.
     pub(crate) fn commit_delta_locked(&self, inner: &mut StateInner) -> Result<u64> {
         inner.finish_body_sequence_commits();

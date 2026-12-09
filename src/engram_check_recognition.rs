@@ -21,7 +21,7 @@ use crate::engram_one_call::engram_one_call_prefix;
 use crate::engram_turn_checks::ENGRAM_CHECK_SUMMARY_MAX_BYTES;
 use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, EngramVerificationKind};
 use crate::mailbox_test_request::mailbox_test_message_selector_valid;
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

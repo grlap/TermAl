@@ -12,8 +12,7 @@ use crate::runtime::{
     CodexPendingRequestMap, CodexResponseError, CodexRuntimeCommand, SharedCodexSessionMap,
     SharedCodexThreadMap,
 };
-use crate::session_interaction::set_record_external_session_id;
-use crate::session_runtime::RuntimeToken;
+use crate::session::{RuntimeToken, set_record_external_session_id};
 use crate::state::AppState;
 use crate::wire::SessionStatus;
 use anyhow::Result;

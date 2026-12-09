@@ -6,7 +6,7 @@
 // those grants without filesystem I/O; Codex owns ordinary sandboxed writes.
 
 use crate::messages::{message_created_delta_parts_for_indices, push_message_on_record};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::{make_preview, stamp_now};
 use crate::wire::{Author, CodexApprovalPolicy, CodexSandboxMode, Message};

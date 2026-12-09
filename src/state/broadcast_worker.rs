@@ -18,7 +18,7 @@
 
 use crate::SessionSequence;
 use crate::messages::session_message_count;
-use crate::session_interaction::projected_pending_prompt_identities;
+use crate::session::projected_pending_prompt_identities;
 use crate::state::accessors::bounded_live_activity_summary;
 #[cfg(test)]
 use crate::state::accessors::observe_state_snapshot_projection_for_test;

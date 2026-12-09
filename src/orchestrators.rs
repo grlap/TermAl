@@ -63,7 +63,7 @@ use crate::orchestrator_transitions::{
     update_orchestrator_delivery_cursor,
 };
 use crate::output_encoding::Json;
-use crate::session_interaction::{QueuedPromptSource, clear_stopped_orchestrator_queued_prompts};
+use crate::session::{QueuedPromptSource, clear_stopped_orchestrator_queued_prompts};
 use crate::state::{AppState, StateInner};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{Agent, ApiError, DeltaEvent, StateResponse};

@@ -17,7 +17,7 @@ use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::kimi::{kimi_mode_gate_armed, kimi_mode_keeps_permission_gate, kimi_reported_mode};
 use crate::recorders::SessionRecorder;
 use crate::runtime::{AcpRuntimeCommand, AcpRuntimeState, AcpTurnState};
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use crate::turns::summarize_error;
 use anyhow::Result;

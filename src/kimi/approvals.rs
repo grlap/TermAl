@@ -21,7 +21,7 @@ use crate::acp::acp_single_allow_once_option;
 use crate::delegations::read_only_session_delegation_block_locked;
 use crate::kimi::questions::kimi_permission_is_question;
 use crate::runtime::{AcpRuntimeCommand, json_rpc_result_response_message};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
 use crate::turns::default_kimi_effort_preference;
 use crate::wire::{Agent, ApiError, KimiApprovalMode, SessionStatus};

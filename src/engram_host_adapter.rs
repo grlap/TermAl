@@ -74,7 +74,7 @@ use crate::engram_unadmitted::{
 use crate::engram_verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
 use crate::host_command::Command;
 use crate::opencode::OPENCODE_CONFIG_AUTO;
-use crate::session_runtime::{RuntimeToken, kill_child_process};
+use crate::session::{RuntimeToken, kill_child_process};
 use crate::state::{AppState, SessionRecord, StateInner};
 #[cfg(not(windows))]
 use crate::terminal::terminal_process_group_absent_after_reap;

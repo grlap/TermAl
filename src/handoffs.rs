@@ -24,7 +24,7 @@ use crate::persist::{
 use crate::queued_prompt_durability::{
     queue_durable_orchestrator_prompt_on_record, queued_prompt_held_for_durability,
 };
-use crate::session_interaction::record_has_archived_codex_thread;
+use crate::session::record_has_archived_codex_thread;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::{TestRunCommandObservation, test_run_observation_matches_run};
 use crate::test_runs::{TestRunState, TestRunSummary, TestRunUnknownReason};

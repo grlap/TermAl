@@ -27,8 +27,8 @@ use crate::runtime::{
     AcpPromptCommand, OpenCodeConfigOptionUpdate, OpenCodeConfigSnapshot, OpenCodeConfigUpdate,
     codex_model_option, codex_model_supports_fast, normalized_codex_reasoning_effort,
 };
-use crate::session_interaction::dedupe_agent_commands;
-use crate::session_runtime::RuntimeToken;
+use crate::session::interaction::dedupe_agent_commands;
+use crate::session::runtime::RuntimeToken;
 use crate::state::{AppState, RuntimeMatchOutcome};
 use crate::turns::stamp_now;
 use crate::wire::{

@@ -17,7 +17,7 @@
 // app-server send a `turn/interrupt` JSON-RPC and detach the session (the
 // shared helper keeps running for the other sessions still attached to it);
 // ACP sessions send a `cancel` notification to the ACP agent. See
-// `src/session_runtime.rs::shutdown_removed_runtime` + `KillableRuntime`.
+// `src/session/runtime.rs::shutdown_removed_runtime` + `KillableRuntime`.
 //
 // Stop semantics are non-trivial because the runtime may not confirm stop
 // immediately (or at all). `stop_session_with_options` sets
@@ -81,12 +81,12 @@ use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
 use crate::queued_prompt_durability::{
     queued_head_durability_resume_refusal, queued_prompt_durability_resume_refusal,
 };
-use crate::session_interaction::{
+use crate::session::interaction::{
     QueuedPromptSource, clear_all_pending_requests, clear_queued_prompts_by_source,
     clear_queued_prompts_by_source_except_delivery_owner, record_has_archived_codex_thread,
     set_record_external_session_id, sync_pending_prompts,
 };
-use crate::session_runtime::{
+use crate::session::runtime::{
     KillableRuntime, RuntimeToken, SessionRuntime, shutdown_removed_runtime,
     shutdown_stopped_runtime,
 };

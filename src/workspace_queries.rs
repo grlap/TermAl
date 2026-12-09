@@ -26,7 +26,7 @@ use crate::paths::{
     normalize_optional_identifier, normalize_path_best_effort, path_contains,
     resolve_session_workdir,
 };
-use crate::session_interaction::merge_agent_commands;
+use crate::session::merge_agent_commands;
 use crate::state::{AppState, collect_workspace_layout_summaries};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{

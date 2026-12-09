@@ -3,10 +3,9 @@
 
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::queued_prompt_durability::queued_prompt_held_for_durability;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
 #[cfg(test)]
-use crate::session_lifecycle::TEST_PHASE_DEADLOCK_GUARD;
-use crate::session_runtime::SharedCodexRuntime;
+use crate::session::TEST_PHASE_DEADLOCK_GUARD;
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, SharedCodexRuntime};
 use crate::state::{AppState, SessionRecord};
 use crate::turn_dispatch::QueuedDrainOwner;
 use crate::wire::{Agent, ApiError, SessionStatus};

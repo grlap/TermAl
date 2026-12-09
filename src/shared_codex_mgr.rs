@@ -52,9 +52,9 @@ use crate::owned_codex_server::{
 };
 use crate::prompt_delivery::session_has_runnable_queued_prompt;
 use crate::runtime::{CodexResponseError, CodexRuntimeCommand};
-use crate::session_interaction::normalized_codex_thread_state;
-use crate::session_runtime::{
+use crate::session::{
     CodexThreadActionContext, RuntimeToken, SessionRuntime, SharedCodexRuntime,
+    normalized_codex_thread_state,
 };
 use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::AppState;

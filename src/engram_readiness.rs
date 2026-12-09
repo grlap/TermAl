@@ -1,4 +1,4 @@
-// Scoped project readiness and explicit Full Audit, separated from session_crud
+// Scoped project readiness and explicit Full Audit, separated from session::crud
 // and engram_host_adapter. Owns receipt admission and diagnostic routes, not
 // settings persistence, runtime revocation, or Engram store repair.
 

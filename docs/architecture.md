@@ -1625,15 +1625,20 @@ termal/
 |   |-- delegation_mcp/      # parent-scoped delegation, mailbox, and board MCP bridge
 |   |
 |   |-- # Sessions + turns + messages
-|   |-- session_crud.rs       # create_session, create/delete_project, update_app_settings
-|   |-- session_lifecycle.rs  # kill/stop/cancel session
-|   |-- session_stop_idle_wait.rs # Stop of an idle session waiting for delegations or test runs
-|   |-- session_messages.rs   # push_message / append_text_delta / upsert_command_message
-|   |-- session_config.rs     # update_session_settings + refresh_session_model_options
-|   |-- session_identity.rs   # message IDs + external_session_id bindings + Codex thread state
-|   |-- session_sync.rs       # runtime-driven syncs (model options, agent commands, cursor mode)
-|   |-- session_interaction.rs # pending-approval registers + preview-text projections
-|   |-- session_runtime.rs    # runtime handle types + kill utilities
+|   |-- session/             # per-session operations; mod.rs declares and re-exports its children
+|   |   |-- crud.rs          # create_session, create/delete_project, update_app_settings
+|   |   |-- lifecycle.rs     # kill/stop/cancel session
+|   |   |-- stop_idle_wait.rs # Stop of an idle session waiting for delegations or test runs
+|   |   |-- restart_recovery.rs # the one recovery opening after a restart notice
+|   |   |-- messages.rs      # push_message / append_text_delta / upsert_command_message
+|   |   |-- config.rs        # update_session_settings + refresh_session_model_options
+|   |   |-- identity.rs      # message IDs + external_session_id bindings + Codex thread state
+|   |   |-- sync.rs          # runtime-driven syncs (model options, agent commands, cursor mode)
+|   |   |-- interaction.rs   # pending-approval registers + preview-text projections
+|   |   |-- markers.rs       # conversation marker CRUD
+|   |   |-- history.rs       # history page from the resident tail and the durable prefix
+|   |   |-- body_sequence.rs # process-local transcript ordering
+|   |   |-- runtime.rs       # runtime handle types + kill utilities
 |   |-- messages.rs           # low-level SessionRecord message helpers
 |   |
 |   |-- # Turn engine

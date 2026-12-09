@@ -15,7 +15,7 @@ use crate::runtime::{
     AcpPendingApproval, AcpRuntimeCommand, json_rpc_error_response_message,
     json_rpc_result_response_message,
 };
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use crate::state::{AppState, StateInner};
 use crate::turns::{make_preview, stamp_now};
 use crate::wire::{

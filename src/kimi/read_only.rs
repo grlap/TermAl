@@ -42,7 +42,7 @@ use crate::engram_mcp_config::{
 };
 use crate::messages::{message_created_delta_parts_for_indices, push_message_on_record};
 use crate::runtime::{AcpRuntimeCommand, AcpRuntimeState, json_rpc_result_response_message};
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use crate::turns::{make_preview, stamp_now};
 use crate::wire::{Author, Message, SessionStatus};

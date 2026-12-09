@@ -19,9 +19,9 @@ use crate::owned_codex_server::OwnedCodexServerRegistry;
 use crate::persist_observer::PersistObserver;
 use crate::provider_capacity_retry::RuntimeRetrySlots;
 use crate::remote::RemoteRegistry;
-use crate::session_runtime::SharedCodexRuntime;
+use crate::session::SharedCodexRuntime;
 #[cfg(test)]
-use crate::session_runtime::TestAcpRuntimeOverride;
+use crate::session::TestAcpRuntimeOverride;
 use crate::state::broadcast::{StateBroadcastMailbox, StateBroadcastSenders};
 use crate::state::broadcast_worker::StateBroadcastWorker;
 use crate::state::inner::StateInner;

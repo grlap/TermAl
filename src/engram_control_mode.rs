@@ -5,7 +5,7 @@ use crate::prompt_delivery::{
     PromptDeliveryDisposition, PromptRuntimeWrite, prompt_delivery_resume_holds,
 };
 use crate::queued_prompt_durability::queued_prompt_durability_content;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{SessionRecord, StateInner};
 use std::collections::HashSet;
 

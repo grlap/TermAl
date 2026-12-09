@@ -98,7 +98,7 @@ impl FederationMailboxParticipant {
     pub(crate) fn validate(&self) -> Result<(), ApiError> {
         self.binding.validate()?;
         let role_valid = self.role.as_deref().is_none_or(|role| {
-            crate::session_config::normalize_session_role(role)
+            crate::session::normalize_session_role(role)
                 .ok()
                 .flatten()
                 .as_deref()

@@ -10,9 +10,7 @@ use crate::persist_fence::PersistSessionWriteStamp;
 use crate::prompt_delivery::receipted_prompt_intent;
 use crate::provider_capacity_retry::clear_provider_capacity_retry;
 use crate::queue_pause_reason::QueuePauseCause;
-use crate::session_interaction::{
-    QueuedPromptRecord, QueuedPromptSource, projected_pending_prompts,
-};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, projected_pending_prompts};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::wire::{
     ApiError, ExplicitPromptOrigin, HumanPromptSelection, ResumeQueueRequest, StateResponse,

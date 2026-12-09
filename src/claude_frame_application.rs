@@ -53,7 +53,7 @@ use crate::prompt_delivery::claude_lifecycle_receipt_uuid;
 use crate::queue_pause_reason::TurnFailureKind;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{ClaudeControlRequestAction, ClaudePermissionDecision, ClaudeRuntimeCommand};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::turns::summarize_error;
 use crate::wire::SessionModelOption;

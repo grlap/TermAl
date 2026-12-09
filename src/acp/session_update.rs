@@ -17,7 +17,7 @@ use crate::engram_check_recognition::EngramCommandExit;
 use crate::engram_host::EngramHost;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{AcpRuntimeCommand, AcpTurnState};
-use crate::session_runtime::AcpAgent;
+use crate::session::AcpAgent;
 use crate::state::AppState;
 use crate::wire::CursorMode;
 use anyhow::{Result, anyhow, bail};

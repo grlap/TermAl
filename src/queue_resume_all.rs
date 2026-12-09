@@ -6,12 +6,12 @@
 // (`AppState::resume_local_session_queue_fenced`), fenced so that an
 // operator's Stop after the plan still wins. Never resumes on its own; only an
 // explicit, non-dry-run request resumes anything.
-// New module; the per-session path it calls lives in session_lifecycle.rs.
+// New module; the per-session path it calls lives in session/lifecycle.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::output_encoding::Json;
 use crate::queue_pause_reason::QueuePauseReason;
-use crate::session_lifecycle::OperatorStopFence;
+use crate::session::OperatorStopFence;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

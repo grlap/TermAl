@@ -22,7 +22,7 @@ the former single `mailboxes.rs`.
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::mailboxes::{MailboxStore, MailboxSummary, mailbox_preview};
 use crate::queued_prompt_durability::queued_prompt_has_durability_hold;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{MailboxMessageSource, MessageSource};

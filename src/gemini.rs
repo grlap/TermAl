@@ -15,7 +15,7 @@ use crate::persist::SQLITE_BUSY_TIMEOUT;
 use crate::runtime::{
     AcpJsonRpcError, AcpPendingRequestMap, AcpResponseError, AcpRuntimeState, GeminiConfigReply,
 };
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::sse_broadcast::PersistDispatchOutcome;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::wire::{Agent, ApiError, GeminiApprovalMode, SessionModelOption, SessionStatus};

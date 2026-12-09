@@ -45,7 +45,7 @@ use crate::engram_verification_record::{
 };
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
 use crate::pinned_git_read::{SOURCE_READ_TIMEOUT, SourceReadTimings};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::source_capture::bounded_source_capture;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::test_run::{

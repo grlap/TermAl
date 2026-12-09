@@ -26,7 +26,7 @@ use crate::delegations::{
     refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
     strip_parent_card_delta,
 };
-use crate::session_interaction::{
+use crate::session::{
     QueuedPromptSource, prioritize_user_queued_prompts, record_has_archived_codex_thread,
     sync_pending_prompts,
 };

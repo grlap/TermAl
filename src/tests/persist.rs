@@ -5024,7 +5024,7 @@ fn commit_session_created_locked_signals_background_persist_instead_of_blocking(
     let (state, persist_rx) = test_app_state_with_live_persist_channel();
     let persistence_path = state.persistence_path.as_ref().to_path_buf();
     // Session record built under the same lock the caller would
-    // hold, matching the real call site in `session_crud.rs`.
+    // hold, matching the real call site in `session/crud.rs`.
     let (revision, record_id) = {
         let mut inner = state.inner.lock().expect("state mutex poisoned");
         let record = inner.create_session(
@@ -5037,7 +5037,7 @@ fn commit_session_created_locked_signals_background_persist_instead_of_blocking(
         // `create_session` already called `push_session` internally
         // (see `state/inner_methods.rs`), so the record is in `inner.sessions`
         // at a known id — re-stamp it via `session_mut_by_index` to
-        // mirror the real caller in `session_crud.rs`, which
+        // mirror the real caller in `session/crud.rs`, which
         // overwrites the pushed slot with agent-specific field
         // defaults and then re-stamps so `collect_persist_delta`
         // picks up the rewrite on the next persist tick.

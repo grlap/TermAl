@@ -12,8 +12,7 @@ use crate::delegations::result_parser::{
 use crate::delegations::result_view::{
     child_commands_run, child_workspace_observed_changes, non_empty_trimmed,
 };
-use crate::session_interaction::QueuedPromptRecord;
-use crate::session_runtime::SessionRuntime;
+use crate::session::{QueuedPromptRecord, SessionRuntime};
 use crate::state::{SessionRecord, StateInner};
 use crate::wire::{
     Author, DelegationCommandResult, DelegationFinding, DelegationRecord, DelegationStatus,

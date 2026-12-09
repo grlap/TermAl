@@ -761,7 +761,7 @@ fn federation_mailbox_participant_rejects_invalid_roles() {
     assert!(make(Some("")).validate().is_err());
     assert!(make(Some("  padded  ")).validate().is_err());
     assert!(make(Some("bad\nrole")).validate().is_err());
-    let too_long = "r".repeat(crate::session_config::MAX_SESSION_ROLE_UTF16_UNITS + 1);
+    let too_long = "r".repeat(crate::session::MAX_SESSION_ROLE_UTF16_UNITS + 1);
     assert!(make(Some(&too_long)).validate().is_err());
 }
 

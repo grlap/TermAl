@@ -21,9 +21,7 @@ use crate::delegations::{
 };
 use crate::engram_control_mode::ordinary_queue_position;
 use crate::paths::normalize_optional_identifier;
-use crate::session_interaction::{
-    queue_orchestrator_prompt_on_record, record_has_archived_codex_thread,
-};
+use crate::session::{queue_orchestrator_prompt_on_record, record_has_archived_codex_thread};
 use crate::state::{AppState, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{

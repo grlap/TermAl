@@ -8,9 +8,9 @@
 // commit that is rolled back whole if persistence fails.
 //
 // Does not own: Stop of a running session and its runtime interrupt
-// (`session_lifecycle.rs`), wait settling
+// (`lifecycle.rs`), wait settling
 // (`delegations/waits.rs`, `test_run/waits.rs`), or the explicit Resume
-// (`session_lifecycle.rs`). An Idle session with no pending wait is left to
+// (`lifecycle.rs`). An Idle session with no pending wait is left to
 // the caller, which still refuses it as not running.
 //
 // New module; not split from an existing file.
@@ -20,7 +20,7 @@ use crate::messages::{
     SESSION_STOPPED_BY_USER_MESSAGE, message_created_delta_parts_for_indices,
     push_message_on_record,
 };
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session::interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::{AppState, SessionRecord};
 use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,

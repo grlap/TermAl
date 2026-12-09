@@ -81,12 +81,10 @@ use crate::prompt_delivery::{
 use crate::provider_capacity_retry::{ProviderCapacityRetry, clear_provider_capacity_retry};
 use crate::queue_pause_reason::QueuePauseReason;
 use crate::queued_prompt_durability::QueuedPromptDurabilityHold;
-use crate::session_body_sequence::SessionBodySequence;
-use crate::session_interaction::{
-    QueuedPromptRecord, sync_codex_thread_state, sync_pending_prompts,
+use crate::session::{
+    QueuedPromptRecord, SessionBodySequence, SessionRestartRecovery, SessionRuntime,
+    sync_codex_thread_state, sync_pending_prompts,
 };
-use crate::session_restart_recovery::SessionRestartRecovery;
-use crate::session_runtime::SessionRuntime;
 use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{
     AppState, DurableGeminiConversation, EngramProjectResetFences, SessionRecord, StateInner,

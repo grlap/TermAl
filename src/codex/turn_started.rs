@@ -9,7 +9,7 @@ use crate::codex::responses::{
 };
 use crate::codex::thread_routing::forget_shared_codex_thread_if_generation_matches;
 use crate::runtime::{CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexThreadMap};
-use crate::session_runtime::{RuntimeToken, SessionRuntime};
+use crate::session::{RuntimeToken, SessionRuntime};
 use crate::state::AppState;
 use anyhow::anyhow;
 use std::sync::mpsc;

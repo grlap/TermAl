@@ -73,7 +73,7 @@ use crate::remote_sync::{
     note_remote_applied_state_snapshot_revision, remote_delta_session_transcript_metadata,
     remote_project_id_map,
 };
-use crate::session_body_sequence::normalize_body_sequence_pair;
+use crate::session::normalize_body_sequence_pair;
 use crate::state::{
     AppState, RemoteDeltaHydrationKey, RemoteDeltaReplayKey, RemoteDeltaReplayPayload,
     SESSION_TAIL_HYDRATION_MAX_MESSAGES, is_recoverable_remote_tail_miss,

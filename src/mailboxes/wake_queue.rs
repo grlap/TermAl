@@ -28,7 +28,7 @@ use crate::mailboxes::{
 };
 use crate::queued_prompt_durability::queued_head_held_for_durability;
 use crate::runtime::MailboxNotificationDelivery;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{

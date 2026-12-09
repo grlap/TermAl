@@ -9,7 +9,7 @@ use crate::remote_prompt::journal::{
     remote_prompt_operation_id_for_source, remote_prompt_queue_id,
 };
 use crate::remote_prompt::protocol;
-use crate::session_interaction::QueuedPromptSource;
+use crate::session::QueuedPromptSource;
 use crate::state::SessionRecord;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

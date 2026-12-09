@@ -39,7 +39,7 @@ use crate::runtime_process_tree::{
     DedicatedWaiterTestCompletion, TEST_DEDICATED_ACP_INITIALIZE_UNTIMED,
     TEST_DEDICATED_ACP_PENDING,
 };
-use crate::session_runtime::{AcpAgent, AcpRuntimeHandle, RuntimeToken};
+use crate::session::{AcpAgent, AcpRuntimeHandle, RuntimeToken};
 use crate::state::{AppState, normalize_local_user_facing_path};
 use crate::wire::GeminiApprovalMode;
 use anyhow::{Context, Result, bail};

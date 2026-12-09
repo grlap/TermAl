@@ -21,7 +21,7 @@ use crate::engram_host_launch::engram_host_command;
 #[cfg(test)]
 use crate::engram_test_child_temp::engram_test_child_temp_env;
 use crate::host_command::Command;
-use crate::session_runtime::{RuntimeToken, SessionRuntime, kill_child_process};
+use crate::session::{RuntimeToken, SessionRuntime, kill_child_process};
 use crate::state::{AppState, EngramMcpInstalledDescriptor, SessionRecord, StateInner};
 use crate::terminal::configure_terminal_process_tree;
 use crate::turns::LOCAL_REMOTE_ID;

@@ -25,7 +25,7 @@ use crate::queued_prompt_durability::{
     queued_head_held_for_durability, queued_prompt_held_for_durability,
 };
 use crate::runtime::MailboxNotificationDelivery;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;

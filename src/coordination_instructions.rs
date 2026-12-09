@@ -3,7 +3,7 @@
 // docs/features/agent-mailboxes.md is the prose contract mirrored here.
 
 use crate::claude_compact_hook::ClaudeRoleHookDelivery;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 pub(crate) const TERMAL_MAILBOX_GUIDANCE: &str = r#"TermAl root coordination; not for delegation children.
 Read: termal_read_mailbox; omit afterSequence, save receipt. Reading never acknowledges.

@@ -82,7 +82,7 @@ use crate::runtime::{
     format_codex_reasoning_efforts, json_rpc_request_message, matching_session_model_option_value,
     normalized_codex_reasoning_effort,
 };
-use crate::session_runtime::{AcpRuntimeHandle, ClaudeRuntimeHandle, SessionRuntime};
+use crate::session::runtime::{AcpRuntimeHandle, ClaudeRuntimeHandle, SessionRuntime};
 use crate::state::AppState;
 use crate::turns::{default_claude_approval_mode, default_claude_effort};
 use crate::wire::{

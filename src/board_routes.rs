@@ -240,7 +240,7 @@ pub(crate) async fn set_coordination_board_key(
 }
 
 // Scope deletion deliberately has NO route: it is lifecycle cleanup owned by
-// project deletion (session_crud.rs delete_project), not an agent mutation.
+// project deletion (session/crud.rs delete_project), not an agent mutation.
 // An agent-facing scope wipe would bypass per-key CAS and erase idempotency
 // receipts and tombstones wholesale, reopening the ABA class the store was
 // hardened against (surface review, mailbox #219).

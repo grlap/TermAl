@@ -49,8 +49,7 @@ use crate::runtime::{
     AcpRuntimeCommand, ClaudeRuntimeCommand, CodexRuntimeCommand, DispatchTurnResult,
     MailboxNotificationDelivery, TurnDispatch,
 };
-use crate::session_interaction::sync_pending_prompts;
-use crate::session_runtime::{DeferredStopCallback, RuntimeToken};
+use crate::session::{DeferredStopCallback, RuntimeToken, sync_pending_prompts};
 use crate::state::{
     AppState, SESSION_HISTORY_PAGE_MAX_MESSAGES, SESSION_TAIL_DEFAULT_MESSAGES,
     SESSION_TAIL_HYDRATION_MAX_MESSAGES,

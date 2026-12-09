@@ -14,7 +14,7 @@ use crate::runtime::{
     AcpJsonRpcError, AcpPendingRequestMap, AcpPendingResponder, AcpResponseError, AcpRuntimeState,
     GeminiConfigReply, PendingAcpJsonRpcRequest, json_rpc_request_message,
 };
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
 use crate::turns::summarize_error;
 use anyhow::{Context, Result, anyhow};

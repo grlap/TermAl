@@ -39,7 +39,7 @@
 //
 // Cross-refs: `src/wire/interactions.rs` for `ApprovalDecision`,
 // `UserInputSubmissionRequest`, `McpElicitationSubmissionRequest`,
-// `CodexAppRequestSubmissionRequest`; `src/session_interaction.rs` for
+// `CodexAppRequestSubmissionRequest`; `src/session/interaction.rs` for
 // `set_approval_decision_on_record` + the `set_*_request_state_on_record`
 // helpers; `src/tests/http_routes.rs` for end-to-end route coverage.
 
@@ -64,14 +64,12 @@ use crate::runtime::{
     CodexJsonRpcResponsePayload, CodexPendingApproval, CodexPendingUserInput, CodexRuntimeCommand,
     json_rpc_result_response_message,
 };
-use crate::session_interaction::{
+use crate::session::{
+    AcpRuntimeHandle, ClaudeRuntimeHandle, CodexRuntimeHandle, SessionRuntime,
     approval_preview_text, codex_app_request_preview_text, mcp_elicitation_request_preview_text,
     set_approval_decision_on_record, set_codex_app_request_state_on_record,
     set_mcp_elicitation_request_state_on_record, set_user_input_request_state_on_record,
     sync_session_interaction_state, user_input_request_preview_text,
-};
-use crate::session_runtime::{
-    AcpRuntimeHandle, ClaudeRuntimeHandle, CodexRuntimeHandle, SessionRuntime,
 };
 use crate::state::{AppState, SessionRecord};
 use crate::wire::{

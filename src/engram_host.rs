@@ -40,7 +40,7 @@ use crate::engram_turn_checks::{
     engram_publish_check_notice, engram_session_worktree, engram_turn_named_root_key,
 };
 use crate::engram_unadmitted::start_ordinary_runtime_observation;
-use crate::session_runtime::{AcpAgent, RuntimeToken};
+use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::{AppState, SessionRecord, StateInner};
 use serde_json::Value;
 use std::path::{Path as FsPath, PathBuf};

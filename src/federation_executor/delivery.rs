@@ -27,7 +27,7 @@ use crate::queued_prompt_durability::{
     QUEUED_PROMPT_DURABILITY_BUDGET, queued_prompt_durability_content,
     queued_prompt_durability_fence_content,
 };
-use crate::session_interaction::QueuedPromptSource;
+use crate::session::QueuedPromptSource;
 use crate::state::{AppState, PersistRequest, SessionRecord};
 use crate::turn_dispatch::QueuedDrainOwner;
 use crate::turns::stamp_now;

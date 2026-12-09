@@ -28,7 +28,7 @@ use crate::engram_turn_checks::{
     engram_session_command_reads_only, engram_worktrees_may_hold,
 };
 use crate::engram_verification_bind::EngramBindTarget;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_runs_disk::test_run_process_writer_may_be_alive;
 #[cfg(test)]

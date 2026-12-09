@@ -35,7 +35,7 @@ use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::engram_host_adapter::ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
 use crate::engram_mcp_config::{EngramCompactHookTicket, engram_context_fence};
 use crate::runtime::ClaudeRuntimeCommand;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::wire::ClaudeApprovalMode;
 use serde_json::{Value, json};

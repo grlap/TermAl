@@ -13,7 +13,7 @@ use crate::messages::{
     file_change_summary_title, push_active_turn_file_changes_on_record, push_message_on_record,
 };
 use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, FileChangeTrackingDiagnostic, PersistRequest, SessionRecord};
 use crate::turns::{LOCAL_REMOTE_ID, stamp_now};
 use crate::wire::{Author, Message};

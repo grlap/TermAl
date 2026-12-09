@@ -22,12 +22,12 @@ use crate::prompt_delivery::{discard_deferred_stop_callbacks, settle_retired_run
 use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
 #[cfg(all(windows, test))]
 use crate::runtime::AcpPendingRequestMap;
-#[cfg(windows)]
-use crate::session_interaction::clear_all_pending_requests;
 #[cfg(all(windows, test))]
-use crate::session_lifecycle::TestStopFenceGate;
+use crate::session::TestStopFenceGate;
 #[cfg(windows)]
-use crate::session_runtime::{RuntimeToken, kill_child_process};
+use crate::session::clear_all_pending_requests;
+#[cfg(windows)]
+use crate::session::{RuntimeToken, kill_child_process};
 #[cfg(windows)]
 use crate::state::RuntimeStopOwnerKind;
 use crate::state::{AppState, SessionRecord, StateInner};

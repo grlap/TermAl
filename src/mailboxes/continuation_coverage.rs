@@ -4,8 +4,7 @@ provider handoff, rewrites stored prompt history, or changes Stop/boot recovery.
 
 use crate::mailboxes::{MailboxReadResponse, mailbox_preview};
 use crate::queued_prompt_durability::queued_prompt_kept_standalone;
-use crate::session_interaction::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
-use crate::session_runtime::RuntimeToken;
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, RuntimeToken, sync_pending_prompts};
 use crate::state::{AppState, SessionRecord};
 use crate::wire::{MessageSource, SessionStatus};
 use anyhow::Result;

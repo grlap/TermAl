@@ -17,7 +17,7 @@ use crate::codex::runtime_process::start_codex_runtime_process;
 use crate::engram_mcp_config::apply_agent_process_env;
 use crate::host_command::Command;
 use crate::owned_codex_server::{CodexServerOwnership, OwnedCodexServerLaunch};
-use crate::session_runtime::{CodexRuntimeHandle, SharedCodexRuntime, SharedCodexSessionHandle};
+use crate::session::{CodexRuntimeHandle, SharedCodexRuntime, SharedCodexSessionHandle};
 use crate::shared_codex_profile::{SharedCodexProfile, shared_codex_read_only_sandbox_path};
 use crate::state::AppState;
 use anyhow::{Result, anyhow, bail};

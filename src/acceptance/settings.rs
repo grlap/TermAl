@@ -12,7 +12,7 @@ use crate::engram_host_adapter::{
     is_engram_record_id, run_engram_cli_command,
 };
 use crate::output_encoding::Json;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AgentReadinessCache, AppState};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{

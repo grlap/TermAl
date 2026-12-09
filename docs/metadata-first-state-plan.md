@@ -350,14 +350,14 @@ Work:
   a comment table embedded in this plan) with columns:
   `(file:line, helper, mutates messages? Y/N, publishes delta? Y/N)`.
   Known sites that must appear:
-  - `src/session_interaction.rs::set_approval_decision_on_record`,
+  - `src/session/interaction.rs::set_approval_decision_on_record`,
     `set_user_input_request_state_on_record`,
     `set_mcp_elicitation_request_state_on_record`,
     `set_codex_app_request_state_on_record` — called from
     `src/codex/submissions.rs:~280, 373, 476, 571`. These mutate messages
     in place with no matching delta today.
   - `src/messages.rs::cancel_pending_interaction_messages` — called from
-    `src/session_lifecycle.rs:~336` and `src/turn_lifecycle.rs:~393`.
+    `src/session/lifecycle.rs:~336` and `src/turn_lifecycle.rs:~393`.
     Rewrites existing messages without a per-message delta.
   - `src/sse_broadcast.rs::record_active_turn_file_changes` path
     (~line 368) appends `FileChangesMessage` via

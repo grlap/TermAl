@@ -12,11 +12,11 @@
 // on Linux the keeper signals only its own children.
 
 use crate::host_command::Command;
-use crate::session_runtime::SharedCodexStdoutActivityState;
+use crate::session::SharedCodexStdoutActivityState;
 #[cfg(not(target_os = "linux"))]
-use crate::session_runtime::kill_child_process;
+use crate::session::kill_child_process;
 #[cfg(target_os = "linux")]
-use crate::session_runtime::wait_for_shared_child_exit_timeout;
+use crate::session::wait_for_shared_child_exit_timeout;
 use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{AppState, SessionRecord};
 #[cfg(target_os = "linux")]

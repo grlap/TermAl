@@ -26,7 +26,7 @@ use crate::prompt_delivery::{
     settle_removed_handing_off_head,
 };
 use crate::queued_prompt_durability::queued_prompt_held_for_durability;
-use crate::session_interaction::{
+use crate::session::{
     QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_pending_prompts,
 };
 use crate::state::{AppState, SessionRecord, StateInner};

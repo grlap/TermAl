@@ -29,8 +29,9 @@ use crate::prompt_delivery::{
     QUEUE_REMOVAL_UNSENT_REASON, discard_deferred_stop_callbacks, handing_off_head,
     settle_removed_handing_off_head, settle_retired_runtime_attempt,
 };
-use crate::session_interaction::{clear_all_pending_requests, sync_pending_prompts};
-use crate::session_runtime::{KillableRuntime, SessionRuntime};
+use crate::session::{
+    KillableRuntime, SessionRuntime, clear_all_pending_requests, sync_pending_prompts,
+};
 use crate::state::StateInner;
 use crate::turns::stamp_now;
 use crate::wire::{

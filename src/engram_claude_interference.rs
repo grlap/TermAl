@@ -40,7 +40,7 @@ use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_turn_checks::{
     engram_session_may_write, engram_session_worktree, engram_worktrees_may_hold,
 };
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::StateInner;
 use std::path::Path as FsPath;
 

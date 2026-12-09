@@ -1,7 +1,7 @@
 // Top-level creation/configuration CRUD for `AppState`: sessions,
 // projects, and the global `AppSettings`.
 //
-// Most runtime death transitions live in `session_lifecycle.rs` and
+// Most runtime death transitions live in `lifecycle.rs` and
 // `turn_lifecycle.rs`. This CRUD layer additionally coordinates immediate
 // Engram MCP capability revocation because the stale runtime set must be
 // captured and fenced in the same commit that changes or removes its project
@@ -66,8 +66,8 @@ use crate::paths::{
     resolve_project_root_path, resolve_session_workdir,
 };
 use crate::response_board::convert_deleted_project_response_board_tab;
-use crate::session_interaction::record_has_archived_codex_thread;
-use crate::session_runtime::{SessionRuntime, shutdown_stopped_runtime};
+use crate::session::interaction::record_has_archived_codex_thread;
+use crate::session::runtime::{SessionRuntime, shutdown_stopped_runtime};
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, SessionRecord, StateInner, normalize_remote_configs};
 use crate::turn_lifecycle::{

@@ -3,7 +3,7 @@
 // and after persistence (from the live delegation inventory), and installing
 // a cold child's last window again for operations that read it under the lock.
 // Does not own transcript storage, history paging or delegation lifecycle;
-// session_history.rs reads the window through its pinned snapshot.
+// session/history.rs reads the window through its pinned snapshot.
 
 use crate::MessageSequence;
 use crate::acceptance::acceptance_card_may_still_change;
@@ -13,8 +13,7 @@ use crate::messages::{
     session_message_count, session_needs_interruption_recovery,
 };
 use crate::persisted_state::PersistedSessionRecord;
-use crate::session_history::LocalSessionTailWindow;
-use crate::session_runtime::SessionRuntime;
+use crate::session::{LocalSessionTailWindow, SessionRuntime};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::test_run::TestRunCardRef;
 use crate::wire::{ApiError, DelegationRecord, SessionStatus};

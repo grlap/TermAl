@@ -7,8 +7,10 @@
 use crate::delegations::{DetachedDelegationChildRuntime, delegation_is_terminal};
 use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::runtime::{CodexResponseError, CodexRuntimeCommand};
-use crate::session_interaction::{record_has_archived_codex_thread, set_record_codex_thread_state};
-use crate::session_runtime::{SessionRuntime, SharedCodexRuntime, SharedCodexSessionHandle};
+use crate::session::{
+    SessionRuntime, SharedCodexRuntime, SharedCodexSessionHandle, record_has_archived_codex_thread,
+    set_record_codex_thread_state,
+};
 use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::wire::{Agent, ApiError, CodexThreadState, DelegationRecord, DelegationStatus};

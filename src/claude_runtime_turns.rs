@@ -37,7 +37,7 @@ use crate::engram_unadmitted::{
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::messages::{global_message_index, push_message_on_record, session_message_count};
 use crate::prompt_delivery::PromptDeliveryOutcome;
-use crate::session_runtime::RuntimeToken;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
 use crate::wire::{Author, DeltaEvent, Message, SessionLiveActivity, SessionStatus};
