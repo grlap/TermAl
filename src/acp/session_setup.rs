@@ -5,7 +5,7 @@
 // a saved id with neither capability, or a failed continuation, is an
 // error that keeps the id. Configuration then follows per agent. Gemini
 // is configured in gemini.rs and OpenCode reconciled in
-// acp_opencode_config.rs. Cursor's model and mode and Kimi's prompt
+// opencode_config.rs. Cursor's model and mode and Kimi's prompt
 // model are set here through `session/set_config_option`; Kimi's model
 // must be advertised and acknowledged. A Kimi config refresh only
 // discovers: it publishes the model catalog and the thinking choices
@@ -16,7 +16,7 @@ use crate::acp::gemini_guards::{
     GeminiConfigRefreshDeferred, GeminiPromptDiscovery, GeminiRefreshBudget,
 };
 use crate::acp::json_rpc::{send_acp_config_request, send_acp_json_rpc_request};
-use crate::acp_opencode_config::{
+use crate::acp::opencode_config::{
     acp_model_options, current_acp_config_option_value, has_acp_config_option_list,
     matching_acp_config_option_value, reconcile_opencode_config,
 };

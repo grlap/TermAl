@@ -6,11 +6,9 @@
 use crate::acp::TEST_GEMINI_BEFORE_RESET_SAVE;
 use crate::acp::{
     GeminiConfigNotSent, GeminiConfigRefreshDeferred, GeminiPromptDeferred, GeminiPromptDiscovery,
-    GeminiRefreshBudget, acp_json_rpc_response_error, send_acp_config_request,
-};
-use crate::acp_opencode_config::{
-    acp_model_options, acp_session_config_options, current_acp_config_option_value,
-    has_acp_config_option_list, matching_acp_config_option_value,
+    GeminiRefreshBudget, acp_json_rpc_response_error, acp_model_options,
+    acp_session_config_options, current_acp_config_option_value, has_acp_config_option_list,
+    matching_acp_config_option_value, send_acp_config_request,
 };
 use crate::host_command::Command;
 use crate::persist::SQLITE_BUSY_TIMEOUT;

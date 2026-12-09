@@ -21,11 +21,9 @@ pub(crate) use self::read_only::{
 pub(crate) use self::read_only::*;
 
 use crate::acp::{
-    ACP_AUTH_TIMEOUT, ACP_INITIALIZE_TIMEOUT, ACP_SESSION_SETUP_TIMEOUT, send_acp_json_rpc_request,
-};
-use crate::acp_opencode_config::{
-    acp_model_options, acp_session_config_options, current_acp_config_option_value,
-    has_acp_config_option_list, matching_acp_config_option_value,
+    ACP_AUTH_TIMEOUT, ACP_INITIALIZE_TIMEOUT, ACP_SESSION_SETUP_TIMEOUT, acp_model_options,
+    acp_session_config_options, current_acp_config_option_value, has_acp_config_option_list,
+    matching_acp_config_option_value, send_acp_json_rpc_request,
 };
 use crate::codex::{display_path_for_user, home_dir};
 use crate::delegations::read_only_session_delegation_block_locked;

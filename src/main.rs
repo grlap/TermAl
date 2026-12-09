@@ -1549,12 +1549,6 @@ use claude_args::*;
 mod acp;
 #[cfg(test)]
 use acp::*;
-mod acp_permission_summary;
-#[cfg(test)]
-use acp_permission_summary::*;
-mod acp_opencode_config;
-#[cfg(test)]
-use acp_opencode_config::*;
 mod codex;
 #[cfg(test)]
 use codex::*;

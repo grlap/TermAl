@@ -24,9 +24,10 @@
 // Kimi streams as the call's content text before the request. A subagent's
 // request has no stream in the parent session and is rejected.
 
-use crate::acp::{find_acp_permission_option, is_acp_config_update_kind};
-use crate::acp_opencode_config::current_acp_config_option_value;
-use crate::acp_permission_summary::{MAX_ACP_APPROVAL_REFUSAL_CHARS, bounded_acp_approval_text};
+use crate::acp::{
+    MAX_ACP_APPROVAL_REFUSAL_CHARS, bounded_acp_approval_text, current_acp_config_option_value,
+    find_acp_permission_option, is_acp_config_update_kind,
+};
 use crate::claude::claude_bash_command_is_read_only;
 use crate::delegation_mcp::{
     DelegationControlPlaneCapability, TERMAL_SUBMIT_REVIEW_RESULT_QUALIFIED_TOOL_NAME,

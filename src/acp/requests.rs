@@ -6,7 +6,7 @@
 // New file, split from acp.rs.
 
 use crate::acp::messages::log_unhandled_acp_event;
-use crate::acp_permission_summary::summarize_acp_permission_request;
+use crate::acp::permission_summary::summarize_acp_permission_request;
 use crate::delegations::read_only_session_delegation_block_locked;
 use crate::kimi::{kimi_permission_is_question, kimi_permission_question};
 use crate::messages::{message_created_delta_parts_for_indices, push_message_on_record};

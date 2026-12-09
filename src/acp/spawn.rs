@@ -13,11 +13,11 @@ use crate::acp::json_rpc::{
     write_acp_json_rpc_message,
 };
 use crate::acp::messages::handle_acp_message;
-use crate::acp::prompt::{handle_acp_cancel_command, handle_acp_prompt_command};
-use crate::acp::session_update::finish_acp_turn_state;
-use crate::acp_opencode_config::{
+use crate::acp::opencode_config::{
     handle_opencode_config_apply_command, handle_opencode_config_reconcile_command,
 };
+use crate::acp::prompt::{handle_acp_cancel_command, handle_acp_prompt_command};
+use crate::acp::session_update::finish_acp_turn_state;
 use crate::claude_read_only_git::apply_read_only_git_environment;
 use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};

@@ -1,7 +1,7 @@
 // OpenCode-specific executable discovery and readiness diagnostics.
 //
 // The ACP protocol and OpenCode config-authority reconciliation stay in
-// `src/acp/` and `src/acp_opencode_config.rs` because both participate in
+// `src/acp/` and `src/acp/opencode_config.rs` because both participate in
 // the ordered handshake that gates prompt dispatch. This module owns only
 // the OpenCode CLI boundary (`opencode acp`) and executable discovery.
 // Provider credentials are intentionally not inspected here: OpenCode can

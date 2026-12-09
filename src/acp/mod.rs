@@ -1,18 +1,18 @@
 // The ACP (Agent Client Protocol) runtime for Gemini CLI, Cursor, OpenCode
 // and Kimi: launching the agent process with its threads, the handshake,
 // preparing and configuring the session, the prompt and cancel commands,
-// handling what the agent sends, and the JSON-RPC request plumbing. Does
+// handling what the agent sends, the JSON-RPC request plumbing, OpenCode's
+// dynamic configuration, and the previews for the approval card. Does
 // not own executable discovery and launch construction (the agents'
-// boundary files), the OpenCode config protocol (acp_opencode_config.rs),
-// permission summaries (acp_permission_summary.rs), or the ACP protocol
-// types (`AcpRuntimeCommand`, `AcpPromptCommand`, `AcpPendingApproval`,
-// `AcpRuntimeState`, `AcpTurnState`, `AcpJsonRpcError`,
-// `AcpResponseError`, `PendingAcpJsonRpcRequest`), which stay in
-// runtime.rs next to the Codex and Claude types.
+// boundary files) or the ACP protocol types (`AcpRuntimeCommand`,
+// `AcpPromptCommand`, `AcpPendingApproval`, `AcpRuntimeState`,
+// `AcpTurnState`, `AcpJsonRpcError`, `AcpResponseError`,
+// `PendingAcpJsonRpcRequest`), which stay in runtime.rs next to the Codex
+// and Claude types.
 //
 // This file is the module's parent: it declares the child modules, one per
 // area, re-exports what the rest of termal names, and keeps the two
-// length limits for option text that acp_opencode_config.rs applies. The
+// length limits for option text that opencode_config.rs applies. The
 // children are split from the former single acp.rs.
 //
 // Children:
@@ -33,6 +33,11 @@
 // - tool_calls: what a tool-call update says, and finishing its command.
 // - json_rpc: sending a request, waiting for its reply, failing what is
 //   pending.
+// - opencode_config: OpenCode's dynamic configuration: reconciling and
+//   applying it, waiting for its notifications, recovering dependent
+//   options, and the bounded parsing of ACP configuration options.
+// - permission_summary: bounded, readable previews for the shared ACP
+//   approval card.
 //
 // Protocol flow contract
 // ----------------------
@@ -100,6 +105,8 @@ mod gemini_guards;
 mod json_rpc;
 mod messages;
 mod notifications;
+mod opencode_config;
+mod permission_summary;
 mod prompt;
 mod requests;
 mod session_setup;
@@ -118,6 +125,13 @@ pub(crate) use self::json_rpc::{
     send_acp_config_request, send_acp_json_rpc_request,
 };
 pub(crate) use self::notifications::is_acp_config_update_kind;
+pub(crate) use self::opencode_config::{
+    acp_model_options, acp_session_config_options, current_acp_config_option_value,
+    has_acp_config_option_list, matching_acp_config_option_value,
+};
+pub(crate) use self::permission_summary::{
+    MAX_ACP_APPROVAL_REFUSAL_CHARS, bounded_acp_approval_text, truncate_acp_approval_detail,
+};
 pub(crate) use self::prompt::{ACP_CANCEL_GRACE, set_acp_turn_active, wait_for_acp_turn_settle};
 pub(crate) use self::requests::{acp_single_allow_once_option, find_acp_permission_option};
 pub(crate) use self::session_setup::ACP_SESSION_SETUP_TIMEOUT;
@@ -129,8 +143,9 @@ pub(crate) use self::tool_calls::acp_kimi_tool_output_text;
 // The test tree reaches the children's items through the crate root.
 #[cfg(test)]
 pub(crate) use self::{
-    config_refresh::*, gemini_guards::*, json_rpc::*, messages::*, notifications::*, prompt::*,
-    requests::*, session_setup::*, session_update::*, spawn::*, tool_calls::*,
+    config_refresh::*, gemini_guards::*, json_rpc::*, messages::*, notifications::*,
+    opencode_config::*, permission_summary::*, prompt::*, requests::*, session_setup::*,
+    session_update::*, spawn::*, tool_calls::*,
 };
 
 pub(crate) const MAX_ACP_OPTION_LABEL_CHARS: usize = 200;

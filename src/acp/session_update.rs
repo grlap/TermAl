@@ -9,10 +9,10 @@
 
 use crate::acp::messages::log_unhandled_acp_event;
 use crate::acp::notifications::is_acp_config_update_kind;
+use crate::acp::opencode_config::{acp_model_options, current_acp_config_option_value};
 use crate::acp::tool_calls::{
     acp_tool_command, acp_tool_cwd, acp_tool_identity, finish_acp_tool_call,
 };
-use crate::acp_opencode_config::{acp_model_options, current_acp_config_option_value};
 use crate::engram_check_recognition::EngramCommandExit;
 use crate::engram_host::EngramHost;
 use crate::recorders::{SessionRecorder, TurnRecorder};

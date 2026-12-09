@@ -3,7 +3,7 @@
 // Kimi's permission fallback is single-select; option IDs are opaque values,
 // and rejecting the request means the question was dismissed.
 
-use crate::acp_permission_summary::truncate_acp_approval_detail;
+use crate::acp::truncate_acp_approval_detail;
 use crate::runtime::AcpPendingApproval;
 use crate::wire::{ApiError, UserInputQuestion, UserInputQuestionOption};
 use anyhow::Result;
