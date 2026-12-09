@@ -8,7 +8,7 @@ use crate::acceptance::{
     engram_has_settled_named_root_continuation_wait,
 };
 use crate::engram_claude_interference::engram_reconcile_claude_consumer;
-use crate::engram_host_adapter::{EngramTransportError, sha256_hex};
+use crate::engram_host_adapter::{EngramControlWorkBinding, EngramTransportError, sha256_hex};
 use crate::engram_source::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, engram_work_source_root_for_claim,
     settle_engram_named_predecessor_locked,
@@ -21,7 +21,7 @@ use crate::engram_unadmitted::closing::{
     EngramFocusNoticeRemedy, closing_focus_moved, closing_focus_publication_allowed,
     mark_closing_focus_publishing, retire_closing_focus_worker,
     runtime_observation_deferred_focus_notice, runtime_observation_focus_notice,
-    runtime_observation_scope_changed,
+    runtime_observation_focus_return_step, runtime_observation_scope_changed,
 };
 use crate::engram_unadmitted::delivery::{
     ENGRAM_IDEMPOTENCY_CONFLICT_CODE, EngramRuntimeObservationDelivery,
@@ -356,18 +356,24 @@ impl AppState {
     // reports. Repeated calls coalesce under the state lock. A turn callback
     // never joins this worker or waits for a producer/persistence reply.
     pub(crate) fn start_runtime_observation_worker(&self, session_id: &str) {
-        if self
-            .runtime_observation_lifetime
-            .stopping
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            // A retired lifetime reads no focus, so nothing may wait for it.
-            // The hold ends without starting anything: the host is stopping.
-            self.release_closing_focus_hold(session_id);
-            return;
-        }
         {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
+            // Read under the lock that marks a worker running: a kick that
+            // takes this lock after the stop was requested marks none. One
+            // that read the flag just before the request may still mark
+            // one, and the worker it starts retires without a pass.
+            if self
+                .runtime_observation_lifetime
+                .stopping
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                drop(inner);
+                // A retired lifetime reads no focus, so nothing may wait for
+                // it. The hold ends without starting anything: the host is
+                // stopping.
+                self.release_closing_focus_hold(session_id);
+                return;
+            }
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
             };
@@ -795,17 +801,21 @@ impl AppState {
                 return Ok(false);
             }
         }
-        let focus_label = match &result {
-            Ok(EngramRuntimeClosingOutcome::FocusChanged { binding, .. }) => {
-                engram_work_source_root_for_claim(
-                    &inner.engram_work_source_roots,
-                    &expected.scope.store,
-                    &binding.work_id,
-                    &binding.claim_id,
-                )
-                .map(|root| root.short_ref.clone())
-            }
-            _ => None,
+        let local_label = |of: &EngramControlWorkBinding| {
+            engram_work_source_root_for_claim(
+                &inner.engram_work_source_roots,
+                &expected.scope.store,
+                &of.work_id,
+                &of.claim_id,
+            )
+            .map(|root| root.short_ref.clone())
+        };
+        let (focus_label, left_label) = match &result {
+            Ok(EngramRuntimeClosingOutcome::FocusChanged { binding, .. }) => (
+                local_label(binding),
+                expected.scope.binding.as_ref().and_then(local_label),
+            ),
+            _ => (None, None),
         };
         let state = &mut inner.sessions[index].engram;
         let Some(position) = state
@@ -839,7 +849,11 @@ impl AppState {
                 job.retry_at = unadmitted_observation_timestamp();
                 job.last_error = None;
             }
-            Ok(EngramRuntimeClosingOutcome::FocusChanged { binding, refreshed }) => {
+            Ok(EngramRuntimeClosingOutcome::FocusChanged {
+                binding,
+                refreshed,
+                left_held,
+            }) => {
                 let error = runtime_observation_scope_changed(
                     &expected.scope,
                     &format!("canonical claim {} / {}", binding.work_id, binding.claim_id),
@@ -856,7 +870,7 @@ impl AppState {
                     &expected.trace.host_turn_ref,
                     false,
                 ) {
-                    let notice = runtime_observation_focus_notice(
+                    let mut notice = runtime_observation_focus_notice(
                         &expected.trace.host_turn_ref,
                         focus_label.as_deref(),
                         EngramFocusNoticeRemedy::of(
@@ -866,6 +880,14 @@ impl AppState {
                             refreshed,
                         ),
                     );
+                    if refreshed && left_held {
+                        // The session's turns left a claim it still holds:
+                        // the same prompt names the write that returns them.
+                        notice.push(' ');
+                        notice.push_str(&runtime_observation_focus_return_step(
+                            left_label.as_deref(),
+                        ));
+                    }
                     state.set_pending_source_root_line(notice.clone());
                     notice
                 } else {
@@ -1024,7 +1046,7 @@ impl AppState {
         let after_failure = terminal_focus.is_some();
         let refused = match (prospective_focus, terminal_focus) {
             (Some((target, binding, deadline)), _) => self
-                .refresh_runtime_observation_focus(
+                .refresh_runtime_observation_focus_after_report(
                     session_id, expected, &target, &binding, deadline,
                 )
                 .err(),

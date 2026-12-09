@@ -212,6 +212,7 @@ impl AppState {
             self.note_closing_focus_moved(session_id, &job.trace.host_turn_ref);
         }
         let mut prospective_focus = None;
+        let mut left_held = false;
         if job.scope.binding.as_ref() != Some(&binding) && current.work_id != binding.work_id {
             let held = target.adapter.read_held_claims(connection, timeout()?)?;
             if select_engram_held_binding(
@@ -232,6 +233,14 @@ impl AppState {
                     ),
                 ));
             }
+            // The claim may be listed although this turn's report is not
+            // admissible under it any more, for example after a revision of
+            // its item during the turn.
+            left_held = held.items.iter().any(|claim| {
+                claim.work_id == current.work_id
+                    && claim.claim_id == current.claim_id
+                    && claim.claim_fence == current.claim_fence
+            });
             if runtime_observation_keeps_opening_scope(job, &held) {
                 prospective_focus = Some(binding);
                 binding = current.clone();
@@ -256,7 +265,11 @@ impl AppState {
                         false
                     }
                 };
-                return Ok(EngramRuntimeClosingOutcome::FocusChanged { binding, refreshed });
+                return Ok(EngramRuntimeClosingOutcome::FocusChanged {
+                    binding,
+                    refreshed,
+                    left_held,
+                });
             }
             if job
                 .scope

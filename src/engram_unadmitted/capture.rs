@@ -745,6 +745,10 @@ pub(crate) enum EngramRuntimeClosingOutcome {
     FocusChanged {
         binding: EngramControlWorkBinding,
         refreshed: bool,
+        /// The held claims read of this pass still lists the claim the
+        /// closed turn opened with: the refusal may name the write that
+        /// returns to it, on the condition that the claim is still held.
+        left_held: bool,
     },
     Report(EngramRuntimeObservationReport, Option<SourceBasisRefusal>),
     // Process-local prospective work, never part of the persisted report.

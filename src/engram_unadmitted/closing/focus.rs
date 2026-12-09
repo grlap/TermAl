@@ -7,7 +7,9 @@ use super::closing_focus_publication_allowed;
 use super::runtime_observation_same_root;
 use crate::engram_check::engram_exact_path_key;
 use crate::engram_control_mode::session_resource_reset_in_progress;
-use crate::engram_held_claims::{EngramBindingPreference, EngramHeldClaims};
+use crate::engram_held_claims::{
+    EngramBindingPreference, EngramHeldClaims, select_engram_held_binding,
+};
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding,
     EngramSessionState, parse_engram_result,
@@ -128,7 +130,25 @@ impl AppState {
         deadline: std::time::Instant,
     ) -> Result<(), ApiError> {
         self.refresh_runtime_observation_focus_checked(
-            session, job, target, binding, deadline, false,
+            session, job, target, binding, deadline, false, false,
+        )
+        .map(|_| ())
+    }
+
+    /// The publication after a turn that is reported under the claim it
+    /// opened with, which the session still holds: the session's turns leave
+    /// that claim for the focused one, and the next prompt is told so, with
+    /// the write that returns them.
+    pub(crate) fn refresh_runtime_observation_focus_after_report(
+        &self,
+        session: &str,
+        job: &EngramRuntimeClosingJob,
+        target: &EngramBindingTarget,
+        binding: &EngramControlWorkBinding,
+        deadline: std::time::Instant,
+    ) -> Result<(), ApiError> {
+        self.refresh_runtime_observation_focus_checked(
+            session, job, target, binding, deadline, false, true,
         )
         .map(|_| ())
     }
@@ -158,11 +178,19 @@ impl AppState {
     /// for another turn's closing job (`closing_focus_publication_allowed`).
     /// `revalidate` is the publication after the closing job of a held turn
     /// ended by a failure. It goes on only while the next opening waits for
-    /// that very job, and it reads the focus once more as its last step
-    /// before the installation, after the focused item's root proof and
+    /// that very job, and it reads the held claims once more as its last
+    /// step before the installation, after the focused item's root proof and
     /// after any wait for that item's authority image: a tracker-only change
-    /// during either is seen by no local fence. A focus that is then on the
-    /// closed turn's own item again publishes nothing and answers `false`.
+    /// during either is seen by no local fence. That one read gives both the
+    /// focus and what the tracker says of the claim the closed turn opened
+    /// with. A focus that is then on the closed turn's own item again
+    /// publishes nothing and answers `false`.
+    /// `announce` is the publication that takes a session's turns off the
+    /// item its closed turn opened with: the installed association comes
+    /// with a line for the next prompt
+    /// (`runtime_observation_focus_moved_notice`), set under the lock that
+    /// installs it, so no prompt opens on the new item without it.
+    #[allow(clippy::too_many_arguments)]
     fn refresh_runtime_observation_focus_checked(
         &self,
         session: &str,
@@ -171,6 +199,7 @@ impl AppState {
         binding: &EngramControlWorkBinding,
         deadline: std::time::Instant,
         revalidate: bool,
+        announce: bool,
     ) -> Result<bool, ApiError> {
         let store = &job.scope.store;
         let recovering_unbound = job.scope.binding.is_none();
@@ -443,10 +472,38 @@ impl AppState {
                 ));
             }
         }
+        // What the line for the next prompt may say depends on what the
+        // tracker says of the claim the closed turn opened with. After a
+        // reported turn the pass that prepared the report has just read it
+        // held. After a failure the last such read is as old as the failed
+        // attempts, so the held claims are read again here. The focus is
+        // taken from that same read, by the selection every focus read
+        // makes: a second read could answer after that claim had ended and
+        // still select the same item, and the line would then name a return
+        // to a claim the session no longer holds.
+        let mut left_claim = EngramLeftClaim::Held;
         if revalidate {
             // Every remote read and every wait for the store lies behind
             // this read; only the installation under the state lock follows.
-            let focused = Self::read_closing_focus(job, target, deadline)?;
+            let held = target
+                .adapter
+                .read_held_claims(
+                    &job.scope.connection,
+                    target.rpc_timeout_until(deadline).map_err(|_| {
+                        ApiError::conflict("focus refresh spent its closing budget")
+                    })?,
+                )
+                .map_err(|_| ApiError::conflict("the focus could not be read again"))?;
+            if let Some(left) = job.scope.binding.as_ref() {
+                left_claim = EngramLeftClaim::read(&held, left);
+            }
+            let focused = select_engram_held_binding(
+                held.items,
+                held.omitted,
+                EngramBindingPreference {
+                    current: job.scope.binding.as_ref(),
+                },
+            );
             if focused.as_ref() != Some(binding) {
                 if focused.is_some_and(|focused| closing_focus_is_on_own_item(job, &focused)) {
                     return Ok(false);
@@ -504,6 +561,33 @@ impl AppState {
                 "saving prospective focus: {error}"
             )));
         }
+        // The item left is the one the closed turn opened with. The session's
+        // own association says the same while it has one; a session restored
+        // after a restart has none until its next opening.
+        if let Some(left) = job
+            .scope
+            .binding
+            .as_ref()
+            .filter(|left| announce && left.work_id != binding.work_id)
+        {
+            let label = |of: &EngramControlWorkBinding| {
+                engram_work_source_root_for_claim(
+                    &inner.engram_work_source_roots,
+                    store,
+                    &of.work_id,
+                    &of.claim_id,
+                )
+                .map(|root| root.short_ref.clone())
+            };
+            let notice = runtime_observation_focus_moved_notice(
+                label(left).as_deref(),
+                label(binding).as_deref(),
+                left_claim,
+            );
+            inner.sessions[index]
+                .engram
+                .set_pending_source_root_line(notice);
+        }
         inner.sessions[index]
             .engram
             .clear_unheld_work_binding_matching(&binding);
@@ -538,7 +622,7 @@ impl AppState {
             return Ok(());
         }
         self.refresh_runtime_observation_focus_checked(
-            session, job, target, &focused, deadline, true,
+            session, job, target, &focused, deadline, true, true,
         )
         .map(|_| ())
     }
@@ -716,25 +800,107 @@ pub(crate) fn runtime_observation_deferred_focus_notice(
     )
 }
 
+/// What a read of the held claims says of the claim a closed turn opened
+/// with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EngramLeftClaim {
+    /// The read lists it.
+    Held,
+    /// The read lists every claim the session holds, and it is not one.
+    Ended,
+    /// The read lists only some of the session's claims, and it is not
+    /// among them: it may be one of those left out.
+    Unknown,
+}
+
+impl EngramLeftClaim {
+    pub(crate) fn read(held: &EngramHeldClaims, left: &EngramControlWorkBinding) -> Self {
+        let listed = held.items.iter().any(|claim| {
+            claim.work_id == left.work_id
+                && claim.claim_id == left.claim_id
+                && claim.claim_fence == left.claim_fence
+        });
+        if listed {
+            Self::Held
+        } else if held.omitted == 0 {
+            Self::Ended
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
+/// What the first prompt after a published change of the session's item is
+/// told: which item the previous turn opened for and which its turns open
+/// for now. It says nothing of where the tracker's focus was before: that
+/// may have been an item the session does not hold. While the tracker lists
+/// the claim the turns left, the line names the write that returns them, on
+/// the condition that the session still holds that claim.
+/// When the tracker lists every held claim and that one is not among them,
+/// the line says so and names no return. When the list was cut short and
+/// does not show that claim, the line says that this is not known, and
+/// names no return either. Each item is named by the short reference of its
+/// local name, when it has one.
+pub(crate) fn runtime_observation_focus_moved_notice(
+    left: Option<&str>,
+    focused: Option<&str>,
+    left_claim: EngramLeftClaim,
+) -> String {
+    let focused = focus_notice_label(focused, "another held item");
+    let basis = "a turn's own source-basis line says where it is measured, and a check counts only for the item its turn opened for";
+    let step = runtime_observation_focus_return_step(left);
+    let left = focus_notice_label(left, ENGRAM_FOCUS_LEFT_ITEM);
+    let moved = format!(
+        "[TermAl] The previous turn opened for {left}; the tracker now puts this session on {focused}. From this turn on this session's turns open for {focused}, not for {left}: {basis}."
+    );
+    match left_claim {
+        EngramLeftClaim::Held => format!("{moved} {step}"),
+        EngramLeftClaim::Ended => format!(
+            "[TermAl] The tracker no longer lists this session's claim on {left}. From this turn on this session's turns open for {focused}: {basis}."
+        ),
+        EngramLeftClaim::Unknown => format!(
+            "{moved} The tracker's list of this session's claims was cut short and does not show whether it still holds its claim on {left}."
+        ),
+    }
+}
+
+const ENGRAM_FOCUS_LEFT_ITEM: &str = "the item the previous turn opened with";
+
+/// The write that returns a session's turns to an item it left while it
+/// still holds that item's claim. The step is given under that condition,
+/// whichever read showed the claim held: the claim can end after any read,
+/// during the rest of the publication or before the prompt is read, and a
+/// line that rests on an earlier answer must not promise more than it saw.
+pub(crate) fn runtime_observation_focus_return_step(left: Option<&str>) -> String {
+    let left = focus_notice_label(left, ENGRAM_FOCUS_LEFT_ITEM);
+    format!(
+        "If this session still holds its claim on {left}, renewing that claim in the tracker moves the focus back: the turn after the one that makes that write opens for {left} again."
+    )
+}
+
+// A local name's short reference is already public. Never copy a raw
+// canonical work/claim id or the retained error body into agent context.
+fn focus_notice_label(short_ref: Option<&str>, unnamed: &str) -> String {
+    let label: String = short_ref
+        .unwrap_or("")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(80)
+        .collect();
+    if label.trim().is_empty() {
+        unnamed.to_owned()
+    } else {
+        label
+    }
+}
+
 fn focus_notice_with(turn: &str, named_work: Option<&str>, remedy: &str) -> String {
     let turn: String = turn
         .chars()
         .filter(|ch| !ch.is_control())
         .take(80)
         .collect();
-    // A local name's short reference is already public. Never copy a raw
-    // canonical work/claim id or the retained error body into agent context.
-    let work: String = named_work
-        .unwrap_or("")
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(80)
-        .collect();
-    let work = if work.trim().is_empty() {
-        "another held item"
-    } else {
-        &work
-    };
+    let work = focus_notice_label(named_work, "another held item");
     format!(
         "[TermAl] Runtime-started turn {turn} not reported to Engram (runtime_observation_scope_changed): source scope changed; not captured because focus moved to {work}. {remedy}"
     )

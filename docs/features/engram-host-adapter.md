@@ -1605,9 +1605,32 @@ happens elsewhere. The agent therefore names the item's worktree once with
   turn's closing read decides the session's association: it gives the next
   prompt no advice the awaited job may already have made untrue.
   When the publication succeeds, the next turn opens on the item the tracker
-  focuses. When it is refused, the next turn opens on the association the
-  session already had, and its prompt carries the notice that no future
-  source root was installed. A refusal of the ended turn because its own
+  focuses. The first prompt after the publication says which item the
+  previous turn opened for and which item the tracker now puts the session
+  on, that the session's turns now open for that item, and that a check
+  counts only for the item its turn opened for. It does not say where the
+  tracker's focus was before, which may have been an item the session does
+  not hold. When the tracker lists the claim the turns left, the line adds
+  that, if the session still holds that claim, renewing it moves the focus
+  back, so that the turn after the one that makes that write opens for it
+  again. The step is given under that condition because the claim can end
+  after the read the line rests on. After a closing job that ended by a
+  failure, the same read of the held claims gives both the focus and that
+  claim's state. When that read lists every held claim and the
+  claim is not among them, which can happen while a failed closing job is
+  retried, the line says that the tracker no longer lists it and names no
+  return. When the tracker cut its list short and the claim is not among
+  those listed, the line says that it does not show whether the session
+  still holds it, and names no return either. A turn that is refused
+  because its item was revised during it, while the session still holds
+  that item's claim, carries the same return step in its refusal.
+  A tracker write on an item the session holds no claim on, such as an add
+  or a note on another session's item, leaves none of its claims focused:
+  the session's turns stay with the claim they are bound to, in its named
+  root, and nothing is published. When the publication is refused, the next
+  turn opens on the association the session already had, and its prompt
+  carries the notice that no future source root was installed. A refusal
+  of the ended turn because its own
   claim had ended is carried into the next prompt as well; a report whose
   preparation finally failed is recorded in the transcript only. When the
   session named the focused item's root in the ended turn itself, nothing

@@ -11,6 +11,10 @@ struct QueuedSuccessor {
     held: EngramHeldClaims,
 }
 
+/// The step a prompt names for returning to the second item. It is given
+/// under a condition: the claim can end after the read the line rests on.
+const RETURN_TO_THE_SECOND_ITEM: &str = "If this session still holds its claim on w-second, renewing that claim in the tracker moves the focus back";
+
 /// Two held items with their own named roots. The session's association is
 /// the second, as after the turn in which its root was named.
 fn queued_successor(label: &str) -> QueuedSuccessor {
@@ -155,6 +159,247 @@ fn a_queued_successor_opens_on_the_held_item_focused_during_the_ended_turn() {
         f.first_name.root.as_ref().unwrap(),
         f.first_name.generation,
     );
+}
+
+// The closing read lists both claims, and the claim the ended turn opened
+// with ends while the focused item's root proof is read for the publication.
+// No later read shows that, so the line rests on the earlier answer: it
+// offers the return only if the claim is still held, and says nothing of the
+// claim's state.
+#[test]
+fn a_claim_that_ends_while_the_focus_is_published_is_offered_a_return_only_if_still_held() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let label = "focus-queued-successor-ending-told";
+    let f = queued_successor(label);
+    f.turn
+        .begin("Work under the second item, then write to the first.");
+    let previous_ref = observed_turn_ref(&f.turn);
+    focus(&f.turn, &f.held, &f.first);
+    queue_behind_the_active_turn(&f.turn, "Queued successor while a claim ends.");
+    let tracker = f.turn.transport.clone();
+    let mut ended = focused_on(&f, &f.first);
+    ended
+        .items
+        .retain(|claim| claim.claim_id != f.second.claim_id);
+    // The first root read of this close is the proof for the ended turn's
+    // report. The next one belongs to the publication of the first item.
+    let proofs = f.transport.clone();
+    let reads_before = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+    let seen = reads_before.clone();
+    *f.transport.root_read_hook.lock().unwrap() = Some(Box::new(move || {
+        let publication = proofs.clone();
+        *publication.root_read_hook.lock().unwrap() = Some(Box::new(move || {
+            seen.store(
+                tracker.held_claim_reads(),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            tracker.replace_held_claims([Ok(ended)]);
+        }));
+    }));
+    f.turn.end();
+
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(prompt.contains("Queued successor while a claim ends."));
+    assert_eq!(successor_opening(&f.turn, &previous_ref).binding, f.first);
+    assert!(
+        prompt.contains(&format!(
+            "The previous turn opened for w-second; the tracker now puts this session on w-{label}."
+        )) && prompt.contains(RETURN_TO_THE_SECOND_ITEM)
+            && !prompt.contains("no longer lists"),
+        "{prompt}"
+    );
+    assert!(
+        f.transport.root_read_hook.lock().unwrap().is_none(),
+        "the publication read the first item's root"
+    );
+    assert_eq!(
+        f.turn.transport.held_claim_reads(),
+        reads_before.load(std::sync::atomic::Ordering::SeqCst),
+        "the publication read the held claims after the focused item's root proof"
+    );
+    f.turn.state.runtime_observation_lifetime.stop_and_join();
+}
+
+// A write on another item the session holds takes its following turns to that
+// item. The first prompt after it says so and names the write that returns
+// the session to the item it left, and that write does return it.
+#[test]
+fn a_focus_that_moved_between_held_items_tells_the_next_prompt_how_to_return() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let label = "focus-queued-successor-told";
+    let f = queued_successor(label);
+    f.turn
+        .begin("Work under the second item, then write to the first.");
+    let first_ref = observed_turn_ref(&f.turn);
+    let second_root = f
+        .turn
+        .record(|record| {
+            record
+                .engram
+                .observed_opening()
+                .unwrap()
+                .source_root
+                .clone()
+        })
+        .expect("the turn opened in the second item's named root");
+    focus(&f.turn, &f.held, &f.first);
+    queue_behind_the_active_turn(&f.turn, "Queued successor for the first item.");
+    f.turn.end();
+
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(
+        prompt.contains(&format!(
+            "The previous turn opened for w-second; the tracker now puts this session on w-{label}."
+        )) && prompt.contains(&format!("turns open for w-{label}, not for w-second"))
+            && prompt.contains(RETURN_TO_THE_SECOND_ITEM),
+        "{prompt}"
+    );
+    assert_eq!(successor_opening(&f.turn, &first_ref).binding, f.first);
+    let guard = phase_sync::PollGuard::new();
+    while !f.turn.record(|record| {
+        record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .any(|report| report.host_turn_ref == first_ref && report.is_settled())
+    }) {
+        guard.wait("the first turn's report settles under the second item");
+    }
+
+    // The write the line names: the second item's claim is renewed during
+    // the turn that runs for the first item, and the focus is on it again.
+    f.turn
+        .transport
+        .enable_named_roots(&f.turn.session_id, &f.first);
+    let second_ref = observed_turn_ref(&f.turn);
+    focus(&f.turn, &f.held, &f.second);
+    queue_behind_the_active_turn(&f.turn, "Queued successor back on the second item.");
+    f.turn.end();
+
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(
+        prompt.contains("Queued successor back on the second item.")
+            && prompt.contains(&format!(
+                "The previous turn opened for w-{label}; the tracker now puts this session on w-second."
+            )),
+        "{prompt}"
+    );
+    let opening = successor_opening(&f.turn, &second_ref);
+    assert_eq!(
+        opening.binding, f.second,
+        "the write the line named did not return the session to the item it left"
+    );
+    let root = opening
+        .source_root
+        .expect("the second item's named root owns the turn again");
+    assert_eq!(root.root, second_root.root);
+    assert_eq!(root.generation, second_root.generation);
+}
+
+// The session revised the item its turn opened with and then wrote to another
+// item it holds. The revised item's claim is still held, but the ended turn
+// can no longer be reported under it: its refusal names the write that
+// returns the session to that item.
+#[test]
+fn a_turn_refused_after_its_item_was_revised_tells_the_next_prompt_how_to_return() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let label = "focus-queued-successor-revised";
+    let f = queued_successor(label);
+    f.turn
+        .begin("Revise the second item, then write to the first.");
+    let previous_ref = observed_turn_ref(&f.turn);
+    let mut held = f.held.clone();
+    for claim in &mut held.items {
+        claim.focused = claim.claim_id == f.first.claim_id;
+        if claim.claim_id == f.second.claim_id {
+            claim.control_binding.as_mut().unwrap().work_revision += 1;
+        }
+    }
+    f.turn.transport.replace_held_claims([Ok(held)]);
+    queue_behind_the_active_turn(&f.turn, "Queued successor after a revision.");
+    f.turn.end();
+
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(
+        prompt.contains(&format!("not captured because focus moved to w-{label}"))
+            && prompt.contains("refreshed for a later opening")
+            && prompt.contains(RETURN_TO_THE_SECOND_ITEM),
+        "{prompt}"
+    );
+    assert_eq!(successor_opening(&f.turn, &previous_ref).binding, f.first);
+}
+
+// A note or an add on an item the session holds no claim on moves the
+// tracker's focus away from every claim it holds. The session's turns stay
+// with the claim it is working under, in that claim's named root.
+#[test]
+fn a_tracker_write_on_an_item_the_session_does_not_hold_leaves_its_turns_on_the_held_item() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let f = queued_successor("focus-queued-successor-unheld");
+    f.turn
+        .begin("Work under the second item, then write to an item held by nobody here.");
+    let previous_ref = observed_turn_ref(&f.turn);
+    let opened = f
+        .turn
+        .record(|record| record.engram.observed_opening().unwrap().clone());
+    assert_eq!(opened.binding, f.second);
+    let named = opened
+        .source_root
+        .clone()
+        .expect("the turn opened in the second item's named root");
+    // The write focuses an item outside the session's claims, so none of the
+    // claims it holds is the focused one.
+    let mut unfocused = f.held.clone();
+    for claim in &mut unfocused.items {
+        claim.focused = false;
+    }
+    f.turn.transport.replace_held_claims([Ok(unfocused)]);
+    queue_behind_the_active_turn(&f.turn, "Queued successor after the write elsewhere.");
+    f.turn.end();
+
+    let prompt = delivered_naming_prompt(&f.turn);
+    assert!(prompt.contains("Queued successor after the write elsewhere."));
+    assert!(
+        !prompt.contains("runtime_observation_scope_changed")
+            && !prompt.contains("not captured because focus moved"),
+        "{prompt}"
+    );
+    let opening = successor_opening(&f.turn, &previous_ref);
+    assert_eq!(
+        opening.binding, f.second,
+        "a write on an item the session does not hold took its next turn off the held item"
+    );
+    let root = opening
+        .source_root
+        .expect("the held item's named root still owns the successor");
+    assert_eq!(root.root, named.root);
+    assert_eq!(root.generation, named.generation);
+
+    // The turn in which the write happened is reported under the held item.
+    let guard = phase_sync::PollGuard::new();
+    while !f.turn.record(|record| {
+        record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .any(|report| report.host_turn_ref == previous_ref && report.is_settled())
+    }) {
+        guard.wait("the ended turn's report settles under the held item");
+    }
+    assert_recorded_turn(&f.turn, &previous_ref);
+    assert_named_sighting(
+        &f.turn,
+        &previous_ref,
+        &f.second,
+        &named.root,
+        named.generation,
+    );
+
+    // So is the turn after it.
+    let next_ref = observed_turn_ref(&f.turn);
+    f.turn.end();
+    settle_close(&f.turn);
+    assert_named_sighting(&f.turn, &next_ref, &f.second, &named.root, named.generation);
 }
 
 #[test]
@@ -641,15 +886,71 @@ fn a_closing_pass_overtaken_by_a_change_to_its_job_does_not_release_the_successo
 
 #[test]
 fn a_closing_job_that_ends_by_a_failure_after_the_focus_moved_publishes_the_focus_read_then() {
-    a_closing_job_ends_by_a_failure_after_the_focus_moved("focus-queued-successor-ended-job", true);
+    a_closing_job_ends_by_a_failure_after_the_focus_moved(
+        "focus-queued-successor-ended-job",
+        AfterEndedJob::FocusOnFirst,
+    );
 }
 
 #[test]
 fn a_closing_job_that_ends_by_a_failure_with_no_tracker_answer_says_nothing_was_installed() {
-    a_closing_job_ends_by_a_failure_after_the_focus_moved("focus-queued-successor-silent", false);
+    a_closing_job_ends_by_a_failure_after_the_focus_moved(
+        "focus-queued-successor-silent",
+        AfterEndedJob::NoAnswer,
+    );
 }
 
-fn a_closing_job_ends_by_a_failure_after_the_focus_moved(label: &str, tracker_answers: bool) {
+// The claim the ended turn opened with ended while its closing job was
+// retried. The focus is published all the same, and the next prompt is not
+// told to renew a claim the session no longer holds.
+#[test]
+fn a_closing_job_that_ends_by_a_failure_after_its_claim_ended_names_no_return() {
+    a_closing_job_ends_by_a_failure_after_the_focus_moved(
+        "focus-queued-successor-ended-claim",
+        AfterEndedJob::FocusOnFirstSecondEnded,
+    );
+}
+
+// That claim is still listed when the ended job's publication first reads
+// the focus, and is gone at its last read, which selects the same item. What
+// the next prompt is told comes from that last read, and it is the last one
+// the publication makes: the tracker answers no further read.
+#[test]
+fn a_claim_that_ends_during_the_publication_after_a_failure_names_no_return() {
+    a_closing_job_ends_by_a_failure_after_the_focus_moved(
+        "focus-queued-successor-ending-claim",
+        AfterEndedJob::FocusOnFirstSecondEndsDuringThePublication,
+    );
+}
+
+// The tracker cut its list of the session's claims short, and the claim the
+// ended turn opened with is not among those listed: it may be one of those
+// left out. The next prompt neither says that it ended nor how to return.
+#[test]
+fn a_closing_job_that_ends_by_a_failure_under_a_shortened_claim_list_states_no_claim_outcome() {
+    a_closing_job_ends_by_a_failure_after_the_focus_moved(
+        "focus-queued-successor-short-list",
+        AfterEndedJob::FocusOnFirstSecondNotShown,
+    );
+}
+
+/// What the tracker answers once the closing job has ended.
+#[derive(Clone, Copy, PartialEq)]
+enum AfterEndedJob {
+    /// The first item is focused and both claims are held.
+    FocusOnFirst,
+    /// The first item is focused and the second item's claim is gone.
+    FocusOnFirstSecondEnded,
+    /// The first item is focused. The second item's claim is listed in the
+    /// first answer and gone in the second, and there is no third answer.
+    FocusOnFirstSecondEndsDuringThePublication,
+    /// The first item is focused; the list leaves one claim out and does not
+    /// show the second item's.
+    FocusOnFirstSecondNotShown,
+    NoAnswer,
+}
+
+fn a_closing_job_ends_by_a_failure_after_the_focus_moved(label: &str, after: AfterEndedJob) {
     let _placement = TestTempRootDirectoryScope::repository_local();
     let f = queued_successor(label);
     f.turn
@@ -672,17 +973,24 @@ fn a_closing_job_ends_by_a_failure_after_the_focus_moved(label: &str, tracker_an
             "the producer dropped the read",
         ))
     };
-    f.turn.transport.replace_held_claims([
-        Ok(moved.clone()),
-        unanswered(),
-        unanswered(),
-        // What the tracker says once the closing job has ended.
-        if tracker_answers {
-            Ok(moved)
-        } else {
-            unanswered()
-        },
-    ]);
+    let without_the_second = |omitted| {
+        let mut held = moved.clone();
+        held.items
+            .retain(|claim| claim.claim_id != f.second.claim_id);
+        held.omitted = omitted;
+        Ok(held)
+    };
+    let mut reads = vec![Ok(moved.clone()), unanswered(), unanswered()];
+    match after {
+        AfterEndedJob::FocusOnFirst => reads.push(Ok(moved.clone())),
+        AfterEndedJob::FocusOnFirstSecondEnded => reads.push(without_the_second(0)),
+        AfterEndedJob::FocusOnFirstSecondEndsDuringThePublication => {
+            reads.extend([Ok(moved.clone()), without_the_second(0), unanswered()])
+        }
+        AfterEndedJob::FocusOnFirstSecondNotShown => reads.push(without_the_second(1)),
+        AfterEndedJob::NoAnswer => reads.push(unanswered()),
+    }
+    f.turn.transport.replace_held_claims(reads);
     let worker = hold_worker_after_each_failed_pass(&f.turn);
     f.turn
         .record_mut(|record| record.engram.unadmitted_worker_running = false);
@@ -700,12 +1008,35 @@ fn a_closing_job_ends_by_a_failure_after_the_focus_moved(label: &str, tracker_an
     drop(worker);
     assert!(prompt.contains("Queued successor behind an ended closing job."));
     let opening = successor_opening(&f.turn, &previous_ref).binding;
-    if tracker_answers {
+    if after != AfterEndedJob::NoAnswer {
         assert_eq!(
             opening, f.first,
             "the focus a pass had found moved was dropped when the closing job ended"
         );
         assert!(!prompt.contains("future source root"));
+        let moved_line = format!(
+            "The previous turn opened for w-second; the tracker now puts this session on w-{label}."
+        );
+        match after {
+            AfterEndedJob::FocusOnFirst => assert!(
+                prompt.contains(&moved_line) && prompt.contains(RETURN_TO_THE_SECOND_ITEM),
+                "the successor opened on the focused item without being told: {prompt}"
+            ),
+            AfterEndedJob::FocusOnFirstSecondNotShown => assert!(
+                prompt.contains(&moved_line)
+                    && prompt
+                        .contains("does not show whether it still holds its claim on w-second")
+                    && !prompt.contains("no longer lists")
+                    && !prompt.contains("renewing that claim"),
+                "a shortened list was read as the claim's end or as its presence: {prompt}"
+            ),
+            _ => assert!(
+                prompt.contains("The tracker no longer lists this session's claim on w-second.")
+                    && prompt.contains(&format!("turns open for w-{label}"))
+                    && !prompt.contains("renewing that claim"),
+                "the successor was told to renew a claim the session no longer holds: {prompt}"
+            ),
+        }
     } else {
         assert_eq!(opening, f.second, "nothing could be read, so nothing moved");
         assert!(
