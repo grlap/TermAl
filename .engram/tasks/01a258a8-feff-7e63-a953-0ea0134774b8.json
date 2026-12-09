@@ -1,0 +1,31 @@
+{
+  "id": "01a258a8-feff-7e63-a953-0ea0134774b8",
+  "external_ref": null,
+  "title": "Move git.rs and git_status.rs into a directory module, src/git/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The Git operations are two files of src/: git.rs (diff loading, document readers, commit, push and sync orchestration, worktree and index I/O) and git_status.rs (status reads and submodule file summaries), which git.rs declares as its own child by a #[path] attribute and re-exports whole. main.rs declares git and globs it under cfg(test). git.rs becomes src/git/mod.rs and git_status.rs becomes src/git/status.rs, the parent's child status, declared without a #[path] attribute and re-exported as it was. Behaviour does not change. Out of scope: src/api_git.rs (the HTTP routes), src/wire/git.rs (the DTOs), the test file src/tests/git.rs beyond a path or file name it names, README.md, narrowing the parent's re-export, and any further split of the two files. Based on the telegram move (w-25c43794baa9, candidate c7c7b220).",
+  "acceptance": [
+    "git.rs is src/git/mod.rs and git_status.rs is src/git/status.rs, declared by the parent as its private child status without a #[path] attribute and re-exported by the parent as git_status was; main.rs declares the parent and globs it under cfg(test) in lines that do not change.",
+    "Only file places, the child's declaration and re-export, module paths and names, comments, documents and strings that name a moved file or module change; the names production code and the test tree can name through the parent are the same before and after.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

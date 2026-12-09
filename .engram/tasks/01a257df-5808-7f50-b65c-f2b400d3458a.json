@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "declared_run_source.rs, declared_run_observer.rs and declared_run_task_end.rs are the private children source, observer and task_end of a new module src/declared_run/; main.rs declares only the parent; no module is declared by a #[path] attribute. Landed as ec04a80ce1fb4b300e5639f98b6a3f118e52044d on origin/master (the Merger's clean carry of the reviewed candidate 00d13e5c; the landed delta is byte-equal to the reviewed one). Review r2 clean (Codex and Claude), FULL test-87578587-b6a4-4d74-af38-a9bd3e8255c9 PASS 6/6 on the landed commit, focused test-fe0702b5-9e9e-4d86-b753-0b4bf9f34076 PASS 1061/0/6 on the landed tree, independent acceptance evaluation delegation-050f1591-1fb0-43a3-b668-1020cd6a5b75 passed 3 of 3.",
+    "completed_at": "2026-12-09T02:36:14.819540400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
