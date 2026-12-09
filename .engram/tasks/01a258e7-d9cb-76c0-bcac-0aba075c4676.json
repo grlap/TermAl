@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The thirteen session_*.rs files are private children of a new parent src/session/mod.rs without the session_ prefix; the parent holds a header, the declarations and the re-exports, main.rs declares only the parent and globs it under cfg(test); behaviour unchanged. Landed as 20486a556c9a56973d379b8eccf4f096a4b47f39 on origin/master (the reviewed candidate unchanged; the exact second of the push is unknown, live confirmation 2026-12-09T09:46:26Z per the Merger's disposition note f203a637cd28479ca8d057f2a0f39697). Review round 4 pair clean (manifest note 1c7a80ff77564d90b1cebb95c9b35436); Merger FULL test-ec34b00a-f4f5-4b4e-810c-e33918c3afa7 PASS, release build test-ac86db8f PASS, binary installed, host not restarted. Closure check on the landed commit in the named root: test-54a2d3eb-77b0-418f-8411-e55f96e8f878 PASS 733/0/2, record 52a847e68430497aac9e5607e0e5ee43 (closure note e6f94b3f22a9431c8dbab37ee5418007). Independent acceptance evaluation delegation-50d04a5f-4632-4e00-bf7b-fcfa3e573401: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-09T09:56:43.644429700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
