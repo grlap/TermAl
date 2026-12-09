@@ -1,0 +1,31 @@
+{
+  "id": "01a25855-1634-72e3-94c6-fb6a6c7648dd",
+  "external_ref": null,
+  "title": "Move the acp_* files under their parent module, src/acp/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The ACP runtime is the directory module src/acp/ (a parent and eleven children, split from the former acp.rs) and two files left beside it in src/ when it was split: acp_opencode_config.rs (OpenCode's dynamic ACP configuration and the bounded parsing of ACP configuration options) and acp_permission_summary.rs (bounded previews for the shared ACP approval card). main.rs declares the three in one place and globs each under cfg(test). The two files become private children opencode_config and permission_summary of src/acp/; main.rs declares only the parent, and the parent re-exports by name what production code outside the module takes from them and, under cfg(test), the two whole, as it does its other children. The parent's header, which lists the two among what the module does not own, is brought in line. Behaviour does not change. Out of scope: README.md (its source tree is refreshed once, after the moves), the ACP protocol types in runtime.rs, and any regrouping by responsibility. Based on the kimi move (w-7b890c1a5ce1, candidate 87f0499b).",
+  "acceptance": [
+    "acp_opencode_config.rs and acp_permission_summary.rs are private children opencode_config and permission_summary of src/acp/; main.rs no longer declares or globs the two and declares only the parent, with the cfg(test) glob of it that it had; the parent declares the two with its other children, re-exports by name what production code outside the module takes from them, and with main.rs's glob of the parent the test tree reaches every name it reached through main.rs's globs of the two; the parent's header describes the two as children.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

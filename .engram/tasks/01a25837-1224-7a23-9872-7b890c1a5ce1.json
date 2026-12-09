@@ -1,0 +1,31 @@
+{
+  "id": "01a25837-1224-7a23-9872-7b890c1a5ce1",
+  "external_ref": null,
+  "title": "Move the kimi_* files under their parent module, src/kimi/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). The Kimi Code integration is four files of src/: kimi.rs (CLI discovery, launch, readiness and manual-approval admission) and three files beside it, kimi_read_only.rs (the host's permission gate for read-only delegation children), kimi_approvals.rs (the auto-approve policy) and kimi_questions.rs (permission-channel questions as the shared user-input card). main.rs declares the four one by one, in one place; it globs kimi, read_only and approvals under cfg(test) and does not glob questions. kimi.rs becomes src/kimi/mod.rs and the three become its private children read_only, approvals and questions; main.rs declares only the parent, and the parent re-exports by name what the rest of termal takes from them. Behaviour does not change. Out of scope: the test files of src/tests/ named kimi*.rs beyond a path or file name they name, the acp/ module, and any regrouping by responsibility. Based on the telegram_documents move (w-a0c2c4b1d7ba, candidate d5dadbc2).",
+  "acceptance": [
+    "kimi.rs is src/kimi/mod.rs, and kimi_read_only.rs, kimi_approvals.rs and kimi_questions.rs are its private children read_only, approvals and questions; main.rs no longer declares or globs the three and declares only the parent, with the cfg(test) glob of it that it had; the parent declares its children and re-exports by name what production code outside the module takes from them; with main.rs's glob of the parent the test tree reaches every name it reached through main.rs's globs of read_only and approvals: read_only is re-exported whole under cfg(test), and the one top-level pub(crate) name of approvals is among the names re-exported by name.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is listed in the commit message and is unused by production code outside; associated items and variants nameable only through a listed type are covered by that type's name and are likewise unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
