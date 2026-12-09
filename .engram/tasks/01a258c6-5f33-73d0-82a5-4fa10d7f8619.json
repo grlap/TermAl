@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "persist.rs is src/persist/mod.rs; the sixteen files it declared by #[path] are its children under src/persist/ without the persist_ prefix, declared without #[path] and re-exported as before; direct_prompt.rs is still included by the parent; metadata_units is a directory module with children tracking and codec; behaviour unchanged. Landed as 8a6abcc60eb582e52a651ba4a71f493733200f50 on origin/master (the reviewed candidate unchanged; the exact second of the push is unknown, live confirmation 2026-12-09T09:18:24Z per the Merger's disposition note 43ee58bcfe8345629df5e78d425f6102). Review round 3 pair clean (manifest note 79a31926c9474102b552392f5f468aeb); Merger FULL test-24f92ea0-6b56-41ea-b674-e7387a2cce0e PASS, release build test-801929a6 PASS, binary installed, host not restarted. Closure check on the landed commit in the named root: test-02e33db9-4095-496a-87f1-571fbad43a1d PASS 637/0/4, record d9c924e675744c41bd1a257954cb0bbf (closure note cf05955055d04bec9648e77d20644958). Independent acceptance evaluation delegation-bf82b059-e785-423f-b1c2-d615263ef82b: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-09T09:27:22.811909300Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
