@@ -1,0 +1,31 @@
+{
+  "id": "01a25c41-4de1-72d3-a178-5f33cf254f2c",
+  "external_ref": null,
+  "title": "TermAl can recover stale Engram session associations after a partially persisted project settings change",
+  "outcome": "An Engram project settings operation can commit project metadata while a sibling session row is rejected. If the host restarts before the row is saved, the loaded session can recover the work binding, named root and queued continuation that the reset retired in memory. Recover the applied settings and their session-side consequences coherently across restart while preserving unrelated queued work and observation custody.",
+  "acceptance": [
+    "If an Engram settings change commits project metadata and a session row fails to save, a restart before the row is repaired cannot restore the retired association or dispatch its old named-root continuation. Cover binary-path rotation that keeps the same store, project, claim and root identity.",
+    "Report the applied or refused settings state and any recoverable pending session reset accurately, including the supported recovery. Unaffected sessions, ordinary queued prompts and retained observation custody remain available.",
+    "Deterministic tests drive a rejected session row after durable metadata, then reload and attempt dispatch. Cover the ordinary successful update and the full metadata failure separately."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "engram-host-adapter",
+    "restart",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
