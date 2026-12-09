@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "telegram_documents.rs is src/telegram_documents/mod.rs with private children files, handle and upload; main.rs declares only the parent. Reviewed candidate d5dadbc2 (clean pair, manifest ec1858bce1a149b796f095ce735d095d) was carried unchanged and landed as a001f8412eae8cfcc70bb5bcf3b0dfc021cfdfd5 on origin master (parent c285a6c7, tree 6364d7dfdd3cc3acdba4bddacf595ee6d17177a5). FULL test-96ce90ed-3a6d-41b5-a1d3-e20851b8b2ab PASS 6/6 on the exact landed commit (Merger note 66f7180ce8594089a996f28fb21a7ed1); focused test-9e2890da-fbb9-4466-8ec0-0bcbd8ff1edc PASS 275/0/1 on it in the named root (record df65f700c2af4ca5bfcd85e50bf7fdd9); independent acceptance evaluation delegation-785bd8d9-e767-4aa3-b170-7d15f0b6dd71, 3 of 3 criteria passed. Landing time: pushed_at unknown — the Merger holds no clock read from the push command; the publication lies between 03:20:25Z and 03:20:41Z on 2026-12-09 by its notes 66f7180c and 90943101 (note 1e8ed218ea1d4602b704698289a67a8d), so no structured landing time is recorded.",
+    "completed_at": "2026-12-09T03:44:13.221592Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,31 @@
+{
+  "id": "01a258e7-d9cb-76c0-bcac-0aba075c4676",
+  "external_ref": null,
+  "title": "Move the session_* modules under one parent module, src/session/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). Session handling is thirteen files of src/ that main.rs declares one by one, with no module of their own: session_body_sequence, session_config, session_crud, session_history, session_identity, session_interaction, session_lifecycle, session_markers, session_messages, session_restart_recovery, session_runtime, session_stop_idle_wait and session_sync. main.rs globs seven of them under cfg(test). They become private children of a new parent, src/session/mod.rs, without the session_ prefix; the parent holds a header, the thirteen declarations and the re-exports, and no other code; main.rs declares only the parent. Behaviour does not change. Out of scope: the test files under src/tests/ beyond a path or file name they name, the other modules that work on sessions (turn_*, state/, wire/), README.md, regrouping the thirteen by responsibility, and any split of a file. Based on the persist move (w-4fa10d7f8619, candidate 94820237).",
+  "acceptance": [
+    "The thirteen session_*.rs files are src/session/<name>.rs without the session_ prefix, private children of a new parent src/session/mod.rs that holds only a header comment, their declarations and re-exports; main.rs no longer declares or globs the thirteen and declares only the parent, globbing it under cfg(test); the parent re-exports by name what production code outside the module names, and re-exports under cfg(test) the children main.rs globbed under cfg(test), so that the test tree reaches every name it reached through main.rs's globs.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is counted per child in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

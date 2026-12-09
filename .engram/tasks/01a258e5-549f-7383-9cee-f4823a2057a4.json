@@ -1,0 +1,31 @@
+{
+  "id": "01a258e5-549f-7383-9cee-f4823a2057a4",
+  "external_ref": null,
+  "title": "A brief unknown prompt-delivery outcome shifts the conversation vertically",
+  "outcome": "The conversation shows Delivery outcome unknown only after its ambiguous prompt-delivery status has remained continuously present for 3 seconds. Brief transitions do not insert a row or move the transcript. Persistent ambiguity still offers the existing reason, prompt expansion, and dismiss controls.",
+  "acceptance": [
+    "In the normal conversation view, an ambiguous prompt-delivery notice that resolves or disappears before 3 seconds is never rendered. A continuously ambiguous notice appears after 3 seconds, keyed to the correct session and prompt; unrelated rerenders do not restart its delay, and a different session or delivery does not inherit it.",
+    "The delay affects only the ambiguous notice. The actual message, other delivery and queue statuses, existing reason and Dismiss for a persistent notice, and backend delivery/retry behavior follow their current contracts.",
+    "A deterministic Vitest regression uses a controlled clock or fake timers, covering transient and persistent notices via the normal rendering path and existing UI behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "conversation",
+    "greg-reported",
+    "prompt-delivery",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
