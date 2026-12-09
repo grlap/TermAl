@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The nine Telegram relay modules are private children of src/telegram/ (updates, clients, digest, documents, forwarding, messages, runtime, settings, state) behind a parent that holds a header, the declarations and the re-exports; behaviour unchanged. Landed as 81565e2ff090341ab26cd08116808cf4ba66f1de on origin/master (the reviewed candidate unchanged; the exact second of the push is unknown, live confirmation 2026-12-09T08:19:07Z per the Merger's settlement note e7854d40d08843b199f58ffa52f6b3d7). Review round 2 pair clean (manifest note 90e7ebdffb4d40e49177db262ba51cf9); Merger FULL test-20a4dbee PASS, release build test-79a26527 PASS, binary installed, host not restarted. Closure check on the landed commit in the named root: test-d5c517ea-d98d-444c-91dc-590af43c73e2 PASS 275/0/1, record 8373d4e3671f4cd8af6f85462e8b1a14 (closure note 7821e482ade44d7cb080c4a4a559fa40). Independent acceptance evaluation delegation-cdd6cd87-41f7-43fe-b4e4-80cc7b4c1de7: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-09T08:35:33.395530100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
