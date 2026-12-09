@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The four federation_entrypoints_*.rs files are the private children activation, binding, placement and protocol of the new module src/federation_entrypoints/; main.rs declares only the parent. Landed on origin/master as 1b91bd4a3e601bb039073890b7cf43500e9e3575, the clean carry of the reviewed candidate f2005131 (delta byte-equal to the reviewed listing). FULL test-d9a60e8c-d026-4c10-97a6-a05509887865 PASS 6/6 on the landed commit; focused test-159fa1b3-f0a5-415a-a37d-41f5b24b45c8 PASS 871/0/1 on the landed tree in the named root; independent evaluation delegation-3c59a397-e933-48d8-9f37-294ccc770976 passed 3 of 3 criteria. Closure evidence: note 0c2c8385c9fa4890a93bd81d359ee06a.",
+    "completed_at": "2026-12-08T23:52:34.840604700Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
