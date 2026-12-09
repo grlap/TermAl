@@ -1,0 +1,30 @@
+{
+  "id": "01a25900-9570-7f62-b3d8-8c54fca19720",
+  "external_ref": null,
+  "title": "A local TermAl mailbox read can time out twice before succeeding",
+  "outcome": "A local mailbox read under representative host contention returns its durable result or a typed retryable outcome with a safe same-intent recovery path, instead of leaving the recipient with repeated client timeouts and no current mailbox view.",
+  "acceptance": [
+    "Identify the delayed phase for the Central mailbox-read field case from supported host evidence or a controlled reproduction that distinguishes queueing, lock and persistence. Preserve exact receipt issuance and cursor semantics.",
+    "A deterministic regression with a controlled read dependency shows the resolved path returns the normal page or a bounded retryable result, and reopening the same request does not acknowledge an unread message or skip it."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "central",
+    "coordination",
+    "greg-reported",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

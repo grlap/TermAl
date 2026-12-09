@@ -1,0 +1,31 @@
+{
+  "id": "01a25913-ff07-7170-8eff-917ce9903a61",
+  "external_ref": null,
+  "title": "Move the engram_check_* modules under one parent module, src/engram_check/",
+  "outcome": "Next piece under Greg's direction of 2026-12-08 (through the Coordinator, mailbox message 78). What TermAl can tell about a recognised test command is three files of src/ that main.rs declares one by one and globs under cfg(test): engram_check_recognition (which command lines count as a test, their fingerprint, exit and outcome, result lines and record summary), engram_check_paths (where a command ran and may write, worktree roots, shell cd tracking, which worktree a check tested) and engram_check_toolchain (the toolchain label of a check's environment evidence). They become private children recognition, paths and toolchain of a new parent, src/engram_check/mod.rs, which holds a header, the three declarations and the re-exports, and no other code; main.rs declares only the parent and globs it under cfg(test). Behaviour does not change. Out of scope: the other engram_* modules (engram_turn_checks and the rest), the test files under src/tests/ beyond a path or file name they name, README.md, and any split of a file. Based on the session move (w-0aba075c4676, candidate 0e4cd199).",
+  "acceptance": [
+    "The three engram_check_*.rs files are src/engram_check/recognition.rs, paths.rs and toolchain.rs, private children of a new parent src/engram_check/mod.rs that holds only a header comment, their declarations and re-exports; main.rs no longer declares or globs the three and declares only the parent, globbing it under cfg(test); the parent re-exports by name what production code outside the module names and re-exports under cfg(test) what the test tree needs, so that the test tree reaches every name it reached through main.rs's globs or by path.",
+    "Only file places, module paths and names, declarations, re-exports, imports, comments, documents and strings that name a moved file or module change; no name becomes nameable by production code outside the module that was not nameable before; every top-level pub(crate) name that production code outside can no longer name is counted per child in the commit message and is unused by production code outside.",
+    "A clean independent review pair on the candidate commit and the applicable landing gate on the exact landed commit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "build-time",
+    "crate-split",
+    "greg-directed",
+    "structure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

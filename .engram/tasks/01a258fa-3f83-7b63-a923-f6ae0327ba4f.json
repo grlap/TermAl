@@ -1,0 +1,29 @@
+{
+  "id": "01a258fa-3f83-7b63-a923-f6ae0327ba4f",
+  "external_ref": null,
+  "title": "Keep a persistent delivery notice visible when reopening the same conversation",
+  "outcome": "Once a prompt-delivery ambiguity has remained visible long enough to show its notice, returning to the same still-ambiguous delivery does not add a new delay or shift the transcript again.",
+  "acceptance": [
+    "Returning to the same continuously ambiguous session, prompt and attempt preserves its already elapsed notice delay while another session or attempt has its own delay.",
+    "Deterministic UI coverage exercises reopening a persistent ambiguous delivery and a resolved or replaced delivery."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "prompt-delivery",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

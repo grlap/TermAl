@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The Kimi integration is one module: src/kimi/mod.rs with private children read_only, approvals and questions; main.rs declares only the parent with its cfg(test) glob. Landed as 6f9d144fccb753eb4ccaa3ae8162320f7fc1e49b on origin master (parent a001f8412eae8cfcc70bb5bcf3b0dfc021cfdfd5, tree 8d7c0de8b96294c17709c275e6efd1de810b34d8), the mechanical carry of the reviewed candidate 87f0499b (23 paths, byte-equal raw listing, identical message). Publication confirmed on live origin/master at 2026-12-09T03:55:42.9940854Z; pushed_at unknown (no clock captured at the push), so no structured landing time is given. Review r2 clean (Codex and Claude, 0 findings at Low or above). FULL test-cfadcc9c-e24d-4978-b4f2-7ea3d4a9581d PASS 6/6 on the landed commit; focused test-1c432fb4-e8d5-4dc5-bd09-c3c89368c882 PASS 309/0/0 on the landed commit in the named root (record 6b59ac9da9c44d999d1aa68c233fc8df); exact install by the Merger. Independent acceptance evaluation delegation-1e0685ac-7c76-408d-a56a-400f4b2df178: 3 of 3 criteria passed. Closure evidence note ce252493ff3c4b8c8cd5a11cb8d24aca.",
+    "completed_at": "2026-12-09T04:32:13.726735100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

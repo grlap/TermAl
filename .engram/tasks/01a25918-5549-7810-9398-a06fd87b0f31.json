@@ -1,0 +1,29 @@
+{
+  "id": "01a25918-5549-7810-9398-a06fd87b0f31",
+  "external_ref": null,
+  "title": "Keep the conversation stable when an on-screen delivery row becomes ambiguous",
+  "outcome": "Determine whether normal handoff transitions can leave a previously rendered queue presentation associated with the now-ambiguous delivery, and stabilize that presentation if the transition causes a visible gap or loses its controls.",
+  "acceptance": [
+    "Use the normal delivery projection to establish whether a rendered row stays present in the queue when its disposition becomes ambiguous.",
+    "Where that transition is reachable, preserve the relevant visual state while the unknown-outcome notice itself remains delayed, with deterministic UI coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "prompt-delivery",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
