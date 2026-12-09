@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2488c-f7b4-78e0-993e-3e7193765fa0",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The two acp_* files left beside src/acp/ are its private children opencode_config and permission_summary; main.rs declares only the parent. Landed unchanged as the reviewed candidate 0344b84098630bc6a721ab2e5c6bd3fc958e915d on origin/master (pushed_at unknown; live origin confirmed 2026-12-09T07:42:08Z by the Merger): clean review pair round 3, the Merger's FULL test-d5443e88 PASS on the exact commit, release build test-f7ab23f6 PASS and binary installed (host not restarted), closure check test-57066000-da9c-4392-99bb-50e82d2da7ad PASS 455/0/0 in the named root on the landed commit (verification record e6b333dbb1594d8999470d54561fe7f9), independent acceptance evaluation passed 3 of 3 (delegation-39e24e35-800c-4573-9788-3c4b3aa02444). Closure evidence: note 97de676db0e6477d8bb50640534dd9d2.",
+    "completed_at": "2026-12-09T08:10:01.977244200Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
