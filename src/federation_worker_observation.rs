@@ -3,7 +3,7 @@
 
 use crate::federation_basis::FederationTransportBasis;
 use crate::federation_registry::{FederationPeerRecord, FederationPeerSnapshot};
-use crate::federation_ssh_diagnostics::FederationSshDiagnostics;
+use crate::federation_ssh::FederationSshDiagnostics;
 use crate::state::AppState;
 use serde_json::{Value, json};
 use std::sync::Arc;

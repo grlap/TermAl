@@ -15,7 +15,7 @@ use crate::federation_peer::federation_serve_peer;
 use crate::federation_recovery::FederationDurabilityRecovery;
 use crate::federation_rpc::FederationRpcClient;
 use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};
-use crate::federation_ssh_settlement::FederationOsAccount;
+use crate::federation_ssh::FederationOsAccount;
 use crate::federation_worker_observation::FederationWorkerReporter;
 use crate::mailbox_relay::MailboxRelayWakeWorker;
 use crate::state::AppState;

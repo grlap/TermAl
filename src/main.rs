@@ -1101,9 +1101,6 @@ use federation_worker_observation::*;
 mod federation_control;
 #[cfg(test)]
 use federation_control::*;
-mod federation_stdio_control;
-#[cfg(test)]
-use federation_stdio_control::*;
 mod federation_listener_control;
 #[cfg(test)]
 use federation_listener_control::*;
@@ -1125,18 +1122,9 @@ use federation_rpc::*;
 mod federation_credentials;
 #[cfg(test)]
 use federation_credentials::*;
-mod federation_ssh_diagnostics;
-#[cfg(test)]
-use federation_ssh_diagnostics::*;
-mod federation_process;
-#[cfg(test)]
-use federation_process::*;
 mod federation_runtime_io;
 #[cfg(test)]
 use federation_runtime_io::*;
-mod federation_ssh_settlement;
-#[cfg(test)]
-use federation_ssh_settlement::*;
 mod federation_credential_read;
 #[cfg(test)]
 use federation_credential_read::*;

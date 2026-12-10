@@ -1,5 +1,5 @@
 // Owns a single federation SSH child and reap-before-replace cleanup.
-// Does not start a remote TermAl server. New sibling to remote_ssh.rs.
+// Does not start a remote TermAl server. Spawns through spawn_remote_ssh in src/remote_ssh.rs.
 
 use crate::federation_link::federation_stale_link;
 use crate::federation_registry::{
@@ -7,11 +7,11 @@ use crate::federation_registry::{
 };
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::federation_runtime_io::{FederationControlIo, FederationSshChild};
-use crate::federation_ssh::{FederationForwards, federation_ssh_command_args};
-use crate::federation_ssh_diagnostics::{
+use crate::federation_ssh::diagnostics::{
     FederationSshDiagnostic, FederationSshDiagnostics, federation_read_ssh_diagnostics,
 };
-use crate::federation_stdio_control::federation_stdio_control;
+use crate::federation_ssh::ssh::{FederationForwards, federation_ssh_command_args};
+use crate::federation_ssh::stdio_control::federation_stdio_control;
 use crate::host_command::Command;
 use crate::remote_ssh::spawn_remote_ssh;
 use crate::turns::{RemoteConfig, RemoteTransport};

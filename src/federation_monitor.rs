@@ -10,7 +10,7 @@ use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailabl
 use crate::federation_runtime::federation_wait_stop;
 use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};
 use crate::federation_security::{federation_attest_central_started, federation_attestation_error};
-use crate::federation_ssh_settlement::{federation_os_cleanup, federation_os_operation};
+use crate::federation_ssh::{federation_os_cleanup, federation_os_operation};
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

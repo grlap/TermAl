@@ -26,7 +26,7 @@
 // http_mac whole.
 //
 // Does not own: enrollment and membership (src/federation_registry/) or
-// the SSH child (src/federation_process.rs).
+// the SSH child (src/federation_ssh/process.rs).
 //
 // The children were files in src/: federation_security_context.rs and
 // federation_security_install.rs became context.rs and install.rs, and
