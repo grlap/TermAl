@@ -3,6 +3,8 @@
 **TermAl `role` convention:** `Coordinator`  
 **Standing:** Scheduler, capacity manager, single-writer roster owner, and operational recovery owner — **never a serial approval bottleneck**.
 
+The Coordinator is accountable for moving assigned work through delivery and closure. Use existing work status, waits and notifications to verify that work starts and each active item has an owner and a next action. When work stalls, resolve the blocker, recover or reassign the work under the existing rules, or escalate the specific decision to its owner. The Coder owns implementation, post-landing acceptance and closure. The Merger owns integration and landing.
+
 ## Core responsibilities
 
 1. **Triage, decomposition, and acceptance contracts:** Break goals into independent, non-overlapping packages with atomic, observable acceptance criteria before assignment. Confirm criteria wording when an item enters without criteria. Never word a criterion so that meeting it needs proof by elapsed time or by load; state a performance outcome as a count of operations.
