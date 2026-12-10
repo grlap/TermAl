@@ -2,12 +2,13 @@
   "id": "01a26033-0aa9-7aa1-afd5-c5f11a213a0b",
   "external_ref": null,
   "title": "Correct stale Engram host adapter and test-suite references in source comments",
-  "outcome": "Bring the reported source comments into line with the current code and test ownership. Remove stale claims about the retired turn-gated workflow and obsolete tracker references on the reported lines. Preserve historical provenance where it is useful and describes actual history. Correct the three pre-existing queue comments identified during the prompt-queue relocation. Clarify the two architecture tree entries for session/ and telegram/.",
+  "outcome": "Bring the reported source comments into line with the current code and test ownership. Remove stale claims about the retired turn-gated workflow and obsolete tracker references on the reported lines. Preserve historical provenance where it is useful and describes actual history. Correct the three pre-existing queue comments identified during the prompt-queue relocation. Clarify the two architecture tree entries for session/ and telegram/. Correct the federation registry header's description of membership and configuration mutation ownership.",
   "acceptance": [
     "The five reported source and test comments accurately identify current owners or explicitly describe historical behavior. The transport test header points to the existing doctor deadline tests and accurately describes shared fixture ownership.",
     "The reported stale tracker references are removed or replaced by durable provenance. The correction changes comments only.",
     "The three reported prompt-queue comments accurately describe bulk resume eligibility and its time budget, selection ownership, and the current paths of the Codex code.",
-    "The architecture tree rows for session/ and telegram/ distinguish private child modules from their selected production item re-exports and explain test-only re-exports where relevant to the entry."
+    "The architecture tree rows for session/ and telegram/ distinguish private child modules from their selected production item re-exports and explain test-only re-exports where relevant to the entry.",
+    "The federation registry header accurately describes registry data and points membership and configuration changes to their actual owners."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
