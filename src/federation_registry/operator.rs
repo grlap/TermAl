@@ -1,11 +1,13 @@
 // Owns local operator HTTP configuration, including configuring this host as a
 // central or as a satellite of a named central, and the federation registry
 // read view. Does not enroll peers, provision transport or bypass domain
-// persistence. New adapter over federation_mutations.rs and federation_views.rs.
+// persistence. New adapter over mutations.rs, membership.rs and views.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::federation_identity::{FederationHostIdentity, FederationRole, FederationSettings};
-use crate::federation_mutations::FederationSettingsFence;
+use crate::federation_registry::identity::{
+    FederationHostIdentity, FederationRole, FederationSettings,
+};
+use crate::federation_registry::mutations::FederationSettingsFence;
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use crate::wire::{ApiError, ApiErrorKind};

@@ -15,7 +15,7 @@ use crate::federation_executor::journal::{
     FederationExecutorEvidence, FederationExecutorOperation, federation_executor_read,
 };
 use crate::federation_executor::protocol::FederationExecutorWake;
-use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
+use crate::federation_registry::FEDERATION_STALE_AUTHORITY;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{mailbox_api_error, mailbox_notification_text};
 use crate::persist_fence::{PersistFence, PersistFenceTarget};

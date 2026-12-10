@@ -6,20 +6,18 @@
 
 use crate::api::run_blocking_api;
 use crate::federation_executor::federation_satellite_central_current_locked;
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
-    FederationPeerSnapshot, FederationRole, FederationSessionIdentity, FederationSettings,
-};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_mailbox::federation_mailbox_root_locked;
-use crate::federation_mutations::FederationMutationContext;
-use crate::federation_placement::{FederationPlacementState, federation_placement_authority};
 use crate::federation_prompt::policy::{
     FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
     FederationPromptScope, federation_prompt_uuid,
 };
 use crate::federation_prompt::policy_rpc::FederationPromptPolicyReply;
-use crate::federation_registry::FederationState;
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
+    FederationMutationContext, FederationPeerSnapshot, FederationPlacementState, FederationRole,
+    FederationSessionIdentity, FederationSettings, FederationState, federation_placement_authority,
+};
 use crate::remote_prompt;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;

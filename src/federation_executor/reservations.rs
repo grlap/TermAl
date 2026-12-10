@@ -3,10 +3,9 @@
 
 use crate::federation_executor::mirrors::federation_executor_reserved_prefix;
 use crate::federation_executor::protocol::{FederationExecutorWake, FederationExecutorWakeRequest};
-use crate::federation_identity::FederationHostIdentity;
 use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
 use crate::federation_mailbox::FederationMailboxBinding;
-use crate::federation_placement::federation_placement_reserves_capacity;
+use crate::federation_registry::{FederationHostIdentity, federation_placement_reserves_capacity};
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{MailboxStoreErrorKind, mailbox_store_error};
 use crate::state::{AppState, StateInner};

@@ -4,11 +4,11 @@
 use crate::federation_executor::journal::{
     FederationExecutorOperation, federation_executor_conflict,
 };
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
-};
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
+};
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -6,14 +6,13 @@
 // facade or the peer listener. References below are derived views, not records.
 
 use crate::api::run_blocking_api;
-use crate::federation_identity::FederationRole;
-use crate::federation_mutations::FederationMutationContext;
 use crate::federation_prompt::policy::{
     FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
     FederationPromptScope, federation_prompt_uuid,
 };
 use crate::federation_prompt::policy_current::federation_prompt_dispatch_policy_locked;
 use crate::federation_prompt::policy_rpc::FEDERATION_PROMPT_POLICY_REQUEST_BYTES;
+use crate::federation_registry::{FederationMutationContext, FederationRole};
 use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::state::AppState;
 use crate::wire::ApiError;

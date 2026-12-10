@@ -4,13 +4,13 @@
 
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_delivery::FederationDelivery;
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationSessionIdentity,
-};
 use crate::federation_mailbox::alias::FederationMailboxAliasBasis;
 use crate::federation_mailbox::reads::{
     FEDERATION_MAILBOX_FROZEN_KEYS, FEDERATION_MAILBOX_PAGE_BYTES, FEDERATION_MAILBOX_READ_TTL_MS,
     FederationMailboxReadCache, federation_mailbox_read_now_ms,
+};
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationSessionIdentity,
 };
 use crate::mailboxes::{MAX_MAILBOX_BODY_BYTES, MAX_MAILBOX_METADATA_BYTES};
 use crate::state::{SessionRecord, StateInner};

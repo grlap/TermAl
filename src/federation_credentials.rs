@@ -2,10 +2,10 @@
 // Does not enroll peers, mint secrets, or change global keyring configuration.
 // New federation support; OS backend choice matches telegram/settings.rs.
 
-use crate::federation_identity::{
+use crate::federation_link::FederationPairCapability;
+use crate::federation_registry::{
     FederationPeerSnapshot, FederationRole, validate_federation_reference,
 };
-use crate::federation_link::FederationPairCapability;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

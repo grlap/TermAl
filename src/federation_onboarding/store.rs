@@ -1,8 +1,8 @@
 // Owns durable bounded checklist reports and isolated probe wake outcomes.
 // Does not start processes, transport messages or activate peers. New O1 state
-// uses federation_mutations.rs and its existing writer/durability fence.
+// uses src/federation_registry/mutations.rs and its existing
+// writer/durability fence.
 
-use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
 use crate::federation_link::federation_stale_link;
 use crate::federation_onboarding::archive::{
     FederationRetiredProbe, observe_retired_federation_wake, retire_federation_probe,
@@ -13,6 +13,7 @@ use crate::federation_onboarding::protocol::{
     FederationProbeWakeState,
 };
 use crate::federation_onboarding::record::FederationOnboardingReport;
+use crate::federation_registry::{FederationPeerSnapshot, FederationRole};
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

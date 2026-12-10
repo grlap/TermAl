@@ -2,7 +2,6 @@
 // Does not provision hosts or activate membership. New O1 orchestration uses
 // L1's typed authenticated RPC and M1's exact captured completion snapshot.
 
-use crate::federation_identity::{FederationMembershipState, FederationRole};
 use crate::federation_image_identity::FederationImageObservation;
 use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationLinkLease, federation_stale_link,
@@ -17,12 +16,13 @@ use crate::federation_onboarding::record::{
     FederationOnboardingOutcome, FederationOnboardingReport, FederationQualifiedProbe,
 };
 use crate::federation_onboarding::store::validate_federation_probe_id;
-use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationPeerRecord};
-use crate::federation_requalification::federation_requalification_finish;
+use crate::federation_registry::{
+    FEDERATION_PROFILE_SCHEMA_VERSION, FederationMembershipState, FederationPeerRecord,
+    FederationRole, federation_requalification_finish, federation_snapshot_locked,
+};
 use crate::federation_rpc::{
     FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
 };
-use crate::federation_snapshots::federation_snapshot_locked;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

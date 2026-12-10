@@ -2,8 +2,8 @@
 // Does not perform network IO or grant admission. New A1/M1 ownership seam.
 
 use crate::federation_crypto::federation_auth_refused;
-use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::{FederationChannel, FederationLinkState};
+use crate::federation_registry::FederationPeerSnapshot;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::federation_security_context::FederationSecurityContext;
 use crate::wire::ApiError;

@@ -6,7 +6,6 @@ use crate::federation_entrypoints::{
     federation_binding_unknown_outcome, federation_entrypoint_peer,
     federation_validate_binding_install,
 };
-use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_link::federation_stale_link;
 use crate::federation_listener::FederationAuthenticatedPeer;
 use crate::federation_mailbox::catalog::{
@@ -19,6 +18,7 @@ use crate::federation_mailbox::participation::{
 use crate::federation_mailbox::protocol::{
     FederationMailboxActor, federation_mailbox_display_name, federation_mailbox_root_locked,
 };
+use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::output_encoding::Json;
 use crate::wire::ApiError;

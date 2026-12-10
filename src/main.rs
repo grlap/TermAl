@@ -990,9 +990,6 @@ mod process_limits;
 mod remote_authority;
 #[cfg(test)]
 use remote_authority::*;
-mod federation_identity;
-#[cfg(test)]
-use federation_identity::*;
 mod mailbox_relay;
 use mailbox_relay::get_mailbox_relay_wake_diagnostics;
 #[cfg(test)]
@@ -1047,6 +1044,9 @@ use federation_mailbox::{
 mod federation_registry;
 #[cfg(test)]
 use federation_registry::*;
+use federation_registry::{
+    get_federation, update_federation_settings, update_federation_ssh_host_route,
+};
 mod federation_prompt;
 #[cfg(test)]
 use federation_prompt::*;
@@ -1060,27 +1060,9 @@ use federation_onboarding::{
 
 mod federation_image_identity;
 use federation_image_identity::*;
-mod federation_requalification;
-#[cfg(test)]
-use federation_requalification::*;
-mod federation_snapshots;
-#[cfg(test)]
-use federation_snapshots::*;
-mod federation_mutations;
-#[cfg(test)]
-use federation_mutations::*;
-mod federation_membership;
-
-mod federation_views;
-
-mod federation_operator;
-use federation_operator::*;
 
 mod federation_journal;
 use federation_journal::*;
-mod federation_placement;
-#[cfg(test)]
-use federation_placement::*;
 mod persist_federation;
 #[cfg(test)]
 use persist_federation::*;

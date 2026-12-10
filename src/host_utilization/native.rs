@@ -7,7 +7,7 @@ use super::{
     Memory, Metric, Reason, STALE_AFTER, Snapshot, Volume, VolumeCollection, millis, utc_now,
     valid_label,
 };
-use crate::federation_identity::FederationHostIdentity;
+use crate::federation_registry::FederationHostIdentity;
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(target_os = "linux")]

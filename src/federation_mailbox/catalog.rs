@@ -3,11 +3,11 @@
 // Lock order is StateInner, then delegation_catalog_children; never reverse.
 // The bounded in-memory index/page work holds no lock across I/O or await.
 
-use crate::federation_identity::FederationHostIdentity;
 use crate::federation_mailbox::participation::{
     FederationParticipationCatalog, FederationParticipationRoot,
 };
 use crate::federation_mailbox::protocol::federation_mailbox_display_name;
+use crate::federation_registry::FederationHostIdentity;
 use crate::state::{SessionRecord, StateInner};
 use crate::wire::{ApiError, DelegationRecord};
 use anyhow::Result;

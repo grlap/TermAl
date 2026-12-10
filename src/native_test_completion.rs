@@ -4,7 +4,7 @@
 use crate::engram_source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourceId,
 };
-use crate::federation_identity::validate_federation_reference;
+use crate::federation_registry::validate_federation_reference;
 use crate::test_run::test_run_commit_id_valid;
 use crate::test_runs_disk::TEST_RUN_TEXT_MAX_BYTES;
 use crate::wire::ApiError;

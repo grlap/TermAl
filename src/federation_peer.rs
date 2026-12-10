@@ -9,12 +9,12 @@ use crate::federation_credential_read::{
     FederationCredentialRead, FederationCredentialResult, federation_validate_credential_basis,
 };
 use crate::federation_credentials::federation_credential_error;
-use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
 use crate::federation_link::{FederationChannel, federation_stale_link};
 use crate::federation_listener::{FederationAuthorityCheck, federation_router};
 use crate::federation_listener_control::serve_federation_control_listener;
 use crate::federation_monitor::{federation_central_monitor, federation_satellite_monitor};
 use crate::federation_onboarding::{FederationOnboardingHost, FederationOnboardingIo};
+use crate::federation_registry::{FederationPeerSnapshot, FederationRole};
 use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
 use crate::federation_runtime::{FederationPeerHandle, FederationPeerHandles};
 use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};

@@ -6,7 +6,7 @@ use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_basis::FederationTransportBasis;
 use crate::federation_bounds::FederationRpcBound;
 use crate::federation_control::FederationControlSettings;
-use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_registry::FederationPeerSnapshot;
 use crate::federation_security_context::FederationSecurityContext;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;

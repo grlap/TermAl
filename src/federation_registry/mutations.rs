@@ -1,17 +1,17 @@
 // Owns content-fenced persistence, configuration and explicit continuity reset. Does not own credentials, transport or runtime execution.
-// Split from federation_registry.rs while implementing the new domain foundation.
+// Split from registry.rs while implementing the new domain foundation.
 
 use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::{FederationBindingsFence, FederationNativeBindingFence};
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
-    FederationSettings,
-};
 use crate::federation_link::FederationLinkLease;
 #[cfg(test)]
 use crate::federation_mailbox::reference_publication_observe_error;
-use crate::federation_placement::FederationPlacementState;
-use crate::federation_registry::{
+use crate::federation_registry::identity::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
+    FederationSettings,
+};
+use crate::federation_registry::placement::FederationPlacementState;
+use crate::federation_registry::registry::{
     FederationQuarantineReason, FederationState, federation_next_generation,
 };
 use crate::persist_federation_image::federation_persist_image;

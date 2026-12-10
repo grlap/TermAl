@@ -7,8 +7,8 @@ use crate::federation_attestation_budget::{
 use crate::federation_bounds::FederationBackoff;
 use crate::federation_control::federation_control_central;
 use crate::federation_credential_read::federation_credential_read_stopped;
-use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::federation_stale_link;
+use crate::federation_registry::FederationPeerSnapshot;
 use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
 use crate::federation_runtime::federation_wait_stop;
 use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};

@@ -3,10 +3,10 @@
 // current participant/placement checks at append time. Standalone names differ.
 
 use crate::delegation_mcp::required_path_identifier;
-use crate::federation_identity::{FederationMembershipState, federation_native_session_id_valid};
 use crate::federation_mailbox::bridge::mailbox_reference_handle;
 use crate::federation_mailbox::participation::FederationMailboxDirectorySnapshot;
 use crate::federation_mailbox::protocol::FederationMailboxParticipant;
+use crate::federation_registry::{FederationMembershipState, federation_native_session_id_valid};
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::{Result, anyhow, bail};

@@ -4,9 +4,9 @@
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_executor::journal::FederationExecutorOperation;
 use crate::federation_executor::routes::FederationExecutorReceipt;
-use crate::federation_identity::{FederationHostIdentity, FederationSessionIdentity};
 use crate::federation_link::FEDERATION_PROTOCOL_VERSION;
 use crate::federation_mailbox::FederationMailboxBinding;
+use crate::federation_registry::{FederationHostIdentity, FederationSessionIdentity};
 use crate::mailboxes::mailbox_api_error;
 use crate::wire::ApiError;
 use anyhow::Result;

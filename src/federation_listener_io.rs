@@ -3,9 +3,9 @@
 
 use crate::federation_control::federation_control_satellite;
 use crate::federation_crypto::FEDERATION_CONTROL_PREFACE;
-use crate::federation_identity::FederationRole;
 use crate::federation_link::FederationChannel;
 use crate::federation_listener_control::federation_classify_preface;
+use crate::federation_registry::FederationRole;
 use crate::federation_runtime::federation_wait_stop;
 use std::net::SocketAddr;
 use std::sync::Arc;

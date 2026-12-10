@@ -11,9 +11,6 @@ use crate::federation_delivery::intents::{
 use crate::federation_delivery::replay::{
     FederationDeliveryOutcome, FederationDeliveryTerminal, FederationDeliveryTerminalState,
 };
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
-};
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::{
     FEDERATION_MAILBOX_SCHEMA_VERSION, FEDERATION_MAILBOX_WIRE_VERSION, FederationMailboxAdmission,
@@ -22,6 +19,9 @@ use crate::federation_mailbox::{
     federation_directory_alias_available, federation_mailbox_alias_row,
     federation_mailbox_root_locked, mailbox_reference_handle, require_domain_mailbox_target,
     resolve_federation_mailbox_participant_locked, select_federation_mailbox_alias,
+};
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState, FederationRole,
 };
 use crate::mailbox_test_request::{MailboxTestRequest, deserialize_mailbox_test_request};
 use crate::mailboxes::{

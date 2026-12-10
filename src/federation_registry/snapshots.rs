@@ -1,7 +1,7 @@
 // Owns current enrollment snapshots and exact authority validation. Does not own credentials, transport or runtime execution.
-// Split from federation_registry.rs while implementing the new domain foundation.
+// Split from registry.rs while implementing the new domain foundation.
 
-use crate::federation_identity::{
+use crate::federation_registry::identity::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
 };
 use crate::state::{AppState, StateInner};

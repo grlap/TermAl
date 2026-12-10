@@ -4,9 +4,6 @@
 
 use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::federation_binding_unknown_outcome;
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole, FederationSessionIdentity,
-};
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::identity::{
     federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
@@ -16,7 +13,10 @@ use crate::federation_mailbox::protocol::{
     FederationMailboxBinding, FederationMailboxParticipant, federation_mailbox_display_name,
     federation_mailbox_root_locked,
 };
-use crate::federation_registry::federation_next_generation;
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole, FederationSessionIdentity,
+    federation_next_generation,
+};
 use crate::mailboxes::mailbox_api_error;
 use crate::persist_federation_image::federation_persist_image;
 use crate::persisted_state::PersistedState;

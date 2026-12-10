@@ -8,8 +8,8 @@ use crate::federation_control::FederationControlClock;
 use crate::federation_credentials::{
     FederationTransportCredentials, resolve_federation_credentials,
 };
-use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
 use crate::federation_process::{FederationSshProcess, start_federation_ssh};
+use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
 use crate::federation_ssh_diagnostics::FederationSshDiagnostics;
 use crate::federation_ssh_settlement::FederationOsAccount;
 use crate::federation_worker_observation::FederationWorkerReporter;

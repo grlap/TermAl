@@ -3,13 +3,14 @@
 // as retirement. SQLite admission precedes the commit-adjacent state guard.
 
 use crate::federation_delivery::identity::{FederationDelivery, federation_delivery_conflict};
-use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
 use crate::federation_mailbox::{
     FederationMailboxAuthority, FederationMailboxBinding, FederationMailboxParticipant,
     FederationMailboxResponse, federation_mailbox_response,
     resolve_federation_mailbox_participant_locked,
 };
-use crate::federation_placement::FederationPlacementState;
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPlacementState,
+};
 use crate::mailboxes::{
     MailboxAppendReceipt, MailboxStore, MailboxStoreErrorKind, mailbox_api_error,
     mailbox_message_for_idempotency_key, mailbox_processed_through, mailbox_store_error,

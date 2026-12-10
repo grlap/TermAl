@@ -3,9 +3,10 @@
 // credit and never reads a remote path, launches a test or creates a local run.
 
 use crate::api::run_blocking_api;
-use crate::federation_identity::{FederationHostIdentity, validate_federation_reference};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_snapshots::federation_snapshot_locked;
+use crate::federation_registry::{
+    FederationHostIdentity, federation_snapshot_locked, validate_federation_reference,
+};
 use crate::mailbox_relay::{
     MailboxRelayOperation, MailboxRelayPrincipal, mailbox_relay_peer_current_locked,
     mailbox_relay_uuid,

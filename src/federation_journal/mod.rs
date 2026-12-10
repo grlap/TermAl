@@ -14,7 +14,6 @@
 // The three children were files in src/, named federation_journal_*.rs; this
 // file was src/federation_journal.rs.
 
-use crate::federation_identity::FederationRole;
 use crate::federation_journal::cursor::{
     FederationJournalCursor, FederationJournalError, FederationJournalQuery,
     FederationJournalResult, FederationJournalStream, federation_journal_anchor,
@@ -24,6 +23,7 @@ use crate::federation_journal::rows::{
     federation_journal_operation_rows, federation_journal_wake_rows,
 };
 use crate::federation_journal::scan::{federation_journal_basis, federation_journal_snapshot};
+use crate::federation_registry::FederationRole;
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use axum::extract::rejection::QueryRejection;

@@ -1,7 +1,7 @@
 // Additive coordination storage for native relay ownership, not message replicas.
 // Historical coordination schemas remain frozen; only this schema owns relay rows.
 
-use crate::federation_identity::FederationPeerSnapshot;
+use crate::federation_registry::FederationPeerSnapshot;
 use crate::mailbox_relay::dispatch::validate_mailbox_relay_wake_peer;
 use crate::mailbox_relay::protocol::{
     MailboxRelayConversation, MailboxRelayWake, mailbox_relay_uuid, valid_mailbox_relay_id,

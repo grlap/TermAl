@@ -1,10 +1,10 @@
 // Owns M1 transport-basis validation and exact post-commit link registration.
 // Does not own wire identity or SSH. Split from federation_link.rs.
 
-use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::{FederationChannel, FederationLinkState, FederationPairCapability};
 #[cfg(test)]
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_registry::FederationPeerSnapshot;
 #[cfg(test)]
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::state::AppState;

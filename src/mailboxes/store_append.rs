@@ -10,8 +10,8 @@ use crate::federation_delivery::federation_delivery_test_cut;
 use crate::federation_delivery::{
     FederationDelivery, federation_delivery_check_central, federation_delivery_commit_central,
 };
-use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_mailbox::native_sender_has_relay_intent;
+use crate::federation_registry::FederationPeerSnapshot;
 use crate::mailbox_relay::{
     MailboxRelayAppend, check_mailbox_relay_home, commit_mailbox_relay_append,
     mailbox_relay_store_id, relay_store_error,

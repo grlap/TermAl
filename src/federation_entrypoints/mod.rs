@@ -17,9 +17,9 @@
 // termal takes from them.
 //
 // Does not own: the peers, their links and their enrollment
-// (src/federation_registry.rs and the other federation_*.rs files), the
-// placement records (src/federation_placement.rs) or the mailbox binding an
-// INSTALL writes (src/federation_mailbox/).
+// (src/federation_registry/ and the federation_*.rs files in src/), the
+// placement records (src/federation_registry/placement.rs) or the mailbox
+// binding an INSTALL writes (src/federation_mailbox/).
 //
 // The children were files in src/, named federation_entrypoints_*.rs.
 

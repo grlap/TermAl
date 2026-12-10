@@ -3,7 +3,6 @@
 // New directory over M1's durable federation state and session placement.
 
 use crate::engram_host_adapter::EngramBudgetClock;
-use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
 use crate::federation_mailbox::identity::{
     federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
     federation_mailbox_remote_in_domain,
@@ -12,6 +11,7 @@ use crate::federation_mailbox::protocol::{
     FederationMailboxActor, FederationMailboxParticipant, federation_mailbox_display_name,
     federation_mailbox_root_locked,
 };
+use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
 use crate::state::AppState;
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::{Context, Result};

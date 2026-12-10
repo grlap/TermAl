@@ -2,7 +2,6 @@
 // Owns no provider/executor entry point and performs no network I/O under state/SQL locks.
 
 use crate::api::run_blocking_api;
-use crate::federation_identity::{FederationHostIdentity, FederationRole};
 use crate::federation_link::{FederationLinkLease, FederationLinkState, federation_stale_link};
 use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
 use crate::federation_mailbox::{
@@ -10,6 +9,7 @@ use crate::federation_mailbox::{
     federation_mailbox_display_name, federation_mailbox_root_locked,
     federation_mailbox_unknown_outcome, federation_participation_qualified,
 };
+use crate::federation_registry::{FederationHostIdentity, FederationRole};
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::federation_runtime::FederationPeerHandle;
 use crate::mailbox_relay::errors::{

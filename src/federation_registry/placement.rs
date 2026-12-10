@@ -3,13 +3,13 @@
 // New foundation invoked under the registry's serialized state mutation.
 
 use crate::engram_host_adapter::EngramBudgetClock;
-use crate::federation_identity::{
+use crate::federation_link::FederationLinkLease;
+use crate::federation_mailbox::federation_participation_qualified;
+use crate::federation_registry::identity::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
     FederationSessionIdentity, FederationSettings, validate_federation_reference,
 };
-use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox::federation_participation_qualified;
-use crate::federation_registry::{FederationState, federation_next_generation};
+use crate::federation_registry::registry::{FederationState, federation_next_generation};
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -1,9 +1,9 @@
 // Owns redacted runtime attestation observations and owner-generation status.
-// Does not persist keys or change membership. New projection beside federation_views.rs.
+// Does not persist keys or change membership. New projection, shown by
+// src/federation_registry/views.rs.
 
-use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
 use crate::federation_link::{FederationChannel, FederationLinkState};
-use crate::federation_registry::FederationPeerRecord;
+use crate::federation_registry::{FederationPeerRecord, FederationPeerSnapshot, FederationRole};
 use crate::federation_security_context::FederationSecurityContext;
 use crate::federation_worker_observation::FederationWorkerObservation;
 use crate::state::AppState;

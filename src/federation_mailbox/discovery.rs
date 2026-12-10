@@ -4,9 +4,6 @@
 use crate::api::run_blocking_api;
 use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::federation_entrypoint_peer;
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
-};
 use crate::federation_link::federation_stale_link;
 use crate::federation_mailbox::catalog::{
     FEDERATION_CATALOG_PAGE, federation_native_catalog_locked,
@@ -18,6 +15,9 @@ use crate::federation_mailbox::participation::{
     FederationDiscoveryCursor, FederationDiscoveryStep, FederationMailboxUnavailableHost,
     FederationParticipationCatalog, FederationParticipationCommand,
     federation_participation_qualified,
+};
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationMembershipState,
 };
 use crate::federation_rpc::FederationRpcRoute;
 use crate::state::AppState;

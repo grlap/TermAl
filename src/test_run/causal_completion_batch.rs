@@ -1,8 +1,8 @@
 // Bounded work over explicit durable pending membership, never mailbox history.
 
 use crate::api::run_blocking_api;
-use crate::federation_identity::FederationPeerSnapshot;
 use crate::federation_link::federation_stale_link;
+use crate::federation_registry::FederationPeerSnapshot;
 use crate::mailbox_relay::{
     MailboxRelayOperation, MailboxRelayRequestError, NativeMailboxRelayDescriptorError,
     mailbox_relay_peer_current_locked, mailbox_relay_store_id, same_mailbox_relay_enrollment,

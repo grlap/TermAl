@@ -14,7 +14,6 @@ use crate::federation_http_mac::{
     federation_http_representation, federation_mac_header, federation_parse_mac,
     federation_response_representation,
 };
-use crate::federation_identity::FederationRole;
 use crate::federation_link::{
     FEDERATION_AUTHORITY_HEADER, FEDERATION_INCARNATION_HEADER, FederationChannel,
 };
@@ -27,6 +26,7 @@ use crate::federation_prompt::{
     federation_prompt_policy_unknown_outcome,
 };
 use crate::federation_protocol::FederationRequestAuthority;
+use crate::federation_registry::FederationRole;
 use crate::federation_rpc::{
     FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
 };

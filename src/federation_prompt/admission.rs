@@ -6,9 +6,6 @@
 
 use crate::api::run_blocking_api;
 use crate::engram_host_adapter::EngramBudgetClock;
-use crate::federation_identity::{
-    FederationHostIdentity, FederationRole, FederationSessionIdentity,
-};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_prompt::policy::{
     FederationPromptPermission, FederationPromptPermissionIdentity, FederationPromptPermissionKind,
@@ -22,6 +19,9 @@ use crate::federation_prompt::policy_current::{
 };
 use crate::federation_prompt::policy_rpc::{
     FederationPromptPolicyOperation, federation_prompt_now,
+};
+use crate::federation_registry::{
+    FederationHostIdentity, FederationRole, FederationSessionIdentity,
 };
 use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
 use crate::federation_runtime::FederationPeerHandle;

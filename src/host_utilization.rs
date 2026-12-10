@@ -1,6 +1,6 @@
 // Owns the bounded observational snapshot and freshness cache. Transport and
 // native probes remain in their existing federation and platform boundaries.
-use crate::federation_identity::FederationHostIdentity;
+use crate::federation_registry::FederationHostIdentity;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

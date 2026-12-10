@@ -7,12 +7,10 @@ use crate::federation_entrypoints::protocol::{
     FederationBindingPreparation, FederationPlacementRequest, federation_entrypoint_peer,
     federation_entrypoint_verified,
 };
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationMembershipState, validate_federation_reference,
-};
 use crate::federation_mailbox::FederationMailboxBinding;
-use crate::federation_placement::{
-    FederationPlacementState, federation_mailbox_placement_authority,
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPlacementState,
+    federation_mailbox_placement_authority, validate_federation_reference,
 };
 use crate::federation_rpc::FederationRpcRoute;
 use crate::output_encoding::Json;

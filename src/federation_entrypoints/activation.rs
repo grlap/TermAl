@@ -6,10 +6,10 @@ use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::protocol::{
     federation_entrypoint_peer, federation_entrypoint_verified,
 };
-use crate::federation_identity::{
+use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot,
+    federation_next_generation,
 };
-use crate::federation_registry::federation_next_generation;
 use crate::output_encoding::Json;
 use crate::persist_federation_image::federation_persist_image;
 use crate::persisted_state::PersistedState;

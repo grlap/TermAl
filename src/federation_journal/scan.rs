@@ -7,12 +7,12 @@ use crate::federation_executor::{
     FederationExecutorReservationDomain, federation_executor_reservation_domain_locked,
     federation_executor_reserved_prefix,
 };
-use crate::federation_identity::{FederationHostIdentity, FederationRole};
 use crate::federation_journal::cursor::{
     FederationJournalAnchor, FederationJournalError, FederationJournalResult,
 };
 use crate::federation_journal::rows::FederationJournalWakeRow;
 use crate::federation_mailbox::FederationMailboxBinding;
+use crate::federation_registry::{FederationHostIdentity, FederationRole};
 use crate::state::AppState;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};

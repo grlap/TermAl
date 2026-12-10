@@ -5,11 +5,11 @@ use super::{
     REFRESH_INTERVAL, RESPONSE_BYTES, Reason, SAMPLE_INTERVAL, Snapshot, Stored, native,
     unavailable, utc_now,
 };
-use crate::federation_identity::{
-    FederationHostIdentity, FederationMembershipState, FederationRole,
-};
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_listener::FederationAuthenticatedPeer;
+use crate::federation_registry::{
+    FederationHostIdentity, FederationMembershipState, FederationRole,
+};
 use crate::federation_rpc::{FederationRpcClient, FederationRpcRoute};
 use crate::state::AppState;
 use crate::test_runs::TestRunState;

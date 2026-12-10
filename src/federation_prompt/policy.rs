@@ -6,17 +6,15 @@
 // Mutation/persistence and currentness belong to the existing federation owner.
 
 use crate::engram_host_adapter::EngramBudgetClock;
-use crate::federation_identity::{
-    FederationHostIdentity, FederationMembershipState, FederationRole, FederationSessionIdentity,
-    validate_federation_reference,
-};
 use crate::federation_link::federation_stale_link;
 use crate::federation_mailbox::federation_mailbox_root_locked;
-use crate::federation_mutations::FederationMutationContext;
 use crate::federation_prompt::policy_current::{
     federation_prompt_creation_replay, federation_prompt_target_placement_locked,
 };
-use crate::federation_registry::federation_next_generation;
+use crate::federation_registry::{
+    FederationHostIdentity, FederationMembershipState, FederationMutationContext, FederationRole,
+    FederationSessionIdentity, federation_next_generation, validate_federation_reference,
+};
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -1,11 +1,13 @@
 // Owns named onboarding outcomes and their captured verification basis.
 // Does not run probes, provision hosts or activate membership. New O1 module,
-// composed beside federation_registry.rs rather than split from another file.
+// composed beside the registry (src/federation_registry/registry.rs) rather
+// than split from another file.
 
-use crate::federation_identity::{FederationPeerSnapshot, FederationRole};
 use crate::federation_image_identity::FederationImageObservation;
 use crate::federation_onboarding::store::validate_federation_probe_id;
-use crate::federation_registry::FederationVerificationChecks;
+use crate::federation_registry::{
+    FederationPeerSnapshot, FederationRole, FederationVerificationChecks,
+};
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

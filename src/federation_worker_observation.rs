@@ -2,8 +2,7 @@
 // Does not schedule retries, clear quarantine, persist state or grant authority.
 
 use crate::federation_basis::FederationTransportBasis;
-use crate::federation_identity::FederationPeerSnapshot;
-use crate::federation_registry::FederationPeerRecord;
+use crate::federation_registry::{FederationPeerRecord, FederationPeerSnapshot};
 use crate::federation_ssh_diagnostics::FederationSshDiagnostics;
 use crate::state::AppState;
 use serde_json::{Value, json};

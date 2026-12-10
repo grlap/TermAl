@@ -3,9 +3,6 @@
 
 use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole,
-};
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
 use crate::federation_mailbox::bridge::mailbox_reference_handle;
 use crate::federation_mailbox::identity::federation_mailbox_central_locked;
@@ -15,8 +12,9 @@ use crate::federation_mailbox::protocol::{
 use crate::federation_native_binding_proof::{
     FederationNativeBindingProof, FederationNativeBindingRequest,
 };
-use crate::federation_placement::{
-    FederationPlacement, FederationPlacementState, federation_mailbox_placement_authority,
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationPlacement,
+    FederationPlacementState, FederationRole, federation_mailbox_placement_authority,
 };
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::federation_runtime::FederationPeerHandle;

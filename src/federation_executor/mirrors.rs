@@ -19,7 +19,7 @@ use crate::federation_mailbox::{
     FederationMailboxAdmission, FederationMailboxBinding, federation_mailbox_central_checked,
     federation_mailbox_remote_in_domain,
 };
-use crate::federation_placement::federation_placement_authority;
+use crate::federation_registry::federation_placement_authority;
 use crate::mailboxes::{
     MailboxStore, MailboxStoreError, MailboxStoreErrorKind, begin_mailbox_write,
     mailbox_store_error,

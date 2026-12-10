@@ -3,9 +3,8 @@
 // Fixed typed serialization distinguishes absent metadata from empty strings.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
 use crate::federation_mailbox::FederationMailboxBinding;
-use crate::federation_placement::federation_placement_authority;
+use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, federation_placement_authority};
 use crate::mailboxes::{
     MailboxAppendInput, MailboxStore, MailboxStoreErrorKind, begin_mailbox_write,
     mailbox_api_error, mailbox_store_error, validate_mailbox_append_input,

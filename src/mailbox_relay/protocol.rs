@@ -3,7 +3,7 @@
 
 use crate::delegations::reserved_delegation_review_message;
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_identity::{
+use crate::federation_registry::{
     FederationHostIdentity, FederationPeerSnapshot, validate_federation_reference,
 };
 use crate::mailbox_test_request::{MailboxTestPayload, validate_mailbox_test_payload};

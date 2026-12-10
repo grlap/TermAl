@@ -2,7 +2,6 @@
 // Does not expose local APIs or accept commands/prompts. New O1 routes composed
 // into federation_listener.rs before its pair/authority/lease middleware.
 
-use crate::federation_identity::FederationRole;
 use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationLinkLease, federation_stale_link,
 };
@@ -15,7 +14,7 @@ use crate::federation_onboarding::protocol::{
 };
 use crate::federation_onboarding::record::FederationEngramOnboardingOutcome;
 use crate::federation_onboarding::store::validate_federation_probe_id;
-use crate::federation_registry::FEDERATION_PROFILE_SCHEMA_VERSION;
+use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationRole};
 use crate::federation_rpc::{
     FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
 };

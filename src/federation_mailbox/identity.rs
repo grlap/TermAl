@@ -2,10 +2,6 @@
 // Does not mutate placements, register participants or perform I/O. Split from
 // directory.rs for the central mailbox protocol.
 
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot, FederationRole,
-    FederationSettings,
-};
 use crate::federation_mailbox::alias::{
     federation_mailbox_alias_basis_locked, federation_mailbox_alias_row,
     select_federation_mailbox_alias,
@@ -15,11 +11,11 @@ use crate::federation_mailbox::protocol::{
     FederationMailboxBinding, FederationMailboxParticipant, federation_mailbox_display_name,
     federation_mailbox_root_locked,
 };
-use crate::federation_placement::{
-    FederationPlacementState, federation_mailbox_placement_authority,
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot,
+    FederationPlacementState, FederationRole, FederationSettings, FederationState,
+    federation_mailbox_placement_authority, federation_snapshot_locked,
 };
-use crate::federation_registry::FederationState;
-use crate::federation_snapshots::federation_snapshot_locked;
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;

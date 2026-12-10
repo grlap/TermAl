@@ -2,7 +2,7 @@
 // authority or retains a database snapshot between requests.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_identity::FederationRole;
+use crate::federation_registry::FederationRole;
 use crate::output_encoding::Json;
 use axum::http::StatusCode;
 use axum::response::Response;

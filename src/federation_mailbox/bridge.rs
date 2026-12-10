@@ -6,7 +6,6 @@ use crate::delegation_mcp::{
     TermalDelegationApiError, TermalDelegationMcpBridge, delegation_child_session_ids,
     is_root_peer_session, required_path_identifier,
 };
-use crate::federation_identity::FederationHostIdentity;
 use crate::federation_mailbox::alias::{
     FederationMailboxAlias, FederationMailboxAliasBasis, FederationMailboxAliasRow,
     select_federation_mailbox_alias,
@@ -15,6 +14,7 @@ use crate::federation_mailbox::participation::{
     FederationMailboxDirectorySnapshot, FederationMailboxUnavailableHost,
 };
 use crate::federation_mailbox::protocol::FederationMailboxParticipant;
+use crate::federation_registry::FederationHostIdentity;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::HashSet;

@@ -6,7 +6,6 @@ use crate::federation_delivery::{
     FederationDelivery, FederationDeliveryTerminal, FederationDeliveryTerminalState,
     settle_routing_only_mailbox_delivery,
 };
-use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::alias::federation_mailbox_alias_basis_locked;
 use crate::federation_mailbox::authority::FederationMailboxAuthority;
@@ -21,6 +20,7 @@ use crate::federation_mailbox::protocol::{
     FederationMailboxParticipant, FederationMailboxRequest, FederationMailboxResponse,
     federation_mailbox_protocol,
 };
+use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationHostIdentity};
 use crate::mailboxes::{
     MailboxAppendResult, MailboxMessage, mailbox_api_error,
     mailbox_current_status_summary_with_cause,

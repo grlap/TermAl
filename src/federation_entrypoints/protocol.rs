@@ -2,13 +2,12 @@
 // The native token is a recreation fence, never an agent or proxy identity.
 
 use crate::engram_host_adapter::sha256_hex;
-use crate::federation_identity::{
-    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot, FederationRole,
-    FederationSettings, validate_federation_reference,
-};
 use crate::federation_mailbox::{FederationMailboxBinding, FederationMailboxParticipant};
-use crate::federation_placement::{FederationPlacement, FederationPlacementState};
-use crate::federation_registry::FederationState;
+use crate::federation_registry::{
+    FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot,
+    FederationPlacement, FederationPlacementState, FederationRole, FederationSettings,
+    FederationState, validate_federation_reference,
+};
 use crate::federation_runtime::FederationPeerHandle;
 use crate::persist_federation_image::federation_committed_image_matches;
 use crate::persisted_state::PersistedSessionRecord;

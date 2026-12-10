@@ -1,7 +1,7 @@
 // Owns federation wire envelopes and their asserted-identity comparisons.
 // Does not select peers or grant authority. Split from federation_link.rs.
 
-use crate::federation_identity::{
+use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot,
 };
 use crate::wire::ApiError;
