@@ -1,0 +1,29 @@
+{
+  "id": "01a2606f-8682-7153-8965-6e94712b0f8b",
+  "external_ref": null,
+  "title": "Central loses the Windows B native route again while Engram FULL awaits its result",
+  "outcome": "Restore the existing authenticated Central–Windows B route and recover the exact Engram FULL result or a host-confirmed disposition for the existing run. Record the underlying name-resolution or host availability failure with evidence.",
+  "acceptance": [
+    "Central resolves the currently configured Windows B endpoint and reads the exact native Engram runner registration over the existing authenticated link, or records the specific operator-visible condition that prevents recovery.",
+    "The original Engram FULL run test-9512fb80-2b1b-4903-80b3-3d7efb561196 is reconciled with a host-recorded verdict and verification disposition, or a typed host read proves the precise remaining blocker. No duplicate run is required."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "federation",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
