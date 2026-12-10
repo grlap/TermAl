@@ -36,9 +36,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
 
-#[path = "../engram_evaluation_checkpoint.rs"]
-mod engram_evaluation_checkpoint;
-pub(crate) use engram_evaluation_checkpoint::*;
+// evaluation_checkpoint was src/engram_evaluation_checkpoint.rs.
+mod evaluation_checkpoint;
+pub(crate) use evaluation_checkpoint::*;
 
 pub(crate) const ACCEPTANCE_SOURCE_ID_MAX_BYTES: usize = 1_048_576;
 pub(crate) const ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES: usize = 2_113_536;
