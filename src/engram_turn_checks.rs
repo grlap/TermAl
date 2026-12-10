@@ -8,8 +8,6 @@ use crate::claude_outstanding_work::{
     claude_exclude_observation, claude_observation_disposition,
 };
 use crate::engram_batch_binds::{engram_launch_batch_members, engram_launch_needs_held_read};
-#[cfg(test)]
-use crate::engram_build_checks::{EngramBuildDiagnostic, engram_build_toolchain_command};
 use crate::engram_carried_checks::{
     ENGRAM_CHECK_CREDIT_LINE_MAX_BYTES, ENGRAM_CHECK_CREDIT_LINE_PREFIX,
     ENGRAM_LAUNCH_DROP_ASSOCIATION, EngramLaunchDisposition, EngramWriterAct,
@@ -20,6 +18,10 @@ use crate::engram_carried_checks::{
     engram_launch_disposition, engram_launcher_words, engram_note_observed_launch_location,
     engram_note_unmatched_launch, engram_retire_changed_check,
 };
+use crate::engram_check::engram_launcher_output_ran_no_stage;
+use crate::engram_check::engram_unsupported_focused_line_in;
+#[cfg(test)]
+use crate::engram_check::{EngramBuildDiagnostic, engram_build_toolchain_command};
 use crate::engram_check::{
     EngramCheckCommand, EngramCheckTarget, EngramCommandExit, EngramShellDialect, EngramShellMove,
     engram_check_command, engram_check_command_in, engram_check_command_like,
@@ -29,6 +31,10 @@ use crate::engram_check::{
     engram_settle_shell_move, engram_shell_move, engram_shell_position,
     engram_unwrap_shell_command, engram_worktree_root, engram_worktree_root_path,
     engram_wrapper_sets_directory,
+};
+use crate::engram_check::{
+    EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
+    engram_uncredited_test_line,
 };
 #[cfg(test)]
 use crate::engram_check::{engram_cargo_toolchain_selector, engram_toolchain_label};
@@ -45,18 +51,12 @@ use crate::engram_declared_tests::{
 use crate::engram_declared_tests::{
     EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
 };
-use crate::engram_focused_node_checks::engram_unsupported_focused_line_in;
 use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramExecutionOutcome, EngramExecutionSourceBasis,
     EngramSessionState, sha256_hex,
 };
-use crate::engram_launcher_stages::engram_launcher_output_ran_no_stage;
 use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locked};
-use crate::engram_one_call::{
-    EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
-    engram_uncredited_test_line,
-};
 use crate::engram_reported_ends::{
     engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
     engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,

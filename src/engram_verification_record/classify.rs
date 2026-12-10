@@ -5,12 +5,12 @@
 // (src/engram_check/recognition.rs). New file, split from
 // engram_verification_record.rs.
 
-use crate::engram_build_checks::engram_is_build_command;
+use crate::engram_check::engram_is_build_command;
+use crate::engram_check::engram_is_direct_vitest_run;
+use crate::engram_check::engram_launcher_test_stages;
 use crate::engram_check::{
     EngramCheckCommand, EngramShellDialect, engram_is_test_command, engram_program_name,
 };
-use crate::engram_focused_node_checks::engram_is_direct_vitest_run;
-use crate::engram_launcher_stages::engram_launcher_test_stages;
 use crate::engram_turn_checks::EngramVerificationKind;
 use crate::engram_verification_record::body::{
     ENGRAM_VERIFICATION_RECORD_MAX_COUNTS, EngramVerificationRecordCheckKind,

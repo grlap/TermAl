@@ -1,5 +1,5 @@
 // Owns the tests of crediting a foreground focused launcher run
-// (src/engram_launcher_stages.rs, engram_launcher_focused_record_passed): a
+// (src/engram_check/launcher_stages.rs, engram_launcher_focused_record_passed): a
 // captured passing focused run is credited from its own results.json, and the
 // controls that are not: no counts, zero passed, any failed, a missing,
 // unreadable, network or other run's record, counts only in the summary text,

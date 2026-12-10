@@ -4,12 +4,13 @@
 // New module beside observation.rs.
 
 use crate::engram_carried_checks::{EngramLaunchDisposition, engram_launch_disposition};
+use crate::engram_check::engram_check_command_outcome;
+use crate::engram_check::engram_is_focused_node_check;
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_check_command, engram_check_command_like,
     engram_check_result_lines,
 };
 use crate::engram_declared_tests::EngramDeclaredBinding;
-use crate::engram_focused_node_checks::engram_is_focused_node_check;
 use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig, EngramControlRequest,
@@ -20,7 +21,6 @@ use crate::engram_named_root::{EngramNamedRootState, EngramRootCapture, EngramSo
 use crate::engram_observation_source::{
     engram_observation_same_source, engram_observation_source_formats_match,
 };
-use crate::engram_one_call::engram_check_command_outcome;
 use crate::engram_source::{
     EngramInterTurnOccurrence, EngramMeasuredBaseline, EngramMeasuredSighting,
     EngramObservationInterval, EngramObservationPolicyBasis, EngramObservationRootBasis,

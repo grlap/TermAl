@@ -27,6 +27,7 @@ use crate::engram_check::{
     EngramShellMove, engram_canonical_path_key, engram_exact_path_key, engram_msys_drive_path,
     engram_network_path, engram_shell_move,
 };
+use crate::engram_check::{engram_one_call_offered_up_front, engram_one_call_reads};
 use crate::engram_host_adapter::{
     ENGRAM_MAX_CALL_TIMEOUT_MS, ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT,
     EngramAuthorityStoreKey, EngramBindingTarget, EngramExecutionSourceBasis, EngramSessionState,
@@ -42,7 +43,6 @@ use crate::engram_named_root::{
     engram_root_pass_attempt_text, engram_root_retirement_for_state, engram_work_naming_change,
     mark_stale_other_claim_holders_unheld_locked,
 };
-use crate::engram_one_call::{engram_one_call_offered_up_front, engram_one_call_reads};
 use crate::engram_retained_run_settlement::engram_retained_runs_notice_locked;
 use crate::engram_root_authority::{
     EngramAuthorityPhase, EngramNamingReadContext, EngramRootEvidenceUncertainty,
@@ -1209,7 +1209,7 @@ pub(crate) struct EngramControlSourceRootCard {
 }
 
 /// The one-call form of `test` as a remedy clause, with the directory left to
-/// the agent (`engram_one_call_template` in src/engram_one_call.rs). The test
+/// the agent (`engram_one_call_template` in src/engram_check/one_call.rs). The test
 /// stands alone: one with anything after it is no one-call line, and its exit
 /// status could not say it passed. On Windows DIR is written as Windows names
 /// it (`ENGRAM_ONE_CALL_DIR_SPELLING`).
@@ -1236,7 +1236,7 @@ pub(crate) const ENGRAM_ONE_CALL_DIR_SPELLING: &str = if cfg!(windows) {
 /// no credit whether or not it finishes: that is when a missing name costs
 /// something. `template` is the test to name in the one-call form, when the
 /// form could carry it (`engram_one_call_template`). Left for a test that gets
-/// no check by `engram_uncredited_test_line` in src/engram_one_call.rs.
+/// no check by `engram_uncredited_test_line` in src/engram_check/one_call.rs.
 pub(crate) fn engram_source_root_withheld_line(
     ran_in: &FsPath,
     measured_in: &str,
@@ -1329,7 +1329,7 @@ pub(crate) struct EngramRemedyFacts<'test> {
 /// another project, so its remedy is offered only for the case it was meant
 /// here. Which line a test that gets no check leaves, and with which
 /// `reason`, is decided by `engram_uncredited_test_line` in
-/// src/engram_one_call.rs.
+/// src/engram_check/one_call.rs.
 pub(crate) fn engram_source_root_unconfirmed_line(
     measured_in: &str,
     reason: EngramUnconfirmedReason<'_>,

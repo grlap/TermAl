@@ -15,14 +15,14 @@
 // `engram_carried_checks.rs`), the bounded record read it shares with that
 // (`engram_read_launcher_record`), or whether a check's result lines show
 // passing tests (`engram_check_showed_passing_tests` in
-// `engram_check/recognition.rs`). New module: the rule was a list of the two
-// names in `engram_check/recognition.rs`, which held for TermAl's launcher
+// `recognition.rs`). New module: the rule was a list of the two
+// names in `recognition.rs`, which held for TermAl's launcher
 // only.
 
 use crate::engram_carried_checks::engram_read_launcher_record;
+use crate::engram_check::paths::engram_network_path;
 #[cfg(test)]
-use crate::engram_check::EngramCheckCommand;
-use crate::engram_check::engram_network_path;
+use crate::engram_check::recognition::EngramCheckCommand;
 use serde_json::Value;
 use std::path::Path as FsPath;
 

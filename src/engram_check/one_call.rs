@@ -7,7 +7,7 @@
 // exit is its test's own (`engram_check_exit_is_the_tests`), which decides
 // the outcome its end may claim (`engram_check_command_outcome`) and what
 // its evidence says of that exit (`engram_check_summary` and
-// `engram_check_refs` in `engram_check/recognition.rs` ask it), the near
+// `engram_check_refs` in `recognition.rs` ask it), the near
 // misses of a test run after another command on its line, after the form's
 // `pushd` with something the form does not take, or in the form but for its
 // DIR, written in Git Bash's spelling of a drive (`engram_embedded_test`,
@@ -15,26 +15,28 @@
 // recognised test that gets no check leaves for the agent, with which remedy
 // (`engram_uncredited_test_line`). Does not own the recognition of a plain
 // test line or the wording of a check's evidence
-// (`engram_check/recognition.rs`), where a check is credited
-// (`engram_check_worktree_from` in `engram_check/paths.rs`), the wording of
+// (`recognition.rs`), where a check is credited
+// (`engram_check_worktree_from` in `paths.rs`), the wording of
 // the host lines (`engram_source/roots.rs`), or the check lifecycle
 // (`engram_turn_checks.rs`). New module: the choice of host line for a test
 // that gets no check, formerly inline in `note_engram_command_started`
 // (`engram_turn_checks.rs`), now lives here with the form's new grammar,
 // outcome rule and near misses, which would otherwise have grown
-// `engram_check/recognition.rs`.
+// `recognition.rs`.
 
 use crate::engram_carried_checks::engram_launcher_words;
-use crate::engram_check::{
-    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command,
-    engram_check_line, engram_check_outcome, engram_exact_path_key, engram_has_unquoted_expression,
-    engram_is_msys_drive_path, engram_is_result_line, engram_launcher_stage_line,
-    engram_msys_drive_path, engram_network_path, engram_plain_check_command,
-    engram_resolve_shell_move, engram_truncate_utf8, engram_unwrap_shell_command,
+use crate::engram_check::launcher_stages::engram_launcher_verdict;
+use crate::engram_check::paths::{
+    engram_exact_path_key, engram_has_unquoted_expression, engram_is_msys_drive_path,
+    engram_msys_drive_path, engram_network_path, engram_resolve_shell_move,
     engram_worktree_root_path,
 };
+use crate::engram_check::recognition::{
+    EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command,
+    engram_check_line, engram_check_outcome, engram_is_result_line, engram_launcher_stage_line,
+    engram_plain_check_command, engram_truncate_utf8, engram_unwrap_shell_command,
+};
 use crate::engram_host_adapter::EngramExecutionOutcome;
-use crate::engram_launcher_stages::engram_launcher_verdict;
 use crate::engram_source::{
     EngramRemedyFacts, EngramUnconfirmedReason, engram_source_root_display,
     engram_source_root_unconfirmed_line, engram_source_root_withheld_line,

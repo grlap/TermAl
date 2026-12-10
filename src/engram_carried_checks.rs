@@ -5,19 +5,17 @@
 
 use crate::claude::claude_bash_command_preserves_carried_checks;
 use crate::claude_outstanding_work::ClaudeHazardCause;
+use crate::engram_check::engram_one_call_prefix;
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_check_fingerprint, engram_network_path,
     engram_path_key, engram_program_name, engram_shell_words, engram_truncate_utf8,
 };
+#[cfg(test)]
+use crate::engram_check::{engram_launcher_record_ran_no_stage, engram_launcher_test_stages};
 use crate::engram_claude_interference::engram_interference_tick;
 #[cfg(test)]
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_host_adapter::sha256_hex;
-#[cfg(test)]
-use crate::engram_launcher_stages::{
-    engram_launcher_record_ran_no_stage, engram_launcher_test_stages,
-};
-use crate::engram_one_call::engram_one_call_prefix;
 use crate::engram_reported_ends::engram_reported_end_lost_to_restart_line;
 #[cfg(test)]
 use crate::engram_source::EngramSourceId;

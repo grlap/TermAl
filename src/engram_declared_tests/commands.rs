@@ -15,6 +15,7 @@
 // (`engram_turn_checks.rs`). New module: the declared route is kept apart
 // from the built-in recognition rather than growing it.
 
+use crate::engram_check::engram_one_call_prefix;
 use crate::engram_check::{
     EngramCheckCommand, EngramCheckTarget, EngramShellDialect, engram_canonical_path,
     engram_check_command, engram_check_worktree_from, engram_collapse_whitespace,
@@ -23,7 +24,6 @@ use crate::engram_check::{
 };
 use crate::engram_declared_tests::trx::engram_artifact_start_image;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_one_call::engram_one_call_prefix;
 use crate::engram_turn_checks::EngramVerificationKind;
 use crate::project_environment::project_environment_name;
 #[cfg(test)]

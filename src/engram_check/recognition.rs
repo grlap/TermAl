@@ -10,13 +10,13 @@
 
 use crate::acp::acp_kimi_tool_output_text;
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::engram_build_checks::engram_is_build_command;
-use crate::engram_check::paths::engram_network_path;
-use crate::engram_focused_node_checks::{engram_focused_node_words, engram_is_direct_vitest_run};
-use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram_check::build::engram_is_build_command;
+use crate::engram_check::focused_node::{engram_focused_node_words, engram_is_direct_vitest_run};
 #[cfg(test)]
-use crate::engram_one_call::engram_check_exit_is_the_tests;
-use crate::engram_one_call::engram_one_call_prefix;
+use crate::engram_check::one_call::engram_check_exit_is_the_tests;
+use crate::engram_check::one_call::engram_one_call_prefix;
+use crate::engram_check::paths::engram_network_path;
+use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
 #[cfg(test)]
 use crate::engram_turn_checks::ENGRAM_CHECK_SUMMARY_MAX_BYTES;
 use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, EngramVerificationKind};

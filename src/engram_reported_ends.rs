@@ -25,30 +25,26 @@
 
 use crate::capture_lifetime::CaptureLifetime;
 use crate::claude_outstanding_work::EngramObservationProvenance;
-#[cfg(test)]
-use crate::engram_build_checks::engram_pipe_rejection;
-use crate::engram_build_checks::{
-    EngramBuildDiagnostic, EngramBuildRejection, engram_build_completion,
-};
 use crate::engram_carried_checks::{
     ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, engram_carry_refusal,
     engram_launcher_words, engram_new_carried_check, engram_push_carried_check,
 };
+#[cfg(test)]
+use crate::engram_check::engram_focused_stage_line_missing;
+#[cfg(test)]
+use crate::engram_check::engram_pipe_rejection;
+use crate::engram_check::{EngramBuildDiagnostic, EngramBuildRejection, engram_build_completion};
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_check_command_like, engram_check_fingerprint,
     engram_check_result_lines, engram_check_showed_passing_tests, engram_path_key,
 };
-use crate::engram_claude_interference::engram_interference_tick;
-use crate::engram_declared_tests::engram_declared_result;
-use crate::engram_focused_node_checks::{
-    engram_focused_node_completion, engram_is_focused_node_check,
-};
-use crate::engram_host_adapter::EngramSessionState;
-#[cfg(test)]
-use crate::engram_launcher_stages::engram_focused_stage_line_missing;
-use crate::engram_launcher_stages::{
+use crate::engram_check::{engram_focused_node_completion, engram_is_focused_node_check};
+use crate::engram_check::{
     engram_launcher_output_ran_no_stage, engram_launcher_output_test_stages,
 };
+use crate::engram_claude_interference::engram_interference_tick;
+use crate::engram_declared_tests::engram_declared_result;
+use crate::engram_host_adapter::EngramSessionState;
 use crate::engram_named_root::EngramRootCapture;
 use crate::engram_turn_checks::{
     EngramBasisCapture, EngramCapture, EngramTurnCheck, EngramTurnCheckEnd, EngramVerificationKind,

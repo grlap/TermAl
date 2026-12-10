@@ -2,17 +2,17 @@
 // and feedback. Registered record policy, launcher validation and the
 // lifecycle's source/grant fences own admission; only Node TAP/spec is counted here.
 
-use crate::engram_build_checks::{
+use crate::engram_check::build::{
     EngramBuildDiagnostic, EngramBuildRejection, engram_pipe_rejection,
     engram_validated_focused_stage_result,
 };
-use crate::engram_check::{
+use crate::engram_check::one_call::engram_one_call_prefix;
+use crate::engram_check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command_in,
     engram_focused_launch_dialect, engram_focused_launch_env_prefix_len, engram_focused_launcher,
     engram_focused_launcher_words, engram_has_unquoted_line_break, engram_is_test_command,
     engram_program_name, engram_shell_word_spans_as, engram_unwrap_shell_command,
 };
-use crate::engram_one_call::engram_one_call_prefix;
 use crate::engram_turn_checks::{EngramTurnCheck, EngramVerificationKind};
 use crate::engram_verification_record::{
     EngramVerificationRecordCheckKind, EngramVerificationRecordMode,

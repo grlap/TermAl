@@ -1,5 +1,5 @@
 // Owns the tests of the one-call form, `pushd "DIR" && TEST`
-// (src/engram_one_call.rs): which lines are that form and which are not,
+// (src/engram_check/one_call.rs): which lines are that form and which are not,
 // including every shape a review found that could credit a test to a
 // directory it did not run in; the check it starts, credited to DIR wherever
 // the shell was, and what it does to the presumed shell and the worktrees it
