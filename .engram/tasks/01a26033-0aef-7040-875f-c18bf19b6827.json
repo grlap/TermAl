@@ -1,0 +1,28 @@
+{
+  "id": "01a26033-0aef-7040-875f-c18bf19b6827",
+  "external_ref": null,
+  "title": "Make the host architecture §5.1 module table consistent with its historical baseline",
+  "outcome": "Clarify the source revision represented by paths and symbols in docs/features/host-architecture.md §5.1. Preserve the historical analysis and identify any current aliases separately.",
+  "acceptance": [
+    "Section 5.1 uses the historical 28e9ed5 paths and symbol names consistently, or explicitly labels current paths and clarifies which historical constructs survive. The table no longer mixes revisions without identifying them."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "architecture",
+    "documentation",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

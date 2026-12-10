@@ -1,0 +1,29 @@
+{
+  "id": "01a26033-0b0c-77e2-bd2d-3e394a5809e4",
+  "external_ref": null,
+  "title": "Reduce duplicate export maintenance for the host adapter work-session module",
+  "outcome": "When reorganizing the work-session responsibilities, simplify how supported in-crate callers reach them. Preserve the current visibility and platform behavior relied on by those callers.",
+  "acceptance": [
+    "The host adapter has a clear ownership and import structure that reduces duplicate export maintenance when work-session users change.",
+    "The affected production and test call sites still compile across their supported platform and cfg gates, and behavior stays the same."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "engram",
+    "refactor",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

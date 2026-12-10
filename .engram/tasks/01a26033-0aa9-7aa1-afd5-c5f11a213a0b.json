@@ -1,0 +1,29 @@
+{
+  "id": "01a26033-0aa9-7aa1-afd5-c5f11a213a0b",
+  "external_ref": null,
+  "title": "Correct stale Engram host adapter and test-suite references in source comments",
+  "outcome": "Bring the reported source comments into line with the current code and test ownership. Remove stale claims about the retired turn-gated workflow and obsolete tracker references on the reported lines. Preserve historical provenance where it is useful and describes actual history.",
+  "acceptance": [
+    "The five reported source and test comments accurately identify current owners or explicitly describe historical behavior. The transport test header points to the existing doctor deadline tests and accurately describes shared fixture ownership.",
+    "The reported stale tracker references are removed or replaced by durable provenance. The correction changes comments only."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "documentation",
+    "engram",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
