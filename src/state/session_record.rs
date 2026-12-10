@@ -12,12 +12,12 @@ use crate::claude_outstanding_work::ClaudeOutstandingWork;
 use crate::claude_runtime_turns::{UnassignedClaudeObservation, UnmediatedClaudeTurn};
 use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
 use crate::coordination_instructions::SessionRoleNoticeState;
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramSessionState,
 };
 use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_source::EngramPendingNamingSelection;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::EngramRuntimeObservedTurn;
 use crate::federation_mailbox::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;

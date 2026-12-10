@@ -175,7 +175,7 @@ private scope, not the crate's.
 | `engram_turn_checks.rs` | 1,736 | Check lifecycle, overlap, report layout |
 | `engram_carried_checks.rs` | 1,646 | Background and detached gates carried past their turn |
 | `engram_queued_admission.rs` | 1,181 | Retained bind and evaluate on queued prompts |
-| `engram_check/paths.rs`, `engram_check/recognition.rs`, `engram_write_places.rs`, `engram_check/one_call.rs`, `engram_check/toolchain.rs` | 3,056 | Which commands are tests, where they ran, where they may write |
+| `engram_check_paths.rs`, `engram_check_recognition.rs`, `engram_write_places.rs`, `engram_one_call.rs`, `engram_check_toolchain.rs` | 3,056 | Which commands are tests, where they ran, where they may write |
 | `engram_turn_observations.rs` | 664 | Source basis at begin and close, report fallback |
 | `engram_mcp_config.rs`, `codex_engram_bootstrap.rs` | 830 | Engram MCP composition, orientation read |
 | `engram_control_transport.rs` | 461 | The control sidecar process per session |
@@ -232,7 +232,7 @@ next feature. It added one module and its tests, and to work it also had to
 change twelve existing source files: the last two call sites above
 (`workspace_watch.rs`, `test_runs.rs`); the checkpoint in
 `engram_host_adapter.rs`; `engram_turn_checks.rs`,
-`engram_check/recognition.rs` and `engram_source_roots.rs`; and
+`engram_check_recognition.rs` and `engram_source_roots.rs`; and
 `persisted_state.rs`, `session/crud.rs`, `session/lifecycle.rs`, `state.rs`,
 `app_boot.rs` and `main.rs` for its state, its reset and its lock.
 
@@ -885,7 +885,7 @@ Names are provisional. Each row is a module under one `engram_host` parent.
 | `transport` | The control sidecar per session; the CLI runner and its lock retry; wire types and typed errors | From `engram_host_adapter.rs`: the wire types (`EngramControlRequest` through the receipts), `EngramTransportError`, the `EngramControlTransport` trait, the CLI runners (`run_engram_json_command`, `run_engram_cli_command` and their lock retry), `EngramProcessTree` and `EngramHostAdapter`. All of `engram_control_transport.rs` |
 | `admission` | Bind, evaluate, begin; the pending dispatch; retained intents on queued prompts; work-binding reads; backoff and the circuit breaker | `prepare_engram_turn_delivery_off_lock`, `finish_engram_dispatch_record`, the bind and evaluate functions, `engram_queued_admission.rs`, `engram_work_binding_refresh.rs`, `engram_held_claims.rs` |
 | `source_root` | Named roots: validation, the selection per work and store, generations, host lines about roots; the named-root binding to Engram (target, section 5.4) | `engram_source_roots.rs` |
-| `verification` | Checks and carried checks; recognition, places and toolchain; the source basis at begin and close; the report, its cache and fallback; the checkpoint | `engram_turn_checks.rs`, `engram_check/`, `engram_write_places.rs`, `engram_carried_checks.rs`, `engram_turn_observations.rs`, `checkpoint_engram_turn_off_lock` and `finish_engram_checkpoint_record` |
+| `verification` | Checks and carried checks; recognition, places and toolchain; the source basis at begin and close; the report, its cache and fallback; the checkpoint | `engram_turn_checks/lifecycle.rs`, `engram_check/`, `engram_turn_checks/write_places.rs`, `engram_turn_checks/carried.rs`, `engram_turn_observations.rs`, `checkpoint_engram_turn_off_lock` and `finish_engram_checkpoint_record` |
 | `recovery` | Boot recovery, uncertain grants, absence inspection | the boot-recovery functions, `engram_session_reconciliation.rs` |
 | `settings` | Project and host settings, readiness and audit, the settings-transition fence | From `engram_host_adapter.rs`: `EngramProjectSettings`, the enablement and path validation, and the doctor and diagnostic runners (`run_engram_doctor_result_within`, `run_engram_diagnostic_within` and their output readers). `engram_readiness.rs`. The Engram parts of `session/crud.rs` |
 | `context` | Engram MCP composition, the orientation read | `engram_mcp_config.rs`, `codex_engram_bootstrap.rs` |
@@ -1520,7 +1520,7 @@ These claims are pinned by `scripts/test-launcher.mjs::recoverRun`,
 interrupted, and only the owner notifies, once”, “recover keeps a terminal
 result the worker saved after recovery first read the run”, and the
 failed-write/notification tests.
-`src/engram_carried_checks.rs::engram_read_carried_run` independently refuses
+`src/engram_turn_checks/carried.rs::engram_read_carried_run` independently refuses
 `interrupted=true`: the recovered run supplies neither passed-test nor
 ordinary failed-test evidence. See [the test launcher guide](../test.md).
 
@@ -1531,7 +1531,7 @@ recognition, source, environment, authority and interference evidence. It owns
 carry/drop policy, unmatched-launch ambiguity, artifact attribution and
 expiry. The generic execution component owns none of those Engram decisions.
 
-Preserve the current fences in `src/engram_turn_checks.rs`:
+Preserve the current fences in `src/engram_turn_checks/lifecycle.rs`:
 `EngramTurnCheck::open_to_writes` stays true until BOTH start and end captures
 are ready; pre-existing writable sessions, other running commands, late naming
 and unknown worktrees matter; `engram_merge_live_overlaps` reconciles marks

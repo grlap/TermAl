@@ -18,7 +18,7 @@
 // is among those re-exported by name.
 //
 // The built-in recognition is not here; it is in src/engram_check/. The
-// check lifecycle that calls in here is in src/engram_turn_checks.rs.
+// check lifecycle that calls in here is in src/engram_turn_checks/lifecycle.rs.
 //
 // The children were modules of src/: engram_declared_tests.rs,
 // engram_trx_artifact.rs, engram_dart_artifact.rs and

@@ -10,34 +10,34 @@
 //!
 //! Does not own the checks, their captures, the overlap marking, the carried
 //! facts or observation delivery: those stay in the modules
-//! `engram_turn_checks.rs`, `engram_carried_checks.rs`, `engram_reported_ends.rs`,
+//! `lifecycle.rs`, `carried.rs`, `reported_ends.rs`,
 //! `engram_check/recognition.rs`, `engram_check/launcher_stages.rs` and
 //! `engram_check/one_call.rs`, which only the
 //! component and this facade name. Source roots, ordinary dispatch and
 //! project settings keep their own entry points.
 use crate::claude_outstanding_work::{ClaudeHazardCause, EngramObservationProvenance};
-use crate::engram_carried_checks::{
-    EngramCarriedLaunchMarker, EngramLaunchDisposition, EngramWriterAct,
-    engram_carried_checks_association_reset_lines, engram_carried_lost_to_restart_line,
-    engram_check_is_launcher_full, engram_git_run_directory, engram_is_simple_full_launcher,
-    engram_launch_disposition, engram_launcher_words, engram_parse_time,
-};
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_acp_command_exit, engram_check_command,
     engram_check_fingerprint, engram_claude_command_exit, engram_codex_command_exit,
     engram_normalized_check_fingerprint, engram_observed_focused_launch,
 };
-use crate::engram_claude_interference::{
+use crate::engram_source::apply_engram_named_root_selection_locked;
+use crate::engram_turn_checks::carried::{
+    EngramCarriedLaunchMarker, EngramLaunchDisposition, EngramWriterAct,
+    engram_carried_checks_association_reset_lines, engram_carried_lost_to_restart_line,
+    engram_check_is_launcher_full, engram_git_run_directory, engram_is_simple_full_launcher,
+    engram_launch_disposition, engram_launcher_words, engram_parse_time,
+};
+use crate::engram_turn_checks::claude_interference::{
     engram_claude_current_restriction, engram_interference_tick, engram_reconcile_claude_work,
     engram_reconcile_orphaned_claude_work,
 };
-use crate::engram_reported_ends::{
-    engram_close_reported_end_carries, engram_take_stranded_reported_ends,
-};
-use crate::engram_source::apply_engram_named_root_selection_locked;
-use crate::engram_turn_checks::{
+use crate::engram_turn_checks::lifecycle::{
     engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_note_turn_started,
     engram_publish_check_notice, engram_session_worktree, engram_turn_named_root_key,
+};
+use crate::engram_turn_checks::reported_ends::{
+    engram_close_reported_end_carries, engram_take_stranded_reported_ends,
 };
 use crate::engram_unadmitted::start_ordinary_runtime_observation;
 use crate::session::{AcpAgent, RuntimeToken};
@@ -255,7 +255,7 @@ impl EngramHost<'_> {
     }
 
     /// The next instant of the interference clock
-    /// (`engram_claude_interference.rs`).
+    /// (`claude_interference.rs`).
     pub(crate) fn interference_tick() -> u64 {
         engram_interference_tick()
     }

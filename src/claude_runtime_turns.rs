@@ -25,11 +25,11 @@ use crate::claude_turn_ownership::{
     ClaudeFrameOwnership, ClaudeResultOwner, ClaudeTurnOwnership, ClaudeUnownedCause,
     lock_claude_turn_ownership,
 };
-use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::engram_source::{
     EngramObservedTurnOutcome, apply_engram_named_root_selection_locked,
     finish_engram_named_root_selection_locked,
 };
+use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
 use crate::engram_unadmitted::{
     EngramRuntimeClosingScope, adopt_runtime_observation, ordinary_runtime_observation_enabled,
     runtime_observation_opening_root,

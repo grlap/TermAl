@@ -23,7 +23,7 @@
 //
 // Does not own: which turn a frame belongs to (`claude_turn_ownership.rs`)
 // or which root tool use launched a subagent (`claude_frame_router.rs`), the
-// handlers that act on an observation (`engram_turn_checks.rs`), the grant's
+// handlers that act on an observation (`engram_turn_checks/lifecycle.rs`), the grant's
 // begin and its report (`engram_host_adapter.rs`), or turns no prompt owns
 // (`claude_runtime_turns.rs`).
 //
@@ -34,10 +34,10 @@ use crate::claude_runtime_turns::{
     push_unassigned_claude_observation, unassigned_claude_observation_text,
     unmediated_claude_turn_hides_observations,
 };
-use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_check::{engram_path_key, engram_worktree_root};
-use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::engram_source::EngramBasisPlace;
+use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
 use crate::engram_unadmitted::{
     mark_runtime_observation_source_uncertain, observe_runtime_unadmitted_command,
 };
@@ -360,7 +360,7 @@ pub(crate) struct ClaudeOutstandingEntry {
     /// A subagent started it.
     pub(crate) nested: bool,
     /// It is a top-level call of a recognised simple full gate: by the
-    /// interference rule (`engram_claude_interference.rs`) it does not fence
+    /// interference rule (`engram_turn_checks/claude_interference.rs`) it does not fence
     /// the check and the carried run it launched itself, and fences
     /// everything else.
     pub(crate) self_gate: bool,
@@ -370,7 +370,7 @@ pub(crate) struct ClaudeOutstandingEntry {
     /// outstanding; `None` is a worktree TermAl could not name, so any.
     pub(crate) locations: Vec<Option<String>>,
     /// When it was registered on the interference clock
-    /// (`engram_claude_interference.rs`): it may have written from then on,
+    /// (`engram_turn_checks/claude_interference.rs`): it may have written from then on,
     /// wherever it is later found to run.
     pub(crate) registered_at: u64,
 }

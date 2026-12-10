@@ -16,19 +16,15 @@
 //
 // Does not own: which late Codex events reach here (the Codex event
 // handlers, through `EngramHost::codex_reported_end`), the carried checks'
-// record, fence, credit and restart marker (engram_carried_checks.rs), or
-// closing an unended check with outcome Unknown (engram_turn_checks.rs).
+// record, fence, credit and restart marker (carried.rs), or
+// closing an unended check with outcome Unknown (lifecycle.rs).
 //
 // `engram_read_check_end` and `engram_record_check_end` were moved out of
-// `note_engram_command_finished_with_capture` in engram_turn_checks.rs,
+// `note_engram_command_finished_with_capture` in lifecycle.rs,
 // unchanged; the rest is new.
 
 use crate::capture_lifetime::CaptureLifetime;
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::engram_carried_checks::{
-    ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, engram_carry_refusal,
-    engram_launcher_words, engram_new_carried_check, engram_push_carried_check,
-};
 #[cfg(test)]
 use crate::engram_check::engram_focused_stage_line_missing;
 #[cfg(test)]
@@ -42,11 +38,15 @@ use crate::engram_check::{engram_focused_node_completion, engram_is_focused_node
 use crate::engram_check::{
     engram_launcher_output_ran_no_stage, engram_launcher_output_test_stages,
 };
-use crate::engram_claude_interference::engram_interference_tick;
 use crate::engram_declared_tests::engram_declared_result;
 use crate::engram_host_adapter::EngramSessionState;
 use crate::engram_named_root::EngramRootCapture;
-use crate::engram_turn_checks::{
+use crate::engram_turn_checks::carried::{
+    ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, engram_carry_refusal,
+    engram_launcher_words, engram_new_carried_check, engram_push_carried_check,
+};
+use crate::engram_turn_checks::claude_interference::engram_interference_tick;
+use crate::engram_turn_checks::lifecycle::{
     EngramBasisCapture, EngramCapture, EngramTurnCheck, EngramTurnCheckEnd, EngramVerificationKind,
     engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,
     engram_unrecorded_check_line,

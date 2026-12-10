@@ -12,7 +12,6 @@ use crate::delegations::{
 use crate::engram_control_mode::{
     ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::engram_project_for_session_locked;
 use crate::engram_mcp_config::{
     claude_runtime_needs_launch, engram_mcp_runtime_config_for_session_locked,
@@ -21,6 +20,7 @@ use crate::engram_mcp_config::{
 };
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source::finish_engram_named_root_selection_locked;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::{
     ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_refuses_explicit_start,
     engram_opening_waits_for_predecessor,

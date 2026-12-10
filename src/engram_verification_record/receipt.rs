@@ -3,8 +3,8 @@
 // body, and the refusal the producer would give before a record is built.
 // New file, split from engram_verification_record.rs.
 
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{EngramControlRequest, is_engram_record_id};
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordCheckOutcome,
     EngramVerificationRecordReceipt,

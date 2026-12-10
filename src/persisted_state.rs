@@ -24,11 +24,8 @@ use crate::codex::{CodexTerminalArchive, restore_codex_terminal_archive_barrier}
 use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DelegationInventoryState;
-use crate::engram_batch_binds::engram_batch_member_lost_line;
 use crate::engram_budget::EngramBudgetClock;
-use crate::engram_carried_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
 use crate::engram_containment_checkpoint::EngramCheckpointOperation;
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     EngramHostAdapter, EngramRetiredWorkAuthorityGrant, EngramSessionState,
 };
@@ -45,6 +42,9 @@ use crate::engram_source::{
     EngramSourceSightingOwner, EngramWorkSourceRoot, engram_end_orphaned_work_source_roots,
     source_observation_removal_blocker, source_observation_removal_set,
 };
+use crate::engram_turn_checks::EngramHost;
+use crate::engram_turn_checks::engram_batch_member_lost_line;
+use crate::engram_turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
 use crate::engram_unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
     EngramRuntimeObservedTurn,
@@ -1056,7 +1056,7 @@ pub(crate) struct PersistedSessionRecord {
     #[serde(flatten)]
     pub(crate) historical_control: BTreeMap<String, Value>,
     /// One marker per background full gate carried when the record was
-    /// written (`engram_carried_checks.rs`). A host restart loses the carried
+    /// written (`engram_turn_checks/carried.rs`). A host restart loses the carried
     /// checks themselves; loading tells each holder its run lost its credit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) engram_carried_launches: Vec<EngramCarriedLaunchMarker>,

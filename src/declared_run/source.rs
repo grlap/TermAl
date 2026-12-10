@@ -10,12 +10,12 @@ use crate::engram_declared_tests::{
     engram_declaration_unchanged, engram_declared_candidate, engram_declared_words,
     engram_load_declaration,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
 use crate::engram_source::{
     EngramSourceId, EngramSourceOwnerPin, EngramSourcePhasePlan, SourceOwnerMetadataWire,
     engram_source_id_until,
 };
+use crate::engram_turn_checks::EngramHost;
 use crate::pinned_git_read::{PinnedGitRead, SourceReadTimings};
 use crate::test_run::test_run_timestamp;
 use anyhow::{Context, Result, anyhow};

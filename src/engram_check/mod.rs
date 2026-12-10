@@ -21,10 +21,10 @@
 // The seven are private. This module re-exports by name what production
 // code in the rest of termal takes from them, and under cfg(test) it
 // re-exports the seven whole, which the crate root globbed for the test
-// tree. Nothing outside takes a name from toolchain.
+// tree. No production code outside takes a name from toolchain.
 //
 // The check lifecycle, overlap marking and the turn report are not here;
-// they are in src/engram_turn_checks.rs.
+// they are in src/engram_turn_checks/.
 //
 // The children were modules of src/: the first three the files
 // engram_check_*.rs, the other four engram_build_checks.rs,

@@ -7,7 +7,7 @@
 // exactly the stored path and never on an ancestor's, the lookup by claim, the
 // rules that end an entry, and the naming request behind the
 // `termal_name_source_root` tool. Does not own when a basis is taken
-// (`engram_turn_observations.rs`, `engram_turn_checks.rs`,
+// (`engram_turn_observations.rs`, `engram_turn_checks/lifecycle.rs`,
 // `acceptance/evaluation_api.rs`), the held-claims read
 // (`engram_held_claims.rs`) or the MCP tool definition
 // (`delegation_mcp/source_root.rs`).
@@ -22,7 +22,6 @@ use crate::capture_lifetime::CaptureLifetime;
 use crate::declared_run::declared_run_opening_notice;
 use crate::delegations::MAX_DELEGATION_CWD_CHARS;
 use crate::engram_budget::EngramBudgetClock;
-use crate::engram_carried_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
 use crate::engram_check::{
     EngramShellMove, engram_canonical_path_key, engram_exact_path_key, engram_msys_drive_path,
     engram_network_path, engram_shell_move,
@@ -52,6 +51,7 @@ use crate::engram_root_authority::{
 use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
 use crate::engram_source::command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
 use crate::engram_source::id::EngramSourceId;
+use crate::engram_turn_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
 use crate::engram_unadmitted::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
 use crate::output_encoding::Json;
 use crate::pinned_git_read::PinnedGitRead;

@@ -1,7 +1,7 @@
 // Launch-member provenance and retained verification-bind protocol shapes.
 //
 // The live helper captures the other named items sharing a carried gate's
-// worktree at launch (`engram_batch_binds.rs`). That snapshot is history:
+// worktree at launch (`batch_binds.rs`). That snapshot is history:
 // it creates no binding, send, settlement or retry duty.
 //
 // Retained request and receipt data shapes do not grant credit; there is no
@@ -11,12 +11,12 @@
 // evidence still reads bound records Engram already holds
 // (`acceptance/evidence_selection.rs`).
 //
-// Declared in main.rs beside the ordinary carried-check owner.
+// Declared in mod.rs beside carried, the ordinary carried-check owner.
 
-use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_source::EngramWorkSourceRoot;
+use crate::engram_turn_checks::carried::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use serde::{Deserialize, Serialize};
 
 /// One other held item of a batch, as the gate's launch saw it.

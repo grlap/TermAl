@@ -15,7 +15,7 @@
 // run is split at its first terminal read: work registered before it fences
 // the run outright, and work registered after it is kept on the run as
 // potential interference, which each settlement candidate is judged against
-// by its own closure when it is consumed (`engram_carried_checks.rs`). A fence
+// by its own closure when it is consumed (`carried.rs`). A fence
 // and kept potential are sticky: a later end of the work, or a narrower view
 // of it, never lifts them.
 // The current restriction an agent is told is projected from the same facts
@@ -23,20 +23,20 @@
 //
 // Does not own: the registry of outstanding work and its retirement, the
 // exclusion of a grant from another turn's activity, or the notices
-// (`claude_outstanding_work.rs`); checks (`engram_turn_checks.rs`), carried
-// runs (`engram_carried_checks.rs`) or grants (`engram_host_adapter.rs`).
+// (`claude_outstanding_work.rs`); checks (`lifecycle.rs`), carried
+// runs (`carried.rs`) or grants (`engram_host_adapter.rs`).
 //
 // New file; it centralises the fencing `claude_outstanding_work.rs`,
-// `engram_turn_checks.rs` and `engram_carried_checks.rs` each did at their own
+// `lifecycle.rs` and `carried.rs` each did at their own
 // entry points.
 
 use crate::claude_outstanding_work::{
     ClaudeHazardCause, ClaudeOutstandingWork, claude_mark_observation_mixed,
 };
-use crate::engram_carried_checks::engram_is_simple_full_launcher;
 use crate::engram_check::{EngramCheckCommand, engram_path_key};
 use crate::engram_named_root::EngramNamedRootState;
-use crate::engram_turn_checks::{
+use crate::engram_turn_checks::carried::engram_is_simple_full_launcher;
+use crate::engram_turn_checks::lifecycle::{
     engram_session_may_write, engram_session_worktree, engram_worktrees_may_hold,
 };
 use crate::session::RuntimeToken;

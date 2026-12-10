@@ -2,10 +2,6 @@
 // test counts and carried full gates stay in their existing modules. Artifact
 // reads happen off the state lock and never substitute for source/grant fences.
 
-use crate::engram_carried_checks::{
-    ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS, engram_git_run_directory, engram_parse_time,
-    engram_read_launcher_record,
-};
 use crate::engram_check::launcher_stages::{
     engram_launcher_first_verdict, engram_launcher_is_focused_request,
 };
@@ -18,6 +14,10 @@ use crate::engram_check::recognition::{
 };
 use crate::engram_check::toolchain::engram_plain_toolchain_name;
 use crate::engram_turn_checks::EngramTurnCheck;
+use crate::engram_turn_checks::{
+    ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS, engram_git_run_directory, engram_parse_time,
+    engram_read_launcher_record,
+};
 #[cfg(test)]
 use crate::engram_turn_checks::{ENGRAM_CHECK_SUMMARY_MAX_BYTES, EngramVerificationKind};
 use crate::test_runs_disk::test_run_source_input_matches;

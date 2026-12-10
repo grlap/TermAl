@@ -18,13 +18,12 @@
 // (`recognition.rs`), where a check is credited
 // (`engram_check_worktree_from` in `paths.rs`), the wording of
 // the host lines (`engram_source/roots.rs`), or the check lifecycle
-// (`engram_turn_checks.rs`). New module: the choice of host line for a test
+// (`engram_turn_checks/lifecycle.rs`). New module: the choice of host line for a test
 // that gets no check, formerly inline in `note_engram_command_started`
-// (`engram_turn_checks.rs`), now lives here with the form's new grammar,
+// (`engram_turn_checks/lifecycle.rs`), now lives here with the form's new grammar,
 // outcome rule and near misses, which would otherwise have grown
 // `recognition.rs`.
 
-use crate::engram_carried_checks::engram_launcher_words;
 use crate::engram_check::launcher_stages::engram_launcher_verdict;
 use crate::engram_check::paths::{
     engram_exact_path_key, engram_has_unquoted_expression, engram_is_msys_drive_path,
@@ -43,6 +42,7 @@ use crate::engram_source::{
 };
 #[cfg(test)]
 use crate::engram_turn_checks::EngramTurnCheckEnd;
+use crate::engram_turn_checks::engram_launcher_words;
 use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, EngramVerificationKind};
 use crate::wire::Agent;
 use std::path::{Path as FsPath, PathBuf};

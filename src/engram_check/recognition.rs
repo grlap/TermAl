@@ -5,8 +5,8 @@
 // outcome it may honestly claim, the result lines kept from a test's output,
 // and the summary and references a verification record carries. Does not own
 // where a check ran (`paths.rs`), the check lifecycle, overlap
-// marking and turn report (`engram_turn_checks.rs`), or the toolchain label
-// (`toolchain.rs`). Split out of `engram_turn_checks.rs`.
+// marking and turn report (`engram_turn_checks/lifecycle.rs`), or the toolchain label
+// (`toolchain.rs`). Split out of `engram_turn_checks/lifecycle.rs`.
 
 use crate::acp::acp_kimi_tool_output_text;
 use crate::claude_outstanding_work::EngramObservationProvenance;
@@ -911,7 +911,7 @@ pub(crate) fn engram_is_test_command(program: &str, args: &[String]) -> bool {
             let launcher = arg(0)
                 .is_some_and(|script| script.replace('\\', "/").ends_with("test-launcher.mjs"));
             // A detached run is a launch, carried until it settles
-            // (`engram_carried_checks.rs`); only a full gate is carried.
+            // (`engram_turn_checks/carried.rs`); only a full gate is carried.
             if !launcher
                 || (!matches!(arg(1), Some("full" | "focused"))
                     && args

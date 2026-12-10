@@ -14,13 +14,11 @@ use crate::declared_run::source::{
     DeclaredRunFirstTool, DeclaredRunSnapshot, DeclaredRunSource, declared_run_snapshot_with_owner,
     declared_run_source,
 };
-use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_check::{EngramCheckCommand, EngramCommandExit, engram_exact_path_key};
 use crate::engram_declared_tests::{
     ENGRAM_DECLARATION_FILE, EngramDeclaredBinding, engram_declared_candidate,
     engram_declared_words,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex,
 };
@@ -36,6 +34,8 @@ use crate::engram_source::{
     engram_source_owner_authority_locked, engram_source_owner_observe_with,
     engram_source_owner_run, engram_work_source_root_for_work,
 };
+use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_turn_observations::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
 use crate::engram_verification_record::{
     EngramVerificationRecordCheck, EngramVerificationRecordCheckOutcome,

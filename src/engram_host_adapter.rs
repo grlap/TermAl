@@ -16,7 +16,6 @@ use crate::engram_budget::EngramBudgetClock;
 use crate::engram_capabilities::{
     EngramConnectionCapabilities, EngramVerificationRecordSupport, engram_reply_supports_host_work,
 };
-use crate::engram_carried_checks::EngramCarriedCheck;
 #[cfg(test)]
 use crate::engram_causal_failure::EngramRemoteApplication;
 use crate::engram_causal_failure::{EngramCausalFailure, engram_causal_unpublished};
@@ -53,7 +52,6 @@ use crate::engram_readiness_test_seam::{
     test_engram_diagnostic_launch_expired, wait_for_test_engram_expired_child,
 };
 use crate::engram_remote_verification;
-use crate::engram_reported_ends::EngramRunningCodexTest;
 #[cfg(test)]
 use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
 use crate::engram_session_authority::{
@@ -66,13 +64,15 @@ use crate::engram_source::{
 };
 #[cfg(test)]
 use crate::engram_test_child_temp::engram_test_child_temp_env;
+use crate::engram_turn_checks::EngramCarriedCheck;
+use crate::engram_turn_checks::EngramRunningCodexTest;
+use crate::engram_turn_checks::{EngramBindMeasurement, EngramVerificationBindTarget};
 use crate::engram_turn_checks::{EngramTurnCheck, EngramUnendedClosure};
 use crate::engram_unadmitted::{
     EngramClosingFocusHold, EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob,
     EngramRuntimeObservationReport, EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot,
     RuntimeScopeMismatch,
 };
-use crate::engram_verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
 use crate::host_command::Command;
 use crate::opencode::OPENCODE_CONFIG_AUTO;
 use crate::session::{RuntimeToken, kill_child_process};
@@ -2434,11 +2434,11 @@ pub(crate) struct EngramSessionState {
     pub(crate) declared_run_turn: Option<DeclaredRunTurn>,
     /// Launcher full gates whose result marked only their launch, carried
     /// past the turn that launched them until they settle
-    /// (`engram_carried_checks.rs`). In memory; a marker of each is persisted
+    /// (`engram_turn_checks/carried.rs`). In memory; a marker of each is persisted
     /// so a restart can tell the holder the run lost its credit.
     pub(crate) carried_checks: Vec<EngramCarriedCheck>,
     /// The Codex tests of this session still running when their turn closed,
-    /// carried or not (`engram_reported_ends.rs`). Kept apart from
+    /// carried or not (`engram_turn_checks/reported_ends.rs`). Kept apart from
     /// `carried_checks`: refusing or dropping a test's evidence does not end
     /// its process, so a check that starts in its worktree is overlapped by
     /// it until its end is reported or its runtime exits or is replaced, and
@@ -2461,7 +2461,7 @@ pub(crate) struct EngramSessionState {
     pub(crate) running_command_keys: BTreeMap<String, Option<String>>,
     /// The worktrees each running command of the session may write in, by
     /// its runtime key, `None` for one TermAl could not name
-    /// (`engram_turn_checks.rs`): its reported directory's, or the ones its
+    /// (`engram_turn_checks/lifecycle.rs`): its reported directory's, or the ones its
     /// shell may be in. Resolved off the state lock as the command starts,
     /// so overlap marking under the lock knows where a command writes even
     /// when that is not the session's workdir. Kept whether or not a turn

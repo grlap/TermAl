@@ -8,7 +8,7 @@
 // `ResultSummary` and `Counters`, and the PASS, FAIL or UNKNOWN a declared
 // check ends with, with the facts its record carries. Does not own the
 // declaration and the match (`commands.rs`), or how a check's
-// outcome is withheld, reported or told (`engram_turn_checks.rs`). New
+// outcome is withheld, reported or told (`engram_turn_checks/lifecycle.rs`). New
 // module beside `commands.rs`.
 
 use crate::engram_check::{

@@ -3,11 +3,11 @@
 // All native path, artifact and process reads precede the terminal state lock.
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_reported_ends::engram_check_key_is_its_line;
+use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_turn_checks::EngramTurnCheck;
+use crate::engram_turn_checks::engram_check_key_is_its_line;
 use crate::engram_unadmitted::lifecycle::{
     ReceivedCheckNotice, registered_closing_clean_input, registered_launcher_notice,
 };

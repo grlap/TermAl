@@ -14,7 +14,7 @@ use crate::acp::tool_calls::{
     acp_tool_command, acp_tool_cwd, acp_tool_identity, finish_acp_tool_call,
 };
 use crate::engram_check::EngramCommandExit;
-use crate::engram_host::EngramHost;
+use crate::engram_turn_checks::EngramHost;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{AcpRuntimeCommand, AcpTurnState};
 use crate::session::AcpAgent;

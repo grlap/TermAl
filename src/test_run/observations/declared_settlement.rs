@@ -9,8 +9,8 @@ use crate::engram_declared_tests::{
     EngramDeclaredBinding, engram_declared_candidate, engram_declared_words,
 };
 use crate::engram_declared_tests::{engram_declared_outcome, engram_declared_result};
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram_turn_checks::EngramHost;
 use crate::state::{AppState, SessionRecord};
 use crate::test_runs_disk::{test_run_display_path, test_run_path_key};
 

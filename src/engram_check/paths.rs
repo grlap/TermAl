@@ -4,15 +4,15 @@
 // tracking of a shell that keeps a `cd` between commands, network-path
 // guards, and the judgement of which worktree a recognised check tested.
 // Does not own command recognition (`recognition.rs`), overlap
-// marking and the recorder hooks (`engram_turn_checks.rs`), or the toolchain
-// label (`toolchain.rs`). Split out of `engram_turn_checks.rs`.
+// marking and the recorder hooks (`engram_turn_checks/lifecycle.rs`), or the toolchain
+// label (`toolchain.rs`). Split out of `engram_turn_checks/lifecycle.rs`.
 
 use crate::engram_check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_line,
     engram_program_name, engram_shell_words_as,
 };
 use crate::engram_source::{EngramBasisPlace, EngramWorkSourceRoot};
-use crate::engram_write_places::{EngramLostMove, engram_command_position};
+use crate::engram_turn_checks::{EngramLostMove, engram_command_position};
 use crate::session::RuntimeToken;
 use crate::state::SessionRecord;
 use crate::wire::Agent;

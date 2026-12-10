@@ -66,7 +66,6 @@ use crate::engram_control_mode::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
     queue_has_orphaned_workflow, session_resource_reset_in_progress,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_mcp_config::{
     EngramMcpRuntimeConfig, claude_runtime_needs_launch, engram_context_fence,
@@ -76,6 +75,7 @@ use crate::engram_mcp_config::{
 use crate::engram_named_root::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source::finish_engram_named_root_selection_locked;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
 use crate::federation_executor::FederationExecutorLiveOwner;
 use crate::file_event_attribution::FileChangeTrackingLifetime;

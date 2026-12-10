@@ -17,8 +17,8 @@ use crate::engram_check::{
     engram_truncate_utf8,
 };
 use crate::engram_declared_tests::engram_declared_start;
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::sha256_hex;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_turn_checks::{
     ENGRAM_TURN_CHECK_LIMIT, EngramTurnCheck, engram_command_started_at,
 };

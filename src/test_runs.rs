@@ -2486,7 +2486,7 @@ impl AppState {
                     }
                     // A carried gate's terminal record is read as soon as the
                     // tick finds it, so its digest is the first terminal read
-                    // (`engram_carried_checks.rs`).
+                    // (`engram_turn_checks/carried.rs`).
                     state.engram_host().test_run_tick();
                     std::thread::sleep(TEST_RUN_TICK);
                 }

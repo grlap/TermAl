@@ -1,21 +1,21 @@
 use crate::acceptance::evaluation_closing_checkpoint;
 use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
-use crate::engram_carried_checks::EngramWriterAct;
 use crate::engram_check::EngramCheckCommand;
-use crate::engram_claude_interference::engram_reconcile_claude_consumer;
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_declared_tests::EngramDeclaredBinding;
-use crate::engram_host::EngramRecorderObservation;
 use crate::engram_host_adapter::{EngramExecutionOutcome, engram_project_for_session_locked};
 use crate::engram_named_root::{
     EngramRootCapture, engram_root_capture_locked, engram_turn_root_capture_locked,
 };
-use crate::engram_reported_ends::engram_carry_running_codex_checks;
 use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
 use crate::engram_source::{
     EngramObservedTurnOutcome, EngramTurnSourceRoot, engram_work_source_root_for_claim,
     settle_engram_named_predecessor_locked,
 };
+use crate::engram_turn_checks::EngramRecorderObservation;
+use crate::engram_turn_checks::EngramWriterAct;
+use crate::engram_turn_checks::engram_carry_running_codex_checks;
+use crate::engram_turn_checks::engram_reconcile_claude_consumer;
 use crate::engram_turn_checks::{
     engram_close_unended_checks, engram_mark_checks_overlapped_by, engram_publish_check_notice,
 };

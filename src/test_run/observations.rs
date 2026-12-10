@@ -14,11 +14,11 @@ use crate::engram_check::{
     engram_observed_focused_launch,
 };
 use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_start};
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     EngramControlWorkBinding, engram_project_for_session_locked, sha256_hex,
 };
 use crate::engram_source::EngramWorkSourceRoot;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_turn_checks::{
     EngramVerificationKind, collect_unassociated_launch_notices_locked,
 };

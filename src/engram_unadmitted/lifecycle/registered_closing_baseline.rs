@@ -2,10 +2,10 @@
 // terminal preparation; never captures source, sends evidence or waits for it.
 
 use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramExecutionSourceBasis;
 use crate::engram_named_root::{EngramNamedRootState, EngramSourceRootState};
 use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::capture::{EngramRuntimeCheckpointBasis, EngramRuntimeClosingScope};
 use crate::engram_unadmitted::lifecycle::RegisteredCheckNotice;
 use crate::engram_verification_record::{

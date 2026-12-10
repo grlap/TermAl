@@ -1,18 +1,18 @@
 // Read-only presentation of a host-held receipt. Neither a file beside a run
 // nor an ordinary check can supply this authority. Artifact reads are off-lock.
-// EngramOtherRootNoticeRead moved here from engram_turn_checks.rs, extended
+// EngramOtherRootNoticeRead moved here from engram_turn_checks/lifecycle.rs, extended
 // with receipt presentation; its existing owned-observer lifecycle is reused.
 // Presentation confirms receipt of the registered run's historical record.
 
 use super::runtime_observation_check_owner;
 use crate::capture_lifetime::check_capture_cancellation;
-use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramBindingTarget, EngramControlWorkBinding,
 };
 use crate::engram_source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, EngramTurnSourceRoot, EngramWorkSourceRoot,
 };
+use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_unadmitted::lifecycle::{
     RegisteredCheckNotice, read_received_registered_check_notices_until,
     registered_settled_clean_input,

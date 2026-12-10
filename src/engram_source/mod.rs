@@ -47,7 +47,7 @@
 //   as its complete JSON.
 //
 // Does not own: when a basis is taken (src/engram_turn_observations.rs,
-// src/engram_turn_checks.rs, src/acceptance/evaluation_api.rs), the
+// src/engram_turn_checks/lifecycle.rs, src/acceptance/evaluation_api.rs), the
 // binding of a named root to Engram (src/engram_named_root/), the report
 // of a turn (src/engram_unadmitted/), the held-claims read
 // (src/engram_held_claims.rs), or the MCP tool definition

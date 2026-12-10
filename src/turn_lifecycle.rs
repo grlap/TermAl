@@ -49,8 +49,8 @@ use crate::codex::trace_shared_codex_event;
 use crate::delegations::{
     DelegationWaitRefresh, consume_delegation_waits_for_stopped_parent_locked,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_source::EngramObservedTurnOutcome;
+use crate::engram_turn_checks::EngramHost;
 use crate::federation_executor::FederationExecutorHandoffIdentity;
 #[cfg(windows)]
 use crate::messages::session_message_count;

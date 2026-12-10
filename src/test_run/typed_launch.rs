@@ -4,12 +4,12 @@
 use crate::api::run_blocking_api;
 use crate::claude_outstanding_work::EngramObservationProvenance;
 use crate::codex::CodexLauncherLocator;
-use crate::engram_carried_checks::engram_launcher_words;
 use crate::engram_check::{
     EngramCheckCommand, engram_focused_launcher_words, engram_network_path, engram_program_name,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
+use crate::engram_turn_checks::EngramHost;
+use crate::engram_turn_checks::engram_launcher_words;
 use crate::engram_verification_record::engram_verification_record_row_matches;
 use crate::mailbox_relay::{
     MailboxRelayDispatchAuthority, MailboxRelayLocator, MailboxRelayPrincipal,

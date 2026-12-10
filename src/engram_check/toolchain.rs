@@ -3,7 +3,7 @@
 // whose toolchain TermAl can name without running anything the workspace
 // chose, the rustup and cargo version probes, and their bounded output. Does
 // not own when a label is captured or the environment fingerprint it feeds
-// (`engram_turn_checks.rs`). Split out of `engram_turn_checks.rs`.
+// (`engram_turn_checks/lifecycle.rs`). Split out of `engram_turn_checks/lifecycle.rs`.
 
 #[cfg(test)]
 use crate::bounded_read::{BoundedReadCommand, run_bounded_read_command};

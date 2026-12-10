@@ -3,7 +3,7 @@
 // feedback; never grants test credit, sends a producer record or adopts a
 // declaration that was not captured on the original native execution.
 
-use crate::engram_carried_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_verification_record::{
     ENGRAM_VERIFICATION_RECORD_BODY_FILE, EngramVerificationRecordCursor,
     EngramVerificationRecordPending, EngramVerificationRecordPrepared,

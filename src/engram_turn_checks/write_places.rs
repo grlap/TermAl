@@ -11,7 +11,7 @@
 // `engram_command_write_places`). Does not own following a shell
 // (`engram_shell_move`, `EngramShellDirectory` in `engram_check/paths.rs`),
 // where a test is credited (a lost shell credits none), or overlap marking
-// itself (`engram_turn_checks.rs`). New module.
+// itself (`lifecycle.rs`). New module.
 
 use crate::engram_check::{
     ENGRAM_LOST_PLACES_LIMIT, EngramShellCommands, EngramShellMove, engram_change_names_target,

@@ -12,7 +12,7 @@
 // artifact's inspection or the TRX reading (`trx.rs`), the
 // built-in recognition, which wins and is unchanged
 // (`engram_check/recognition.rs`), or the check lifecycle that calls in here
-// (`engram_turn_checks.rs`). New module: the declared route is kept apart
+// (`engram_turn_checks/lifecycle.rs`). New module: the declared route is kept apart
 // from the built-in recognition rather than growing it.
 
 use crate::engram_check::engram_one_call_prefix;

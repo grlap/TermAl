@@ -3,7 +3,6 @@
 // preparation. Does not admit a turn, operate on grants or send a request.
 // New module beside observation.rs.
 
-use crate::engram_carried_checks::{EngramLaunchDisposition, engram_launch_disposition};
 use crate::engram_check::engram_check_command_outcome;
 use crate::engram_check::engram_is_focused_node_check;
 use crate::engram_check::{
@@ -11,7 +10,6 @@ use crate::engram_check::{
     engram_check_result_lines,
 };
 use crate::engram_declared_tests::EngramDeclaredBinding;
-use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig, EngramControlRequest,
     EngramControlWorkBinding, EngramExecutionOutcome, EngramExecutionSourceBasis,
@@ -28,6 +26,8 @@ use crate::engram_source::{
     EngramTurnSourceRoot, engram_work_source_root_for_claim,
 };
 use crate::engram_turn_checks::EngramVerificationKind;
+use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
+use crate::engram_turn_checks::{EngramLaunchDisposition, engram_launch_disposition};
 use crate::engram_unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
 };

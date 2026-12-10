@@ -1656,7 +1656,7 @@ termal/
 |   |-- claude_frame_application.rs # The one function that applies each frame's plan
 |   |-- claude_runtime_turns.rs # Turns Claude Code starts itself; result finalization
 |   |-- claude_outstanding_work.rs # Claude work still running that may write, and where
-|   |-- engram_claude_interference.rs # The one rule for when that work reaches a check or carried gate
+|   |-- engram_turn_checks/claude_interference.rs # The one rule for when that work reaches a check or carried gate
 |   |-- claude_args.rs       # Claude CLI argv construction + message parsing
 |   |-- codex/               # Codex runtime: spawn, writer thread, thread setup, turn start;
 |   |                        # new-thread instruction composition + async config/read;

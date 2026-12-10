@@ -7,17 +7,6 @@ use crate::claude_outstanding_work::{
     ClaudeHazardCause, ClaudeObservationDisposition, EngramObservationProvenance,
     claude_exclude_observation, claude_observation_disposition,
 };
-use crate::engram_batch_binds::{engram_launch_batch_members, engram_launch_needs_held_read};
-use crate::engram_carried_checks::{
-    ENGRAM_CHECK_CREDIT_LINE_MAX_BYTES, ENGRAM_CHECK_CREDIT_LINE_PREFIX,
-    ENGRAM_LAUNCH_DROP_ASSOCIATION, EngramLaunchDisposition, EngramWriterAct,
-    engram_carried_check_expired, engram_carry_check, engram_check_is_launcher_full,
-    engram_command_reads_only, engram_dropped_launch_line, engram_dropped_launch_may_have_run,
-    engram_fence_carried_checks, engram_fence_carried_checks_for_edit,
-    engram_fence_carried_for_other_session, engram_fence_carried_for_own_command,
-    engram_launch_disposition, engram_launcher_words, engram_note_observed_launch_location,
-    engram_note_unmatched_launch, engram_retire_changed_check,
-};
 use crate::engram_check::engram_launcher_output_ran_no_stage;
 use crate::engram_check::engram_unsupported_focused_line_in;
 #[cfg(test)]
@@ -38,10 +27,6 @@ use crate::engram_check::{
 };
 #[cfg(test)]
 use crate::engram_check::{engram_cargo_toolchain_selector, engram_toolchain_label};
-use crate::engram_claude_interference::{
-    engram_claude_start_cause, engram_interference_tick, engram_reconcile_claude_consumer,
-    engram_reconcile_claude_work,
-};
 #[cfg(test)]
 use crate::engram_declared_tests::EngramDeclaredArtifactFormat;
 use crate::engram_declared_tests::engram_write_declared_diagnostic;
@@ -51,19 +36,40 @@ use crate::engram_declared_tests::{
 use crate::engram_declared_tests::{
     EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
 };
-use crate::engram_host::{EngramHost, EngramRecorderObservation};
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramExecutionOutcome, EngramExecutionSourceBasis,
     EngramSessionState, sha256_hex,
 };
 use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locked};
-use crate::engram_reported_ends::{
-    engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
-    engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
-};
 #[cfg(test)]
 use crate::engram_source::SourceTestClock;
 use crate::engram_source::{ENGRAM_SOURCE_COMMAND_BUDGET, EngramBasisPlace};
+use crate::engram_turn_checks::batch_binds::{
+    engram_launch_batch_members, engram_launch_needs_held_read,
+};
+use crate::engram_turn_checks::carried::{
+    ENGRAM_CHECK_CREDIT_LINE_MAX_BYTES, ENGRAM_CHECK_CREDIT_LINE_PREFIX,
+    ENGRAM_LAUNCH_DROP_ASSOCIATION, EngramLaunchDisposition, EngramWriterAct,
+    engram_carried_check_expired, engram_carry_check, engram_check_is_launcher_full,
+    engram_command_reads_only, engram_dropped_launch_line, engram_dropped_launch_may_have_run,
+    engram_fence_carried_checks, engram_fence_carried_checks_for_edit,
+    engram_fence_carried_for_other_session, engram_fence_carried_for_own_command,
+    engram_launch_disposition, engram_launcher_words, engram_note_observed_launch_location,
+    engram_note_unmatched_launch, engram_retire_changed_check,
+};
+use crate::engram_turn_checks::claude_interference::{
+    engram_claude_start_cause, engram_interference_tick, engram_reconcile_claude_consumer,
+    engram_reconcile_claude_work,
+};
+use crate::engram_turn_checks::host::{EngramHost, EngramRecorderObservation};
+use crate::engram_turn_checks::reported_ends::{
+    engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
+    engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
+};
+use crate::engram_turn_checks::write_places::{
+    EngramCommandPlaces, EngramLineChanges, EngramLostMove, engram_command_write_places,
+    engram_line_changes, engram_line_lost_move, engram_resolve_lost_move,
+};
 use crate::engram_unadmitted::{
     EngramOtherRootNoticeRead, observe_runtime_unadmitted_captured_end,
     observe_runtime_unadmitted_command, observe_runtime_unadmitted_declared_end,
@@ -74,10 +80,6 @@ use crate::engram_unadmitted::{
 use crate::engram_verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,
     engram_verification_record_unassociable_locked,
-};
-use crate::engram_write_places::{
-    EngramCommandPlaces, EngramLineChanges, EngramLostMove, engram_command_write_places,
-    engram_line_changes, engram_line_lost_move, engram_resolve_lost_move,
 };
 #[cfg(test)]
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
@@ -146,7 +148,7 @@ pub(crate) struct EngramCapture<T> {
     pub(crate) measured_at: Mutex<Option<String>>,
     pub(crate) ready: std::sync::Condvar,
     /// When it finished, on the interference clock
-    /// (`engram_claude_interference.rs`), set under `result`'s lock with the
+    /// (`claude_interference.rs`), set under `result`'s lock with the
     /// value, so whoever sees the value sees the instant too. It is taken
     /// from the clock alone, never under the state lock.
     pub(crate) ready_tick: std::sync::atomic::AtomicU64,
@@ -396,12 +398,12 @@ pub(crate) struct EngramTurnCheck {
     pub(crate) runtime_output_cut: bool,
     pub(crate) end: Option<EngramTurnCheckEnd>,
     /// When its command's end was recorded on the interference clock
-    /// (`engram_claude_interference.rs`). Its evidence interval closes only
+    /// (`claude_interference.rs`). Its evidence interval closes only
     /// once its snapshots are taken as well (`interference_end`).
     pub(crate) ended_at: Option<u64>,
     /// Its runtime keyed it by its own command line, as Codex keys a command
     /// whose item has no id: such a key names no one run, so it is never
-    /// carried to wait for a later end (`engram_reported_ends.rs`).
+    /// carried to wait for a later end (`reported_ends.rs`).
     pub(crate) keyed_by_line: bool,
 }
 
@@ -1270,7 +1272,7 @@ impl EngramTurnCheck {
 
 /// Whether `record` holds a check of the grant it runs under that is still
 /// open to writes, or a carried check not yet fenced
-/// (`engram_carried_checks.rs`), which stays open across turns. A grant can
+/// (`carried.rs`), which stays open across turns. A grant can
 /// end without its report (a compensating close, a project reset), leaving
 /// its checks until the next grant clears them; they will never be
 /// reported, so they no longer count.
@@ -1745,7 +1747,7 @@ impl AppState {
         );
         // Outstanding Claude work keeps every place its command was placed,
         // and what it may have written under there since it was registered is
-        // reconciled with it (`engram_claude_interference.rs`).
+        // reconciled with it (`claude_interference.rs`).
         let placed = !reads_only && record.claude_outstanding.holds(key);
         if placed {
             record.claude_outstanding.place(key, &worktrees);
@@ -1878,7 +1880,7 @@ impl AppState {
         // session's own restricting work, or another or a deleted session's
         // that may write in its worktree, except the exact call of a
         // recognised simple full gate for the check it starts
-        // (`engram_claude_interference.rs`).
+        // (`claude_interference.rs`).
         let restricted_by = target.as_ref().and_then(|(_, command, target)| {
             engram_claude_start_cause(&inner, index, key, command, &engram_path_key(&target.root))
         });
@@ -2658,7 +2660,7 @@ impl AppState {
                 .cloned();
             // A launcher full gate with batch members reads the session's
             // held claims at its launch, off the lock below, so each member
-            // carries the fence its claim has then (`engram_batch_binds.rs`).
+            // carries the fence its claim has then (`batch_binds.rs`).
             // Only for a launch that is carried: a foreground gate, or a
             // dropped launch, binds no member.
             let launch_held_target = starting_check
@@ -2867,12 +2869,12 @@ impl AppState {
                 });
             // The check ends here and a background gate's is carried or refused
             // by what fenced it: reconciled first with every retained hazard
-            // (`engram_claude_interference.rs`).
+            // (`claude_interference.rs`).
             engram_reconcile_claude_consumer(&mut inner, index);
             // A launcher full gate's batch members, read from the root table
             // before the session is borrowed, with the fences their claims had at
             // the launch; used only if it is carried below
-            // (`engram_batch_binds.rs`). A launch whose held claims could not be
+            // (`batch_binds.rs`). A launch whose held claims could not be
             // read binds none of them, and their holder is told.
             let (launch_bind_targets, unbindable_lines) = inner.sessions[index]
                 .engram
@@ -3038,7 +3040,7 @@ impl AppState {
             };
             // A launcher full gate whose result marks only its launch is carried
             // past this turn until its run settles, or dropped when it can earn
-            // no credit (`engram_carried_checks.rs`).
+            // no credit (`carried.rs`).
             let launch = engram_launch_disposition(
                 &record.engram.active_turn_checks[position].command,
                 exit.unwrap_or(EngramCommandExit::Unknown),

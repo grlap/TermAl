@@ -630,7 +630,7 @@ The ownership rules come from live stream-json captures (Claude Code
   process-local record; that is a limitation, not a reset. Recovering from
   orphaned work is separate work.
 - **One interference rule.** Whether outstanding work fences a record or
-  mixes a turn's observation is decided in one place (`src/engram_claude_interference.rs`),
+  mixes a turn's observation is decided in one place (`src/engram_turn_checks/claude_interference.rs`),
   from the same retained facts, under the state lock. Work interferes with a
   check or a carried run when it was registered no later than the record's
   evidence interval closed, and, for another session's or a deleted
@@ -2179,7 +2179,7 @@ counts and what fences it, and so what a turn's report says about a check.
 
 A full gate outlasts a Claude tool call, which is capped at 10 minutes, so it
 runs in the runtime's background mode or detached, and its result marks only
-its launch (`src/engram_carried_checks.rs`). TermAl keeps local custody of
+its launch (`src/engram_turn_checks/carried.rs`). TermAl keeps local custody of
 such a launch: its run, its launch facts and the fences below. That custody
 is not verification and settles nothing at a later turn. A gate earns credit
 only as registered verification with committed input, selected automatically

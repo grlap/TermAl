@@ -1146,7 +1146,7 @@ pub(crate) struct AcceptanceBindingEvidenceVerification {
     /// original's run, not this one.
     pub(crate) producer: AcceptanceBindingEvidenceProducer,
     /// Present only on a record Engram bound from a check run on another item
-    /// (`verification_bind`, `engram_verification_bind.rs`); absent on every
+    /// (`verification_bind`, `engram_turn_checks/verification_bind.rs`); absent on every
     /// native record.
     #[serde(default)]
     pub(crate) bound: Option<AcceptanceBindingEvidenceBound>,

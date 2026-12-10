@@ -1,5 +1,5 @@
 // Owns the tests of where a command of a shell TermAl lost may write, for
-// overlap marking (src/engram_write_places.rs, and the lost-shell state of
+// overlap marking (src/engram_turn_checks/write_places.rs, and the lost-shell state of
 // `EngramShellDirectory` in src/engram_check/paths.rs): which of a line's
 // directory changes name a place TermAl can be sure of (an absolute literal
 // target) and which may lead anywhere, the places a lost shell is kept among

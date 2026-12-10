@@ -12,19 +12,19 @@ use crate::engram_check::{
 };
 #[cfg(test)]
 use crate::engram_check::{engram_launcher_record_ran_no_stage, engram_launcher_test_stages};
-use crate::engram_claude_interference::engram_interference_tick;
 #[cfg(test)]
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_reported_ends::engram_reported_end_lost_to_restart_line;
 #[cfg(test)]
 use crate::engram_source::EngramSourceId;
 use crate::engram_source::engram_source_root_display;
-use crate::engram_turn_checks::{
+use crate::engram_turn_checks::claude_interference::engram_interference_tick;
+use crate::engram_turn_checks::lifecycle::{
     EngramTurnCheck, engram_overlap_cause_suffix, engram_registered_run_advice,
     engram_session_command_reads_only, engram_worktrees_may_hold,
 };
-use crate::engram_verification_bind::EngramBindTarget;
+use crate::engram_turn_checks::reported_ends::engram_reported_end_lost_to_restart_line;
+use crate::engram_turn_checks::verification_bind::EngramBindTarget;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_runs_disk::test_run_process_writer_may_be_alive;
@@ -91,7 +91,7 @@ pub(crate) struct EngramCarriedCheck {
     /// and start source basis. It has no end.
     pub(crate) check: EngramTurnCheck,
     /// A Codex test still running when its turn closed
-    /// (`engram_reported_ends.rs`): it ends by the end its runtime reports for
+    /// (`reported_ends.rs`): it ends by the end its runtime reports for
     /// it (`check.end`), not by a launcher run's terminal record, so it has no
     /// run to find. `false` for a launcher full gate.
     pub(crate) ends_by_report: bool,
@@ -141,14 +141,14 @@ pub(crate) struct EngramCarriedCheck {
     /// such a check is refused and its holder told.
     pub(crate) fence: Option<String>,
     /// When the host first read its run as terminal, on the interference
-    /// clock (`engram_claude_interference.rs`).
+    /// clock (`claude_interference.rs`).
     pub(crate) terminal_at: Option<u64>,
     /// Wall clock when a terminal digest was first retained. A launch
     /// observed later cannot own this already-finished run (allowing the
     /// same bounded stamp lag used by run matching).
     pub(crate) terminal_observed_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Claude work that may have written in its worktree after its run was
-    /// read as terminal (`engram_claude_interference.rs`): the earliest such
+    /// read as terminal (`claude_interference.rs`): the earliest such
     /// registration on the interference clock, with its cause. It is kept,
     /// even after that work ends, until the record is consumed or refused,
     /// since a settlement taken later may record what that work wrote. Each
@@ -156,7 +156,7 @@ pub(crate) struct EngramCarriedCheck {
     /// closure (`engram_carried_candidate_closure`).
     pub(crate) potential: Option<(u64, ClaudeHazardCause)>,
     /// The other items of a batch this gate's passed record is bound to
-    /// (`engram_verification_bind.rs`), as its launch recorded them. Empty
+    /// (`verification_bind.rs`), as its launch recorded them. Empty
     /// for a single-item gate and for a carried Codex test.
     /// Each with the fence its claim had at the gate's launch, read then.
     pub(crate) bind_targets: Vec<EngramBindTarget>,
@@ -176,7 +176,7 @@ pub(crate) struct EngramCarriedLaunchMarker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) unknown_line: Option<String>,
     /// For a batch gate: its other members' references, each told at load
-    /// that the gate's record was not bound to it (`engram_batch_binds.rs`).
+    /// that the gate's record was not bound to it (`batch_binds.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) bind_members: Vec<String>,
 }

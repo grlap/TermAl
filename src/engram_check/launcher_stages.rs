@@ -12,17 +12,17 @@
 // results.json records that it ran no stage
 // (`engram_launcher_output_ran_no_stage`). Does not own reading a carried
 // run's records or judging them (`engram_read_carried_run` in
-// `engram_carried_checks.rs`), the bounded record read it shares with that
+// `engram_turn_checks/carried.rs`), the bounded record read it shares with that
 // (`engram_read_launcher_record`), or whether a check's result lines show
 // passing tests (`engram_check_showed_passing_tests` in
 // `recognition.rs`). New module: the rule was a list of the two
 // names in `recognition.rs`, which held for TermAl's launcher
 // only.
 
-use crate::engram_carried_checks::engram_read_launcher_record;
 use crate::engram_check::paths::engram_network_path;
 #[cfg(test)]
 use crate::engram_check::recognition::EngramCheckCommand;
+use crate::engram_turn_checks::engram_read_launcher_record;
 use serde_json::Value;
 use std::path::Path as FsPath;
 

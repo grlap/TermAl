@@ -7,12 +7,12 @@ use crate::acceptance::{
     engram_has_ready_named_root_continuation_for_boot,
     engram_has_settled_named_root_continuation_wait,
 };
-use crate::engram_claude_interference::engram_reconcile_claude_consumer;
 use crate::engram_host_adapter::{EngramControlWorkBinding, EngramTransportError, sha256_hex};
 use crate::engram_source::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, engram_work_source_root_for_claim,
     settle_engram_named_predecessor_locked,
 };
+use crate::engram_turn_checks::engram_reconcile_claude_consumer;
 use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingJob, EngramRuntimeClosingOutcome, EngramRuntimeClosingScope,
     engram_recorded_closing_baseline, unadmitted_observation_timestamp,

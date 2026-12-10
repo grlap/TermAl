@@ -15,9 +15,9 @@ use crate::engram_declared_tests::{
     EngramTrxVerdict, engram_declared_artifact_result, engram_declared_refs,
     engram_declared_summary,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::EngramControlRequest;
 use crate::engram_source::{engram_source_id_change_detail, engram_source_id_differences};
+use crate::engram_turn_checks::EngramHost;
 use crate::engram_turn_checks::{
     ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES, EngramVerificationKind,
 };

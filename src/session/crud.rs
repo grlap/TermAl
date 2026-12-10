@@ -51,13 +51,13 @@ use crate::app_boot::{
     process_pending_coordination_scope_deletions,
     process_pending_response_board_project_detachments,
 };
-use crate::engram_host::EngramHost;
 use crate::engram_host_adapter::{
     ENGRAM_MAX_CALL_TIMEOUT_MS, EngramAuthorityStoreKey, EngramProjectSettings, EngramSessionState,
     validate_engram_host_connection_paths, validate_engram_project_connection_paths,
     validate_engram_project_enablement,
 };
 use crate::engram_readiness::{run_engram_readiness, validate_engram_readiness};
+use crate::engram_turn_checks::EngramHost;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, normalize_gemini_effort};
 use crate::kimi::normalize_default_kimi_effort;
 use crate::messages::{

@@ -35,9 +35,6 @@ macro_rules! eprintln {
 
 #[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-mod engram_host;
-#[cfg(test)]
-use engram_host::{EngramHost, EngramRecorderObservation};
 mod host_command;
 mod host_log;
 mod host_utilization;
@@ -1269,30 +1266,12 @@ use engram_held_claims::*;
 mod engram_turn_checks;
 #[cfg(test)]
 use engram_turn_checks::*;
-mod engram_carried_checks;
-#[cfg(test)]
-use engram_carried_checks::*;
-mod engram_verification_bind;
-#[cfg(test)]
-use engram_verification_bind::*;
-mod engram_batch_binds;
-#[cfg(test)]
-use engram_batch_binds::*;
-mod engram_reported_ends;
-#[cfg(test)]
-use engram_reported_ends::*;
-mod engram_claude_interference;
-#[cfg(test)]
-use engram_claude_interference::*;
 mod engram_check;
 #[cfg(test)]
 use engram_check::*;
 mod engram_declared_tests;
 #[cfg(test)]
 use engram_declared_tests::*;
-mod engram_write_places;
-#[cfg(test)]
-use engram_write_places::*;
 
 mod engram_readiness;
 use engram_readiness::*;
