@@ -1,0 +1,29 @@
+{
+  "id": "01a25fe6-7078-7ed0-9292-6dfed2334ceb",
+  "external_ref": null,
+  "title": "Readiness test cleanup can return while its expired child is still running",
+  "outcome": "Make wait_for_test_engram_expired_child observe test-child exit before cleanup proceeds. Use explicit process completion under the shared deadlock guard and surface a clear failure for an unresolved wait or process observation error. Preserve production process reaping and deadline behavior.",
+  "acceptance": [
+    "The readiness test cleanup only reports success after observing the expired fixture child's exit. A process observation error or deadlock guard expiration fails explicitly.",
+    "The helper uses explicit child-completion synchronization with the shared deadlock guard. Coverage checks completion and failure through observable behavior without a private timeout or real-sleep polling."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "readiness",
+    "test-robustness",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
