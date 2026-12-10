@@ -1,0 +1,29 @@
+{
+  "id": "01a25e62-4ac4-7551-b068-da99a890bf46",
+  "external_ref": null,
+  "title": "Record the shared Coordinator responsibility for assigned work",
+  "outcome": "TermAl's canonical Coordinator role reference states the agreed operational responsibility for getting assigned work started, unstuck and through closure, with the same paragraph in the Engram copy and clear execution ownership.",
+  "acceptance": [
+    "The TermAl canonical Coordinator role reference contains the agreed paragraph verbatim under Standing and before Core responsibilities. The rest of the role reference and other role files are unchanged.",
+    "The published change follows the repository's Markdown lane. Exact Git comparison and the counterpart coordinator's readback establish that the TermAl and Engram paragraphs match."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "agent-instructions",
+    "coordination",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
