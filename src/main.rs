@@ -1287,9 +1287,6 @@ use engram_test_child_temp::*;
 mod terminal_test_child_temp;
 #[cfg(test)]
 use terminal_test_child_temp::*;
-mod engram_containment_checkpoint;
-#[cfg(test)]
-use engram_containment_checkpoint::*;
 mod engram_session_obligations;
 #[cfg(test)]
 use engram_session_obligations::*;

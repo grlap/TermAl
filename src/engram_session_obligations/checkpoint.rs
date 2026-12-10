@@ -2,7 +2,7 @@
 // and mirror integrity; no transport, scheduling or admission owner uses them.
 
 use crate::engram_host_adapter::EngramConnectionConfig;
-use crate::engram_session_obligations::{
+use crate::engram_session_obligations::ledger::{
     ENGRAM_SESSION_OBLIGATION_MAX_ENTRIES, EngramSessionObligation, EngramSessionObligationBasis,
     EngramSessionObligationKind, EngramSessionObligationPhase, historical_control_code,
 };

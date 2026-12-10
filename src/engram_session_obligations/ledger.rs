@@ -1,11 +1,11 @@
 // Passive historical metadata. Loading validates exact stored shapes and
 // identities, but never restores exclusion, replay, accounting or admission.
 
-use crate::engram_containment_checkpoint::{
+use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramConnectionConfig, sha256_hex};
+use crate::engram_session_obligations::checkpoint::{
     EngramCheckpointOperation, EngramExistingCheckpoint, historical_checkpoint_receipt_matches,
     validate_existing_checkpoint_protection,
 };
-use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramConnectionConfig, sha256_hex};
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

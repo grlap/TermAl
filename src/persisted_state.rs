@@ -25,7 +25,6 @@ use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DelegationInventoryState;
 use crate::engram_budget::EngramBudgetClock;
-use crate::engram_containment_checkpoint::EngramCheckpointOperation;
 use crate::engram_host_adapter::{
     EngramHostAdapter, EngramRetiredWorkAuthorityGrant, EngramSessionState,
 };
@@ -37,7 +36,7 @@ use crate::engram_named_root::{
     engram_root_journal,
 };
 use crate::engram_named_root::{EngramRetainedRunReads, engram_run_retired};
-use crate::engram_session_obligations::EngramSessionObligationLedger;
+use crate::engram_session_obligations::{EngramCheckpointOperation, EngramSessionObligationLedger};
 use crate::engram_source::{
     EngramSourceSightingOwner, EngramWorkSourceRoot, engram_end_orphaned_work_source_roots,
     source_observation_removal_blocker, source_observation_removal_set,
