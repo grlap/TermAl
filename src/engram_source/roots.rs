@@ -7,7 +7,7 @@
 // exactly the stored path and never on an ancestor's, the lookup by claim, the
 // rules that end an entry, and the naming request behind the
 // `termal_name_source_root` tool. Does not own when a basis is taken
-// (`engram_turn_observations.rs`, `engram_turn_checks/lifecycle.rs`,
+// (`engram_turn_checks/lifecycle.rs`, `engram_unadmitted/closing.rs`,
 // `acceptance/evaluation_api.rs`), the held-claims read
 // (`engram_held_claims.rs`) or the MCP tool definition
 // (`delegation_mcp/source_root.rs`).

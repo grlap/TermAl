@@ -1242,9 +1242,6 @@ use engram_causal_failure::*;
 mod engram_host_launch;
 #[cfg(test)]
 use engram_host_launch::*;
-mod engram_turn_observations;
-#[cfg(test)]
-use engram_turn_observations::*;
 mod engram_source;
 #[cfg(test)]
 use engram_source::*;
@@ -1333,10 +1330,6 @@ use capture_lifetime::*;
 mod source_capture;
 #[cfg(test)]
 use source_capture::*;
-mod engram_observation_source;
-#[cfg(test)]
-use engram_observation_source::*;
-mod engram_naming_source;
 
 mod engram_named_root;
 #[cfg(test)]

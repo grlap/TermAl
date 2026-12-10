@@ -34,10 +34,10 @@ use crate::engram_session_obligations::EngramSessionObligationLedger;
 #[cfg(test)]
 use crate::engram_source::EngramBasisPlace;
 #[cfg(test)]
+use crate::engram_source::EngramSourceCapture;
+#[cfg(test)]
 use crate::engram_source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram_source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
-#[cfg(test)]
-use crate::engram_turn_observations::EngramSourceCapture;
 use crate::engram_verification_record::EngramVerificationRecordLook;
 use crate::federation_attestation_status::FederationAttestationObservation;
 use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;

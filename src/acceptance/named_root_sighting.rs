@@ -388,11 +388,11 @@ pub(crate) fn record_engram_root_named_in_turn(
 /// Whether no turn has opened in `root` since it was named: it was named
 /// during its naming session's turn that is still that session's turn, and
 /// that turn did not open in it. A named root takes effect at the session's
-/// next turn (`engram_turn_observations.rs`), and Engram's sighting of it is
-/// the capture taken when such a turn opens. The observed host-turn identity
-/// recorded when naming committed decides this, never clock order. A turn
-/// whose opening capture took the new root is left to Engram's sighting read,
-/// as is every other case: a
+/// next turn (`engram_source/roots/named_root_selection.rs`), and Engram's
+/// sighting of it is the capture taken when such a turn opens. The observed
+/// host-turn identity recorded when naming committed decides this, never
+/// clock order. A turn whose opening capture took the new root is left to
+/// Engram's sighting read, as is every other case: a
 /// name given between turns, any later turn whatever its focus, and a name the
 /// host no longer remembers after a restart. Only the naming session's turns
 /// open in its claim's root: a turn selects the root by the claim it is bound

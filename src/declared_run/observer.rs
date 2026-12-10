@@ -27,6 +27,7 @@ use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locke
 use crate::engram_named_root::{
     engram_authority_work_unresolved, engram_journal_names_work, engram_same_recovery_run,
 };
+use crate::engram_source::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
 use crate::engram_source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourceOwnerAuthority,
     EngramSourceOwnerPin, EngramSourcePhasePlan, engram_source_before_deadline,
@@ -36,7 +37,6 @@ use crate::engram_source::{
 };
 use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_turn_checks::EngramHost;
-use crate::engram_turn_observations::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
 use crate::engram_verification_record::{
     EngramVerificationRecordCheck, EngramVerificationRecordCheckOutcome,
     engram_verification_record_declared_check, engram_verification_record_planned_argv,

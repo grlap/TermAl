@@ -13,16 +13,16 @@ use crate::engram_host_adapter::{
     EngramControlErrorBody, EngramControlRequest, EngramTransportErrorKind,
 };
 use crate::engram_named_root::{EngramNamedRootReadPosition, EngramSourceRootState};
-use crate::engram_observation_source::engram_observation_stored_identity_valid;
-#[cfg(test)]
-use crate::engram_observation_source::{
-    engram_observation_identity_valid, engram_observation_source_formats_match,
-};
 use crate::engram_readiness::{
     EngramReadinessFailure, run_engram_readiness_within, validate_engram_diagnostic_identity,
     validate_engram_readiness,
 };
 use crate::engram_source::id::EngramSourceId;
+use crate::engram_source::observation_capture::engram_observation_stored_identity_valid;
+#[cfg(test)]
+use crate::engram_source::observation_capture::{
+    engram_observation_identity_valid, engram_observation_source_formats_match,
+};
 use crate::engram_unadmitted::EngramObservedCheck;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

@@ -1,9 +1,9 @@
 // The source of an Engram work item as the host deals with it: the
 // producer's complete source_id with the command and the program that
-// supply it, the worktree an agent names as a work's source root, and the
-// observations of a source that the host sends to Engram. The seven
-// children share a name; their responsibilities are the three groups
-// below.
+// supply it, the worktree an agent names as a work's source root, the
+// observations of a source that the host sends to Engram, and the capture
+// of a source basis. The ten children share a name; their
+// responsibilities are the four groups below.
 //
 // The source identity:
 // - id: the producer's complete source_id value, its closed wire
@@ -46,23 +46,44 @@
 // - sightings: the passive metadata of an original source sighting, kept
 //   as its complete JSON.
 //
-// Does not own: when a basis is taken (src/engram_turn_observations.rs,
-// src/engram_turn_checks/lifecycle.rs, src/acceptance/evaluation_api.rs), the
+// The capture of a source basis:
+// - observation_capture: the basis of an ordinary observation, taken from
+//   the configured source owner for a session and a place within a
+//   budget, with its refusal, and the checks of a basis: that a new one
+//   carries the owner's complete source_id and no revision text, that a
+//   receipt read back carries that or, with no source_id, the legacy
+//   revision text, that two have one format, and that a baseline and a
+//   basis name one source;
+// - naming_capture: the basis of a named root at its naming and at its
+//   sealing, taken from the configured source owner within a budget or
+//   until a deadline, for a root whose path and repository are still the
+//   ones named;
+// - turn_capture: the limit on the threads of one host that take source
+//   bases at once, and the result type of the capture that tests install.
+//
+// Does not own: when a basis is taken (src/engram_turn_checks/lifecycle.rs,
+// src/engram_unadmitted/closing.rs, src/acceptance/evaluation_api.rs), the
 // binding of a named root to Engram (src/engram_named_root/), the report
 // of a turn (src/engram_unadmitted/), the held-claims read
 // (src/engram_held_claims.rs), or the MCP tool definition
 // (src/delegation_mcp/source_root.rs).
 //
-// The seven children were files in src/, named engram_source_*.rs.
+// The first seven children were files in src/, named engram_source_*.rs.
 // named_root_selection was src/engram_named_root_selection.rs.
+// observation_capture was src/engram_observation_source.rs, naming_capture
+// src/engram_naming_source.rs and turn_capture
+// src/engram_turn_observations.rs.
 
 mod command;
 mod id;
+mod naming_capture;
+mod observation_capture;
 mod observation_protocol;
 mod observation_removal;
 mod owner;
 mod roots;
 mod sightings;
+mod turn_capture;
 
 pub(crate) use self::command::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, ENGRAM_SOURCE_METADATA_BUDGET,
@@ -72,6 +93,10 @@ pub(crate) use self::command::{
 pub(crate) use self::id::{
     EngramSourceId, EngramSourceIdDifference, engram_source_id_change_detail,
     engram_source_id_differences, engram_source_id_oid,
+};
+pub(crate) use self::observation_capture::{
+    EngramObservationSourceRefusal, engram_observation_identity_valid,
+    engram_observation_same_source, engram_observation_source_formats_match,
 };
 pub(crate) use self::observation_protocol::{
     EngramInterTurnObservation, EngramInterTurnOccurrence, EngramMeasuredBaseline,
@@ -119,8 +144,10 @@ pub(crate) use self::roots::{
     refresh_engram_source_root_prompt_locked, settle_engram_named_predecessor_locked,
 };
 pub(crate) use self::sightings::EngramSourceSightingOwner;
+pub(crate) use self::turn_capture::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
 
 #[cfg(test)]
 pub(crate) use self::{
     command::*, id::*, observation_protocol::*, observation_removal::*, owner::*, roots::*,
+    turn_capture::*,
 };

@@ -24,10 +24,6 @@ use crate::engram_host_adapter::{
 };
 #[cfg(test)]
 use crate::engram_named_root::EngramSourceRootState;
-use crate::engram_observation_source::{
-    engram_observation_identity_valid, engram_observation_same_source,
-    engram_observation_source_formats_match,
-};
 #[cfg(test)]
 use crate::engram_source::EngramMeasuredBaseline;
 #[cfg(test)]
@@ -38,6 +34,10 @@ use crate::engram_source::{
     EngramObservationInterval, EngramObservationPolicyBasis, EngramObservationRootBasis,
     EngramObservedSourceChange, EngramSourceObservationReceipt, engram_observation_object_id,
     validate_engram_measured_source_sighting,
+};
+use crate::engram_source::{
+    engram_observation_identity_valid, engram_observation_same_source,
+    engram_observation_source_formats_match,
 };
 use crate::engram_turn_checks::EngramVerificationKind;
 use anyhow::Result;

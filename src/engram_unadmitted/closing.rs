@@ -12,7 +12,7 @@ use crate::engram_named_root::{
     EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture, EngramSourceRootState,
     engram_named_at_matches,
 };
-use crate::engram_observation_source::EngramObservationSourceRefusal;
+use crate::engram_source::EngramObservationSourceRefusal;
 use crate::engram_source::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, EngramBasisPlace, EngramMeasuredSighting,
     EngramObservationPolicyBasis, EngramObservationRootBasis, EngramTurnSourceRoot,

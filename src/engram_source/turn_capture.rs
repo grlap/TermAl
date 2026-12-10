@@ -1,5 +1,5 @@
-// Historical clean-commit capture and legacy basis readers. Filesystem capture
-// runs off the state lock and cannot authorize delivery or create a control obligation.
+// The limit on the threads of one host that take source bases at once, and
+// the result type of the capture that tests install in place of the owner's.
 
 #[cfg(test)]
 use crate::engram_host_adapter::EngramExecutionSourceBasis;

@@ -16,14 +16,14 @@ use crate::engram_host_adapter::{
     EngramTransportError, describe_engram_work_binding,
 };
 use crate::engram_named_root::{EngramNamedRootState, EngramRootCapture, EngramSourceRootState};
-use crate::engram_observation_source::{
-    engram_observation_same_source, engram_observation_source_formats_match,
-};
 use crate::engram_source::{
     EngramInterTurnOccurrence, EngramMeasuredBaseline, EngramMeasuredSighting,
     EngramObservationInterval, EngramObservationPolicyBasis, EngramObservationRootBasis,
     EngramObservedSourceChange, EngramObservedTurnOutcome, EngramSourceObservationReceipt,
     EngramTurnSourceRoot, engram_work_source_root_for_claim,
+};
+use crate::engram_source::{
+    engram_observation_same_source, engram_observation_source_formats_match,
 };
 use crate::engram_turn_checks::EngramVerificationKind;
 use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};

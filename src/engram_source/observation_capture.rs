@@ -5,12 +5,14 @@ use crate::capture_lifetime::without_capture_cancellation;
 use crate::engram_check::{engram_exact_path_key, engram_worktree_root_path};
 use crate::engram_host_adapter::{EngramExecutionSourceBasis, engram_operation_timeout};
 use crate::engram_host_launch::engram_host_workdir;
-use crate::engram_source::{
-    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramBasisPlace,
-    EngramMeasuredBaseline, EngramSourceId, EngramSourcePhasePlan, engram_source_before_deadline,
-    engram_source_now, engram_source_owner_observe_with, engram_source_owner_run,
-    engram_source_root_common_dir,
+use crate::engram_source::command::{
+    ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourcePhasePlan,
+    engram_source_before_deadline, engram_source_now,
 };
+use crate::engram_source::id::EngramSourceId;
+use crate::engram_source::observation_protocol::EngramMeasuredBaseline;
+use crate::engram_source::owner::{engram_source_owner_observe_with, engram_source_owner_run};
+use crate::engram_source::roots::{EngramBasisPlace, engram_source_root_common_dir};
 use crate::engram_unadmitted::{
     ENGRAM_OBSERVATION_MAX_SOURCE_BYTES, EngramRuntimeClosingScope, engram_observation_text,
 };
