@@ -2,8 +2,8 @@
 // Uses the already-read result; no artifact read, lifecycle or wire ownership.
 // Only fixed labels/reason codes and numeric counters may reach the host log.
 
-use crate::engram_dart_artifact::EngramDeclaredArtifactFormat;
-use crate::engram_trx_artifact::{EngramDeclaredResult, EngramTrxVerdict};
+use crate::engram_declared_tests::dart::EngramDeclaredArtifactFormat;
+use crate::engram_declared_tests::trx::{EngramDeclaredResult, EngramTrxVerdict};
 
 pub(crate) fn engram_write_declared_diagnostic(
     log: &mut impl std::io::Write,

@@ -7,20 +7,20 @@
 // the reading of one complete TRX `TestRun` document with no DTD, its
 // `ResultSummary` and `Counters`, and the PASS, FAIL or UNKNOWN a declared
 // check ends with, with the facts its record carries. Does not own the
-// declaration and the match (`engram_declared_tests.rs`), or how a check's
+// declaration and the match (`commands.rs`), or how a check's
 // outcome is withheld, reported or told (`engram_turn_checks.rs`). New
-// module beside `engram_declared_tests.rs`.
+// module beside `commands.rs`.
 
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_exact_path_key, engram_path_within,
     engram_truncate_utf8,
 };
-use crate::engram_dart_artifact::{
+use crate::engram_declared_tests::commands::{
+    EngramArtifactStart, EngramDeclaredBinding, engram_declaration_unchanged, engram_read_bounded,
+};
+use crate::engram_declared_tests::dart::{
     EngramDeclaredArtifactFormat, engram_declared_counter_description,
     engram_read_declared_artifact,
-};
-use crate::engram_declared_tests::{
-    EngramArtifactStart, EngramDeclaredBinding, engram_declaration_unchanged, engram_read_bounded,
 };
 use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
 use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES};

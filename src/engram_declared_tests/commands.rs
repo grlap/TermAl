@@ -9,7 +9,7 @@
 // wrapper's shell alike, the exact wrapper shapes, the candidate a run line
 // gives, and the binding a check keeps from its start: the matched entry, the
 // declaration's hash and the artifact's start image. Does not own the
-// artifact's inspection or the TRX reading (`engram_trx_artifact.rs`), the
+// artifact's inspection or the TRX reading (`trx.rs`), the
 // built-in recognition, which wins and is unchanged
 // (`engram_check/recognition.rs`), or the check lifecycle that calls in here
 // (`engram_turn_checks.rs`). New module: the declared route is kept apart
@@ -21,9 +21,9 @@ use crate::engram_check::{
     engram_exact_path_key, engram_path_within, engram_program_name, engram_unwrap_shell_command,
     engram_worktree_root_path,
 };
+use crate::engram_declared_tests::trx::engram_artifact_start_image;
 use crate::engram_host_adapter::sha256_hex;
 use crate::engram_one_call::engram_one_call_prefix;
-use crate::engram_trx_artifact::engram_artifact_start_image;
 use crate::engram_turn_checks::EngramVerificationKind;
 use crate::project_environment::project_environment_name;
 #[cfg(test)]

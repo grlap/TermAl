@@ -39,6 +39,7 @@ use crate::engram_check::{
     engram_check_result_lines, engram_check_showed_passing_tests, engram_path_key,
 };
 use crate::engram_claude_interference::engram_interference_tick;
+use crate::engram_declared_tests::engram_declared_result;
 use crate::engram_focused_node_checks::{
     engram_focused_node_completion, engram_is_focused_node_check,
 };
@@ -49,7 +50,6 @@ use crate::engram_launcher_stages::{
     engram_launcher_output_ran_no_stage, engram_launcher_output_test_stages,
 };
 use crate::engram_named_root::EngramRootCapture;
-use crate::engram_trx_artifact::engram_declared_result;
 use crate::engram_turn_checks::{
     EngramBasisCapture, EngramCapture, EngramTurnCheck, EngramTurnCheckEnd, EngramVerificationKind,
     engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,

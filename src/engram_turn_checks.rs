@@ -37,10 +37,13 @@ use crate::engram_claude_interference::{
     engram_reconcile_claude_work,
 };
 #[cfg(test)]
-use crate::engram_dart_artifact::EngramDeclaredArtifactFormat;
-use crate::engram_declared_diagnostics::engram_write_declared_diagnostic;
+use crate::engram_declared_tests::EngramDeclaredArtifactFormat;
+use crate::engram_declared_tests::engram_write_declared_diagnostic;
 use crate::engram_declared_tests::{
     EngramDeclaredBinding, engram_declared_candidate, engram_declared_start, engram_declared_words,
+};
+use crate::engram_declared_tests::{
+    EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
 };
 use crate::engram_focused_node_checks::engram_unsupported_focused_line_in;
 use crate::engram_host::{EngramHost, EngramRecorderObservation};
@@ -61,9 +64,6 @@ use crate::engram_reported_ends::{
 #[cfg(test)]
 use crate::engram_source::SourceTestClock;
 use crate::engram_source::{ENGRAM_SOURCE_COMMAND_BUDGET, EngramBasisPlace};
-use crate::engram_trx_artifact::{
-    EngramDeclaredResult, EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
-};
 use crate::engram_unadmitted::{
     EngramOtherRootNoticeRead, observe_runtime_unadmitted_captured_end,
     observe_runtime_unadmitted_command, observe_runtime_unadmitted_declared_end,
@@ -353,7 +353,7 @@ pub(crate) struct EngramTurnCheck {
     /// even when a runtime reuses a key (Codex falls back to the command).
     pub(crate) sequence: usize,
     pub(crate) command: EngramCheckCommand,
-    /// For a declared test command (`engram_declared_tests.rs`): the entry it
+    /// For a declared test command (`engram_declared_tests/commands.rs`): the entry it
     /// matched, the declaration's hash and the artifact's start image, kept
     /// from its start and verified again at its end. `None` for a built-in.
     pub(crate) declared: Option<Box<EngramDeclaredBinding>>,
@@ -1521,7 +1521,7 @@ impl AppState {
         let resolved_writers = engram_resolve_writer_worktrees(unresolved_writers);
         let mediated = started.is_some();
         // A line no built-in recognises may be a declared test command of the
-        // worktree it runs in (`engram_declared_tests.rs`), bound here at its
+        // worktree it runs in (`engram_declared_tests/commands.rs`), bound here at its
         // start, off the lock. Only a worktree holding a declaration is read
         // further. The other writers in a turn are not resolved for it first:
         // one left unresolved counts in every worktree, which can only make

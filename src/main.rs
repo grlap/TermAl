@@ -1302,15 +1302,6 @@ use engram_one_call::*;
 mod engram_declared_tests;
 #[cfg(test)]
 use engram_declared_tests::*;
-mod engram_trx_artifact;
-#[cfg(test)]
-use engram_trx_artifact::*;
-mod engram_dart_artifact;
-#[cfg(test)]
-use engram_dart_artifact::*;
-mod engram_declared_diagnostics;
-#[cfg(test)]
-use engram_declared_diagnostics::*;
 mod engram_write_places;
 #[cfg(test)]
 use engram_write_places::*;

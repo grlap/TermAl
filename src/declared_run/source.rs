@@ -4,6 +4,7 @@
 // Measurements run off StateInner locks within the caller's deadline.
 
 use crate::engram_check::{EngramCheckCommand, engram_canonical_path, engram_exact_path_key};
+use crate::engram_declared_tests::engram_artifact_start_image;
 use crate::engram_declared_tests::{
     ENGRAM_DECLARATION_FILE, EngramDeclaration, EngramDeclaredBinding,
     engram_declaration_unchanged, engram_declared_candidate, engram_declared_words,
@@ -15,7 +16,6 @@ use crate::engram_source::{
     EngramSourceId, EngramSourceOwnerPin, EngramSourcePhasePlan, SourceOwnerMetadataWire,
     engram_source_id_until,
 };
-use crate::engram_trx_artifact::engram_artifact_start_image;
 use crate::pinned_git_read::{PinnedGitRead, SourceReadTimings};
 use crate::test_run::test_run_timestamp;
 use anyhow::{Context, Result, anyhow};

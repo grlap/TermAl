@@ -2,7 +2,7 @@
 // Protocol: dart-lang/test, pkgs/test/doc/json_reporter.md. Unknown event types
 // or versions are UNKNOWN; additive fields on known events remain compatible.
 
-use crate::engram_trx_artifact::{
+use crate::engram_declared_tests::trx::{
     ENGRAM_ARTIFACT_MAX_BYTES, EngramTrxCounters, EngramTrxReading, EngramTrxVerdict,
     engram_read_trx,
 };

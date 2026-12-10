@@ -2581,7 +2581,7 @@ pub(crate) struct EngramSessionState {
     /// (`acknowledge_engram_source_root_line_delivery`).
     pub(crate) source_root_line_delivery: Option<(String, u64)>,
     /// The disabled declaration last told to the agent, as its hash and line
-    /// (`engram_declared_tests.rs`), so one is told once per content. In
+    /// (`engram_declared_tests/commands.rs`), so one is told once per content. In
     /// memory only.
     pub(crate) declaration_disabled_told: Option<String>,
     /// Current scoped status, projected again at provider handoff. Unrelated
