@@ -1,10 +1,10 @@
 // Ordinary queue selection and Resume. Stored authorization history is not
 // a dispatch prerequisite, and unknown provider delivery is never replayed.
 
-use crate::prompt_delivery::{
+use crate::prompt_queue::prompt_delivery::{
     PromptDeliveryDisposition, PromptRuntimeWrite, prompt_delivery_resume_holds,
 };
-use crate::queued_prompt_durability::queued_prompt_durability_content;
+use crate::prompt_queue::queued_prompt_durability::queued_prompt_durability_content;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{SessionRecord, StateInner};
 use std::collections::HashSet;

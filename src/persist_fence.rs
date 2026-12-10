@@ -27,8 +27,8 @@ use crate::persist_federation_image::federation_committed_image_matches;
 use crate::persist_observer::{persist_observe_phase, persist_observed_us};
 use crate::persist_tick_timings::PersistTickTimings;
 use crate::persisted_state::{PersistedSessionRecord, PersistedState};
-use crate::prompt_delivery::PromptDeliveryDisposition;
-use crate::queued_prompt_durability::queued_prompt_durability_persisted_content;
+use crate::prompt_queue::PromptDeliveryDisposition;
+use crate::prompt_queue::queued_prompt_durability_persisted_content;
 use crate::remote_prompt::RemotePromptPrimaryAssociation;
 use crate::state::{PersistDelta, PersistRequest, SessionRecord};
 #[cfg(test)]

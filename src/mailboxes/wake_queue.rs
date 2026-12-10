@@ -26,7 +26,7 @@ use crate::mailboxes::acknowledged_wake::mailbox_continuation_notification_text;
 use crate::mailboxes::{
     MailboxUnreadWakeup, MailboxWakeQueueOutcome, MailboxWakeupRecovery, mailbox_preview,
 };
-use crate::queued_prompt_durability::queued_head_held_for_durability;
+use crate::prompt_queue::queued_head_held_for_durability;
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;

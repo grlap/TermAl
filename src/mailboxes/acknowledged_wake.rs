@@ -21,7 +21,7 @@ the former single `mailboxes.rs`.
 
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
 use crate::mailboxes::{MailboxStore, MailboxSummary, mailbox_preview};
-use crate::queued_prompt_durability::queued_prompt_has_durability_hold;
+use crate::prompt_queue::queued_prompt_has_durability_hold;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;
 use crate::turns::stamp_now;

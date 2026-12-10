@@ -38,7 +38,6 @@
 // template CRUD + instance lifecycle (create/pause/resume/stop).
 
 use crate::MessageSequence;
-use crate::engram_control_mode::dispatch_queue_position;
 use crate::messages::session_message_count;
 use crate::orchestrators::{
     ConsolidatedPendingInspection, ConsolidatedPendingTransitions, OrchestratorInstance,
@@ -47,6 +46,7 @@ use crate::orchestrators::{
     OrchestratorTransitionTrigger, PendingTransition, PendingTransitionAction,
     stamp_orchestrator_template_now,
 };
+use crate::prompt_queue::dispatch_queue_position;
 use crate::session::clear_stopped_orchestrator_queued_prompts;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::test_run_card_preview_text;

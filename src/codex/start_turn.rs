@@ -39,7 +39,7 @@ use crate::codex::turn_started::{
     SharedCodexTurnStartedWatchdogConfig, handle_shared_codex_turn_started_watchdog_expiry,
     wait_for_shared_codex_turn_started_or_timeout,
 };
-use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::runtime::{
     CodexPendingRequestMap, CodexPromptCommand, CodexResponseError, SharedCodexSessionMap,
     SharedCodexThreadMap, codex_sandbox_policy_value,

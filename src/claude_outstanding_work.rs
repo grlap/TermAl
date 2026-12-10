@@ -41,7 +41,7 @@ use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
 use crate::engram_unadmitted::{
     mark_runtime_observation_source_uncertain, observe_runtime_unadmitted_command,
 };
-use crate::human_prompts::human_prompt_turn_is_current;
+use crate::prompt_queue::human_prompt_turn_is_current;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;

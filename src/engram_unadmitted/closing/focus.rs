@@ -6,7 +6,6 @@
 use super::closing_focus_publication_allowed;
 use super::runtime_observation_same_root;
 use crate::engram_check::engram_exact_path_key;
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding,
     EngramSessionState, parse_engram_result,
@@ -29,6 +28,7 @@ use crate::engram_source::{
 };
 use crate::engram_unadmitted::capture::EngramRuntimeClosingJob;
 use crate::messages::push_message_on_record;
+use crate::prompt_queue::session_resource_reset_in_progress;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{ApiError, Author, Message, SessionStatus};

@@ -21,7 +21,7 @@ use crate::persist::{
     lock_sqlite_state_writer, open_sqlite_state_connection, open_sqlite_state_read_connection,
     persisted_message_position, sqlite_state_write_lock,
 };
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::{
     queue_durable_orchestrator_prompt_on_record, queued_prompt_held_for_durability,
 };
 use crate::session::record_has_archived_codex_thread;

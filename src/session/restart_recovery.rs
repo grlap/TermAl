@@ -3,7 +3,7 @@
 // durability fence own delivery; this marker grants no runtime authority.
 
 use crate::mailbox_relay::{mailbox_fifo_prefix, mailbox_fifo_protected_floor};
-use crate::queued_prompt_durability::queue_durable_orchestrator_prompt_on_record;
+use crate::prompt_queue::queue_durable_orchestrator_prompt_on_record;
 use crate::session::interaction::sync_pending_prompts;
 use crate::session::runtime::SessionRuntime;
 use crate::state::{AppState, SessionRecord};

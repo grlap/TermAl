@@ -5,7 +5,7 @@
 // history rather than queued work. A row with no receipt, or one that is
 // pending or still handing off, can still run.
 // Does not own: rendering or dismissing rows. It mirrors the backend's
-// delivery-history rule (src/prompt_delivery.rs,
+// delivery-history rule (src/prompt_queue/prompt_delivery.rs,
 // queued_prompt_is_delivery_history and session_has_runnable_queued_prompt),
 // which deliberately counts more rows as work than queue selection does.
 // New module; not split out of an existing file.

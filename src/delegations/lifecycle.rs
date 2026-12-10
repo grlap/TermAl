@@ -25,7 +25,7 @@ use crate::messages::{
     cancel_pending_interaction_messages, global_message_index, push_message_on_record,
     session_message_count,
 };
-use crate::prompt_delivery::{
+use crate::prompt_queue::{
     QUEUE_REMOVAL_UNSENT_REASON, discard_deferred_stop_callbacks, handing_off_head,
     settle_removed_handing_off_head, settle_retired_runtime_attempt,
 };

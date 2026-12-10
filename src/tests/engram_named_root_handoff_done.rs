@@ -1895,7 +1895,7 @@ fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
             &turn.state.server_instance_id,
         );
         sync_pending_prompts(record);
-        let unsent = crate::human_prompts::UnsentHumanPromotion::capture(record, snapshot, &queued)
+        let unsent = crate::prompt_queue::UnsentHumanPromotion::capture(record, snapshot, &queued)
             .expect("capture unsent human promotion");
         (
             StartedQueuedTurn {

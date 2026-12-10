@@ -7,7 +7,7 @@ use crate::engram_named_root::engram_authority_manual_writer_allowed;
 use crate::engram_unadmitted::EngramRuntimeObservationDelivery;
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
 use crate::persisted_state::PersistedSessionRecord;
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::{QueuePauseCause, QueuePauseReason};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;

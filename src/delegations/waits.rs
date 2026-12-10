@@ -19,8 +19,8 @@ use crate::delegations::{
     ConsumedDelegationWait, DelegationWaitQueueResult, DelegationWaitRefresh,
     MAX_DELEGATION_TITLE_CHARS, MAX_DELEGATION_WAIT_IDS,
 };
-use crate::engram_control_mode::ordinary_queue_position;
 use crate::paths::normalize_optional_identifier;
+use crate::prompt_queue::ordinary_queue_position;
 use crate::session::{queue_orchestrator_prompt_on_record, record_has_archived_codex_thread};
 use crate::state::{AppState, StateInner};
 use crate::turns::stamp_now;

@@ -57,7 +57,7 @@ use crate::paths::{
 use crate::persist_observer::persist_collect_locked;
 use crate::persisted_state::{PersistedSessionRecord, PersistedState};
 use crate::project_environment::{AppliedProjectEnvironment, ProjectEnvironment};
-use crate::prompt_delivery::ProviderHandoffObservations;
+use crate::prompt_queue::ProviderHandoffObservations;
 use crate::session::{SessionBodySequence, SessionRuntime};
 use crate::state::{
     PersistCandidateMaterialization, PersistDelegationCandidate, PersistDelta, PersistDeltaPlan,

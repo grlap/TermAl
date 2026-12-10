@@ -12,7 +12,7 @@
 
 use crate::federation_executor::authority::federation_executor_target_locked;
 use crate::federation_executor::journal::{FederationExecutorOperation, federation_executor_read};
-use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::AppState;
 use crate::wire::SessionStatus;

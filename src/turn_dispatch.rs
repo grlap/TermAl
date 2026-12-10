@@ -62,10 +62,6 @@ use crate::delegations::{
     reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
     worker_queued_followup_expanded_text,
 };
-use crate::engram_control_mode::{
-    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
-    queue_has_orphaned_workflow, session_resource_reset_in_progress,
-};
 use crate::engram_host_adapter::EngramControlWorkBinding;
 use crate::engram_mcp_config::{
     EngramMcpRuntimeConfig, claude_runtime_needs_launch, engram_context_fence,
@@ -73,16 +69,11 @@ use crate::engram_mcp_config::{
     session_is_acceptance_evaluator_child_locked, session_is_read_only_delegation_child_locked,
 };
 use crate::engram_named_root::mark_stale_other_claim_holders_unheld_locked;
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source::finish_engram_named_root_selection_locked;
 use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
 use crate::federation_executor::FederationExecutorLiveOwner;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
-#[cfg(test)]
-use crate::human_prompts::run_test_human_drain_capture_hook;
-use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged};
-use crate::human_queue_choices::{HumanResumeOwner, ordinary_known_unpromoted_head};
 #[cfg(test)]
 use crate::mailbox_relay::TEST_MAILBOX_RELAY_AFTER_SEND_REVALIDATION;
 use crate::mailbox_relay::{
@@ -101,13 +92,20 @@ use crate::owned_codex_server::CodexServerOwnership;
 use crate::project_environment::{
     AppliedProjectEnvironment, ProjectEnvironment, project_environment_for_session_locked,
 };
-use crate::prompt_delivery::{
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::clear_provider_capacity_retry;
+#[cfg(test)]
+use crate::prompt_queue::run_test_human_drain_capture_hook;
+use crate::prompt_queue::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged};
+use crate::prompt_queue::{HumanResumeOwner, ordinary_known_unpromoted_head};
+use crate::prompt_queue::{
     PromptDeliveryDisposition, ProviderHandoffPrompt, mark_prompt_delivery_promoted,
 };
-use crate::provider_capacity_retry::clear_provider_capacity_retry;
-use crate::queued_prompt_durability::{
-    queued_head_held_for_durability, queued_prompt_held_for_durability,
+use crate::prompt_queue::{
+    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
+    queue_has_orphaned_workflow, session_resource_reset_in_progress,
 };
+use crate::prompt_queue::{queued_head_held_for_durability, queued_prompt_held_for_durability};
 use crate::runtime::{
     AcpPromptCommand, ClaudePromptCommand, CodexPromptCommand, CodexRuntimeCommand,
     DispatchTurnResult, MailboxNotificationDelivery, PromptImageAttachment, TurnDispatch,

@@ -2,7 +2,6 @@
 // A durable inbox owns recovery even when queue persistence cannot yet settle.
 
 use crate::api::deliver_turn_dispatch;
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor::authority::{
     FederationExecutorAuthority, federation_executor_operation_retired,
     federation_executor_target_locked,
@@ -20,10 +19,11 @@ use crate::federation_identity::FEDERATION_STALE_AUTHORITY;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{mailbox_api_error, mailbox_notification_text};
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
-use crate::prompt_delivery::{
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::{
     PromptDeliveryDisposition, queue_receipted_orchestrator_prompt_on_record,
 };
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::{
     QUEUED_PROMPT_DURABILITY_BUDGET, queued_prompt_durability_content,
     queued_prompt_durability_fence_content,
 };

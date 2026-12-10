@@ -3,7 +3,7 @@ Receipt durability is owned by MailboxStore. Coverage never authorizes a
 provider handoff, rewrites stored prompt history, or changes Stop/boot recovery. */
 
 use crate::mailboxes::{MailboxReadResponse, mailbox_preview};
-use crate::queued_prompt_durability::queued_prompt_kept_standalone;
+use crate::prompt_queue::queued_prompt_kept_standalone;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, RuntimeToken, sync_pending_prompts};
 use crate::state::{AppState, SessionRecord};
 use crate::wire::{MessageSource, SessionStatus};

@@ -1,12 +1,12 @@
 // Exact ordinary queue ownership across off-lock preparation and WAL acknowledgement.
 // This module has no authorization, grant, admission or recovery operation.
 
-use crate::engram_control_mode::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
-use crate::prompt_delivery::{
+use crate::prompt_queue::prompt_delivery::{
     PromptDeliveryDisposition, PromptDeliveryResume, prompt_delivery_resume_holds,
     receipted_prompt_intent,
 };
-use crate::provider_capacity_retry::provider_capacity_resume_owned;
+use crate::prompt_queue::provider_capacity_retry::provider_capacity_resume_owned;
+use crate::prompt_queue::selection::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::runtime::TurnDispatch;
 use crate::state::SessionRecord;
 use std::sync::{Arc, Mutex};

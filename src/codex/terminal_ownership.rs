@@ -5,8 +5,8 @@ use crate::codex::events::{
     handle_shared_codex_app_server_notification, shared_codex_event_turn_id,
 };
 use crate::codex::terminal_effects::{SharedCodexTerminalEffect, SharedCodexTerminalIdentity};
-use crate::provider_capacity_retry::{clear_provider_capacity_retry, is_typed_provider_capacity};
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::{clear_provider_capacity_retry, is_typed_provider_capacity};
 use crate::recorders::BorrowedSessionRecorder;
 use crate::runtime::{SharedCodexSessionState, SharedCodexThreadMap};
 use crate::session::RuntimeToken;

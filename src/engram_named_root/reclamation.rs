@@ -2,7 +2,6 @@
 // Uses the existing authority owner and canonical reader; does not create
 // producer events, infer claim end from disk state, or adopt session focus.
 
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::engram_session_reader_view_locked;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
@@ -30,6 +29,7 @@ use crate::engram_source::{
     ENGRAM_WORK_SOURCE_ROOT_LIMIT, EngramSourceRootNotice, EngramSourceRootResponse,
     EngramWorkSourceRoot,
 };
+use crate::prompt_queue::session_resource_reset_in_progress;
 use crate::state::{AppState, StateInner};
 #[cfg(test)]
 use crate::wire::{AcceptanceEvaluationSubmission, DelegationStatus};

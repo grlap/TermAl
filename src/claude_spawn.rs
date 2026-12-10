@@ -50,7 +50,7 @@ use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process
 use crate::engram_mcp_config::apply_agent_process_env;
 use crate::host_command::Command;
 use crate::project_environment::AppliedProjectEnvironment;
-use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{
     ClaudePermissionDecision, ClaudePromptCommand, ClaudeRuntimeCommand, session_stable_retry_delay,

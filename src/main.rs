@@ -1265,15 +1265,9 @@ use engram_import::*;
 mod persist_import_reconciliation;
 #[cfg(test)]
 use persist_import_reconciliation::*;
-mod engram_control_mode;
+mod prompt_queue;
 #[cfg(test)]
-use engram_control_mode::*;
-mod human_prompts;
-#[cfg(test)]
-use human_prompts::*;
-mod human_queue_choices;
-#[cfg(test)]
-use human_queue_choices::*;
+use prompt_queue::*;
 mod coordination_instructions;
 #[cfg(test)]
 use coordination_instructions::*;
@@ -1342,28 +1336,10 @@ use session::*;
 mod runtime_process_tree;
 #[cfg(test)]
 use runtime_process_tree::*;
-mod queued_prompt_durability;
-#[cfg(test)]
-use queued_prompt_durability::*;
 mod handoffs;
 use handoffs::*;
-mod prompt_delivery;
-#[cfg(test)]
-use prompt_delivery::*;
-mod prompt_delivery_shutdown;
 
-mod engram_queued_admission;
-#[cfg(test)]
-use engram_queued_admission::*;
-
-mod provider_capacity_retry;
-#[cfg(test)]
-use provider_capacity_retry::*;
-mod queue_pause_reason;
-#[cfg(test)]
-use queue_pause_reason::*;
-mod queue_resume_all;
-use queue_resume_all::*;
+use prompt_queue::resume_paused_queues;
 mod message_sequence;
 use message_sequence::SharedSequence;
 type MessageSequence = SharedSequence<Message>;

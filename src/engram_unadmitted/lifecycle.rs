@@ -1,7 +1,6 @@
 use crate::acceptance::evaluation_closing_checkpoint;
 use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
 use crate::engram_check::EngramCheckCommand;
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_declared_tests::EngramDeclaredBinding;
 use crate::engram_host_adapter::engram_source_root_base_is_enabled_locked;
 use crate::engram_host_adapter::{EngramExecutionOutcome, engram_project_for_session_locked};
@@ -28,6 +27,7 @@ use crate::engram_unadmitted::closing::{
 };
 use crate::file_event_attribution::freeze_active_turn_file_change_scope;
 use crate::messages::{push_message_on_record, session_message_count};
+use crate::prompt_queue::session_resource_reset_in_progress;
 use crate::session::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::clear_finished_unclassified_test_commands_locked;

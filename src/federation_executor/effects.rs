@@ -16,7 +16,7 @@ use crate::federation_mailbox::FederationMailboxBinding;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{MailboxSummary, mailbox_api_error};
 use crate::persist_fence::PersistFenceTarget;
-use crate::prompt_delivery::{PromptDeliveryDisposition, sync_prompt_delivery_view};
+use crate::prompt_queue::{PromptDeliveryDisposition, sync_prompt_delivery_view};
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
 use crate::wire::ApiError;

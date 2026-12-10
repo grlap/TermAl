@@ -10,10 +10,10 @@ use crate::delegations::{
     delegation_status_label, find_parent_delegation_index_locked,
     parent_delegation_card_matches_locked, update_parent_delegation_card_locked,
 };
-use crate::engram_control_mode::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
-use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::prompt_delivery::{PromptDeliveryDisposition, ProviderHandoffOutcome};
-use crate::queued_prompt_durability::queued_prompt_held_for_durability;
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::queued_prompt_held_for_durability;
+use crate::prompt_queue::{PromptDeliveryDisposition, ProviderHandoffOutcome};
+use crate::prompt_queue::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{

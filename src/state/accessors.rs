@@ -41,7 +41,7 @@ use crate::engram_host_adapter::sha256_hex;
 #[cfg(test)]
 use crate::gemini::GeminiReasoning;
 use crate::messages::session_message_count;
-use crate::queue_pause_reason::QueuePauseReason;
+use crate::prompt_queue::QueuePauseReason;
 use crate::remote::RemoteConnection;
 use crate::session::{
     RuntimeToken, SessionHistorySelector, normalize_body_sequence_pair,

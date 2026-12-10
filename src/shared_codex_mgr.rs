@@ -50,7 +50,7 @@ use crate::codex::spawn_shared_codex_runtime;
 use crate::owned_codex_server::{
     CodexServerOwnership, owned_codex_server_profile, owned_codex_server_stdout_silence,
 };
-use crate::prompt_delivery::session_has_runnable_queued_prompt;
+use crate::prompt_queue::session_has_runnable_queued_prompt;
 use crate::runtime::{CodexResponseError, CodexRuntimeCommand};
 use crate::session::{
     CodexThreadActionContext, RuntimeToken, SessionRuntime, SharedCodexRuntime,

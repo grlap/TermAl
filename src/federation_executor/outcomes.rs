@@ -21,7 +21,7 @@ use crate::federation_mailbox::federation_mailbox_central_checked;
 use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
 use crate::mailboxes::{MailboxStore, begin_mailbox_write, mailbox_api_error};
 use crate::output_encoding::Json;
-use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::state::AppState;
 use crate::wire::{ApiError, SessionStatus};
 use anyhow::{Result, anyhow};

@@ -1,8 +1,8 @@
 // Host-owned admission and public status of the local Codex account operation.
 // Credential storage and process shutdown belong to their existing owners.
 
-use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::queued_prompt_durability::queued_prompt_held_for_durability;
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::queued_prompt_held_for_durability;
 #[cfg(test)]
 use crate::session::TEST_PHASE_DEADLOCK_GUARD;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, SharedCodexRuntime};

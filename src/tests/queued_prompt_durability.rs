@@ -6,8 +6,8 @@
 // whose head is held is refused and keeps the pause, an entry read back from the
 // durable row after a restart is eligible, and prompts without a hold behave
 // as before. Does not own the persist fence's other targets (persist_fence.rs
-// tests) or any producer of held prompts. New module beside
-// src/queued_prompt_durability.rs.
+// tests) or any producer of held prompts. Goes with
+// src/prompt_queue/queued_prompt_durability.rs.
 use super::delegation_support::boot_on_delegation_root;
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};

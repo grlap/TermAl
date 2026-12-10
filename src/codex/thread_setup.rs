@@ -25,7 +25,7 @@ use crate::codex::setup_slot::{
 use crate::codex::stdin_watchdog::{SharedCodexStdinContextState, set_shared_codex_writer_context};
 use crate::codex::thread_recovery::is_lost_codex_rollout_error;
 use crate::codex::thread_routing::forget_shared_codex_thread;
-use crate::prompt_delivery::PromptDeliveryOutcome;
+use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::runtime::{
     CodexPendingRequestMap, CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexThreadMap,
 };

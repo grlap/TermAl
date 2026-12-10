@@ -3,14 +3,14 @@
 // evidence. Only prompt_delivery.rs can establish and fence an unsent attempt.
 
 use crate::api::deliver_turn_dispatch;
-use crate::engram_control_mode::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_unadmitted::ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL;
-use crate::human_prompts::{HumanPromptDrain, HumanPromptOwnerChanged};
 use crate::persist_fence::PersistSessionWriteStamp;
-use crate::prompt_delivery::receipted_prompt_intent;
-use crate::provider_capacity_retry::clear_provider_capacity_retry;
-use crate::queue_pause_reason::QueuePauseCause;
+use crate::prompt_queue::human_prompts::{HumanPromptDrain, HumanPromptOwnerChanged};
+use crate::prompt_queue::prompt_delivery::receipted_prompt_intent;
+use crate::prompt_queue::provider_capacity_retry::clear_provider_capacity_retry;
+use crate::prompt_queue::queue_pause_reason::QueuePauseCause;
+use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
+use crate::prompt_queue::selection::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, projected_pending_prompts};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::wire::{

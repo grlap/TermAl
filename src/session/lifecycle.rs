@@ -48,9 +48,7 @@ use crate::delegations::{
     reconcile_removed_followup_prompt_with_submission_locked, refresh_delegation_waits_locked,
     strip_parent_card_delta,
 };
-use crate::engram_control_mode::{ordinary_queue_position, session_resource_reset_in_progress};
 use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source::{
     EngramObservedTurnOutcome, SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED,
     SOURCE_OBSERVATION_DELETE_RETAINED, finish_engram_named_root_selection_locked,
@@ -63,8 +61,6 @@ use crate::engram_unadmitted::{
     engram_closing_focus_refuses_explicit_start,
 };
 use crate::federation_mailbox::federation_mailbox_root_locked;
-use crate::human_prompts::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};
-use crate::human_queue_choices::selected_ordinary_resume_matches;
 use crate::messages::{
     SESSION_STOPPED_BY_USER_MESSAGE, SESSION_STOPPING_MESSAGE, cancel_pending_interaction_messages,
     clear_active_turn_file_change_tracking, finish_active_turn_file_change_tracking,
@@ -72,17 +68,21 @@ use crate::messages::{
     push_active_turn_file_changes_on_record, push_message_on_record,
 };
 use crate::persist_fence::PersistSessionWriteStamp;
-use crate::prompt_delivery::{
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::selected_ordinary_resume_matches;
+use crate::prompt_queue::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};
+use crate::prompt_queue::{
     PromotedPromptReceiptOwner, QUEUE_REMOVAL_UNSENT_REASON, ReceiptedResume,
     discard_deferred_stop_callbacks, handing_off_head, keep_delivery_history_of_removed_row,
     receipted_head_awaiting_write_ahead, receipted_resume_identity,
     settle_removed_handing_off_head, settle_retired_runtime_attempt,
 };
-use crate::provider_capacity_retry::{
+use crate::prompt_queue::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::{
     RuntimeRetrySlot, clear_provider_capacity_retry, provider_capacity_resume_owned,
 };
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::{ordinary_queue_position, session_resource_reset_in_progress};
+use crate::prompt_queue::{
     queued_head_durability_resume_refusal, queued_prompt_durability_resume_refusal,
 };
 use crate::session::interaction::{

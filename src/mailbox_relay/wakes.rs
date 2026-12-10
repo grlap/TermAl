@@ -23,7 +23,7 @@ use crate::mailboxes::{
     mailbox_api_error, rewrite_queued_wake_as_continuation,
 };
 use crate::output_encoding::Json;
-use crate::queued_prompt_durability::queued_prompt_kept_standalone;
+use crate::prompt_queue::queued_prompt_kept_standalone;
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session::{QueuedPromptSource, sync_pending_prompts};
 use crate::state::AppState;

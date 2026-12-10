@@ -22,15 +22,15 @@ use crate::engram_unadmitted::EngramRuntimeObservedTurn;
 use crate::federation_mailbox::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::gemini::GeminiConversationState;
-use crate::human_prompts::HumanPromptTurn;
 use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{build_message_positions, sync_retained_transcript_metadata};
 use crate::persisted_state::validate_remote_proxy_identity;
 use crate::project_environment::AppliedProjectEnvironment;
-use crate::prompt_delivery::{PromptDelivery, ProviderHandoffObservations};
-use crate::provider_capacity_retry::ProviderCapacityRetry;
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason, TurnFailureKind};
-use crate::queued_prompt_durability::QueuedPromptDurabilityHold;
+use crate::prompt_queue::HumanPromptTurn;
+use crate::prompt_queue::ProviderCapacityRetry;
+use crate::prompt_queue::QueuedPromptDurabilityHold;
+use crate::prompt_queue::{PromptDelivery, ProviderHandoffObservations};
+use crate::prompt_queue::{QueuePauseCause, QueuePauseReason, TurnFailureKind};
 use crate::runtime::{
     AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
     CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput,

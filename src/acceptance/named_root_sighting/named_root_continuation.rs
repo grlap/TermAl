@@ -7,17 +7,12 @@
 
 use super::acceptance_named_root_turn_pending_locked;
 use crate::acceptance::evaluation::AcceptanceEvaluationTask;
-use crate::engram_control_mode::{
-    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
-    session_resource_reset_in_progress,
-};
 use crate::engram_host_adapter::EngramHeldClaim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
 };
 use crate::engram_named_root::engram_authority_work_unresolved_reason;
 use crate::engram_named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
     engram_named_root_selection_applicable_locked, engram_source_root_display,
@@ -25,12 +20,15 @@ use crate::engram_source::{
 };
 use crate::engram_unadmitted::ordinary_runtime_observation_enabled;
 use crate::messages::push_message_on_record;
-use crate::prompt_delivery::{
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::{
     PromptDelivery, QUEUE_REMOVAL_UNSENT_REASON, handing_off_head,
     queue_receipted_orchestrator_prompt_on_record, settle_removed_handing_off_head,
 };
-use crate::queued_prompt_durability::{
-    QueuedPromptDurabilityHold, queued_prompt_held_for_durability,
+use crate::prompt_queue::{QueuedPromptDurabilityHold, queued_prompt_held_for_durability};
+use crate::prompt_queue::{
+    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
+    session_resource_reset_in_progress,
 };
 use crate::session::{
     QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_pending_prompts,

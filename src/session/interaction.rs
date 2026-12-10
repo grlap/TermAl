@@ -35,16 +35,16 @@
 // Extracted from state.rs so state.rs can stay focused on `StateInner`
 // + commit_locked() + SSE broadcasting.
 
-use crate::engram_control_mode::ordinary_queue_entry_is_runnable;
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::mailboxes::note_mailbox_continuation_boundary;
 use crate::messages::message_index_on_record;
 use crate::persisted_state::session_flag_is_false;
-use crate::prompt_delivery::{
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::ordinary_queue_entry_is_runnable;
+use crate::prompt_queue::{
     QUEUE_REMOVAL_UNSENT_REASON, handing_off_head, prune_prompt_deliveries,
     settle_removed_handing_off_head,
 };
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::{
     prune_queued_prompt_durability_holds, queued_prompt_held_for_durability,
     queued_prompt_kept_standalone,
 };

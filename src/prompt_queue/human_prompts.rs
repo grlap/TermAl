@@ -9,23 +9,18 @@ use crate::delegations::{
     reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
     worker_queued_followup_expanded_text,
 };
-use crate::engram_control_mode::{
-    ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,
-};
 use crate::engram_host_adapter::engram_project_for_session_locked;
 use crate::engram_mcp_config::{
     claude_runtime_needs_launch, engram_mcp_runtime_config_for_session_locked,
     is_local_root_claude_locked, session_is_acceptance_evaluator_child_locked,
     session_is_read_only_delegation_child_locked,
 };
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::engram_source::finish_engram_named_root_selection_locked;
 use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::{
     ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_refuses_explicit_start,
     engram_opening_waits_for_predecessor,
 };
-use crate::human_queue_choices::HumanResumeOwner;
 use crate::orchestrator_transitions::{
     build_orchestrator_destination_prompt, orchestrator_template_session_for_runtime_session,
 };
@@ -33,15 +28,20 @@ use crate::persist_fence::{
     PersistFence, PersistFenceError, PersistFenceTarget, PersistSessionWriteStamp,
 };
 use crate::project_environment::project_environment_for_session_locked;
+use crate::prompt_queue::human_queue_choices::HumanResumeOwner;
 #[cfg(windows)]
-use crate::prompt_delivery::{PromptDeliveryDisposition, PromptDeliveryResume};
-use crate::prompt_delivery::{
+use crate::prompt_queue::prompt_delivery::{PromptDeliveryDisposition, PromptDeliveryResume};
+use crate::prompt_queue::prompt_delivery::{
     PromptDeliveryOutcome, mark_prompt_delivery_promoted, receipted_prompt_intent,
 };
-use crate::provider_capacity_retry::clear_provider_capacity_retry;
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::provider_capacity_retry::clear_provider_capacity_retry;
+use crate::prompt_queue::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::queued_prompt_durability::{
     queued_head_held_for_durability, queued_prompt_held_for_durability,
+};
+use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
+use crate::prompt_queue::selection::{
+    ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,
 };
 use crate::runtime::{DispatchTurnResult, TurnDispatch};
 use crate::session::{

@@ -4,7 +4,7 @@
 // carries from the other areas. New file, split from wire.rs.
 
 use crate::orchestrators::OrchestratorInstance;
-use crate::queue_pause_reason::QueuePauseReason;
+use crate::prompt_queue::QueuePauseReason;
 use crate::test_run::{TestRunOverviewSnapshot, TestRunWaitRecord};
 use crate::turns::AppPreferences;
 use crate::wire::agents::Agent;

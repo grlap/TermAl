@@ -21,7 +21,6 @@ after that worker shuts down.
 // wording). The cfg(test) imports below are what the store tests
 // (tests.rs, `use super::*`) take from this file's scope.
 
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor::FederationExecutorReservationCache;
 use crate::federation_mailbox::{
     FederationMailboxClientRead, FederationMailboxReadCache, NativeMailboxRouteMiss,
@@ -36,6 +35,7 @@ use crate::persist::SqliteStateWriterAdmission;
 use crate::persist::{
     lock_sqlite_state_writer, lock_sqlite_state_writer_for, sqlite_state_write_lock,
 };
+use crate::prompt_queue::QueuedTurnOwner;
 #[cfg(test)]
 use crate::wire::ApiError;
 use crate::wire::MessageSource;

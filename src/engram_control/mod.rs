@@ -17,8 +17,6 @@
 // dispatch policy over a failure.
 //
 // The children were files in src/, named engram_control_*.rs.
-// src/engram_control_mode.rs keeps its place: despite its name it is the
-// ordinary queue's selection and Resume, not part of the control process.
 
 mod non_application;
 mod stderr;

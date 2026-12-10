@@ -8,8 +8,8 @@
 // every Stop, pause, Cancel or edit that ends it), and the settlement of a
 // head's receipt when a removal, a discarded deferred hand-off or a direct
 // hand-off ends its attempt unsent. Does not own the
-// durability hold itself (queued_prompt_durability.rs tests). New module
-// beside src/prompt_delivery.rs.
+// durability hold itself (queued_prompt_durability.rs tests). Goes with
+// src/prompt_queue/prompt_delivery.rs.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 

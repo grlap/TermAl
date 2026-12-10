@@ -78,7 +78,7 @@ use crate::persist_observer::{
     PersistObserver, persist_observe_delta, persist_observe_phase, persist_observed_us,
 };
 use crate::persist_tick_timings::PersistTickTimings;
-use crate::provider_capacity_retry::RuntimeRetrySlots;
+use crate::prompt_queue::RuntimeRetrySlots;
 use crate::remote::RemoteRegistry;
 use crate::response_board::convert_deleted_project_response_board_tab;
 #[cfg(test)]

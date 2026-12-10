@@ -39,9 +39,7 @@ use crate::api::{
     HandoffPreparedTurnDispatchOutcome, TurnDispatchDeliveryOutcome, deliver_turn_dispatch,
 };
 use crate::claude_turn_ownership::claude_frame_is_top_level;
-use crate::engram_control_mode::ordinary_queue_position;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor::{
     FederationExecutorHandoffIdentity, FederationExecutorOperation,
     federation_executor_target_locked,
@@ -49,10 +47,12 @@ use crate::federation_executor::{
 use crate::persist_fence::{
     PersistFence, PersistFenceError, PersistFenceResult, PersistFenceTarget,
 };
-use crate::provider_capacity_retry::provider_capacity_resume_owned;
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::provider_capacity_retry::provider_capacity_resume_owned;
+use crate::prompt_queue::queued_prompt_durability::{
     RESUME_QUEUE_CHANGED_REFUSAL, queue_durable_orchestrator_prompt_on_record,
 };
+use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
+use crate::prompt_queue::selection::ordinary_queue_position;
 use crate::remote_prompt::RemotePromptPrimaryAssociation;
 use crate::runtime::{DispatchTurnResult, PromptImageAttachment, TurnDispatch};
 use crate::session::{

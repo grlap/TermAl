@@ -3,7 +3,7 @@
 // Bounded read-only projections of the existing executor/PromptDelivery owner.
 // Decoding these values supplies no permission, runtime event or state change.
 
-use crate::prompt_delivery::PromptDeliveryDisposition;
+use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

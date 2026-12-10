@@ -1,8 +1,8 @@
 // Exact direct-prompt association owned by the existing primary receipt.
 // No queue, lifecycle, retry loop or retirement authority is owned here.
 
-use crate::prompt_delivery::PromptDeliveryDisposition;
-use crate::queued_prompt_durability::queued_prompt_durability_content;
+use crate::prompt_queue::PromptDeliveryDisposition;
+use crate::prompt_queue::queued_prompt_durability_content;
 use crate::remote_prompt::authority;
 use crate::remote_prompt::journal::{
     remote_prompt_invalid_record, remote_prompt_journal_conflict,

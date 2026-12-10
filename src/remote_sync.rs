@@ -36,7 +36,7 @@ use crate::messages::{
 use crate::orchestrators::{OrchestratorInstance, OrchestratorSessionInstance, PendingTransition};
 use crate::persisted_state::PersistedSessionRecord;
 use crate::project_environment::AppliedProjectEnvironment;
-use crate::prompt_delivery::ProviderHandoffObservations;
+use crate::prompt_queue::ProviderHandoffObservations;
 use crate::remote::{
     REMOTE_STREAM_LIVE, REMOTE_STREAM_OUTPUT_LIMIT, REMOTE_STREAM_PENDING, RemoteConnection,
     RemoteRegistry,

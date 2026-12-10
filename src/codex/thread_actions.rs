@@ -47,7 +47,7 @@ use crate::messages::{
     codex_thread_messages_from_json, push_session_markdown_note_on_record,
     replace_session_messages_on_record,
 };
-use crate::prompt_delivery::session_has_runnable_queued_prompt;
+use crate::prompt_queue::session_has_runnable_queued_prompt;
 use crate::runtime::{CodexResponseError, codex_fast_service_tier};
 use crate::session::{
     record_has_archived_codex_thread, set_record_codex_thread_state, set_record_external_session_id,

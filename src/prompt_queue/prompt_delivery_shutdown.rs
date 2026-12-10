@@ -3,10 +3,10 @@
 
 use crate::federation_executor::federation_executor_read;
 use crate::messages::{cached_message_index_on_record, global_message_index};
-use crate::prompt_delivery::{
+use crate::prompt_queue::prompt_delivery::{
     PromptDeliveryDisposition, PromptRuntimeWrite, retire_queued_prompt, sync_prompt_delivery_view,
 };
-use crate::queued_prompt_durability::{
+use crate::prompt_queue::queued_prompt_durability::{
     QueuedPromptDurabilityHold, queued_prompt_durability_content,
 };
 use crate::runtime::TurnDispatch;

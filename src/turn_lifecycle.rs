@@ -61,11 +61,11 @@ use crate::messages::{
     push_message_on_record,
 };
 use crate::orchestrator_transitions::schedule_orchestrator_transitions_for_completed_session;
-use crate::prompt_delivery::{
+use crate::prompt_queue::{
     PromptDeliveryOutcome, apply_prompt_delivery_outcome, discard_deferred_stop_callbacks,
     settle_retired_runtime_attempt,
 };
-use crate::queue_pause_reason::{
+use crate::prompt_queue::{
     QueuePauseCause, QueuePauseReason, TurnFailureKind, queue_pause_summary,
 };
 use crate::runtime::{

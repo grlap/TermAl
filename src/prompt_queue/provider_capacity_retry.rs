@@ -2,12 +2,12 @@
 // Driven after delegation inventory publication by the ordinary runtime tick.
 
 use crate::api::TurnDispatchDeliveryOutcome;
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
-use crate::prompt_delivery::PromptDeliveryDisposition;
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::prompt_delivery::PromptDeliveryDisposition;
+use crate::prompt_queue::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
+use crate::prompt_queue::selection::session_resource_reset_in_progress;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::turns::summarize_error;

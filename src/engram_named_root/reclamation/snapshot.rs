@@ -10,11 +10,11 @@ use super::{
     ENGRAM_ROOT_RECLAMATION_READ_LIMIT, EngramRootReclamationRoute, EngramRootReclamationTask,
     engram_root_reclamation_deferred_first,
 };
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramControlWorkBinding};
 use crate::engram_named_root::authority::engram_same_recovery_run;
 use crate::engram_named_root::release::EngramNamedRootReleaseRoute;
 use crate::engram_source::EngramWorkSourceRoot;
+use crate::prompt_queue::session_resource_reset_in_progress;
 use crate::state::StateInner;
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{AcceptanceEvaluationSubmission, DelegationStatus, SessionStatus};

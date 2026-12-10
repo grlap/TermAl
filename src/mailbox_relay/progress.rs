@@ -4,9 +4,6 @@
 // authority.
 
 use crate::api::run_blocking_api;
-use crate::engram_control_mode::{
-    ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,
-};
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::mailbox_relay::dispatch::{MailboxRelayDispatchAuthority, relay_wake_covers_boundary};
@@ -19,7 +16,10 @@ use crate::mailbox_relay::wakes::{MailboxRelayWakeSegment, mailbox_relay_bounded
 use crate::mailboxes::{
     MailboxMessage, MailboxStore, mailbox_api_error, mailbox_relay_current_status_summary,
 };
-use crate::queued_prompt_durability::queued_prompt_held_for_durability;
+use crate::prompt_queue::queued_prompt_held_for_durability;
+use crate::prompt_queue::{
+    ordinary_queue_entry_is_runnable, ordinary_queue_position, session_resource_reset_in_progress,
+};
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, SessionStatus};

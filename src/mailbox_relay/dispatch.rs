@@ -1,10 +1,6 @@
 // Immutable enrollment evidence and current authority for metadata-only relay
 // wake promotion/provider admission. History access has a separate authority.
 
-use crate::engram_control_mode::{
-    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
-};
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::federation_executor::{
     FederationExecutorWakeSignal, federation_satellite_central_current_locked,
 };
@@ -20,10 +16,12 @@ use crate::mailbox_relay::protocol::{
 use crate::mailbox_relay::store::relay_store_error;
 use crate::mailbox_relay::wakes::MailboxRelayWakeSegment;
 use crate::mailboxes::{mailbox_api_error, mailbox_preview};
-use crate::prompt_delivery::receipted_prompt_intent;
-use crate::queued_prompt_durability::{
-    queued_head_held_for_durability, queued_prompt_held_for_durability,
+use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::receipted_prompt_intent;
+use crate::prompt_queue::{
+    dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
 };
+use crate::prompt_queue::{queued_head_held_for_durability, queued_prompt_held_for_durability};
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{AppState, SessionRecord, StateInner};

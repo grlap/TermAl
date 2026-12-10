@@ -3,7 +3,6 @@
 // This path never authorizes measurement across a scope transition.
 
 use super::{runtime_observation_same_root, runtime_observation_scope_changed};
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramControlRequest, EngramTransportError, parse_engram_result};
 use crate::engram_named_root::EngramNamedRootReadResponse;
 use crate::engram_named_root::engram_authority_work_unresolved;
@@ -12,6 +11,7 @@ use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingSource, unadmitted_observation_timestamp,
 };
 use crate::engram_unadmitted::delivery::EngramRuntimeObservationReport;
+use crate::prompt_queue::session_resource_reset_in_progress;
 use crate::state::{AppState, StateInner};
 use anyhow::Result;
 use serde_json::json;

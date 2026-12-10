@@ -11,7 +11,7 @@ use crate::mailboxes::MailboxMessage;
 use crate::mailboxes::status_text::{
     mailbox_current_status_summary, mailbox_current_status_unavailable_text,
 };
-use crate::queue_pause_reason::QueuePauseReason;
+use crate::prompt_queue::QueuePauseReason;
 use crate::wire::ApiError;
 use anyhow::{Context, Result};
 use axum::http::StatusCode;

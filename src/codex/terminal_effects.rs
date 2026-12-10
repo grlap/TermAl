@@ -3,8 +3,8 @@
 
 use crate::codex::reviewer_mcp_lifecycle::defer_codex_reviewer_mcp_finish;
 use crate::codex::turn_cleanup::schedule_shared_codex_completed_turn_cleanup;
-use crate::prompt_delivery::PromptDeliveryOutcome;
-use crate::queue_pause_reason::TurnFailureKind;
+use crate::prompt_queue::PromptDeliveryOutcome;
+use crate::prompt_queue::TurnFailureKind;
 use crate::runtime::{
     SharedCodexCompletedTurnCleanup, SharedCodexSessionMap, SharedCodexSessionState,
 };

@@ -10,7 +10,7 @@ use crate::federation_mailbox::{
     FederationMailboxAlias, federation_directory_alias_available, mailbox_peer_session_listing,
     mailbox_reference_handle, resolve_domain_mailbox_reference_with_basis,
 };
-use crate::queue_resume_all::RESUME_PAUSED_CALL_TIMEOUT;
+use crate::prompt_queue::RESUME_PAUSED_CALL_TIMEOUT;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 

@@ -49,8 +49,8 @@ use crate::claude_spawn::{
 use crate::claude_turn_ownership::{
     ClaudeResultOwner, ClaudeTurnOwnership, lock_claude_turn_ownership,
 };
-use crate::prompt_delivery::claude_lifecycle_receipt_uuid;
-use crate::queue_pause_reason::TurnFailureKind;
+use crate::prompt_queue::TurnFailureKind;
+use crate::prompt_queue::claude_lifecycle_receipt_uuid;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{ClaudeControlRequestAction, ClaudePermissionDecision, ClaudeRuntimeCommand};
 use crate::session::RuntimeToken;

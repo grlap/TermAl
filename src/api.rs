@@ -13,11 +13,9 @@ turn normalization layer lives in turns.rs.
 */
 
 use crate::acp::set_acp_turn_active;
-use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_named_root::{
     acknowledge_engram_root_retirements_locked, engram_turn_root_capture_explained_locked,
 };
-use crate::engram_queued_admission::DeferredTurnHandoff;
 use crate::engram_readiness::{EngramReadinessLimiter, acquire_engram_readiness};
 use crate::engram_source::{
     acknowledge_engram_source_root_notices_locked, refresh_engram_source_root_notices_locked,
@@ -30,7 +28,6 @@ use crate::federation_executor::{
 use crate::git::{
     load_git_status_for_repo_root, normalize_git_workdir_path, resolve_git_repo_root,
 };
-use crate::human_prompts::{explicit_human_request, human_prompt_handoff_allowed};
 use crate::mailboxes::mailbox_api_error;
 use crate::output_encoding::{
     Json, ResponseMutationOutcome, encode_json_bounded, json_output_response, output_budget_bytes,
@@ -38,10 +35,13 @@ use crate::output_encoding::{
 };
 use crate::output_size::OutputSizeRevision;
 use crate::paths::pick_project_root_path;
-use crate::prompt_delivery::{
+use crate::prompt_queue::DeferredTurnHandoff;
+use crate::prompt_queue::RuntimeRetrySlot;
+use crate::prompt_queue::session_resource_reset_in_progress;
+use crate::prompt_queue::{
     PromptDeliveryDisposition, PromptDeliveryOutcome, observe_provider_handoff,
 };
-use crate::provider_capacity_retry::RuntimeRetrySlot;
+use crate::prompt_queue::{explicit_human_request, human_prompt_handoff_allowed};
 use crate::remote_ssh::{
     remote_register_script, run_remote_ssh_script, upgrade_remote_ssh, validate_remote_id_value,
 };

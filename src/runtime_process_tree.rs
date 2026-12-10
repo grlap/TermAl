@@ -6,20 +6,20 @@
 // Failed attempts retain the exact handles. Kill-on-close is a backstop, not
 // evidence; an unresolved launch continues to gate later dedicated launches.
 
-#[cfg(windows)]
-use crate::engram_control_mode::ordinary_queue_position;
-use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::host_command::Command;
-use crate::human_prompts::{
+use crate::prompt_queue::HumanResumeOwner;
+use crate::prompt_queue::QueuedTurnOwner;
+#[cfg(windows)]
+use crate::prompt_queue::ordinary_queue_position;
+use crate::prompt_queue::{
     HumanPromptOwnerChanged, HumanResetTarget, require_human_runtime_reset_owner,
 };
 #[cfg(windows)]
-use crate::human_prompts::{capture_human_reset_resume, transfer_human_reset_resume};
-use crate::human_queue_choices::HumanResumeOwner;
+use crate::prompt_queue::{QueuePauseCause, QueuePauseReason};
 #[cfg(windows)]
-use crate::prompt_delivery::{discard_deferred_stop_callbacks, settle_retired_runtime_attempt};
+use crate::prompt_queue::{capture_human_reset_resume, transfer_human_reset_resume};
 #[cfg(windows)]
-use crate::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
+use crate::prompt_queue::{discard_deferred_stop_callbacks, settle_retired_runtime_attempt};
 #[cfg(all(windows, test))]
 use crate::runtime::AcpPendingRequestMap;
 #[cfg(all(windows, test))]
