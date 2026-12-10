@@ -1,0 +1,29 @@
+{
+  "id": "01a25f4f-a53f-7aa2-ac41-be18f5f20bf3",
+  "external_ref": null,
+  "title": "Correct the deadline contract documented for Engram verification-record routing",
+  "outcome": "Document the existing deadline behavior of engram_verification_record_route_until in src/engram_verification_record/settle.rs. The remaining budget gates starting the read and returning a route. A read admitted with a positive remaining budget may outlast it because the adapter applies its minimum operation window. Preserve implementation behavior and timeout values.",
+  "acceptance": [
+    "The route helper documentation distinguishes the admission and post-read budget checks from the adapter's minimum operation window for an admitted read. It does not promise that the admitted read finishes by the caller's deadline.",
+    "The correction leaves the route helper, adapter behavior, and timeout values unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "documentation",
+    "engram",
+    "verification-record"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
