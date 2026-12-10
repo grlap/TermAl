@@ -1,6 +1,6 @@
 // Owns read-only resolution of enrollment references through the OS secret store.
 // Does not enroll peers, mint secrets, or change global keyring configuration.
-// New federation support; OS backend choice matches telegram/settings.rs.
+// New federation support; OS backend choice matches src/telegram/settings.rs.
 
 use crate::federation_link::FederationPairCapability;
 use crate::federation_registry::{

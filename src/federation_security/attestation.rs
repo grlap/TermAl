@@ -3,7 +3,7 @@
 
 use crate::federation_link::FederationChannel;
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::federation_runtime_io::FederationControlIo;
+use crate::federation_runtime::FederationControlIo;
 #[cfg(test)]
 use crate::federation_security::attestation_budget::federation_attest_central_started;
 use crate::federation_security::attestation_budget::federation_attestation_error;

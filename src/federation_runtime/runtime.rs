@@ -1,6 +1,6 @@
 // Owns startup/reconfiguration of per-peer federation workers and their handles.
 // Does not mutate enrollment, start satellite hosts or expose local APIs.
-// New composition beside main.rs/run_server, not an executor-proxy refactor.
+// New composition, started from run_server in src/main.rs; not an executor-proxy refactor.
 
 use crate::engram_remote_verification::CausalTestCompletionRecovery;
 use crate::federation_executor::{
@@ -9,10 +9,10 @@ use crate::federation_executor::{
 };
 use crate::federation_link::{FederationBackoff, FederationChannel, FederationTransportBasis};
 use crate::federation_mailbox::FederationMailboxWakeWorker;
-use crate::federation_peer::federation_serve_peer;
-use crate::federation_recovery::FederationDurabilityRecovery;
 use crate::federation_rpc::FederationRpcClient;
-use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};
+use crate::federation_runtime::peer::federation_serve_peer;
+use crate::federation_runtime::recovery::FederationDurabilityRecovery;
+use crate::federation_runtime::runtime_io::{FederationAttemptState, FederationRuntimeIo};
 use crate::federation_ssh::FederationOsAccount;
 use crate::federation_worker_observation::FederationWorkerReporter;
 use crate::mailbox_relay::MailboxRelayWakeWorker;

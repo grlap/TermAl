@@ -1,9 +1,10 @@
 // Owns immutable control timing and test phase notifications per channel.
-// Does not own global Tokio time or persistence. Split from federation_runtime_io.rs.
+// Does not own global Tokio time or persistence. Split from
+// src/federation_runtime/runtime_io.rs.
 
 use crate::federation_control::clock::FederationControlClock;
 use crate::federation_link::FederationChannel;
-use crate::federation_runtime_io::FederationRuntimeIo;
+use crate::federation_runtime::FederationRuntimeIo;
 #[cfg(test)]
 use crate::federation_security::FederationDeadlineExpiry;
 use crate::federation_security::{

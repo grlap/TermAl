@@ -4,8 +4,7 @@
 use crate::federation_control::settings::FederationControlEnd;
 use crate::federation_link::FederationChannel;
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::federation_runtime::federation_wait_stop;
-use crate::federation_runtime_io::FederationControlIo;
+use crate::federation_runtime::{FederationControlIo, federation_wait_stop};
 use crate::federation_security::{
     FederationControlGuard, FederationSecurityContext, federation_attest_satellite,
     federation_auth_refused, federation_control_read_frame, federation_control_write_frame,

@@ -1,6 +1,6 @@
 // Owns the worker transport basis and cancellation-independent settlement lifetime.
 // Does not grant authority or own persistence/SSH. Split from link.rs
-// and src/federation_runtime.rs so detached completions retain the same worker fence.
+// and src/federation_runtime/runtime.rs so detached completions retain the same worker fence.
 
 use crate::federation_registry::FederationPeerSnapshot;
 use std::sync::atomic::{AtomicU64, Ordering};

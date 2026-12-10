@@ -1,9 +1,10 @@
 // Owns separate SSH startup, peer-proof and local-install classifications.
-// Does not change durability deadlines or heartbeat liveness. Split from federation_monitor.rs.
+// Does not change durability deadlines or heartbeat liveness. Split from
+// src/federation_runtime/monitor.rs.
 
 use crate::federation_link::FederationChannel;
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::federation_runtime_io::FederationControlIo;
+use crate::federation_runtime::FederationControlIo;
 use crate::federation_security::attestation::federation_prove_central;
 use crate::federation_security::context::FederationSecurityContext;
 use crate::federation_security::crypto::{

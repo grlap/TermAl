@@ -2,8 +2,7 @@
 // Supervisor ticks retry only returned cleanup; a running OS call is never duplicated.
 
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::federation_runtime::federation_wait_stop;
-use crate::federation_runtime_io::FederationSshChild;
+use crate::federation_runtime::{FederationSshChild, federation_wait_stop};
 use crate::wire::ApiError;
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};

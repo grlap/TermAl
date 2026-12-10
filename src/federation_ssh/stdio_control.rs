@@ -2,7 +2,7 @@
 // Does not open a TCP port or carry keys in logs. New pipe bridge beside process.rs.
 
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::federation_runtime_io::FederationControlIo;
+use crate::federation_runtime::FederationControlIo;
 use crate::federation_security::FEDERATION_FRAME_LIMIT;
 use crate::wire::ApiError;
 use anyhow::Result;

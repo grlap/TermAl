@@ -1,6 +1,6 @@
 // Owns bounded retry of an unresolved federation persistence image.
 // Does not mint authority, release reservations or own transports.
-// Split from federation_runtime.rs when adding production durability recovery.
+// Split from runtime.rs when adding production durability recovery.
 
 use crate::federation_link::FederationBackoff;
 use crate::state::AppState;

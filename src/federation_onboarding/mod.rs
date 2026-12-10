@@ -16,8 +16,9 @@
 //   entrypoints.
 //
 // Does not own: the links, enrollment records and transport between hosts
-// (the other federation_*.rs files) or executor operations
-// (src/federation_executor/).
+// (other federation_* folders in src/, among them src/federation_link/,
+// src/federation_registry/ and src/federation_runtime/) or executor
+// operations (src/federation_executor/).
 //
 // The children were files in src/, named federation_onboarding_*.rs.
 

@@ -1,5 +1,5 @@
 // Owns bounded accepted connections and shutdown cancellation of their IO.
-// Does not authenticate HTTP or change enrollment. Split from federation_peer.rs.
+// Does not authenticate HTTP or change enrollment. Split from src/federation_runtime/peer.rs.
 
 use crate::federation_control::federation_control_satellite;
 use crate::federation_link::FederationChannel;

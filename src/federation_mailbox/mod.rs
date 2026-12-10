@@ -45,7 +45,9 @@
 // Does not own: standalone mailboxes and their transactions
 // (src/mailboxes/), the relay of native mailboxes between hosts
 // (src/mailbox_relay/), or the links, enrollment and transport between
-// hosts (the other federation_*.rs files).
+// hosts (other federation_* folders in src/, among them
+// src/federation_link/, src/federation_registry/ and
+// src/federation_runtime/).
 //
 // The children were files in src/, named federation_mailbox_*.rs.
 

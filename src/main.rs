@@ -1096,26 +1096,10 @@ use federation_control::*;
 mod federation_rpc;
 #[cfg(test)]
 use federation_rpc::*;
-mod federation_credentials;
-#[cfg(test)]
-use federation_credentials::*;
-mod federation_runtime_io;
-#[cfg(test)]
-use federation_runtime_io::*;
-mod federation_credential_read;
-#[cfg(test)]
-use federation_credential_read::*;
-mod federation_recovery;
-#[cfg(test)]
-use federation_recovery::*;
 mod federation_runtime;
+use federation_runtime::start_federation_runtime;
+#[cfg(test)]
 use federation_runtime::*;
-mod federation_peer;
-#[cfg(test)]
-use federation_peer::*;
-mod federation_monitor;
-#[cfg(test)]
-use federation_monitor::*;
 mod remote_terminal;
 #[cfg(test)]
 use remote_terminal::*;

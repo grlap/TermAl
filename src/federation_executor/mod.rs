@@ -20,9 +20,10 @@
 // - operation_view: one read-only view of a received operation;
 // - observation: the local operator HTTP contract for one operation.
 //
-// Does not own: the links, enrollment and transport between hosts (the
-// other federation_*.rs files) or routine mail between hosts
-// (src/mailbox_relay/).
+// Does not own: the links, enrollment and transport between hosts (other
+// federation_* folders in src/, among them src/federation_link/,
+// src/federation_registry/ and src/federation_runtime/) or routine mail
+// between hosts (src/mailbox_relay/).
 //
 // The children were files in src/, named federation_executor_*.rs.
 

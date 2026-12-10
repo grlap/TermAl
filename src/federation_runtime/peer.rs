@@ -1,24 +1,28 @@
-// Owns one enrolled pair's listener/SSH lifetime and authenticated liveness.
+// Owns one enrolled pair's listener lifetime and published peer handle.
+// monitor.rs runs the health probes and, on a central host, starts the pair's SSH child,
+// holds it for one attempt and hands it to cleanup.
 // Does not change enrollment or retry application operations. New, not a split.
 
 use crate::disable_socket_inheritance;
 use crate::federation_control::FederationControlSettings;
-use crate::federation_credential_read::{
-    FederationCredentialRead, FederationCredentialResult, federation_validate_credential_basis,
-};
-use crate::federation_credentials::federation_credential_error;
 use crate::federation_link::{
     FederationBackoff, FederationChannel, FederationTransportBasis, federation_stale_link,
 };
-use crate::federation_monitor::{federation_central_monitor, federation_satellite_monitor};
 use crate::federation_onboarding::{FederationOnboardingHost, FederationOnboardingIo};
 use crate::federation_registry::{FederationPeerSnapshot, FederationRole};
 use crate::federation_rpc::{
     FederationAuthorityCheck, FederationRpcClient, federation_router,
     federation_transport_unavailable, serve_federation_control_listener,
 };
-use crate::federation_runtime::{FederationPeerHandle, FederationPeerHandles};
-use crate::federation_runtime_io::{FederationAttemptState, FederationRuntimeIo};
+use crate::federation_runtime::credential_read::{
+    FederationCredentialRead, FederationCredentialResult, federation_validate_credential_basis,
+};
+use crate::federation_runtime::credentials::federation_credential_error;
+use crate::federation_runtime::monitor::{
+    federation_central_monitor, federation_satellite_monitor,
+};
+use crate::federation_runtime::runtime::{FederationPeerHandle, FederationPeerHandles};
+use crate::federation_runtime::runtime_io::{FederationAttemptState, FederationRuntimeIo};
 use crate::remote_ssh::allocate_remote_forward_port;
 use crate::state::AppState;
 use crate::wire::ApiError;

@@ -1,13 +1,15 @@
 // Owns one read-only credential lookup through reporting, adoption or discard.
 // SSH start/reap operations retain their separate unknown-outcome fences.
 
-use crate::federation_credentials::{FederationTransportCredentials, federation_credential_error};
 use crate::federation_link::{
     FederationBasisSettlement, FederationTransportBasis, federation_stale_link,
 };
 use crate::federation_registry::FederationPeerSnapshot;
-use crate::federation_runtime::federation_wait_stop;
-use crate::federation_runtime_io::FederationCredentialReader;
+use crate::federation_runtime::credentials::{
+    FederationTransportCredentials, federation_credential_error,
+};
+use crate::federation_runtime::runtime::federation_wait_stop;
+use crate::federation_runtime::runtime_io::FederationCredentialReader;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

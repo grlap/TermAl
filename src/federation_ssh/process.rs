@@ -6,7 +6,7 @@ use crate::federation_registry::{
     FederationPeerSnapshot, FederationRole, validate_federation_reference,
 };
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::federation_runtime_io::{FederationControlIo, FederationSshChild};
+use crate::federation_runtime::{FederationControlIo, FederationSshChild};
 use crate::federation_ssh::diagnostics::{
     FederationSshDiagnostic, FederationSshDiagnostics, federation_read_ssh_diagnostics,
 };
