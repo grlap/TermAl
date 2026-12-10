@@ -1,0 +1,29 @@
+{
+  "id": "01a25f8f-04cd-74d2-a977-bb35ab14ef68",
+  "external_ref": null,
+  "title": "Remove stale dead-code annotations from the remote verification wire methods",
+  "outcome": "Clean up the three leftover dead-code suppressions and historical implementation-slice commentary on Request::new, Request::into_control_request and Request::receipt in src/engram_remote_verification/wire.rs. Keep wire behavior and receipt custody requirements intact.",
+  "acceptance": [
+    "The three methods used by production no longer carry obsolete #[allow(dead_code)] annotations. Nearby comments describe current usage and preserve the applicable receipt-before-ACK requirement.",
+    "Remote verification request conversion, receipt validation and delivery behavior are preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "engram",
+    "maintenance",
+    "verification-record"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
