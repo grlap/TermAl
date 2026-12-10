@@ -8,7 +8,8 @@
 // observation requests, collects what such a turn did, captures its
 // source at the close, delivers the report durably and independently of
 // the runtime's completion, and drives all of this from the session's
-// lifecycle. Every check reported this way is uncredited.
+// lifecycle. Every check reported this way is uncredited. Read-only
+// diagnostics count the closing jobs and the reports the sessions hold.
 //
 // One child per responsibility:
 // - observation: the grant-free execution_observe requests: the observed
@@ -45,22 +46,42 @@
 //   from the turn's registered owner checks; and received_check_notice,
 //   the read-only presentation of a verification receipt the host holds,
 //   of a settlement not yet delivered, and of a command that ran in
-//   another claim's root.
+//   another claim's root;
+// - closing_job_counts: the read-only count of the closing jobs the
+//   sessions hold: terminal and retrying, the terminal ones by reason,
+//   and all of them by the UTC day their turn's trace opened (the start
+//   of an ordinary turn, the adoption of a runtime-started one), with
+//   one bucket for a time that does not parse
+//   (GET /api/diagnostics/closing-jobs);
+// - runtime_observation_counts: the read-only census of the reports the
+//   sessions hold and of their envelopes, by delivery state and by the
+//   wire form of the source they carry
+//   (GET /api/diagnostics/runtime-observations); and the diagnostic of
+//   one turn of a session: which custody the host holds for it, whether
+//   a pending naming selection still waits for it as a predecessor, and,
+//   for a report, its delivery state and whether the session's persisted
+//   row confirms it
+//   (GET /api/diagnostics/runtime-observations/{id}/{turn_ref}).
 //
 // Does not own: the inter-turn change request and its receipt
 // (src/engram_source/observation_protocol.rs), the admission of a turn
 // and its grants, the named source root (src/engram_named_root/), or the
 // registration of a test run (src/test_run/).
 //
-// The six children were files in src/, named engram_unadmitted_*.rs.
-// focus was src/engram_unadmitted_focus.rs; the other four nested files
-// were in src/ under their names with the prefix engram_.
+// The first six children were files in src/, named
+// engram_unadmitted_*.rs. Of the nested files, focus was
+// src/engram_unadmitted_focus.rs, opening_hold was written here, and the
+// other four were in src/ under their names with the prefix engram_.
+// closing_job_counts was src/engram_closing_job_counts.rs and
+// runtime_observation_counts src/engram_runtime_observation_counts.rs.
 
 mod capture;
 mod closing;
+mod closing_job_counts;
 mod delivery;
 mod lifecycle;
 mod observation;
+mod runtime_observation_counts;
 mod worker;
 
 pub(crate) use self::capture::{
@@ -73,6 +94,7 @@ pub(crate) use self::closing::{
     engram_closing_focus_refuses_explicit_start, engram_opening_waits_for_predecessor,
     mark_closing_focus_row_refused,
 };
+pub(crate) use self::closing_job_counts::get_closing_job_counts;
 pub(crate) use self::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
     runtime_observation_row_contains, runtime_observation_session_row,
@@ -89,11 +111,13 @@ pub(crate) use self::observation::{
     ENGRAM_OBSERVATION_MAX_REQUEST_BYTES, ENGRAM_OBSERVATION_MAX_SOURCE_BYTES, EngramObservedCheck,
     engram_observation_text,
 };
-pub(crate) use self::worker::{
-    ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS, EngramRuntimeObservationLifetime,
+pub(crate) use self::runtime_observation_counts::{
+    get_runtime_observation_counts, get_runtime_observation_predecessor,
 };
+pub(crate) use self::worker::EngramRuntimeObservationLifetime;
 
 #[cfg(test)]
 pub(crate) use self::{
-    capture::*, closing::*, delivery::*, lifecycle::*, observation::*, worker::*,
+    capture::*, closing::*, delivery::*, lifecycle::*, observation::*,
+    runtime_observation_counts::*, worker::*,
 };

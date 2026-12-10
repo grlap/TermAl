@@ -6,7 +6,7 @@ use crate::api::run_blocking_api;
 use crate::engram_host_adapter::{EngramControlWorkBinding, EngramTransportError};
 use crate::engram_named_root::EngramNamedRootState;
 use crate::engram_source::engram_named_predecessor_status;
-use crate::engram_unadmitted::{
+use crate::engram_unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
     runtime_observation_row_contains, runtime_observation_session_row,
 };
@@ -417,5 +417,5 @@ pub(crate) async fn get_runtime_observation_predecessor(
 }
 
 #[cfg(test)]
-#[path = "tests/engram_runtime_observation_counts.rs"]
+#[path = "../tests/engram_runtime_observation_counts.rs"]
 mod runtime_observation_counts_tests;

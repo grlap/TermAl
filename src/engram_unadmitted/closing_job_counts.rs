@@ -1,9 +1,11 @@
 // Counts resident closing custody without reporting job bodies or changing work.
-// Adopted days describe turn adoption, not terminal-failure or retry timestamps.
+// Adopted days are the UTC day a turn's trace opened (the start of an ordinary
+// turn, the adoption of a runtime-started one), not terminal-failure or retry
+// timestamps.
 // One pass borrows jobs under StateInner; no store access or job cloning occurs.
 
 use crate::api::run_blocking_api;
-use crate::engram_unadmitted::ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS;
+use crate::engram_unadmitted::worker::ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS;
 use crate::output_encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
@@ -42,8 +44,7 @@ impl ClosingJobReasons {
     fn count(&mut self, message: &str, attempts: u32) {
         // Both scope-change producers emit this constant prefix:
         // EngramRuntimeClosingScope::require_current
-        // (engram_unadmitted/capture.rs) and runtime_observation_scope_changed
-        // (engram_unadmitted/closing.rs).
+        // (capture.rs) and runtime_observation_scope_changed (closing.rs).
         if message.starts_with("not reported: scope changed; pinned [") {
             self.focus_scope_changed += 1;
         // Closing's Legacy(ConfiguredGitFilters) error uses this exact Display

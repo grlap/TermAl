@@ -1249,10 +1249,9 @@ use engram_source::{get_session_source_owner, name_engram_source_root};
 mod engram_unadmitted;
 #[cfg(test)]
 use engram_unadmitted::*;
-mod engram_runtime_observation_counts;
-use engram_runtime_observation_counts::*;
-mod engram_closing_job_counts;
-use engram_closing_job_counts::*;
+use engram_unadmitted::{
+    get_closing_job_counts, get_runtime_observation_counts, get_runtime_observation_predecessor,
+};
 #[cfg(test)]
 #[path = "tests/engram_closing_job_counts.rs"]
 mod closing_job_counts_tests;
