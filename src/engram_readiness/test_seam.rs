@@ -24,9 +24,9 @@
 // product's and unchanged), any receipt other than the `fixture-ready` one,
 // and other Engram processes, which keep their own launches and budgets.
 //
-// New file, not split from another; declared in main.rs under cfg(test).
+// Declared by the parent (mod.rs) under cfg(test).
 
-use super::*;
+use crate::*;
 
 static TEST_STAGED_ENGRAM_READINESS_HOMES: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));

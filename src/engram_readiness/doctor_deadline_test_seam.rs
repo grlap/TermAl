@@ -7,9 +7,9 @@
 //
 // Does not change production deadlines, unregistered diagnostic calls, process
 // tree cleanup, or the staged-readiness/expired-launch seams. Declared in
-// main.rs only under cfg(test).
+// the parent (mod.rs) only under cfg(test).
 
-use super::*;
+use crate::*;
 
 pub(crate) struct TestEngramDoctorDeadlineState {
     startup_deadline: std::time::Instant,

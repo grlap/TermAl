@@ -9,7 +9,7 @@ use crate::engram_host_adapter::{
     validate_engram_project_connection_paths,
 };
 #[cfg(test)]
-use crate::engram_readiness_test_seam::staged_test_engram_readiness_output;
+use crate::engram_readiness::test_seam::staged_test_engram_readiness_output;
 use crate::engram_store_transient::ENGRAM_STORE_TRANSIENT_CODES;
 use crate::output_encoding::Json;
 use crate::paths::normalize_user_facing_path;
@@ -178,8 +178,9 @@ pub(crate) fn run_engram_readiness_within(
     host_workdir: &FsPath,
 ) -> Result<EngramReadinessReceipt, EngramReadinessFailure> {
     let declaration = read_engram_diagnostic_declaration(marker)?;
-    // Test seam: a registered home's readiness is answered without a process
-    // (src/engram_readiness_test_seam.rs); every check below still runs.
+    // Test seam: for a home staged with the readiness seam (test_seam.rs) the
+    // output is built in-process, with no launch. A staged output still passes
+    // through every check below.
     #[cfg(test)]
     let staged = staged_test_engram_readiness_output(marker, home);
     #[cfg(not(test))]

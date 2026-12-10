@@ -1272,14 +1272,6 @@ use engram_declared_tests::*;
 mod engram_readiness;
 use engram_readiness::*;
 #[cfg(test)]
-mod engram_readiness_test_seam;
-#[cfg(test)]
-use engram_readiness_test_seam::*;
-#[cfg(test)]
-mod engram_doctor_deadline_test_seam;
-#[cfg(test)]
-use engram_doctor_deadline_test_seam::*;
-#[cfg(test)]
 mod engram_test_child_temp;
 #[cfg(test)]
 use engram_test_child_temp::*;

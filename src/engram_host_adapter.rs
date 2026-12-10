@@ -22,11 +22,6 @@ use crate::engram_causal_failure::{EngramCausalFailure, engram_causal_unpublishe
 use crate::engram_check::EngramShellDirectory;
 use crate::engram_connection_reset::EngramProjectResetClaim;
 use crate::engram_control::{EngramControlProcessEvidence, ProcessEngramControlTransport};
-#[cfg(test)]
-use crate::engram_doctor_deadline_test_seam::{
-    test_engram_doctor_deadline_state, test_engram_doctor_fixture_armed_deadline,
-    test_engram_doctor_fixture_startup_deadline,
-};
 use crate::engram_held_claims::{EngramBindingPreference, EngramHeldClaims};
 use crate::engram_host_launch::engram_host_command;
 #[cfg(test)]
@@ -48,8 +43,10 @@ use crate::engram_named_root::{
 };
 use crate::engram_readiness::{run_engram_readiness, validate_engram_readiness};
 #[cfg(test)]
-use crate::engram_readiness_test_seam::{
-    test_engram_diagnostic_launch_expired, wait_for_test_engram_expired_child,
+use crate::engram_readiness::{
+    test_engram_diagnostic_launch_expired, test_engram_doctor_deadline_state,
+    test_engram_doctor_fixture_armed_deadline, test_engram_doctor_fixture_startup_deadline,
+    wait_for_test_engram_expired_child,
 };
 use crate::engram_remote_verification;
 #[cfg(test)]
@@ -594,7 +591,7 @@ pub(crate) fn run_engram_diagnostic_args_until(
     // Test seam: a registered launch outlasted its budget upon resumption
     // (or, for armed doctor-tree fixtures, at the first measured observation).
     // Apply the same cleanup/error even if the child has already exited;
-    // Unix does not suspend it (src/engram_readiness_test_seam.rs).
+    // Unix does not suspend it (src/engram_readiness/test_seam.rs).
     #[cfg(test)]
     if test_engram_diagnostic_launch_expired(home) {
         stop_engram_doctor_before_reap(&process_tree, &process);
