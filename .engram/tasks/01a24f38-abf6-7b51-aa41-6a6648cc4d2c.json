@@ -2,7 +2,7 @@
   "id": "01a24f38-abf6-7b51-aa41-6a6648cc4d2c",
   "external_ref": null,
   "title": "A tracker write on another item, or a root naming, silently takes a session's turns out of capture for the item it is working on",
-  "outcome": "A session that holds a claim with a named root loses capture for it in ways it only learns of afterwards. (a) A note, add or claim on a different item moves the session focus, and the following turns are reported as \\\"not reported to Engram (runtime_observation_scope_changed): ... focus moved to another held item\\\"; the session has to re-claim the first item to get back. (b) Naming a root takes effect only from the next turn, so the session must end its turn on nothing, or ask a peer for a wake, before it may work. (c) When an item returns from the Merger and the owner names its own root, checks registered in the Merger's root count as rebound and an evaluator's submission is refused after it has done its work (known as w-36d0e270de9d). The session should either keep its capture across such writes or be told at the write what stopped and how to restore it.",
+  "outcome": "A session that holds a claim with a named root loses capture for it in ways it only learns of afterwards. (a) A note, add or claim on a different item moves the session focus, and the following turns are reported as \"not reported to Engram (runtime_observation_scope_changed): ... focus moved to another held item\"; the session has to re-claim the first item to get back. (b) Naming a root takes effect only from the next turn, so the session must end its turn on nothing, or ask a peer for a wake, before it may work. (c) When an item returns from the Merger and the owner names its own root, checks registered in the Merger's root count as rebound and an evaluator's submission is refused after it has done its work (known as w-36d0e270de9d). The session should keep its capture across a write on an item it does not hold. When a write on another item it holds moves its following turns to that item, the turn that made the write stays captured for the claim it opened with, and the session's next prompt says that capture moved off the earlier claim and gives the step that returns it (Greg's decision of 2026-12-09: the notice comes in the next prompt, not in the answer to the write).",
   "acceptance": [
     "A note or add on a different item by a session that holds a claim with a named root leaves that claim's turn capture in place when the session does not hold that other item; when it holds it, the following turns are captured for the focused item and the session's next prompt says that capture moved off the earlier claim and gives the step that returns it",
     "After a root naming the session is told when the binding is in effect, and it needs neither an empty turn of its own nor a wake from a peer to start work in that root",
@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered in three packages on origin/master: 674ce38fceeb34e9c35968d592d4712a2b2c96c2, c7c37454a1e8fa9ccf63d1f32d6b73d054dfd070, f1f6dae2e6bef549f66880711436f95a1ff59fff. (1) A tracker write on an item the session does not hold leaves its turns with the held claim in its named root. A write on another held item keeps the writing turn under the claim it opened with; the next turn opens on the focused item and its prompt says which item the previous turn opened for, which item the session is on now, and, conditionally on the claim still being held, the write that returns it; the line has separate forms for a claim the tracker no longer lists and for a shortened list that does not show it. (2) A root naming queues the host's own continuation; the session is told the root is in effect and needs neither an empty turn nor a peer's wake. (3) Behaviour tests cover both. Also fixed: an observation-worker kick could mark a worker running after a stop request. Closure run test-d03865fc-71f4-431e-9906-ece45f1c2c81 on landed f1f6dae2 (3761 passed / 0 failed / 113 ignored), verification record 973fa2806d9d46ae8ff0261f99a01ea4; closure evidence note 3fe4b194903c4a86b33bb6a42c387855; independent evaluation on revision 4: all 3 criteria pass. Landing values (pushed_at) are in the Merger's landing notes; they are not restated here because the push time was not given to this session. The installed binary takes effect when Greg restarts TermAl. Part (c) of the original description remains the separate item w-36d0e270de9d.",
+    "completed_at": "2026-12-10T00:29:15.730741800Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
