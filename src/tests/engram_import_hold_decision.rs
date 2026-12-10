@@ -1,6 +1,6 @@
 // Owns the table-driven witnesses of the pure exact-scope import-hold
-// decision (engram_import_hold_decision.rs) over the import-reconciliation
-// journal state (engram_import_reconciliation.rs).
+// decision (engram_import/hold_decision.rs) over the import-reconciliation
+// journal state (engram_import/reconciliation.rs).
 // Does not cover the journal's codec or persistence, any dispatch or handoff
 // path, or hold installation and release.
 use super::*;

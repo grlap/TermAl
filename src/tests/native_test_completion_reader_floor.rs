@@ -2,7 +2,7 @@
 // No live store, provider execution, verification credit or older binary runs.
 use super::*;
 use crate::engram_host_adapter::sha256_hex;
-use crate::engram_import_reconciliation::{
+use crate::engram_import::{
     ENGRAM_IMPORT_RECONCILIATION_RECORD_VERSION, EngramImportFencePhase, EngramImportLocalFence,
     EngramImportReconciliationRecord, EngramImportReconciliationScope,
     EngramImportReconciliationState,

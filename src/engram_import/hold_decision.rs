@@ -1,11 +1,11 @@
 // Owns the pure exact-scope import-hold decision: given the host's
-// import-reconciliation journal state (engram_import_reconciliation.rs) and
+// import-reconciliation journal state (reconciliation.rs) and
 // one dispatch candidate's exact scope, it says whether the candidate is held
 // by import reconciliation, admitted, or unknown. Does not own the journal,
 // its persistence or activation, any lock, any dispatch or handoff path, or
 // any hold installation or release; nothing in production calls it yet.
 
-use crate::engram_import_reconciliation::{
+use crate::engram_import::reconciliation::{
     EngramImportAssociationState, EngramImportCoverage, EngramImportEntryState,
     EngramImportFencePhase, EngramImportOriginalBinding, EngramImportReconciliationJournal,
     EngramImportReconciliationRecord, EngramImportReconciliationScope,
@@ -40,7 +40,7 @@ pub(crate) struct EngramImportHeldFence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngramImportHoldUnknownReason {
     /// The journal could not be established (the import-reconciliation
-    /// journal's load refusal, engram_import_reconciliation.rs).
+    /// journal's load refusal, reconciliation.rs).
     JournalNotEstablished,
     /// The candidate's original binding is unknown or legacy.
     UnboundCandidate,

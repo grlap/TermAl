@@ -8,7 +8,7 @@ use crate::coordination_persist::{
     COORDINATION_DIRECT_PROMPT_PREDECESSOR, ensure_sqlite_coordination_schema,
     validate_coordination_schema_version, validate_current_coordination_schema,
 };
-use crate::engram_import_reconciliation::EngramImportReconciliationState;
+use crate::engram_import::EngramImportReconciliationState;
 use crate::federation_prompt::FederationPromptPermissions;
 use crate::mailbox_relay::HomeMailboxRelayWakeFormat;
 use crate::persist::load_session_records_from_sqlite_with_skipped;

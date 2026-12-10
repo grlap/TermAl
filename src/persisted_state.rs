@@ -29,7 +29,7 @@ use crate::engram_containment_checkpoint::EngramCheckpointOperation;
 use crate::engram_host_adapter::{
     EngramHostAdapter, EngramRetiredWorkAuthorityGrant, EngramSessionState,
 };
-use crate::engram_import_reconciliation::EngramImportReconciliationState;
+use crate::engram_import::EngramImportReconciliationState;
 use crate::engram_named_root::{
     EngramNamedRootEndReason, EngramNamedRootJournal, EngramNamedRootReleaseAudit,
     EngramNamedRootReleasePhase, EngramNamedRootReleaseRoute, EngramRootReclamationSchedule,

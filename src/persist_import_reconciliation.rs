@@ -3,11 +3,11 @@
 // its field, the writer's floor rule, the one-transaction first activation
 // with a content read-back acknowledgement, and the strict read of an
 // activated store. Does not own the journal's records or rules
-// (engram_import_reconciliation.rs), any enrollment, hold or Ready path, or
+// (engram_import/reconciliation.rs), any enrollment, hold or Ready path, or
 // the coordination store, which it never touches. Open, load and ordinary
 // saves never activate it.
 
-use crate::engram_import_reconciliation::{
+use crate::engram_import::{
     EngramImportReconciliationJournal, EngramImportReconciliationRecord,
     EngramImportReconciliationState,
 };

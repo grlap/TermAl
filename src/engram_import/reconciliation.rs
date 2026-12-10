@@ -2,8 +2,10 @@
 // record variants, their identity, bounds and the rules for recording one.
 // Does not persist or activate the journal (the lazy successor reader floor
 // belongs to the persistence side), and adds no endpoint, enrollment, hold,
-// challenge or Ready path. Every record holds references and fingerprints
-// only, never routing tokens, credentials or raw request bodies.
+// challenge or Ready path. No record has a field for a routing token, a
+// credential or a raw request body: what a record points at it names by
+// identity or reference, and a responsibility snapshot carries its entries'
+// references, their count and a digest of them, not the entries.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};

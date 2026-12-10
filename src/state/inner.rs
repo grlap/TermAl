@@ -24,7 +24,7 @@ use crate::engram_declared_tests::EngramDeclaredBinding;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramHostAdapter, EngramRetiredWorkAuthorityGrant,
 };
-use crate::engram_import_reconciliation::EngramImportReconciliationState;
+use crate::engram_import::EngramImportReconciliationState;
 use crate::engram_named_root::EngramRetainedRunReads;
 use crate::engram_named_root::{
     EngramNamedRootJournal, EngramNamedRootReleaseAudit, EngramRootReclamationSchedule,
