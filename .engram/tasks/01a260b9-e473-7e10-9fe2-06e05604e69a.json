@@ -1,0 +1,29 @@
+{
+  "id": "01a260b9-e473-7e10-9fe2-06e05604e69a",
+  "external_ref": null,
+  "title": "Windows B FULL has an unreadable results file and no terminal verdict after recovery",
+  "outcome": "Identify where the retained Engram FULL run results became unreadable on Windows B, and verify that the responsible launcher or host can recover a reliable verdict or report a precise diagnostic while preserving the original evidence.",
+  "acceptance": [
+    "Read-only evidence identifies the responsible boundary for the unreadable run result, or records the exact available observations and the specific missing evidence preventing attribution.",
+    "The remediation preserves terminal verdicts when durable terminal evidence exists and reports a precise unknown disposition for unreadable or missing terminal evidence without assigning FULL credit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "result-recovery",
+    "test-run",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
