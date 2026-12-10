@@ -1,5 +1,6 @@
 // Owns MAC-first request admission and authenticated responses/refusals.
-// Does not grant membership or select peers from payloads. Split from federation_listener.rs.
+// Does not grant membership or select peers from payloads. Split from
+// src/federation_rpc/listener.rs.
 
 use crate::api::run_blocking_api;
 use crate::federation_control::FederationControlSettings;
@@ -10,7 +11,6 @@ use crate::federation_executor::{
 use crate::federation_link::{
     FEDERATION_AUTHORITY_HEADER, FEDERATION_INCARNATION_HEADER, FederationLinkLease,
 };
-use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
 use crate::federation_mailbox::{
     FEDERATION_MAILBOX_REQUEST_BYTES, FEDERATION_MAILBOX_RESPONSE_BYTES, FederationMailboxRequest,
     federation_mailbox_unknown_outcome, federation_mailbox_unknown_response,
@@ -19,8 +19,10 @@ use crate::federation_prompt::{
     FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
     federation_prompt_policy_unknown_outcome,
 };
-use crate::federation_protocol::FederationRequestAuthority;
 use crate::federation_registry::FederationRole;
+use crate::federation_rpc::{
+    FederationAuthenticatedPeer, FederationListenerState, FederationRequestAuthority,
+};
 use crate::federation_security::crypto::{
     FEDERATION_FRAME_LIMIT, FEDERATION_MAC_HEADER, federation_auth_refused, federation_mac,
     federation_verify_mac,

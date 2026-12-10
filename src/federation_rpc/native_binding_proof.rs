@@ -2,12 +2,12 @@
 // Never installs a binding, creates a runtime, or registers a participant.
 
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};
-use crate::federation_listener::FederationAuthenticatedPeer;
 use crate::federation_mailbox::{FederationMailboxBinding, federation_mailbox_root_locked};
 use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot, FederationRole,
 };
-use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_rpc::listener::FederationAuthenticatedPeer;
+use crate::federation_rpc::rpc::federation_transport_unavailable;
 use crate::output_encoding::Json;
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -1,9 +1,9 @@
 // Owns bounded control/HTTP preface discrimination on the dedicated listener.
-// Does not mount local APIs or authenticate RPCs. Split from federation_listener_io.rs.
+// Does not mount local APIs or authenticate RPCs. Split from listener_io.rs.
 
 use crate::federation_link::FederationChannel;
-use crate::federation_listener_io::FederationSocketListener;
-use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_rpc::listener_io::FederationSocketListener;
+use crate::federation_rpc::rpc::federation_transport_unavailable;
 use crate::federation_runtime::federation_wait_stop;
 use crate::federation_security::FEDERATION_CONTROL_PREFACE;
 use crate::wire::ApiError;

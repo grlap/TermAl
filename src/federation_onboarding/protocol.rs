@@ -1,6 +1,6 @@
 // Owns bounded onboarding probe payloads for the domain-only listener.
 // Does not authenticate a caller or accept operator commands from a satellite.
-// New O1 protocol beside federation_protocol.rs; not an executor-proxy split.
+// New O1 protocol, separate from src/federation_rpc/protocol.rs; not an executor-proxy split.
 
 use crate::federation_image_identity::FederationImageObservation;
 use crate::federation_registry::{

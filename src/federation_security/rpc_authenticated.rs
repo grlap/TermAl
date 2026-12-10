@@ -1,5 +1,6 @@
 // Owns bounded sender counters and MAC-verified machine-to-machine replies.
-// Does not settle application intents or retry with fresh keys. Split from federation_rpc.rs.
+// Does not settle application intents or retry with fresh keys. Split from
+// src/federation_rpc/rpc.rs.
 
 use crate::api::run_blocking_api;
 use crate::federation_control::FederationControlClock;
@@ -18,10 +19,10 @@ use crate::federation_prompt::{
     FEDERATION_PROMPT_POLICY_REQUEST_BYTES, FEDERATION_PROMPT_POLICY_ROUTE,
     federation_prompt_policy_unknown_outcome,
 };
-use crate::federation_protocol::FederationRequestAuthority;
 use crate::federation_registry::FederationRole;
 use crate::federation_rpc::{
-    FederationRpcClient, FederationRpcRoute, federation_transport_unavailable,
+    FederationRequestAuthority, FederationRpcClient, FederationRpcRoute,
+    federation_transport_unavailable,
 };
 use crate::federation_security::context::{FederationSecurityContext, FederationSenderDeadline};
 use crate::federation_security::crypto::{

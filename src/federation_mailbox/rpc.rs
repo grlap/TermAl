@@ -1,6 +1,6 @@
 // Owns domain RPC bounds, sanitized failures and retained peer lookup.
 // Does not own SSH/link lifetimes or replay mutations. New extensions of
-// federation_rpc.rs and federation_runtime.rs for central mailbox routing.
+// src/federation_rpc/rpc.rs and src/federation_runtime.rs for central mailbox routing.
 
 use crate::federation_entrypoints::federation_binding_unknown_outcome;
 use crate::federation_link::FederationLinkLease;

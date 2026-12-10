@@ -9,14 +9,14 @@ use crate::federation_mailbox::identity::federation_mailbox_central_locked;
 use crate::federation_mailbox::protocol::{
     FederationMailboxBinding, federation_mailbox_root_locked,
 };
-use crate::federation_native_binding_proof::{
-    FederationNativeBindingProof, FederationNativeBindingRequest,
-};
 use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationPlacement,
     FederationPlacementState, FederationRole, federation_mailbox_placement_authority,
 };
-use crate::federation_rpc::{FederationRpcRoute, federation_transport_unavailable};
+use crate::federation_rpc::{
+    FederationNativeBindingProof, FederationNativeBindingRequest, FederationRpcRoute,
+    federation_transport_unavailable,
+};
 use crate::federation_runtime::FederationPeerHandle;
 use crate::persist_federation_reference_publication::{
     FederationReferencePublication, federation_reference_publication_busy,

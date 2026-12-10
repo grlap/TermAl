@@ -9,8 +9,9 @@ use crate::federation_executor::protocol::{
     FEDERATION_EXECUTOR_WAKE_ROUTE, FederationExecutorWakeRequest,
 };
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, federation_stale_link};
-use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
-use crate::federation_rpc::federation_transport_unavailable;
+use crate::federation_rpc::{
+    FederationAuthenticatedPeer, FederationListenerState, federation_transport_unavailable,
+};
 use crate::mailboxes::mailbox_api_error;
 use crate::output_encoding::Json;
 use crate::wire::ApiError;

@@ -6,7 +6,6 @@ use crate::api::run_blocking_api;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_delivery::FederationDeliveryCapability;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_listener::{FederationAuthenticatedPeer, FederationListenerState};
 use crate::federation_mailbox::alias::FederationMailboxAliasBasis;
 use crate::federation_mailbox::bridge::mailbox_reference_handle;
 use crate::federation_mailbox::errors::{
@@ -29,7 +28,9 @@ use crate::federation_mailbox::rpc::{
     FEDERATION_MAILBOX_UNKNOWN_OUTCOME, federation_mailbox_unknown_outcome,
 };
 use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationRole};
-use crate::federation_rpc::FederationRpcRoute;
+use crate::federation_rpc::{
+    FederationAuthenticatedPeer, FederationListenerState, FederationRpcRoute,
+};
 use crate::mailboxes::{MailboxReadResponse, MailboxSummary};
 use crate::output_encoding::Json;
 use crate::state::AppState;

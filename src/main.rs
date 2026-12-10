@@ -1027,9 +1027,6 @@ use federation_entrypoints::{
     activate_federation_satellite_route, reserve_federation_mailbox_placement_route,
 };
 
-mod federation_native_binding_proof;
-#[cfg(test)]
-use federation_native_binding_proof::*;
 #[macro_use]
 mod federation_mailbox;
 #[cfg(test)]
@@ -1101,21 +1098,9 @@ use federation_worker_observation::*;
 mod federation_control;
 #[cfg(test)]
 use federation_control::*;
-mod federation_listener_control;
-#[cfg(test)]
-use federation_listener_control::*;
 
-mod federation_protocol;
-#[cfg(test)]
-use federation_protocol::*;
 mod federation_channel_authority;
 
-mod federation_listener;
-#[cfg(test)]
-use federation_listener::*;
-mod federation_listener_io;
-#[cfg(test)]
-use federation_listener_io::*;
 mod federation_rpc;
 #[cfg(test)]
 use federation_rpc::*;
