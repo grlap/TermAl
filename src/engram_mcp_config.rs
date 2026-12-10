@@ -5,21 +5,21 @@
 // refresh lifecycle and its bounded `engram work next` child process.
 // Runtime-specific JSON composition remains in `delegation_mcp/`; ordinary
 // work-session transport and project settings validation remain in
-// `engram_host_adapter.rs`.
+// `engram_host_adapter/work_session.rs`.
 
 use crate::delegation_mcp::{
     TERMAL_AGENT_PROCESS_ENV_NAMES, TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES, TERMAL_SESSION_ROLE_ENV,
     TermalDelegationMcpStdioConfig,
 };
+use crate::engram_host_adapter::engram_host_command;
+#[cfg(test)]
+use crate::engram_host_adapter::engram_test_child_temp_env;
 use crate::engram_host_adapter::{
     ENGRAM_CALL_WARNING_AFTER, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramProcessTree,
     EngramProjectSettings, engram_actor_context, engram_project_for_session_locked,
     engram_runtime_actor_identity, engram_seat_id, join_engram_cli_output,
     spawn_engram_cli_output_reader, wait_engram_cli_command,
 };
-use crate::engram_host_launch::engram_host_command;
-#[cfg(test)]
-use crate::engram_test_child_temp::engram_test_child_temp_env;
 use crate::host_command::Command;
 use crate::session::{RuntimeToken, SessionRuntime, kill_child_process};
 use crate::state::{AppState, EngramMcpInstalledDescriptor, SessionRecord, StateInner};
@@ -1159,7 +1159,7 @@ pub(crate) fn run_engram_context_nudge(
     .map_err(|error| error.message)?;
     configure_terminal_process_tree(&mut command);
     // Test-only: the child's temporary files stay in its Engram home
-    // (src/engram_test_child_temp.rs).
+    // (src/engram_host_adapter/test_child_temp.rs).
     #[cfg(test)]
     for (name, value) in engram_test_child_temp_env(FsPath::new(&target.home)) {
         command.env(name, value);

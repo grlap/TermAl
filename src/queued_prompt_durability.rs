@@ -14,9 +14,9 @@
 
 use crate::acceptance::retire_unsaved_named_root_continuation_on_record;
 use crate::api::TurnDispatchDeliveryOutcome;
-#[cfg(test)]
-use crate::engram_budget::EngramBudgetClock;
 use crate::engram_control_mode::ordinary_queue_position;
+#[cfg(test)]
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_queued_admission::QueuedTurnOwner;
 use crate::persist_fence::{PersistFence, PersistFenceResult, PersistFenceTarget};
 use crate::persisted_state::{PersistedSessionRecord, session_flag_is_false};

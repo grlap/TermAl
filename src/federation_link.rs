@@ -2,7 +2,7 @@
 // New federation core alongside remote.rs; does not reuse executor-proxy authority.
 
 #[cfg(test)]
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_basis::FederationTransportBasis;
 use crate::federation_bounds::FederationRpcBound;
 use crate::federation_control::FederationControlSettings;

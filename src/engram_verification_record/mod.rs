@@ -11,7 +11,7 @@
 // "termal-run:<run id>"; the route: the initiating session's ordinary
 // work-session connection, with its exact store identity and child generation;
 // the refusal to send while that connection's work-session answer does not list
-// `verification_record_v1` (src/engram_capabilities.rs), kept as a typed
+// `verification_record_v1` (src/engram_host_adapter/capabilities.rs), kept as a typed
 // pending reason beside the run; which Engram refusals are definite (the
 // record is rejected) and which are deferred (the same frozen body is sent
 // again under the same key); the reading and checking of Engram's receipt,
@@ -44,8 +44,10 @@
 // committed-input classification (src/test_run/committed_input.rs,
 // scripts/test-launcher.mjs); command recognition and the check fingerprint
 // (src/engram_check/recognition.rs via `EngramHost::check_fingerprint`); the
-// control transport and its capability reading (src/engram_host_adapter.rs,
-// src/engram_capabilities.rs); the call that starts the tick thread in the
+// control transport (the trait and the adapter in
+// src/engram_host_adapter/work_session.rs, the process transport in
+// src/engram_control/transport.rs) and its capability reading
+// (src/engram_host_adapter/capabilities.rs); the call that starts the tick thread in the
 // post-listen boot (src/app_boot.rs); any credit, acceptance or tracker
 // decision, which stay Engram's.
 

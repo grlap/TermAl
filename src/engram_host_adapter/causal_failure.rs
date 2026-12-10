@@ -1,9 +1,9 @@
 // Causal diagnostics carried by the existing control card and transcript.
 // Owns redaction and attribution, not retry policy or authority settlement.
-// Extracted alongside the failure boundaries in engram_host_adapter.rs.
+// Extracted alongside the failure boundaries in work_session.rs.
 
 use crate::engram_control::{EngramControlProcessEvidence, EngramInvocationApplication};
-use crate::engram_host_adapter::{
+use crate::engram_host_adapter::work_session::{
     EngramControlRequest, EngramTransportError, EngramTransportErrorKind,
 };
 use serde::{Deserialize, Serialize};

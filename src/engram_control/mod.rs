@@ -13,7 +13,7 @@
 // of termal takes from them.
 //
 // Does not own: the EngramControlTransport trait, the protocol types and
-// EngramTransportError (src/engram_host_adapter.rs), or the retry and
+// EngramTransportError (src/engram_host_adapter/work_session.rs), or the retry and
 // dispatch policy over a failure.
 //
 // The children were files in src/, named engram_control_*.rs.

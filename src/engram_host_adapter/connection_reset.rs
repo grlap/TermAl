@@ -2,8 +2,8 @@
 // This fences connection replacement and child teardown, never turn admission
 // on a remote control result. Observation preferences do not acquire it.
 
-use crate::engram_budget::EngramBudgetClock;
-use crate::engram_host_adapter::ENGRAM_MAX_CALL_TIMEOUT_MS;
+use crate::engram_host_adapter::budget::EngramBudgetClock;
+use crate::engram_host_adapter::work_session::ENGRAM_MAX_CALL_TIMEOUT_MS;
 use crate::state::StateInner;
 use std::time::Duration;
 

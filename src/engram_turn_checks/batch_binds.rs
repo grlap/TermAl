@@ -2,7 +2,7 @@
 // records remain raw session history; no retry or send owner is restored.
 
 use crate::engram_check::{EngramCommandExit, engram_path_key};
-use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_host_adapter::EngramHeldClaims;
 use crate::engram_host_adapter::{EngramTransportError, engram_project_for_session_locked};
 use crate::engram_source::engram_work_source_root_for_claim;
 use crate::engram_turn_checks::carried::{

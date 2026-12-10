@@ -3,6 +3,7 @@
 // settings persistence, runtime revocation, or Engram store repair.
 
 use crate::api::run_blocking_api;
+use crate::engram_host_adapter::ENGRAM_STORE_TRANSIENT_CODES;
 use crate::engram_host_adapter::{
     ENGRAM_ENABLEMENT_DOCTOR_TIMEOUT, ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey,
     EngramDoctorControl, EngramProjectSettings, run_engram_diagnostic_within,
@@ -10,7 +11,6 @@ use crate::engram_host_adapter::{
 };
 #[cfg(test)]
 use crate::engram_readiness::test_seam::staged_test_engram_readiness_output;
-use crate::engram_store_transient::ENGRAM_STORE_TRANSIENT_CODES;
 use crate::output_encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;

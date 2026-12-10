@@ -2,7 +2,7 @@
 // Does not discover aliases or copy mailbox data. Split from
 // directory.rs while adding central mailbox participation.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::federation_binding_unknown_outcome;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole, FederationSessionIdentity,

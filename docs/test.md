@@ -1421,7 +1421,7 @@ binding and earns no claim-bound verification credit.
 A project Engram store in repair is the one held-read refusal the launcher
 waits out. Engram reports it with the typed code `work_projection_invalid` or
 `projection_repair_required`, which the host's shared classifier
-(`src/engram_store_transient.rs`) recognises. The host then refuses with HTTP
+(`src/engram_host_adapter/store_transient.rs`) recognises. The host then refuses with HTTP
 503 and the body code `engram_store_transient`, before it records anything.
 The launcher prints each wait as a `registration waiting:` line and sends the
 unchanged request again. It pauses 10 s, 20 s and 40 s, then 60 s each time,

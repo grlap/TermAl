@@ -2,7 +2,7 @@
 use crate::api::run_blocking_api;
 use crate::bounded_read::{BoundedReadCommand, run_engram_bounded_read_command_with_stderr_limit};
 use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
-use crate::engram_host_launch::{engram_host_workdir, resolve_engram_source_program};
+use crate::engram_host_adapter::{engram_host_workdir, resolve_engram_source_program};
 use crate::engram_source::command::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourceObservation,
     EngramSourcePhasePlan, engram_source_before_deadline, engram_source_command_args,

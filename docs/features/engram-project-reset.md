@@ -6,7 +6,7 @@ Related: [Engram host adapter](engram-host-adapter.md),
 
 A project settings change holds the project's reset fence while its Engram
 connection transition applies. The fence belongs to the exact transition
-generation that claimed it (`engram_connection_reset.rs`, with
+generation that claimed it (`engram_host_adapter/connection_reset.rs`, with
 `EngramProjectResetFences` in `state/reset_fences.rs`). It fences connection
 replacement and the teardown of the old Engram child, and nothing else: it
 never decides whether a turn may run. Observation preferences do not take it.

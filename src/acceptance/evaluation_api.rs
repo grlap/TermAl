@@ -66,14 +66,14 @@ use crate::delegations::{
     delegation_is_terminal, detach_terminal_delegation_child_runtime_locked,
     mark_delegation_canceled_locked, refresh_delegation_waits_locked, truncate_chars,
 };
-use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_host_adapter::EngramHeldClaims;
+use crate::engram_host_adapter::engram_host_workdir;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey,
     EngramCliOutput, EngramConnectionConfig, EngramTransportError,
     engram_project_for_session_locked, engram_runtime_actor_identity,
     run_engram_cli_command_with_lock_retry, run_engram_json_command_with_lock_retry,
 };
-use crate::engram_host_launch::engram_host_workdir;
 use crate::engram_named_root::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityPhase, engram_authority_work_unresolved,
 };

@@ -1,6 +1,6 @@
 // The predicates that decide whether a session has an Engram binding target,
 // and the narrow reader view built from them. Both binding-target builders
-// (engram_host_adapter.rs) call these, so a target and the view can never
+// (work_session.rs) call these, so a target and the view can never
 // disagree about which sessions are eligible. The view answers the boolean
 // eligibility and current-owner questions named-root reclamation asks under
 // the global lock, without building a full binding target or the root read
@@ -12,10 +12,10 @@
 // control enabled, binary path and home present) and the reader view. Does
 // not own building the transport target (the builders), what reclamation
 // does with an eligible reader (engram_named_root/reclamation.rs), or any
-// comparison of a reader's connection, which still needs a full target. New
-// module, split from the builders' shared prefix in engram_host_adapter.rs.
+// comparison of a reader's connection, which still needs a full target. Split
+// from the builders' shared prefix in work_session.rs.
 
-use crate::engram_host_adapter::{
+use crate::engram_host_adapter::work_session::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramProjectSettings,
     engram_project_for_session_locked,
 };

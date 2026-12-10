@@ -17,9 +17,10 @@
 // src/test_run/observations.rs), which knows no worktree to compare. New
 // module, split beside src/test_run/registration.rs to keep it from growing.
 
-use crate::engram_budget::EngramBudgetClock;
 use crate::engram_check::engram_exact_path_key;
-use crate::engram_held_claims::EngramHeldClaims;
+use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram_host_adapter::EngramHeldClaims;
+use crate::engram_host_adapter::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
     EngramControlWorkBinding,
@@ -31,7 +32,6 @@ use crate::engram_named_root::{
     EngramNamedRootState, EngramWorkNamingHistory, engram_named_at_matches,
 };
 use crate::engram_source::{EngramWorkSourceRoot, engram_source_root_common_dir};
-use crate::engram_store_transient::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
 use crate::state::{AppState, StateInner};
 use crate::test_run::registration::{
     TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registration_remaining,

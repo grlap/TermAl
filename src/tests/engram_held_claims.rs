@@ -2,7 +2,7 @@
 //! `engram work core held`: the one-shot reader against a real process fixture and the
 //! choice of one binding among the claims it lists.
 //!
-//! Owns the reader and selection tests of `engram_held_claims.rs`. Does not
+//! Owns the reader and selection tests of `engram_host_adapter/held_claims.rs`. Does not
 //! own naming or native sender connection ownership. Split out of the adapter, where both
 //! tests lived before, to sit beside the module they test.
 

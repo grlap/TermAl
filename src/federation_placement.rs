@@ -2,7 +2,7 @@
 // Does not launch/stop runtimes, pick hosts, or grant test/gate permission.
 // New foundation invoked under the registry's serialized state mutation.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
     FederationSessionIdentity, FederationSettings, validate_federation_reference,

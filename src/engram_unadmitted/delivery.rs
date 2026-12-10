@@ -11,11 +11,11 @@ use crate::engram_host_adapter::{
     EngramExecutionSourceBasis, EngramHostAdapter, EngramTransportError, EngramTransportErrorKind,
     duration_millis,
 };
+use crate::engram_host_adapter::{engram_store_readiness_open_kind, engram_store_transient};
 use crate::engram_source::{
     EngramInterTurnOccurrence, EngramObservedSourceChange, EngramSourceId,
     EngramSourceObservationReceipt,
 };
-use crate::engram_store_transient::{engram_store_readiness_open_kind, engram_store_transient};
 use crate::engram_unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeObservedTurn, prepare_runtime_observations,
     unadmitted_observation_timestamp,

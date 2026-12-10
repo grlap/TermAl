@@ -2,7 +2,7 @@
 // evidence, while Greg's authorization remains the recorded process rule.
 
 use crate::api::run_blocking_api;
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::protocol::{
     federation_entrypoint_peer, federation_entrypoint_verified,
 };

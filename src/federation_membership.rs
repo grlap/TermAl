@@ -1,7 +1,7 @@
 // Owns enrollment, connection and verification state transitions. Does not own credentials, transport or runtime execution.
 // Split from federation_registry.rs while implementing the new domain foundation.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot, FederationRole,
     validate_federation_ssh_hostname,

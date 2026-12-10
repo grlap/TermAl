@@ -7,12 +7,12 @@ use super::closing_focus_publication_allowed;
 use super::runtime_observation_same_root;
 use crate::engram_check::engram_exact_path_key;
 use crate::engram_control_mode::session_resource_reset_in_progress;
-use crate::engram_held_claims::{
-    EngramBindingPreference, EngramHeldClaims, select_engram_held_binding,
-};
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding,
     EngramSessionState, parse_engram_result,
+};
+use crate::engram_host_adapter::{
+    EngramBindingPreference, EngramHeldClaims, select_engram_held_binding,
 };
 use crate::engram_named_root::{
     EngramNamedRootKind, EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture,

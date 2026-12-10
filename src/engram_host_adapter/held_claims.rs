@@ -2,7 +2,7 @@
 // Naming, native verification and observations use the same claim identity;
 // this read changes no focus and authorizes no model turn.
 
-use crate::engram_host_adapter::{
+use crate::engram_host_adapter::work_session::{
     EngramConnectionConfig, EngramControlWorkBinding, EngramTransportError, engram_decode_value,
     run_engram_json_command_with_lock_retry,
 };

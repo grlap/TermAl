@@ -3,7 +3,7 @@
 // TEMP and deletes it moments later; a child terminated in between leaves the
 // files behind. Under the test launcher TEMP is the shared run root, which a
 // test's own temp root cannot clean, so a test's fixture child is given a
-// TEMP inside its Engram home (src/engram_test_child_temp.rs). These tests
+// TEMP inside its Engram home (src/engram_host_adapter/test_child_temp.rs). These tests
 // check that placement on the launch paths and that nothing is created for a
 // home outside the test temp root. New file, not split from another.
 use super::*;

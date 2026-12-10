@@ -3,6 +3,7 @@
 // producer events, infer claim end from disk state, or adopt session focus.
 
 use crate::engram_control_mode::session_resource_reset_in_progress;
+use crate::engram_host_adapter::engram_session_reader_view_locked;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
@@ -25,7 +26,6 @@ use crate::engram_named_root::release::{
 };
 #[cfg(test)]
 use crate::engram_named_root::retained_runs::engram_run_retired;
-use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::{
     ENGRAM_WORK_SOURCE_ROOT_LIMIT, EngramSourceRootNotice, EngramSourceRootResponse,
     EngramWorkSourceRoot,
@@ -250,7 +250,7 @@ impl Drop for EngramRootReclamationFlight {
 }
 
 // These eligibility and owner questions read the narrow reader view
-// (engram_session_authority.rs), never a full binding target: a target also
+// (engram_host_adapter/session_authority.rs), never a full binding target: a target also
 // captures a root read fence cloning every root, journal and project store,
 // and these run under the global lock for every root and session.
 pub(crate) fn engram_root_reclamation_session_is_reader(

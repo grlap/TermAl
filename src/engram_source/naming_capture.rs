@@ -3,10 +3,10 @@
 // Acceptance's historical revision capture remains a separate consumer.
 
 use crate::engram_check::engram_exact_path_key;
+use crate::engram_host_adapter::engram_host_workdir;
 use crate::engram_host_adapter::{
     EngramBindingTarget, EngramExecutionSourceBasis, engram_operation_timeout,
 };
-use crate::engram_host_launch::engram_host_workdir;
 use crate::engram_source::command::{
     EngramSourcePhasePlan, engram_source_before_deadline, engram_source_now,
 };

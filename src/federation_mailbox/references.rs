@@ -1,7 +1,7 @@
 // Durable, explicitly federation-owned mailbox locators. These are not
 // SessionRecords and can never acquire a legacy remote executor configuration.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_identity::{
     FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot, FederationRole,

@@ -3,7 +3,7 @@
 // turn-result lock. A focus switch preserves an exact still-held opening;
 // its prospective successor refresh follows installation of the old report.
 
-use crate::engram_held_claims::{EngramBindingPreference, select_engram_held_binding};
+use crate::engram_host_adapter::{EngramBindingPreference, select_engram_held_binding};
 use crate::engram_host_adapter::{
     EngramBindingTarget, EngramControlRequest, EngramControlWorkBinding, EngramTransportError,
     parse_engram_result,

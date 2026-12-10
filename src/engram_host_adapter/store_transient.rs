@@ -10,10 +10,9 @@
 // owns that: test-run registration's launcher waits with a bounded, printed
 // backoff (scripts/test-run-registration.mjs). It also does not own reading
 // the code out of Engram's output (`decode_engram_cli_json` in
-// engram_host_adapter.rs).
-// New module.
+// work_session.rs).
 
-use crate::engram_host_adapter::{EngramTransportError, EngramTransportErrorKind};
+use crate::engram_host_adapter::work_session::{EngramTransportError, EngramTransportErrorKind};
 
 /// Engram refusal codes that mean the project store is temporarily unable to
 /// serve while it repairs its derived projection. Store-open failures also

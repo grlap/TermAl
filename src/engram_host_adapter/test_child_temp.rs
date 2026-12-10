@@ -17,9 +17,9 @@
 // production children keep the inherited TEMP), the launcher's temp guard
 // (unchanged), and when a child is terminated (the callers' deadlines).
 //
-// New file, not split from another; declared in main.rs under cfg(test).
+// Declared in the parent (mod.rs) only under cfg(test).
 
-use super::*;
+use crate::*;
 
 /// The user temp the test process uses, as test_temp_dir() derives it: the
 /// launcher's TERMAL_TEST_USER_TEMP, else the platform temp directory.

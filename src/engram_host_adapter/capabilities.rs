@@ -2,7 +2,7 @@
 // one exact connection and live child generation; replacing either invalidates
 // it. Capability discovery never sends a write or grants turn authority.
 
-use crate::engram_host_adapter::{
+use crate::engram_host_adapter::work_session::{
     EngramConnectionConfig, EngramControlRequest, EngramTransportError,
 };
 use serde::{Deserialize, Serialize};

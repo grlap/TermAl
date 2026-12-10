@@ -3,8 +3,8 @@
 
 use crate::capture_lifetime::without_capture_cancellation;
 use crate::engram_check::{engram_exact_path_key, engram_worktree_root_path};
+use crate::engram_host_adapter::engram_host_workdir;
 use crate::engram_host_adapter::{EngramExecutionSourceBasis, engram_operation_timeout};
-use crate::engram_host_launch::engram_host_workdir;
 use crate::engram_source::command::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourcePhasePlan,
     engram_source_before_deadline, engram_source_now,

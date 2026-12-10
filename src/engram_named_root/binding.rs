@@ -2,8 +2,9 @@
 // receipts, authoritative lifecycle reconciliation and capture provenance.
 // Path validation and the agent's naming request live in engram_source/roots.rs.
 
-use crate::engram_budget::EngramBudgetClock;
-use crate::engram_causal_failure::EngramControlProcessObservation;
+use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram_host_adapter::EngramControlProcessObservation;
+use crate::engram_host_adapter::engram_session_reader_view_locked;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig,
     EngramControlRequest, EngramControlWorkBinding, EngramExecutionSourceBasis,
@@ -22,7 +23,6 @@ use crate::engram_named_root::journal::{
 };
 use crate::engram_named_root::reclamation::EngramNamedRootRetirementNotice;
 use crate::engram_named_root::retained_runs::EngramRetiredRecoveryRun;
-use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
@@ -1383,7 +1383,7 @@ impl AppState {
             }
         }
     }
-    // Reads the narrow reader view (engram_session_authority.rs): this runs
+    // Reads the narrow reader view (engram_host_adapter/session_authority.rs): this runs
     // under the global lock for every pending journal intent, and a full
     // target would clone every root, journal and project store.
     pub(crate) fn engram_root_reporter_available(

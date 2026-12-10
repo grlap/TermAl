@@ -4,7 +4,7 @@
 // producer observations of a run's checks. New file, split from
 // engram_verification_record.rs.
 
-use crate::engram_capabilities::EngramVerificationRecordSupport;
+use crate::engram_host_adapter::EngramVerificationRecordSupport;
 use crate::engram_host_adapter::{
     EngramEffect, EngramExecutionObservationInput, EngramExecutionOutcome,
     EngramExecutionSourceBasis, EngramTransportErrorKind, parse_engram_result, sha256_hex,

@@ -5,7 +5,7 @@
 // here. Each later effect must retain the existing owner guards and revalidate.
 
 use crate::api::run_blocking_api;
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_identity::{
     FederationHostIdentity, FederationRole, FederationSessionIdentity,
 };

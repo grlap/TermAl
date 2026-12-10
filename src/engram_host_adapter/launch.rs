@@ -3,9 +3,9 @@
 // project/store/session authority and acquire the policy at the adapter boundary.
 
 use crate::engram_check::engram_exact_path_key;
-use crate::engram_host_adapter::EngramTransportError;
+use crate::engram_host_adapter::work_session::EngramTransportError;
 #[cfg(not(windows))]
-use crate::engram_host_adapter::engram_command;
+use crate::engram_host_adapter::work_session::engram_command;
 use crate::engram_source::{engram_source_before_deadline, engram_source_binary};
 use crate::host_command::Command;
 #[cfg(windows)]

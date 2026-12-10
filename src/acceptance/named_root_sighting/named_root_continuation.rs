@@ -11,7 +11,7 @@ use crate::engram_control_mode::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
     session_resource_reset_in_progress,
 };
-use crate::engram_held_claims::EngramHeldClaim;
+use crate::engram_host_adapter::EngramHeldClaim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
 };

@@ -5,7 +5,7 @@
 // create no host, session, participant, placement, runnable work or runtime.
 // Mutation/persistence and currentness belong to the existing federation owner.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_identity::{
     FederationHostIdentity, FederationMembershipState, FederationRole, FederationSessionIdentity,
     validate_federation_reference,

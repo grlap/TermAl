@@ -9,7 +9,7 @@
 // `termal_name_source_root` tool. Does not own when a basis is taken
 // (`engram_turn_checks/lifecycle.rs`, `engram_unadmitted/closing.rs`,
 // `acceptance/evaluation_api.rs`), the held-claims read
-// (`engram_held_claims.rs`) or the MCP tool definition
+// (`engram_host_adapter/held_claims.rs`) or the MCP tool definition
 // (`delegation_mcp/source_root.rs`).
 // New file.
 
@@ -21,12 +21,12 @@ use crate::api::{api_json_rejection, run_blocking_api};
 use crate::capture_lifetime::CaptureLifetime;
 use crate::declared_run::declared_run_opening_notice;
 use crate::delegations::MAX_DELEGATION_CWD_CHARS;
-use crate::engram_budget::EngramBudgetClock;
 use crate::engram_check::{
     EngramShellMove, engram_canonical_path_key, engram_exact_path_key, engram_msys_drive_path,
     engram_network_path, engram_shell_move,
 };
 use crate::engram_check::{engram_one_call_offered_up_front, engram_one_call_reads};
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::{
     ENGRAM_MAX_CALL_TIMEOUT_MS, ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT,
     EngramAuthorityStoreKey, EngramBindingTarget, EngramExecutionSourceBasis, EngramSessionState,

@@ -13,8 +13,8 @@
 //
 // Declared in mod.rs beside carried, the ordinary carried-check owner.
 
-use crate::engram_held_claims::EngramHeldClaims;
 use crate::engram_host_adapter::EngramControlWorkBinding;
+use crate::engram_host_adapter::EngramHeldClaims;
 use crate::engram_source::EngramWorkSourceRoot;
 use crate::engram_turn_checks::carried::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use serde::{Deserialize, Serialize};

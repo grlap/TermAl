@@ -1,10 +1,10 @@
 // `EngramProjectResetFences`: the fence a project's Engram connection
 // transition claims, which gives it a new generation, and releases by
-// that generation (engram_connection_reset.rs).
+// that generation (engram_host_adapter/connection_reset.rs).
 // New file, split from state.rs.
 
-use crate::engram_budget::EngramBudgetClock;
-use crate::engram_connection_reset::EngramProjectResetClaim;
+use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram_host_adapter::EngramProjectResetClaim;
 use std::collections::HashMap;
 
 #[derive(Default)]

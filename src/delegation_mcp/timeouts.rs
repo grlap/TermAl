@@ -11,7 +11,7 @@
 // safe-replay POST within a budget (`post_json_with_safe_replay_within`).
 // Does not own the server budgets these cover (`pinned_git_read.rs`,
 // `engram_source/roots.rs`, `acceptance/evaluation_api.rs`,
-// `engram_host_adapter.rs`, the Codex child lifecycle constants), the tools
+// `engram_host_adapter/work_session.rs`, the Codex child lifecycle constants), the tools
 // that make these calls (the module's tool handlers and `source_root.rs`),
 // the bridge's ordinary request wrappers
 // and its replay classification and backoff, or the Codex config the tool

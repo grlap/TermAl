@@ -4,7 +4,7 @@
 // service. This endpoint cannot create a session, binding or queued prompt.
 
 use crate::api::run_blocking_api;
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::federation_identity::{
     FederationMembershipState, FederationRole, validate_federation_reference,
 };

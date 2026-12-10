@@ -1219,29 +1219,13 @@ mod test_panic_journal;
 
 mod state;
 use state::*;
-mod engram_budget;
-#[cfg(test)]
-use engram_budget::*;
-mod engram_connection_reset;
 
 mod engram_host_adapter;
 #[cfg(test)]
 use engram_host_adapter::*;
-mod engram_store_transient;
-#[cfg(test)]
-use engram_store_transient::*;
 mod engram_control;
 #[cfg(test)]
 use engram_control::*;
-mod engram_session_authority;
-#[cfg(test)]
-use engram_session_authority::*;
-mod engram_causal_failure;
-#[cfg(test)]
-use engram_causal_failure::*;
-mod engram_host_launch;
-#[cfg(test)]
-use engram_host_launch::*;
 mod engram_source;
 #[cfg(test)]
 use engram_source::*;
@@ -1256,9 +1240,6 @@ use engram_unadmitted::{
 #[path = "tests/engram_closing_job_counts.rs"]
 mod closing_job_counts_tests;
 
-mod engram_held_claims;
-#[cfg(test)]
-use engram_held_claims::*;
 mod engram_turn_checks;
 #[cfg(test)]
 use engram_turn_checks::*;
@@ -1271,10 +1252,6 @@ use engram_declared_tests::*;
 
 mod engram_readiness;
 use engram_readiness::*;
-#[cfg(test)]
-mod engram_test_child_temp;
-#[cfg(test)]
-use engram_test_child_temp::*;
 #[cfg(test)]
 mod terminal_test_child_temp;
 #[cfg(test)]
@@ -1350,9 +1327,6 @@ mod coordination_causal_completion_ready;
 mod test_runs_disk;
 #[cfg(test)]
 use test_runs_disk::*;
-mod engram_capabilities;
-#[cfg(test)]
-use engram_capabilities::*;
 mod engram_verification_record;
 #[cfg(test)]
 use engram_verification_record::*;

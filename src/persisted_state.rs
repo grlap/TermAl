@@ -24,7 +24,7 @@ use crate::codex::{CodexTerminalArchive, restore_codex_terminal_archive_barrier}
 use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DelegationInventoryState;
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::{
     EngramHostAdapter, EngramRetiredWorkAuthorityGrant, EngramSessionState,
 };

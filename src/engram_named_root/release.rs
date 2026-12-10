@@ -10,6 +10,7 @@
 // New module.
 
 use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::engram_session_reader_view_locked;
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
@@ -28,7 +29,6 @@ use crate::engram_named_root::reclamation::{
     engram_root_pass_attempt_text, engram_root_reclamation_emit,
     engram_root_reclamation_idle_owner, engram_root_reclamation_reader_exists,
 };
-use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::EngramWorkSourceRoot;
 use crate::output_encoding::Json;
 use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};

@@ -49,7 +49,7 @@ use crate::acceptance::retired_checks::{
     AcceptanceRetiredCheckDisposition, AcceptanceRetiredCheckSnapshot,
     acceptance_effective_retired_check_receipt,
 };
-use crate::engram_held_claims::EngramHeldClaim;
+use crate::engram_host_adapter::EngramHeldClaim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
 };

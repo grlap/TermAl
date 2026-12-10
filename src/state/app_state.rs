@@ -9,7 +9,7 @@ use crate::capture_lifetime::CaptureLifetime;
 use crate::codex::{CodexAccountControl, CodexTokenUsageDiagnostics};
 use crate::coordination_board::CoordinationBoardStore;
 #[cfg(test)]
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;

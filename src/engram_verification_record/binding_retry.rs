@@ -1,7 +1,7 @@
 //! Resend custody after a definitive binding refusal. Engram decides lineage;
 //! this host only checks that the original holder and workspace are available.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::{
     EngramConnectionConfig, EngramControlRequest, EngramTransportErrorKind, parse_engram_result,
 };

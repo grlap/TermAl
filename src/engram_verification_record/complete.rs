@@ -4,7 +4,7 @@
 // confirm a fence target. Does not own the settlement itself (settle.rs).
 // New file, split from engram_verification_record.rs.
 
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_unadmitted::{RECEIVED_NOTICE_CAPTURE_BUDGET, ReceivedCheckNotice};
 use crate::engram_verification_record::body::{
     EngramVerificationRecordBody, EngramVerificationRecordReceipt,

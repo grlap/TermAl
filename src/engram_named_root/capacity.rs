@@ -14,6 +14,7 @@
 // New module.
 
 use crate::api::{api_json_rejection, run_blocking_api};
+use crate::engram_host_adapter::engram_session_reader_view_locked;
 use crate::engram_host_adapter::{ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey};
 use crate::engram_named_root::authority::engram_same_recovery_run;
 use crate::engram_named_root::binding::{
@@ -33,7 +34,6 @@ use crate::engram_named_root::release::{
     engram_named_root_release_text, engram_named_root_session_held_claim,
 };
 use crate::engram_named_root::retained_runs::EngramNamedRootReadRefusal;
-use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::EngramWorkSourceRoot;
 use crate::output_encoding::Json;
 use crate::state::{AppState, StateInner};

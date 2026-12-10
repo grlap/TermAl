@@ -18,9 +18,9 @@ use crate::declared_run::{DeclaredRunSnapshot, DeclaredRunSource};
 use crate::delegations::{
     DelegationInventoryState, FollowupAdmissionReservation, ReviewPacketRetentionFailure,
 };
-use crate::engram_budget::EngramBudgetClock;
 #[cfg(test)]
 use crate::engram_declared_tests::EngramDeclaredBinding;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramHostAdapter, EngramRetiredWorkAuthorityGrant,
 };
@@ -128,7 +128,7 @@ pub(crate) struct StateInner {
     /// Read only through `StateInner::engram_budget_clock_snapshot`.
     pub(crate) engram_budget_clock: EngramBudgetClock,
     /// Whether a fixture chose this state's clock (a scripted clock, or Real
-    /// on purpose); a later choice keeps it (`engram_budget.rs`).
+    /// on purpose); a later choice keeps it (`engram_host_adapter/budget.rs`).
     #[cfg(test)]
     pub(crate) engram_budget_clock_selected: bool,
     /// Snapshots taken of the clock, so a fixture that chooses one after a

@@ -3,11 +3,11 @@ use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenan
 use crate::engram_check::EngramCheckCommand;
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_declared_tests::EngramDeclaredBinding;
+use crate::engram_host_adapter::engram_source_root_base_is_enabled_locked;
 use crate::engram_host_adapter::{EngramExecutionOutcome, engram_project_for_session_locked};
 use crate::engram_named_root::{
     EngramRootCapture, engram_root_capture_locked, engram_turn_root_capture_locked,
 };
-use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
 use crate::engram_source::{
     EngramObservedTurnOutcome, EngramTurnSourceRoot, engram_work_source_root_for_claim,
     settle_engram_named_predecessor_locked,

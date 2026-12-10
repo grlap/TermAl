@@ -4,7 +4,7 @@
 
 use crate::api::run_blocking_api;
 #[cfg(not(test))]
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_identity::{FEDERATION_STALE_AUTHORITY, validate_federation_reference};
 use crate::federation_mailbox::bridge::mailbox_reference_handle;

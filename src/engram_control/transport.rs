@@ -5,31 +5,31 @@
 // exchange, and the registry/liveness rules in `ProcessEngramControlTransport`.
 // Does not own: the `EngramControlTransport` trait and protocol types, the
 // one-shot CLI work-binding reader, doctor diagnostics, or the shared
-// `EngramProcessTree` termination wrapper; those stay in
-// `engram_host_adapter.rs` (the CLI reader/process-tree seam is tm-81vf).
+// `EngramProcessTree` termination wrapper; those stay in the host adapter
+// (src/engram_host_adapter/).
 // Split out of `engram_host_adapter.rs` as a pure code move (tm-tg1g).
 
 use crate::acceptance::{
     ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, ACCEPTANCE_PRIVATE_RESPONSE_MAX_BYTES,
     encode_engram_control_request, engram_control_response_frame_limit,
 };
-use crate::engram_budget::EngramBudgetClock;
 use crate::engram_control::stderr::{
     EngramControlStderr, EngramControlStderrObservation, read_engram_control_stderr,
 };
-use crate::engram_held_claims::{
-    EngramBindingPreference, EngramHeldClaims, read_engram_held_claims_from_cli,
-    read_engram_work_binding_from_cli,
-};
 #[cfg(test)]
 use crate::engram_host_adapter::ENGRAM_CONTROL_SETTLE_TIMEOUT;
+use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram_host_adapter::engram_host_command;
 use crate::engram_host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, EngramConnectionConfig, EngramControlRequest,
     EngramControlResponse, EngramControlTransport, EngramControlWorkBinding, EngramProcessTree,
     EngramTransportError, apply_engram_connection_environment, engram_decode_slice,
     receive_engram_call,
 };
-use crate::engram_host_launch::engram_host_command;
+use crate::engram_host_adapter::{
+    EngramBindingPreference, EngramHeldClaims, read_engram_held_claims_from_cli,
+    read_engram_work_binding_from_cli,
+};
 #[cfg(test)]
 use crate::session::TEST_PHASE_DEADLOCK_GUARD;
 use crate::session::kill_child_process;
@@ -168,7 +168,7 @@ pub(crate) struct ProcessEngramControlTransport {
     pub(crate) processes: Mutex<HashMap<String, Option<Arc<EngramControlProcess>>>>,
     // How many children each session has had: a spawn or respawn starts a
     // new connection, whose capabilities are read afresh
-    // (`connection_generation`, src/engram_capabilities.rs).
+    // (`connection_generation`, src/engram_host_adapter/capabilities.rs).
     pub(crate) generations: Mutex<HashMap<String, u64>>,
     pub(crate) startup_handshake: Option<EngramControlStartupHandshake>,
     pub(crate) idle_timeout: Duration,

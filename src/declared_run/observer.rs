@@ -22,7 +22,7 @@ use crate::engram_declared_tests::{
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex,
 };
-use crate::engram_host_launch::{engram_host_workdir, resolve_engram_source_program};
+use crate::engram_host_adapter::{engram_host_workdir, resolve_engram_source_program};
 use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locked};
 use crate::engram_named_root::{
     engram_authority_work_unresolved, engram_journal_names_work, engram_same_recovery_run,

@@ -2,12 +2,12 @@
 // Record ids are opaque. Both producer record-id formats are admitted without
 // treating either one as a source-content fingerprint.
 
-#[cfg(test)]
-use crate::engram_capabilities::{EngramConnectionCapabilities, EngramVerificationRecordSupport};
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding, EngramDoctorControl,
     EngramExecutionSourceBasis, EngramTransportError,
 };
+#[cfg(test)]
+use crate::engram_host_adapter::{EngramConnectionCapabilities, EngramVerificationRecordSupport};
 #[cfg(test)]
 use crate::engram_host_adapter::{
     EngramControlErrorBody, EngramControlRequest, EngramTransportErrorKind,

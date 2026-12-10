@@ -12,24 +12,31 @@ use crate::acceptance::{
     EngramNamedRootSettledKey, EngramRootNamedInTurn,
 };
 use crate::declared_run::DeclaredRunTurn;
-use crate::engram_budget::EngramBudgetClock;
-use crate::engram_capabilities::{
+use crate::engram_check::EngramShellDirectory;
+use crate::engram_control::{EngramControlProcessEvidence, ProcessEngramControlTransport};
+use crate::engram_host_adapter::budget::EngramBudgetClock;
+use crate::engram_host_adapter::capabilities::{
     EngramConnectionCapabilities, EngramVerificationRecordSupport, engram_reply_supports_host_work,
 };
 #[cfg(test)]
-use crate::engram_causal_failure::EngramRemoteApplication;
-use crate::engram_causal_failure::{EngramCausalFailure, engram_causal_unpublished};
-use crate::engram_check::EngramShellDirectory;
-use crate::engram_connection_reset::EngramProjectResetClaim;
-use crate::engram_control::{EngramControlProcessEvidence, ProcessEngramControlTransport};
-use crate::engram_held_claims::{EngramBindingPreference, EngramHeldClaims};
-use crate::engram_host_launch::engram_host_command;
+use crate::engram_host_adapter::causal_failure::EngramRemoteApplication;
+use crate::engram_host_adapter::causal_failure::{EngramCausalFailure, engram_causal_unpublished};
+use crate::engram_host_adapter::connection_reset::EngramProjectResetClaim;
+use crate::engram_host_adapter::held_claims::{EngramBindingPreference, EngramHeldClaims};
+use crate::engram_host_adapter::launch::engram_host_command;
 #[cfg(test)]
-use crate::engram_host_launch::engram_host_workdir;
+use crate::engram_host_adapter::launch::engram_host_workdir;
 #[cfg(windows)]
-use crate::engram_host_launch::{
+use crate::engram_host_adapter::launch::{
     engram_host_command_for_program, resolve_engram_host_program, validate_engram_host_launch_paths,
 };
+#[cfg(test)]
+use crate::engram_host_adapter::session_authority::engram_source_root_base_is_enabled_locked;
+use crate::engram_host_adapter::session_authority::{
+    engram_child_session_authority_locked, engram_parent_session_authority_locked,
+};
+#[cfg(test)]
+use crate::engram_host_adapter::test_child_temp::engram_test_child_temp_env;
 use crate::engram_mcp_config::{
     ENGRAM_ACTOR_CONTEXT_ENV, ENGRAM_ACTOR_ID_ENV, ENGRAM_HOME_ENV, ENGRAM_SESSION_ID_ENV,
 };
@@ -49,18 +56,11 @@ use crate::engram_readiness::{
     wait_for_test_engram_expired_child,
 };
 use crate::engram_remote_verification;
-#[cfg(test)]
-use crate::engram_session_authority::engram_source_root_base_is_enabled_locked;
-use crate::engram_session_authority::{
-    engram_child_session_authority_locked, engram_parent_session_authority_locked,
-};
 use crate::engram_source::{
     EngramControlSourceRootCard, EngramInterTurnObservation, EngramObservationPolicyBasis,
     EngramPendingNamingSelection, EngramSourceId, EngramSourceRootNotice, EngramTurnSourceRoot,
     read_engram_observation_policy,
 };
-#[cfg(test)]
-use crate::engram_test_child_temp::engram_test_child_temp_env;
 use crate::engram_turn_checks::EngramCarriedCheck;
 use crate::engram_turn_checks::EngramRunningCodexTest;
 use crate::engram_turn_checks::{EngramBindMeasurement, EngramVerificationBindTarget};
@@ -100,7 +100,7 @@ pub(crate) const ENGRAM_CONTROL_SCHEMA_VERSION: u16 = 1;
 /// diagnosed after ten seconds without interrupting it.
 // Shared with the launcher's budget owner: operation minimum, process delivery.
 pub(crate) const ENGRAM_CALL_BUDGET_MS: [u64; 2] =
-    include!("../scripts/engram-call-budget-ms.json");
+    include!("../../scripts/engram-call-budget-ms.json");
 pub(crate) const ENGRAM_MIN_CALL_TIMEOUT: Duration =
     Duration::from_millis(ENGRAM_CALL_BUDGET_MS[0]);
 pub(crate) const ENGRAM_CALL_WARNING_AFTER: Duration = Duration::from_secs(10);
@@ -533,7 +533,7 @@ pub(crate) fn run_engram_diagnostic_args_until(
         .args(args)
         .arg("--json");
     // Test-only: the child's temporary files stay in its Engram home
-    // (src/engram_test_child_temp.rs).
+    // (test_child_temp.rs).
     #[cfg(test)]
     for (name, value) in engram_test_child_temp_env(home) {
         command.env(name, value);
@@ -1297,7 +1297,7 @@ pub(crate) trait EngramControlTransport: Send + Sync {
     /// Which child currently serves `session_id`'s connection: a number that
     /// changes on every spawn or respawn, or none while no live child does.
     /// A capability read under one generation says nothing about another
-    /// (`engram_capabilities.rs`). A transport with no child lifecycle has
+    /// (`capabilities.rs`). A transport with no child lifecycle has
     /// one connection for its whole life.
     fn connection_generation(&self, _session_id: &str) -> Option<u64> {
         Some(0)
@@ -1881,7 +1881,7 @@ fn engram_cli_refusal_code(output: &EngramCliOutput) -> Option<String> {
 /// Whether `run_engram_cli_command` failed before any Engram process ran, so
 /// its command provably never reached Engram: the launch was refused while
 /// the command was built (a `local_state` launch-path refusal or a
-/// `spawn_failed` program resolution in `engram_host_launch.rs`) or at the
+/// `spawn_failed` program resolution in `launch.rs`) or at the
 /// spawn itself (`spawn_failed`). Every later failure, from attaching the
 /// process tree to reading its output, is a transport or deadline error with
 /// an unknown outcome: on Unix the child already runs before the attach.
@@ -2055,7 +2055,7 @@ pub(crate) fn apply_engram_connection_environment(
         command.env_remove(ENGRAM_ACTOR_CONTEXT_ENV);
     }
     // Test-only: the child's temporary files stay in its Engram home
-    // (src/engram_test_child_temp.rs).
+    // (test_child_temp.rs).
     #[cfg(test)]
     for (name, value) in engram_test_child_temp_env(&connection.home) {
         command.env(name, value);
@@ -2177,7 +2177,7 @@ pub(crate) struct EngramHostAdapter {
     pub(crate) host_workdir: PathBuf,
     pub(crate) transport: Arc<dyn EngramControlTransport>,
     /// What each connection's last ordinary work-session answer supports
-    /// (`engram_capabilities.rs`).
+    /// (`capabilities.rs`).
     pub(crate) capabilities: Arc<EngramConnectionCapabilities>,
 }
 
@@ -3243,7 +3243,7 @@ impl AppState {
         require_runtime_enabled: bool,
         project_reset_owner_generation: Option<u64>,
     ) -> std::result::Result<Option<EngramBindingTarget>, String> {
-        // The eligibility predicates live in engram_session_authority.rs,
+        // The eligibility predicates live in session_authority.rs,
         // shared with the narrow reader view.
         let Some(authority) = engram_child_session_authority_locked(
             inner,
@@ -3297,7 +3297,7 @@ impl AppState {
         require_runtime_enabled: bool,
         project_reset_owner_generation: Option<u64>,
     ) -> std::result::Result<Option<EngramBindingTarget>, String> {
-        // The eligibility predicates live in engram_session_authority.rs,
+        // The eligibility predicates live in session_authority.rs,
         // shared with the narrow reader view.
         let Some(authority) = engram_parent_session_authority_locked(
             inner,

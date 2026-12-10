@@ -135,7 +135,7 @@ impl EngramRootReaderSnapshot {
         }
     }
 
-    // Mirrors the reader-view predicates in engram_session_authority.rs.
+    // Mirrors the reader-view predicates in engram_host_adapter/session_authority.rs.
     // Resolve ancestry on the owned metadata, never by re-entering StateInner.
     // First-match order, orphan child refusal and cycle refusal are preserved.
     fn reader_project<'a>(

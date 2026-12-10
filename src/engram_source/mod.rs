@@ -65,7 +65,7 @@
 // src/engram_unadmitted/closing.rs, src/acceptance/evaluation_api.rs), the
 // binding of a named root to Engram (src/engram_named_root/), the report
 // of a turn (src/engram_unadmitted/), the held-claims read
-// (src/engram_held_claims.rs), or the MCP tool definition
+// (src/engram_host_adapter/held_claims.rs), or the MCP tool definition
 // (src/delegation_mcp/source_root.rs).
 //
 // The first seven children were files in src/, named engram_source_*.rs.

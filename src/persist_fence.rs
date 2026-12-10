@@ -8,7 +8,7 @@ delegation admission, provider delivery, SQL schema, or HTTP response policy.
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::app_boot::PersistWorkerWaitOutcome;
 use crate::declared_run::DeclaredRunReservation;
-use crate::engram_budget::EngramBudgetClock;
+use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_named_root::EngramAuthorityImage;
 use crate::engram_named_root::{
     EngramNamedRootReleaseAudit, engram_named_root_release_audit_recorded,
