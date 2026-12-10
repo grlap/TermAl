@@ -1355,9 +1355,6 @@ mod native_test_completion;
 
 mod coordination_causal_completion_ready;
 
-mod engram_causal_completion_delivery;
-#[cfg(test)]
-use engram_causal_completion_delivery::*;
 mod test_runs_disk;
 #[cfg(test)]
 use test_runs_disk::*;
@@ -1368,6 +1365,8 @@ mod engram_verification_record;
 #[cfg(test)]
 use engram_verification_record::*;
 mod engram_remote_verification;
+#[cfg(test)]
+use engram_remote_verification::CausalTestCompletionRecovery;
 
 mod test_runs_api;
 use test_runs_api::*;

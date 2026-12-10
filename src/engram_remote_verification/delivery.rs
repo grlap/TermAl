@@ -6,7 +6,7 @@ use crate::api::run_blocking_api;
 use crate::engram_host_adapter::{
     EngramBindingTarget, EngramTransportError, EngramTransportErrorKind,
 };
-use crate::engram_remote_verification;
+use crate::engram_remote_verification::wire::Qualification;
 use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::mailbox_test_request::{
     CausalAdmissionCheck, CausalPendingReason, CausalTestSettlement,
@@ -331,7 +331,7 @@ impl AppState {
 }
 
 fn request_qualification_status(value: &Value) -> Option<&'static str> {
-    let qualification: engram_remote_verification::Qualification =
+    let qualification: Qualification =
         serde_json::from_value(value.get("qualification")?.clone()).ok()?;
     Some(if qualification.credited {
         "credited"

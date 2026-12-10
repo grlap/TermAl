@@ -18,14 +18,14 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Purpose {
+pub(crate) enum Purpose {
     Verification,
     LandingGate,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum IntendedUse {
+pub(crate) enum IntendedUse {
     CommittedInput {
         expected_commit: String,
         purpose: Purpose,
@@ -39,11 +39,11 @@ pub(super) enum IntendedUse {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Association {
-    pub(super) binding: EngramControlWorkBinding,
-    pub(super) root: EngramVerificationRecordRoot,
+pub(crate) struct Association {
+    pub(crate) binding: EngramControlWorkBinding,
+    pub(crate) root: EngramVerificationRecordRoot,
     #[serde(rename = "use")]
-    pub(super) intended_use: IntendedUse,
+    pub(crate) intended_use: IntendedUse,
 }
 
 // Reuse the retained completion without copying its fields or converting its
@@ -80,7 +80,7 @@ impl From<SourceCompletion> for native_test_completion::Completion {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Request {
+pub(crate) struct Request {
     operation_key: String,
     completion: SourceCompletion,
     association: Association,
@@ -93,7 +93,7 @@ impl Request {
     // changed endpoints, failed/provisional results and missing finish times
     // reach Engram unchanged for its single admission decision.
     #[allow(dead_code)] // Consumed by the subsequent delivery/sender slice.
-    pub(super) fn new(
+    pub(crate) fn new(
         operation_key: String,
         completion: &native_test_completion::Completion,
         association: Association,
@@ -110,7 +110,7 @@ impl Request {
 
     // Engram's producer bounds are narrower than historical native custody.
     // Refuse the original intact; never shorten a reason or replace an endpoint.
-    pub(super) fn validate(&self) -> Result<(), ApiError> {
+    pub(crate) fn validate(&self) -> Result<(), ApiError> {
         let invalid = || {
             ApiError::bad_request(
                 "invalid_request: remote verification exceeds the sealed producer contract",
@@ -173,12 +173,12 @@ impl Request {
     }
 
     #[allow(dead_code)] // No automatic sender/activation is introduced here.
-    pub(super) fn into_control_request(self) -> EngramControlRequest {
+    pub(crate) fn into_control_request(self) -> EngramControlRequest {
         EngramControlRequest::RemoteVerificationRecord { record: self }
     }
 
     #[allow(dead_code)] // The sender must retain this receipt before ACK.
-    pub(super) fn receipt(&self, value: Value) -> Result<Receipt, EngramTransportError> {
+    pub(crate) fn receipt(&self, value: Value) -> Result<Receipt, EngramTransportError> {
         let receipt: Receipt = serde_json::from_value(value)
             .map_err(|_| EngramTransportError::protocol("malformed remote verification receipt"))?;
         receipt.check(self.completion.0.mode)?;
@@ -190,7 +190,7 @@ impl Request {
 // invalid_request is a transport refusal and never a recorded qualification.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Reason {
+pub(crate) enum Reason {
     ProducerUnsupported,
     AssociationStale,
     ResultConflict,
@@ -210,30 +210,30 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Qualification {
-    pub(super) credited: bool,
+pub(crate) struct Qualification {
+    pub(crate) credited: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub(super) reason: Option<Reason>,
+    pub(crate) reason: Option<Reason>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub(super) detail: Option<String>,
+    pub(crate) detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
-    pub(super) operation: String,
+pub(crate) struct Receipt {
+    pub(crate) operation: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub(super) origin: Option<String>,
-    pub(super) verifications: Vec<EngramVerificationRecordVerification>,
-    pub(super) qualification: Qualification,
+    pub(crate) origin: Option<String>,
+    pub(crate) verifications: Vec<EngramVerificationRecordVerification>,
+    pub(crate) qualification: Qualification,
 }
 
 impl Receipt {

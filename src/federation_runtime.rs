@@ -2,7 +2,7 @@
 // Does not mutate enrollment, start satellite hosts or expose local APIs.
 // New composition beside main.rs/run_server, not an executor-proxy refactor.
 
-use crate::engram_causal_completion_delivery::CausalTestCompletionRecovery;
+use crate::engram_remote_verification::CausalTestCompletionRecovery;
 use crate::federation_basis::FederationTransportBasis;
 use crate::federation_bounds::FederationBackoff;
 use crate::federation_executor::{
