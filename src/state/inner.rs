@@ -25,11 +25,11 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramHostAdapter, EngramRetiredWorkAuthorityGrant,
 };
 use crate::engram_import_reconciliation::EngramImportReconciliationState;
+use crate::engram_named_root::EngramRetainedRunReads;
 use crate::engram_named_root::{
     EngramNamedRootJournal, EngramNamedRootReleaseAudit, EngramRootReclamationSchedule,
     EngramWorkNamingHistory,
 };
-use crate::engram_retained_run_settlement::EngramRetainedRunReads;
 use crate::engram_session_obligations::EngramSessionObligationLedger;
 #[cfg(test)]
 use crate::engram_source::EngramBasisPlace;
@@ -198,7 +198,7 @@ pub(crate) struct StateInner {
     pub(crate) engram_root_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     pub(crate) engram_authority_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     /// Bounded background reads of retained runs at startup and turn
-    /// opening (`engram_retained_run_settlement.rs`). Not persisted.
+    /// opening (`engram_named_root/retained_runs.rs`). Not persisted.
     pub(crate) engram_retained_run_reads: EngramRetainedRunReads,
     pub(crate) engram_root_reclamation: EngramRootReclamationSchedule,
     /// The generation the last new source-root name got; the next is one

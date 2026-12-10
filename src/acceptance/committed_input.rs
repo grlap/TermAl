@@ -53,7 +53,7 @@ use crate::engram_held_claims::EngramHeldClaim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
 };
-use crate::engram_root_authority::engram_same_recovery_run;
+use crate::engram_named_root::engram_same_recovery_run;
 use crate::engram_source::{
     AcceptanceEvaluationSourceRoot, EngramSourceId, EngramSourcePhasePlan, EngramSourceStatus,
     EngramWorkSourceRoot, engram_source_observation_with, engram_source_owner_authority_locked,

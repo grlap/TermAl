@@ -10,11 +10,12 @@
 // Does not own the status view or the operator release itself
 // (release.rs), the automatic pass and its canonical
 // proof rule (reclamation.rs), or the canonical authority
-// (engram_root_authority.rs).
+// (authority.rs).
 // New module.
 
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::engram_host_adapter::{ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey};
+use crate::engram_named_root::authority::engram_same_recovery_run;
 use crate::engram_named_root::binding::{
     EngramNamedRootReadResponse, EngramRootRetirement, engram_root_journal,
 };
@@ -31,8 +32,7 @@ use crate::engram_named_root::release::{
     engram_named_root_release_line, engram_named_root_release_record,
     engram_named_root_release_text, engram_named_root_session_held_claim,
 };
-use crate::engram_retained_run_settlement::EngramNamedRootReadRefusal;
-use crate::engram_root_authority::engram_same_recovery_run;
+use crate::engram_named_root::retained_runs::EngramNamedRootReadRefusal;
 use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::EngramWorkSourceRoot;
 use crate::output_encoding::Json;
@@ -327,7 +327,7 @@ pub(crate) fn engram_named_root_claim_refused(
         .iter()
         .any(|(store, claim_id)| *store == root.store && *claim_id == root.claim_id)
         // A retired run is never read again; its durable record keeps the
-        // refusal across a restart (engram_retained_run_settlement.rs).
+        // refusal across a restart (retained_runs.rs).
         || engram_named_root_run_retired(inner, root).is_some()
 }
 

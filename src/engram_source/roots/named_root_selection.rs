@@ -7,7 +7,7 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
 };
 use crate::engram_named_root::EngramNamedRootState;
-use crate::engram_root_authority::engram_authority_work_unresolved;
+use crate::engram_named_root::engram_authority_work_unresolved;
 use crate::engram_unadmitted::{
     EngramRuntimeClosingJob, EngramRuntimeClosingScope, EngramRuntimeObservationReport,
     runtime_observation_row_contains, runtime_observation_session_row,

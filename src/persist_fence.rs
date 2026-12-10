@@ -9,11 +9,11 @@ use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::app_boot::PersistWorkerWaitOutcome;
 use crate::declared_run::DeclaredRunReservation;
 use crate::engram_budget::EngramBudgetClock;
+use crate::engram_named_root::EngramAuthorityImage;
 use crate::engram_named_root::{
     EngramNamedRootReleaseAudit, engram_named_root_release_audit_recorded,
     engram_named_root_release_in_metadata, engram_named_root_release_selection_cleared,
 };
-use crate::engram_root_authority::EngramAuthorityImage;
 use crate::engram_source::{EngramSourceSightingOwner, source_observation_removal_content};
 use crate::federation_entrypoints::FederationBindingsFence;
 use crate::federation_executor::FederationExecutorOperation;

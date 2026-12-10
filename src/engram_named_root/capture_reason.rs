@@ -1,11 +1,11 @@
 // Owns the bounded reason a source-root capture is unconfirmed, and its
 // sentence in the turn-opening notice. It does not decide confirmation:
 // `engram_root_capture_explained_locked` (engram_named_root/binding.rs) and
-// `engram_authority_work_unresolved_reason` (engram_root_authority.rs) remain
+// `engram_authority_work_unresolved_reason` (authority.rs) remain
 // the only judges, and every variant names exactly one of their branches.
 // Sentences name a condition only: no path, store, id or secret.
 
-use crate::engram_named_root::{EngramNamedRootJournal, EngramRootRetirement};
+use crate::engram_named_root::binding::{EngramNamedRootJournal, EngramRootRetirement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngramUnconfirmedRootReason {

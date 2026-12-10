@@ -8,30 +8,36 @@ use crate::engram_host_adapter::{
     parse_engram_result,
 };
 #[cfg(test)]
-use crate::engram_named_root::TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ;
-#[cfg(test)]
-use crate::engram_named_root::engram_root_reclamation_planning_boundary;
-use crate::engram_named_root::{
+use crate::engram_named_root::binding::TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ;
+use crate::engram_named_root::binding::{
     EngramNamedRootJournal, EngramNamedRootKind, EngramNamedRootReadPosition,
     EngramNamedRootReadResponse, EngramNamedRootReceipt, EngramNamedRootState,
-    EngramReclamationSession, EngramRootReaderSnapshot, EngramRootReclamationRoute,
     EngramRootReconciliation, EngramRootRetirement, EngramWorkNamingHistory,
-    engram_compact_root_journal, engram_named_at_matches, engram_named_root_claim_holder,
-    engram_named_root_current_binding, engram_named_root_current_owner,
+    engram_named_at_matches, engram_root_journal,
+};
+use crate::engram_named_root::capacity::{
     engram_named_root_read_refusal_closes_claim, engram_named_root_record_refused_claim_locked,
-    engram_named_root_session_present, engram_publish_root_retirements_locked,
-    engram_retire_exact_root_locked, engram_root_claim_retirement_reason, engram_root_journal,
+    engram_named_root_session_present, engram_root_claim_retirement_reason,
+};
+use crate::engram_named_root::capture_reason::EngramUnconfirmedRootReason;
+use crate::engram_named_root::journal::engram_compact_root_journal;
+#[cfg(test)]
+use crate::engram_named_root::reclamation::engram_root_reclamation_planning_boundary;
+use crate::engram_named_root::reclamation::{
+    EngramReclamationSession, EngramRootReaderSnapshot, EngramRootReclamationRoute,
+    engram_named_root_current_binding, engram_named_root_current_owner,
+    engram_publish_root_retirements_locked, engram_retire_exact_root_locked,
     engram_root_reclamation_emit, engram_root_reclamation_route_current,
     engram_root_retirement_reason,
 };
-use crate::engram_retained_run_settlement::{
+use crate::engram_named_root::release::engram_named_root_claim_holder;
+use crate::engram_named_root::retained_runs::{
     ENGRAM_STORE_INTEGRITY_ALARM, EngramNamedRootReadRefusal, EngramRetainedRunConsole,
     engram_named_root_read_refusal, engram_recovery_run_held_locked,
     engram_refused_run_journals_settle_locked, engram_run_retired,
     engram_settle_refused_run_journals_locked, engram_settle_reopened_retired_journals_locked,
     engram_transport_error_shows_store_damage,
 };
-use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
 use crate::engram_source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
@@ -390,7 +396,7 @@ pub(crate) enum EngramRootReconcileFailure {
 pub(crate) enum EngramAuthorityReadFailure {
     Source(ApiError),
     /// A source failure that is Engram's definitive refusal of the read
-    /// (`engram_retained_run_settlement.rs`). Every reader but the recovery
+    /// (`retained_runs.rs`). Every reader but the recovery
     /// batch treats it as `Source`.
     Refused(EngramNamedRootReadRefusal, ApiError),
     /// A source failure that shows a damaged store: Engram's invalid work

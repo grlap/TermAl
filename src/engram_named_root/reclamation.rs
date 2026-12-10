@@ -6,6 +6,10 @@ use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
+use crate::engram_named_root::authority::{
+    ENGRAM_AUTHORITY_IMAGE_SUPERSEDED_ERROR, engram_authority_work_unresolved,
+    engram_root_recovery_readers, engram_same_recovery_run,
+};
 use crate::engram_named_root::binding::{
     EngramNamedRootReadResponse, EngramNamedRootState, EngramRootRetirement,
     engram_named_root_read_obsoletes, engram_root_journal,
@@ -20,11 +24,7 @@ use crate::engram_named_root::release::{
     engram_named_root_status_locked, engram_named_root_unacknowledged_releases,
 };
 #[cfg(test)]
-use crate::engram_retained_run_settlement::engram_run_retired;
-use crate::engram_root_authority::{
-    ENGRAM_AUTHORITY_IMAGE_SUPERSEDED_ERROR, engram_authority_work_unresolved,
-    engram_root_recovery_readers, engram_same_recovery_run,
-};
+use crate::engram_named_root::retained_runs::engram_run_retired;
 use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::{
     ENGRAM_WORK_SOURCE_ROOT_LIMIT, EngramSourceRootNotice, EngramSourceRootResponse,

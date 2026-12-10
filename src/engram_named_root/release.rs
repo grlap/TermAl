@@ -13,6 +13,10 @@ use crate::api::{api_json_rejection, run_blocking_api};
 use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
+use crate::engram_named_root::authority::{
+    EngramAuthorityImage, EngramAuthorityPhase, EngramAuthorityTransition,
+    engram_authority_manual_writer_allowed,
+};
 use crate::engram_named_root::binding::engram_root_journal;
 use crate::engram_named_root::capacity::{
     ENGRAM_NAMED_ROOT_OWN_ROUTE, ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET,
@@ -23,10 +27,6 @@ use crate::engram_named_root::reclamation::{
     EngramRootReclamationRoute, engram_named_root_current_owner, engram_named_root_retired_by,
     engram_root_pass_attempt_text, engram_root_reclamation_emit,
     engram_root_reclamation_idle_owner, engram_root_reclamation_reader_exists,
-};
-use crate::engram_root_authority::{
-    EngramAuthorityImage, EngramAuthorityPhase, EngramAuthorityTransition,
-    engram_authority_manual_writer_allowed,
 };
 use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::EngramWorkSourceRoot;

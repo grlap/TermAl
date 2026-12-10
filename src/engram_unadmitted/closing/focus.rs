@@ -19,7 +19,7 @@ use crate::engram_named_root::{
     EngramSourceRootState, engram_named_at_matches, engram_root_capture_explained_locked,
     engram_root_journal, mark_stale_other_claim_holders_unheld_locked,
 };
-use crate::engram_root_authority::{
+use crate::engram_named_root::{
     engram_authority_work_unresolved, engram_learn_canonical_history,
     engram_proof_keeps_acknowledged_history, engram_same_recovery_run,
 };

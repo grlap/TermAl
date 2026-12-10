@@ -12,7 +12,7 @@
 // the root, service and claim identity are revalidated before publication.
 // Does not own the registration itself (src/test_run/registration.rs), the
 // named-root entries and their lifecycle (src/engram_source/roots.rs), the
-// naming history (src/engram_root_authority.rs), or the binding of commands a
+// naming history (src/engram_named_root/authority.rs), or the binding of commands a
 // provider reports (`TestRunCommandOrigin::capture` in
 // src/test_run/observations.rs), which knows no worktree to compare. New
 // module, split beside src/test_run/registration.rs to keep it from growing.
@@ -25,10 +25,10 @@ use crate::engram_host_adapter::{
     EngramControlWorkBinding,
 };
 use crate::engram_named_root::{
-    EngramNamedRootState, EngramWorkNamingHistory, engram_named_at_matches,
-};
-use crate::engram_root_authority::{
     EngramAuthorityProof, engram_same_recovery_run, engram_work_naming_proofs,
+};
+use crate::engram_named_root::{
+    EngramNamedRootState, EngramWorkNamingHistory, engram_named_at_matches,
 };
 use crate::engram_source::{EngramWorkSourceRoot, engram_source_root_common_dir};
 use crate::engram_store_transient::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};

@@ -4,21 +4,22 @@
 // damaged store, the guard that keeps a retired run from being retained again,
 // the bounded background reads at host startup and at turn opening, and the
 // naming's report of runs that stay retained. Does not own the canonical read
-// or the recovery batch (engram_root_authority.rs) or the naming history itself
+// or the recovery batch (authority.rs) or the naming history itself
 // (engram_named_root/binding.rs). New module.
 
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramTransportError,
     EngramTransportErrorKind, engram_project_for_session_locked,
 };
-use crate::engram_named_root::{
-    EngramNamedRootEvent, EngramNamedRootJournal, EngramNamedRootState, EngramRootReaderSnapshot,
-    EngramRootReconciliation, EngramRootRetirement, EngramWorkNamingHistory,
-};
-use crate::engram_root_authority::{
+use crate::engram_named_root::authority::{
     EngramAuthorityPhase, engram_retain_recovery_run, engram_root_recovery_readers,
     engram_same_recovery_run,
 };
+use crate::engram_named_root::binding::{
+    EngramNamedRootEvent, EngramNamedRootJournal, EngramNamedRootState, EngramRootReconciliation,
+    EngramRootRetirement, EngramWorkNamingHistory,
+};
+use crate::engram_named_root::reclamation::EngramRootReaderSnapshot;
 use crate::state::{AppState, StateInner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

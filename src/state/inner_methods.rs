@@ -40,8 +40,8 @@ use crate::codex::codex_discovery_scope_contains;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
 use crate::engram_host_adapter::EngramSessionState;
+use crate::engram_named_root::engram_run_retired;
 use crate::engram_named_root::{EngramRootRetirement, engram_root_journal};
-use crate::engram_retained_run_settlement::engram_run_retired;
 use crate::engram_source::{engram_end_orphaned_work_source_roots, source_observation_removal_set};
 use crate::engram_turn_checks::EngramHost;
 use crate::engram_unadmitted::mark_closing_focus_row_refused;
@@ -650,7 +650,7 @@ impl StateInner {
                         })
                     {
                         // A retired run's journal was settled with it and
-                        // stays settled (engram_retained_run_settlement.rs).
+                        // stays settled (engram_named_root/retained_runs.rs).
                         if !journal.read_binding.as_ref().is_some_and(|binding| {
                             engram_run_retired(
                                 &self.engram_work_naming_history,

@@ -3,7 +3,7 @@
 // control request or prevents an ordinary turn from starting after Resume.
 
 use crate::engram_host_adapter::{ENGRAM_MAX_CALL_TIMEOUT_MS, EngramTransportError};
-use crate::engram_root_authority::engram_authority_manual_writer_allowed;
+use crate::engram_named_root::engram_authority_manual_writer_allowed;
 use crate::engram_unadmitted::EngramRuntimeObservationDelivery;
 use crate::persist_fence::{PersistFence, PersistFenceTarget};
 use crate::persisted_state::PersistedSessionRecord;

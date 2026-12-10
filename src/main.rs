@@ -1345,15 +1345,6 @@ use engram_named_root::{
     get_engram_root_journal_diagnostics, list_engram_named_roots, release_engram_named_root,
     release_own_engram_named_root_route,
 };
-mod engram_root_capture_reason;
-#[cfg(test)]
-use engram_root_capture_reason::*;
-mod engram_root_authority;
-#[cfg(test)]
-use engram_root_authority::*;
-mod engram_retained_run_settlement;
-#[cfg(test)]
-use engram_retained_run_settlement::*;
 mod bounded_read;
 #[cfg(test)]
 use bounded_read::*;

@@ -36,7 +36,7 @@ use crate::engram_named_root::{
     EngramWorkNamingHistory, engram_queue_root_cleanup, engram_record_naming_history,
     engram_root_journal,
 };
-use crate::engram_retained_run_settlement::{EngramRetainedRunReads, engram_run_retired};
+use crate::engram_named_root::{EngramRetainedRunReads, engram_run_retired};
 use crate::engram_session_obligations::EngramSessionObligationLedger;
 use crate::engram_source::{
     EngramSourceSightingOwner, EngramWorkSourceRoot, engram_end_orphaned_work_source_roots,
@@ -913,7 +913,7 @@ impl PersistedState {
             .collect::<HashSet<_>>();
         for root in &inner.engram_work_source_roots {
             // A retired run's journal was settled with it and stays settled
-            // (engram_retained_run_settlement.rs); no cleanup reopens it.
+            // (engram_named_root/retained_runs.rs); no cleanup reopens it.
             let retired = engram_root_journal(
                 &inner.engram_named_root_journal,
                 &root.store,

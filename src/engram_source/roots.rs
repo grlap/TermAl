@@ -32,6 +32,8 @@ use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramExecutionSourceBasis, EngramSessionState,
     engram_project_for_session_locked,
 };
+use crate::engram_named_root::EngramUnconfirmedRootReason;
+use crate::engram_named_root::engram_retained_runs_notice_locked;
 use crate::engram_named_root::{
     ENGRAM_ROOT_RECLAMATION_INTERVAL, EngramAcknowledgedRootBinding, EngramNamedRootEndReason,
     EngramNamedRootEvent, EngramNamedRootKind, EngramNamedRootState, EngramRootIntentAssociation,
@@ -42,13 +44,11 @@ use crate::engram_named_root::{
     engram_root_pass_attempt_text, engram_root_retirement_for_state, engram_work_naming_change,
     mark_stale_other_claim_holders_unheld_locked,
 };
-use crate::engram_retained_run_settlement::engram_retained_runs_notice_locked;
-use crate::engram_root_authority::{
+use crate::engram_named_root::{
     EngramAuthorityPhase, EngramNamingReadContext, EngramRootEvidenceUncertainty,
     EngramRootReconcileFailure, engram_authority_work_unresolved, engram_same_recovery_run,
     retire_engram_retained_history_repair_lines_locked,
 };
-use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
 use crate::engram_source::command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
 use crate::engram_source::id::EngramSourceId;
 use crate::engram_turn_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};

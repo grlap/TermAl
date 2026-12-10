@@ -9,19 +9,19 @@ use crate::engram_host_adapter::{
     EngramControlRequest, EngramControlWorkBinding, EngramExecutionSourceBasis,
     EngramTransportError, engram_project_for_session_locked, parse_engram_result,
 };
-use crate::engram_named_root::journal::{
-    engram_compact_root_journal, engram_compact_root_journal_with_census,
-};
-use crate::engram_named_root::reclamation::EngramNamedRootRetirementNotice;
-use crate::engram_retained_run_settlement::EngramRetiredRecoveryRun;
-use crate::engram_root_authority::{
+use crate::engram_named_root::authority::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAcknowledgedRootGuard, EngramAuthorityPhase,
     EngramAuthorityProof, EngramAuthorityReadFailure, EngramAuthorityTransition,
     EngramNamingFrontier, EngramRootEventReply, EngramRootEvidenceUncertainty,
     EngramRootReconcileFailure, EngramRootReconcileOutcome, engram_authority_work_unresolved,
     engram_authority_work_unresolved_reason, engram_journal_names_work, engram_same_recovery_run,
 };
-use crate::engram_root_capture_reason::EngramUnconfirmedRootReason;
+use crate::engram_named_root::capture_reason::EngramUnconfirmedRootReason;
+use crate::engram_named_root::journal::{
+    engram_compact_root_journal, engram_compact_root_journal_with_census,
+};
+use crate::engram_named_root::reclamation::EngramNamedRootRetirementNotice;
+use crate::engram_named_root::retained_runs::EngramRetiredRecoveryRun;
 use crate::engram_session_authority::engram_session_reader_view_locked;
 use crate::engram_source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
@@ -568,7 +568,7 @@ pub(crate) struct EngramWorkNamingHistory {
     #[serde(default)]
     pub(crate) unresolved_runs: Vec<EngramControlWorkBinding>,
     /// Retained runs Engram definitively refused to read
-    /// (`engram_retained_run_settlement.rs`); they block nothing.
+    /// (`retained_runs.rs`); they block nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) retired_runs: Vec<EngramRetiredRecoveryRun>,
     /// Canonical no-event answers are knowledge too, scoped to the exact run.

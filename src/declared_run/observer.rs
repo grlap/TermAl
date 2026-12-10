@@ -24,7 +24,7 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_host_launch::{engram_host_workdir, resolve_engram_source_program};
 use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locked};
-use crate::engram_root_authority::{
+use crate::engram_named_root::{
     engram_authority_work_unresolved, engram_journal_names_work, engram_same_recovery_run,
 };
 use crate::engram_source::{

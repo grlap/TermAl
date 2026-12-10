@@ -12,8 +12,8 @@ use super::{
 };
 use crate::engram_control_mode::session_resource_reset_in_progress;
 use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramControlWorkBinding};
+use crate::engram_named_root::authority::engram_same_recovery_run;
 use crate::engram_named_root::release::EngramNamedRootReleaseRoute;
-use crate::engram_root_authority::engram_same_recovery_run;
 use crate::engram_source::EngramWorkSourceRoot;
 use crate::state::StateInner;
 use crate::turns::LOCAL_REMOTE_ID;
@@ -31,7 +31,7 @@ pub(crate) struct EngramRootReclamationSnapshot {
     pub(crate) cooldowns: Vec<(EngramWorkSourceRoot, std::time::Instant)>,
     pub(crate) deferred: Option<EngramWorkSourceRoot>,
     pub(crate) refused_claims: Vec<(EngramAuthorityStoreKey, String)>,
-    /// Runs Engram definitively refused (engram_retained_run_settlement.rs):
+    /// Runs Engram definitively refused (retained_runs.rs):
     /// never read again, and their roots are due for disposition.
     pub(crate) retired: Vec<(EngramAuthorityStoreKey, EngramControlWorkBinding)>,
     pub(crate) disposition_cooldowns: Vec<(EngramWorkSourceRoot, std::time::Instant)>,

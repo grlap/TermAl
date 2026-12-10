@@ -15,9 +15,9 @@ use crate::engram_held_claims::EngramHeldClaim;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
 };
+use crate::engram_named_root::engram_authority_work_unresolved_reason;
 use crate::engram_named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
 use crate::engram_queued_admission::QueuedTurnOwner;
-use crate::engram_root_authority::engram_authority_work_unresolved_reason;
 use crate::engram_source::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
     engram_named_root_selection_applicable_locked, engram_source_root_display,

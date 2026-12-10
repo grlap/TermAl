@@ -75,12 +75,12 @@ use crate::engram_host_adapter::{
 };
 use crate::engram_host_launch::engram_host_workdir;
 use crate::engram_named_root::{
+    ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityPhase, engram_authority_work_unresolved,
+};
+use crate::engram_named_root::{
     EngramNamedRootKind, EngramRootCapture, EngramRootRetirement, EngramWorkNamingBound,
     EngramWorkNamingChange, EngramWorkNamingToken, engram_root_capture_locked, engram_root_journal,
     engram_work_authority_transition_in_flight, engram_work_naming_change,
-};
-use crate::engram_root_authority::{
-    ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityPhase, engram_authority_work_unresolved,
 };
 use crate::engram_source::{
     AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, ENGRAM_SOURCE_COMMAND_BUDGET,
