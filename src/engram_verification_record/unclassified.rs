@@ -4,11 +4,15 @@
 // declaration that was not captured on the original native execution.
 
 use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
-use crate::engram_verification_record::{
-    ENGRAM_VERIFICATION_RECORD_BODY_FILE, EngramVerificationRecordCursor,
+use crate::engram_verification_record::cursor::EngramVerificationRecordCursor;
+use crate::engram_verification_record::files::{
+    ENGRAM_VERIFICATION_RECORD_BODY_FILE, engram_verification_record_progress,
+    engram_verification_record_set_progress,
+};
+use crate::engram_verification_record::prepare::engram_verification_record_prepare;
+use crate::engram_verification_record::progress::{
     EngramVerificationRecordPending, EngramVerificationRecordPrepared,
-    EngramVerificationRecordProgress, TestRunVerificationAck, engram_verification_record_prepare,
-    engram_verification_record_progress, engram_verification_record_set_progress,
+    EngramVerificationRecordProgress, TestRunVerificationAck,
 };
 use crate::state::AppState;
 use crate::test_run::TestRunRegistration;

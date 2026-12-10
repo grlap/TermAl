@@ -1374,9 +1374,6 @@ use engram_capabilities::*;
 mod engram_verification_record;
 #[cfg(test)]
 use engram_verification_record::*;
-mod engram_verification_unclassified;
-#[cfg(test)]
-use engram_verification_unclassified::*;
 mod engram_remote_verification;
 
 mod test_runs_api;

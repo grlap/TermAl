@@ -12,7 +12,7 @@ use crate::engram_verification_record::progress::{
     EngramVerificationRecordPending, EngramVerificationRecordPrepared,
     EngramVerificationRecordSettlement, EngramVerificationRecordStep, TestRunVerificationAck,
 };
-use crate::engram_verification_unclassified::unclassified_verification_detail;
+use crate::engram_verification_record::unclassified::unclassified_verification_detail;
 use crate::state::AppState;
 use crate::test_run::TestRunRegistration;
 use std::time::Duration;

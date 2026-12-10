@@ -28,6 +28,15 @@
 // (`ENGRAM_VERIFICATION_RECORD_TICK_BUDGET`) and round-robin cursor
 // (`EngramVerificationRecordCursor`), with its in-memory per-run backoff.
 //
+// Also owns, in the child unclassified: the final local disposition of a
+// completed registered run with a stage that has no recognized check: the
+// refusal held on the run's registration in place of a receipt
+// (`TestRunVerificationAck::LocalUnclassified`), written only while no body
+// is frozen beside the run and the run still prepares to the same
+// unclassified stages, and its presentation: the mirror in the state file
+// beside the run and the one line queued for the run's owning session, each
+// retried by the cursor until done. It sends nothing and grants no credit.
+//
 // Does not own: registration, binding or the named root
 // (src/test_run/registration.rs, src/test_run/named_root.rs); the launcher's
 // committed-input classification (src/test_run/committed_input.rs,
@@ -39,7 +48,9 @@
 
 // This file is the module's parent: it declares the child modules, one per
 // area, split from the former single engram_verification_record.rs, and
-// re-exports what the rest of termal names.
+// re-exports what the rest of termal names. unclassified was
+// src/engram_verification_unclassified.rs; only cursor and tick take a name
+// from it, so the parent re-exports none of its names by name.
 
 mod binding_retry;
 mod body;
@@ -55,6 +66,7 @@ mod receipt;
 mod send;
 mod settle;
 mod tick;
+mod unclassified;
 mod view;
 
 // What the rest of termal uses from the child modules.
@@ -79,15 +91,12 @@ pub(crate) use self::cursor::EngramVerificationRecordCursor;
 pub(crate) use self::files::{
     ENGRAM_VERIFICATION_RECORD_BODY_FILE, engram_verification_record_frozen,
     engram_verification_record_is_host_body, engram_verification_record_progress,
-    engram_verification_record_set_progress, engram_verification_record_write,
+    engram_verification_record_write,
 };
 pub(crate) use self::look::EngramVerificationRecordLook;
-pub(crate) use self::prepare::{
-    engram_verification_record_prepare, engram_verification_record_registration_bound,
-};
+pub(crate) use self::prepare::engram_verification_record_registration_bound;
 pub(crate) use self::progress::{
-    EngramVerificationRecordPending, EngramVerificationRecordPrepared,
-    EngramVerificationRecordProgress, TestRunVerificationAck,
+    EngramVerificationRecordPending, EngramVerificationRecordProgress, TestRunVerificationAck,
     engram_verification_record_body_digest, engram_verification_record_digest_answers,
 };
 pub(crate) use self::receipt::{
@@ -109,5 +118,5 @@ pub(crate) use self::view::{
 #[cfg(test)]
 pub(crate) use self::{
     body::*, build::*, classify::*, cursor::*, files::*, prepare::*, progress::*, receipt::*,
-    send::*,
+    send::*, unclassified::*,
 };

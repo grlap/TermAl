@@ -3,7 +3,7 @@
 // file, split from engram_verification_record.rs.
 
 use crate::engram_verification_record::progress::TestRunVerificationAck;
-use crate::engram_verification_unclassified::EngramLocalRefusalPresentation;
+use crate::engram_verification_record::unclassified::EngramLocalRefusalPresentation;
 use crate::test_run::TestRunRegistration;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
