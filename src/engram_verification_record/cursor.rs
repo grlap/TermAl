@@ -20,8 +20,8 @@ pub(crate) const ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX: Duration = Duration::fr
 /// one looked at last. Each pass starts after it, in run id order, wrapping,
 /// so a run whose calls spend a pass's budget goes behind the runs it held
 /// up, and every run is looked at within a bounded number of passes. Kept by
-/// the tick's own thread (src/engram_retry_schedule.rs) across its passes,
-/// in memory only, with each run's backoff.
+/// the tick's own thread (tick_thread.rs) across its passes, in memory only,
+/// with each run's backoff.
 #[derive(Debug, Default)]
 pub(crate) struct EngramVerificationRecordCursor {
     pub(crate) last: Option<String>,

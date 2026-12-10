@@ -1390,7 +1390,6 @@ mod prompt_delivery_shutdown;
 mod engram_queued_admission;
 #[cfg(test)]
 use engram_queued_admission::*;
-mod engram_retry_schedule;
 
 mod provider_capacity_retry;
 #[cfg(test)]

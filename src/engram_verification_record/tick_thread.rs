@@ -1,10 +1,13 @@
-// Non-blocking verification writers. These services never admit a turn,
-// retry a control operation, or hold ordinary dispatch and queue progression.
+// The thread that drives the verification-record tick: it calls the pass
+// (tick.rs) with the tick budget, sleeps two seconds and calls it again,
+// until the host shuts down, keeping one cursor across the passes. The
+// function that starts the thread is not compiled under test; tests call
+// the pass directly.
 
 #[cfg(not(test))]
-use crate::engram_verification_record::{
-    ENGRAM_VERIFICATION_RECORD_TICK_BUDGET, EngramVerificationRecordCursor,
-};
+use crate::engram_verification_record::cursor::EngramVerificationRecordCursor;
+#[cfg(not(test))]
+use crate::engram_verification_record::tick::ENGRAM_VERIFICATION_RECORD_TICK_BUDGET;
 use crate::state::AppState;
 #[cfg(not(test))]
 use std::time::Duration;

@@ -79,8 +79,11 @@ pub(crate) struct AppState {
     /// terminal read made off the state lock is stored before another poll,
     /// or a checkpoint's settlement after it, can read the same run.
     pub(crate) engram_carried_poll_lock: Arc<Mutex<()>>,
-    /// The automatic Engram admission retries in flight host-wide, under
-    /// their cap (`engram_retry_schedule.rs`).
+    /// The host-wide retry slots, at most four held at once
+    /// (`RuntimeRetrySlots` in provider_capacity_retry.rs): the
+    /// provider-capacity retry tick holds one for each session it looks at,
+    /// and the runtime-observation worker one for each closing capture and
+    /// each delivery step.
     pub(crate) runtime_retry_slots: RuntimeRetrySlots,
     /// Where published snapshots and deltas go: the ordered stream
     /// `/api/events` reads, plus per-kind observer channels in test builds.

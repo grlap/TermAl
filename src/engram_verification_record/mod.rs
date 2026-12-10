@@ -26,7 +26,9 @@
 // the host's registration and the run's files, and a held receipt against
 // that body, before either is sent or settled from; and the tick's own budget
 // (`ENGRAM_VERIFICATION_RECORD_TICK_BUDGET`) and round-robin cursor
-// (`EngramVerificationRecordCursor`), with its in-memory per-run backoff.
+// (`EngramVerificationRecordCursor`), with its in-memory per-run backoff;
+// and, in the child tick_thread, the thread that drives the tick until the
+// host shuts down.
 //
 // Also owns, in the child unclassified: the final local disposition of a
 // completed registered run with a stage that has no recognized check: the
@@ -43,14 +45,17 @@
 // scripts/test-launcher.mjs); command recognition and the check fingerprint
 // (src/engram_check/recognition.rs via `EngramHost::check_fingerprint`); the
 // control transport and its capability reading (src/engram_host_adapter.rs,
-// src/engram_capabilities.rs); the tick thread (src/engram_retry_schedule.rs);
-// any credit, acceptance or tracker decision, which stay Engram's.
+// src/engram_capabilities.rs); the call that starts the tick thread in the
+// post-listen boot (src/app_boot.rs); any credit, acceptance or tracker
+// decision, which stay Engram's.
 
 // This file is the module's parent: it declares the child modules, one per
 // area, split from the former single engram_verification_record.rs, and
 // re-exports what the rest of termal names. unclassified was
 // src/engram_verification_unclassified.rs; only cursor and tick take a name
-// from it, so the parent re-exports none of its names by name.
+// from it, so the parent re-exports none of its names by name. tick_thread
+// was src/engram_retry_schedule.rs; it holds one method of AppState and a
+// private constant, so the parent re-exports nothing of it.
 
 mod binding_retry;
 mod body;
@@ -66,6 +71,7 @@ mod receipt;
 mod send;
 mod settle;
 mod tick;
+mod tick_thread;
 mod unclassified;
 mod view;
 
@@ -87,7 +93,6 @@ pub(crate) use self::classify::{
     engram_verification_record_registration_unclassified_stages,
     engram_verification_record_unclassified_stages,
 };
-pub(crate) use self::cursor::EngramVerificationRecordCursor;
 pub(crate) use self::files::{
     ENGRAM_VERIFICATION_RECORD_BODY_FILE, engram_verification_record_frozen,
     engram_verification_record_is_host_body, engram_verification_record_progress,
@@ -106,15 +111,15 @@ pub(crate) use self::send::engram_verification_rejected_by_producer;
 pub(crate) use self::settle::{
     engram_verification_record_row_matches, engram_verification_record_unassociable_locked,
 };
-pub(crate) use self::tick::{
-    ENGRAM_VERIFICATION_RECORD_TICK_BUDGET, ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING,
-};
+pub(crate) use self::tick::ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING;
 pub(crate) use self::view::{
     TestRunVerificationRecordView, test_run_verification_read,
     test_run_verification_record_for_detail, verification_binding_retry_detail,
 };
 
 // The test tree reaches the children's items through the crate root.
+#[cfg(test)]
+pub(crate) use self::tick::ENGRAM_VERIFICATION_RECORD_TICK_BUDGET;
 #[cfg(test)]
 pub(crate) use self::{
     body::*, build::*, classify::*, cursor::*, files::*, prepare::*, progress::*, receipt::*,

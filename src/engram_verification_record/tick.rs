@@ -1,6 +1,6 @@
-// The producer's pass over the registered, bound runs within the tick's
-// budget. Does not own the tick thread (src/engram_retry_schedule.rs) or
-// the cursor the passes go on from (cursor.rs). New file, split from
+// The producer's pass over the registered, bound runs and the budget the
+// tick gives it. Does not own the tick thread (tick_thread.rs) or the
+// cursor the passes go on from (cursor.rs). New file, split from
 // engram_verification_record.rs.
 
 use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
@@ -21,13 +21,14 @@ use std::time::Duration;
 pub(crate) const ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING: &str =
     "run directory missing before local verification settlement";
 
-/// The most one pass over the registered runs may take, on its own thread
-/// (src/engram_retry_schedule.rs), so it never holds up the owed binds; each
-/// Engram call and durability wait gets what is left of it.
+/// The budget the tick thread (tick_thread.rs) calls each pass over the
+/// registered runs with. It is a cutoff for starting work, not a bound on
+/// the pass: `engram_verification_records_tick_within` says what it stops
+/// and what can outlast it.
 pub(crate) const ENGRAM_VERIFICATION_RECORD_TICK_BUDGET: Duration = ENGRAM_MIN_CALL_TIMEOUT;
 
 impl AppState {
-    /// One pass over the registered, bound runs within
+    /// One pass over the registered, bound runs, given
     /// `ENGRAM_VERIFICATION_RECORD_TICK_BUDGET`; tests call it directly.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn engram_verification_records_tick(&self) {
@@ -40,12 +41,20 @@ impl AppState {
     /// One pass over the registered, bound runs: each that emits is
     /// prepared off the lock, routed to its initiating session's bound
     /// connection and sent off the lock; a held receipt is settled with no
-    /// send. The pass ends once `budget` is spent or `stopping` (the host's
-    /// shutdown) says so, both looked at before each run, and each Engram call
-    /// and forward durability wait uses what remains of `budget`. A proved
-    /// unsent binding resend has its own bounded rollback confirmation.
-    /// Driven by a thread of its own (src/engram_retry_schedule.rs). Returns
-    /// how many runs it looked at.
+    /// send. `budget` is a cutoff for starting work, not a bound on the
+    /// pass. Once it is spent, or `stopping` (the host's shutdown) says so,
+    /// the pass starts no look at a further run and, after the runs, no
+    /// repair of a further state-file copy, though it still reads the
+    /// repair's candidates from state. No Engram call is started with
+    /// nothing left of `budget`; one that is started asks for no more than
+    /// what is left as its timeout, and the adapter raises that to at least
+    /// its minimum operation window (`engram_operation_timeout`), so the
+    /// call can outlast `budget`. A forward durability wait is given the
+    /// pass's deadline. A proved unsent binding resend has its own bounded
+    /// rollback confirmation, with a deadline of its own (binding_retry.rs).
+    /// Starts from a fresh cursor, so no backoff carries over; only tests
+    /// use it, directly or through `engram_verification_records_tick`.
+    /// Returns how many runs it looked at.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn engram_verification_records_tick_within(
         &self,
@@ -62,7 +71,9 @@ impl AppState {
     /// `engram_verification_records_tick_within`, starting after the run
     /// `cursor` names and leaving it at the last run this pass looked at.
     /// A run whose look left it pending, or its receipt unsettled, waits out
-    /// its backoff in `cursor` before the next look.
+    /// its backoff in `cursor` before the next look, unless its
+    /// acknowledgment changes first. Driven by a thread of its own
+    /// (tick_thread.rs), which keeps `cursor` across its passes.
     pub(crate) fn engram_verification_records_tick_from(
         &self,
         budget: Duration,
