@@ -1078,12 +1078,6 @@ use remote_ssh::*;
 mod federation_ssh;
 #[cfg(test)]
 use federation_ssh::*;
-mod federation_bounds;
-#[cfg(test)]
-use federation_bounds::*;
-mod federation_basis;
-#[cfg(test)]
-use federation_basis::*;
 mod federation_link;
 #[cfg(test)]
 use federation_link::*;
@@ -1098,8 +1092,6 @@ use federation_worker_observation::*;
 mod federation_control;
 #[cfg(test)]
 use federation_control::*;
-
-mod federation_channel_authority;
 
 mod federation_rpc;
 #[cfg(test)]

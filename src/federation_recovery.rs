@@ -2,7 +2,7 @@
 // Does not mint authority, release reservations or own transports.
 // Split from federation_runtime.rs when adding production durability recovery.
 
-use crate::federation_bounds::FederationBackoff;
+use crate::federation_link::FederationBackoff;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

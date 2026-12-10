@@ -1,9 +1,14 @@
-// Owns M1 transport-basis validation and exact post-commit link registration.
-// Does not own wire identity or SSH. Split from federation_link.rs.
+// Owns M1 transport-basis validation and exact retirement of the recorded
+// link incarnation. Its post-commit link registration, record_connected, is
+// compiled for tests only; production code records the incarnation in
+// src/federation_security/install.rs.
+// Does not own wire identity or SSH. Split from link.rs.
 
-use crate::federation_link::{FederationChannel, FederationLinkState, FederationPairCapability};
+use crate::federation_link::link::{
+    FederationChannel, FederationLinkState, FederationPairCapability,
+};
 #[cfg(test)]
-use crate::federation_link::{FederationLinkLease, federation_stale_link};
+use crate::federation_link::link::{FederationLinkLease, federation_stale_link};
 use crate::federation_registry::FederationPeerSnapshot;
 #[cfg(test)]
 use crate::federation_rpc::federation_transport_unavailable;

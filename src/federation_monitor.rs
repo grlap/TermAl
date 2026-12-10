@@ -1,10 +1,9 @@
 // Owns bounded central handshakes, health probes and exact SSH cleanup.
 // Does not change enrollment or retry application commands. Split from federation_peer.rs.
 
-use crate::federation_bounds::FederationBackoff;
 use crate::federation_control::federation_control_central;
 use crate::federation_credential_read::federation_credential_read_stopped;
-use crate::federation_link::federation_stale_link;
+use crate::federation_link::{FederationBackoff, federation_stale_link};
 use crate::federation_registry::FederationPeerSnapshot;
 use crate::federation_rpc::{FederationRpcClient, federation_transport_unavailable};
 use crate::federation_runtime::federation_wait_stop;

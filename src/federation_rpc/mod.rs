@@ -20,7 +20,7 @@
 // listener, listener_io and protocol whole.
 //
 // Does not own: the MAC on requests and replies (src/federation_security/)
-// or the link and its lease (src/federation_link.rs).
+// or the link and its lease (src/federation_link/link.rs).
 //
 // The children were files in src/: federation_rpc.rs became rpc.rs, and
 // the other five were named federation_<child>.rs.

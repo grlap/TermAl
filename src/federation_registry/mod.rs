@@ -44,9 +44,9 @@
 // requalification, which the crate root takes for the test build.
 //
 // Does not own: pair authentication, link leases and the transport between
-// hosts (src/federation_link.rs and others of the federation_*.rs files in
-// src/), or the stored image of the state and this host's stored identity
-// (src/persist_federation_image.rs, src/persist_federation.rs).
+// hosts (src/federation_link/ and others of the federation_* folders and
+// files in src/), or the stored image of the state and this host's stored
+// identity (src/persist_federation_image.rs, src/persist_federation.rs).
 //
 // The state also holds prompt permissions, binding install intents,
 // mailbox references, the mailbox directory and onboarding data, whose

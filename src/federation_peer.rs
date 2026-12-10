@@ -2,14 +2,14 @@
 // Does not change enrollment or retry application operations. New, not a split.
 
 use crate::disable_socket_inheritance;
-use crate::federation_basis::FederationTransportBasis;
-use crate::federation_bounds::FederationBackoff;
 use crate::federation_control::FederationControlSettings;
 use crate::federation_credential_read::{
     FederationCredentialRead, FederationCredentialResult, federation_validate_credential_basis,
 };
 use crate::federation_credentials::federation_credential_error;
-use crate::federation_link::{FederationChannel, federation_stale_link};
+use crate::federation_link::{
+    FederationBackoff, FederationChannel, FederationTransportBasis, federation_stale_link,
+};
 use crate::federation_monitor::{federation_central_monitor, federation_satellite_monitor};
 use crate::federation_onboarding::{FederationOnboardingHost, FederationOnboardingIo};
 use crate::federation_registry::{FederationPeerSnapshot, FederationRole};

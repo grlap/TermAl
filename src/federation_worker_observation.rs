@@ -1,7 +1,7 @@
 // Owns the current worker's redacted progress in the existing attestation map.
 // Does not schedule retries, clear quarantine, persist state or grant authority.
 
-use crate::federation_basis::FederationTransportBasis;
+use crate::federation_link::FederationTransportBasis;
 use crate::federation_registry::{FederationPeerRecord, FederationPeerSnapshot};
 use crate::federation_ssh::FederationSshDiagnostics;
 use crate::state::AppState;
