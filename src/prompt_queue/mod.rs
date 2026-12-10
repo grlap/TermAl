@@ -25,9 +25,9 @@
 //   the ones marked resume within its time budget.
 //
 // Does not own: the queue itself (src/session/interaction.rs), the turn
-// kickoff and the queued-turn dispatcher (src/turn_dispatch.rs), a local
-// session's queue Resume (src/session/lifecycle.rs), or the pause writer
-// (src/state/session_record.rs).
+// kickoff and the queued-turn dispatcher (src/turn/turn_dispatch.rs), a
+// local session's queue Resume (src/session/lifecycle.rs), or the pause
+// writer (src/state/session_record.rs).
 //
 // selection was src/engram_control_mode.rs and queued_turn_owner
 // src/engram_queued_admission.rs; each other child was the file of its own

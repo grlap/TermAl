@@ -73,7 +73,7 @@ use crate::session::interaction::record_has_archived_codex_thread;
 use crate::session::runtime::{SessionRuntime, shutdown_stopped_runtime};
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, SessionRecord, StateInner, normalize_remote_configs};
-use crate::turn_lifecycle::{
+use crate::turn::{
     EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationOutcome,
     EngramMcpRuntimeRevocationShutdown, EngramMcpRuntimeRevocationShutdownBatch,
     claim_engram_mcp_runtime_revocations_locked, rollback_engram_mcp_runtime_revocations_locked,

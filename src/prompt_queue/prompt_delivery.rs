@@ -60,7 +60,7 @@ use crate::session::{
     sync_pending_prompts,
 };
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner, StateMutexGuard};
-use crate::turn_dispatch::ordinary_queue_dispatch_is_held;
+use crate::turn::ordinary_queue_dispatch_is_held;
 use crate::turns::stamp_now;
 use crate::wire::{ApiError, MessageSource, PendingPrompt, SessionStatus};
 use anyhow::{Result, anyhow, bail};

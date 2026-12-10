@@ -30,7 +30,7 @@ use crate::engram_unadmitted::delivery::{
 };
 use crate::messages::{global_message_index, push_message_on_record, session_message_count};
 use crate::state::{AppState, SessionRecord};
-use crate::turn_dispatch::ordinary_queue_dispatch_is_held;
+use crate::turn::ordinary_queue_dispatch_is_held;
 use crate::turns::stamp_now;
 use crate::wire::{Author, DeltaEvent, Message};
 use anyhow::Result;

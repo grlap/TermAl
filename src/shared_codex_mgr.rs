@@ -19,7 +19,7 @@
 // clean shutdown — ALL Codex sessions go down together;
 // `handle_shared_codex_runtime_exit` fans the failure out and marks
 // each of them via `handle_runtime_exit_if_matches` (see
-// `src/turn_lifecycle.rs`).
+// `src/turn/turn_lifecycle.rs`).
 //
 // Profiles. On Windows, read-only sessions and delegated workspace-write
 // threads each have a separate app-server (`src/shared_codex_profile.rs`).
@@ -35,7 +35,7 @@
 // an exit handler for a prior runtime finishes racing. Every mutation
 // here is gated on a `runtime_id` match so a late exit callback for an
 // already-replaced runtime cannot clobber a newer one. Same pattern
-// as the `RuntimeToken` guards in `src/turn_lifecycle.rs`.
+// as the `RuntimeToken` guards in `src/turn/turn_lifecycle.rs`.
 //
 // Wire protocol. JSON-RPC 2.0 over stdio: TermAl sends requests with
 // string ids, Codex replies with results keyed by the same id, and
@@ -441,7 +441,7 @@ impl AppState {
     /// death invalidates every session running on it. This scans
     /// `AppState.inner` for records whose `SessionRuntime::Codex(handle)`
     /// carries the matching `runtime_id`, then calls
-    /// `handle_runtime_exit_if_matches` (see `src/turn_lifecycle.rs`)
+    /// `handle_runtime_exit_if_matches` (see `src/turn/turn_lifecycle.rs`)
     /// for each — that helper is itself runtime-token guarded, so a
     /// session that has already been stopped or rebound silently no-ops.
     /// `error_message` (e.g. a watchdog timeout detail or a non-zero

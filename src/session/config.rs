@@ -50,7 +50,9 @@
 // parses the initialize NDJSON response through `claude_model_options`
 // in `src/runtime.rs`.
 //
-// Cross-refs: `src/turn_lifecycle.rs` clears the flag on runtime stop;
+// Cross-refs: `src/turn/turn_lifecycle.rs` clears `runtime_reset_required`
+// in its runtime-exit, failed-turn and revocation paths, and
+// `src/session/lifecycle.rs` on a session's Stop;
 // `src/wire/sessions.rs::UpdateSessionSettingsRequest` and `SessionModelOption`
 // pin the wire shape; `src/tests/session_settings.rs` and
 // `src/tests/codex_threads.rs` cover the behaviour.

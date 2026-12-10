@@ -28,14 +28,8 @@
 // Codex-specific maps (`pending_codex_mcp_elicitations` / `pending_codex_app_requests`),
 // validate payloads through `src/codex/validation.rs`, then dispatch
 // via `CodexRuntimeCommand::JsonRpcResponse`. See
-// `src/turn_lifecycle.rs` for the `register_*_pending_*` methods that
+// `src/turn/turn_lifecycle.rs` for the `register_*_pending_*` methods that
 // stash the entries these consume.
-//
-// `fail_turn` is the public catch-all for when a submission itself
-// fails (e.g., the runtime command channel rejected our send). Unlike
-// `fail_turn_if_runtime_matches` in `src/turn_lifecycle.rs`, it is not
-// gated by a `RuntimeToken` — the error source is outside any specific
-// runtime context, so token matching does not apply.
 //
 // Cross-refs: `src/wire/interactions.rs` for `ApprovalDecision`,
 // `UserInputSubmissionRequest`, `McpElicitationSubmissionRequest`,

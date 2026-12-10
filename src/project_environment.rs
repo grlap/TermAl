@@ -26,7 +26,7 @@ use crate::session::{AcpAgent, AcpRuntimeHandle, ClaudeRuntimeHandle};
 use crate::state::SessionRecord;
 use crate::state::{AppState, StateInner};
 #[cfg(test)]
-use crate::turn_dispatch::StartedTurn;
+use crate::turn::StartedTurn;
 use crate::turns::LOCAL_REMOTE_ID;
 #[cfg(test)]
 use crate::wire::MessageSource;

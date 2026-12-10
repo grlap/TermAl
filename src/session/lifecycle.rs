@@ -101,10 +101,9 @@ use crate::state::{
 use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
-use crate::turn_dispatch::{QueuedResumeIntent, StartedQueuedTurn};
-use crate::turn_lifecycle::{
+use crate::turn::{
     EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationShutdown,
-    EngramMcpRuntimeRevocationShutdownBatch,
+    EngramMcpRuntimeRevocationShutdownBatch, QueuedResumeIntent, StartedQueuedTurn,
     take_pending_engram_mcp_revocation_after_stop_failure_locked,
 };
 use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_now};

@@ -7,7 +7,7 @@ use crate::prompt_queue::queued_prompt_held_for_durability;
 use crate::session::TEST_PHASE_DEADLOCK_GUARD;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, SharedCodexRuntime};
 use crate::state::{AppState, SessionRecord};
-use crate::turn_dispatch::QueuedDrainOwner;
+use crate::turn::QueuedDrainOwner;
 use crate::wire::{Agent, ApiError, SessionStatus};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};

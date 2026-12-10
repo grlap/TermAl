@@ -49,9 +49,7 @@ use crate::session::{
     queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
 };
 use crate::state::{AppState, PersistRequest, QueuePromotionSnapshot, SessionRecord, StateInner};
-use crate::turn_dispatch::{
-    QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup,
-};
+use crate::turn::{QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup};
 use crate::turns::{parse_prompt_image_attachments, stamp_now};
 use crate::wire::{
     Agent, ApiError, DelegationRecord, ExplicitPromptOrigin, PendingPrompt, SendMessageRequest,

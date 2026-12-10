@@ -29,7 +29,7 @@ use crate::prompt_queue::{
 };
 use crate::session::QueuedPromptSource;
 use crate::state::{AppState, PersistRequest, SessionRecord};
-use crate::turn_dispatch::QueuedDrainOwner;
+use crate::turn::QueuedDrainOwner;
 use crate::turns::stamp_now;
 use crate::wire::{ApiError, ApiErrorKind, MailboxMessageSource, MessageSource, PendingPrompt};
 use anyhow::Result;

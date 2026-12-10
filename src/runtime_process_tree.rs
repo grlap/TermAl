@@ -36,7 +36,7 @@ use crate::terminal::{
     TerminalProcessTree, configure_terminal_process_tree, create_terminal_job_object,
     terminate_terminal_job,
 };
-use crate::turn_dispatch::{QueuedResumeIntent, ordinary_queue_dispatch_is_held};
+use crate::turn::{QueuedResumeIntent, ordinary_queue_dispatch_is_held};
 #[cfg(windows)]
 use crate::wire::{Agent, SessionStatus};
 use anyhow::{Context, Result, anyhow, bail};

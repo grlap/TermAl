@@ -55,7 +55,7 @@ use crate::state::{
     SESSION_TAIL_HYDRATION_MAX_MESSAGES,
 };
 use crate::test_run::TypedTestLaunchTurn;
-use crate::turn_dispatch::CodexServiceTierPreparation;
+use crate::turn::CodexServiceTierPreparation;
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};
 use crate::wire::{
     Agent, ApiError, ApprovalDecision, ApprovalRequest, CodexAppRequestSubmissionRequest,

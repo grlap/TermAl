@@ -1643,8 +1643,9 @@ termal/
 |   |
 |   |-- # Turn engine
 |   |-- turns.rs             # canonical turn runner + blocking REPL turn
-|   |-- turn_dispatch.rs     # start_turn + dispatch_* queue draining
-|   |-- turn_lifecycle.rs    # Idle↔Active↔Approval state machine + RuntimeToken guards
+|   |-- turn/                # one turn of a session; mod.rs declares its private children and re-exports their items
+|   |   |-- turn_dispatch.rs # turn kickoff + dispatch_* queue draining
+|   |   |-- turn_lifecycle.rs # turn state machine + RuntimeToken guards
 |   |-- recorders.rs         # TurnRecorder / CodexTurnRecorder ecosystem
 |   |
 |   |-- # Agents

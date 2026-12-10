@@ -22,7 +22,7 @@ use crate::prompt_queue::selection::ordinary_queue_position;
 use crate::runtime::PromptImageAttachment;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
 use crate::state::{AppState, PersistRequest, SessionRecord};
-use crate::turn_dispatch::StartedQueuedTurn;
+use crate::turn::StartedQueuedTurn;
 use crate::wire::{ApiError, PendingPrompt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

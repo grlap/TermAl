@@ -34,7 +34,7 @@ use crate::session::{
     QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_pending_prompts,
 };
 use crate::state::{AppState, SessionRecord, StateInner};
-use crate::turn_dispatch::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_dispatch_is_held};
+use crate::turn::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_dispatch_is_held};
 use crate::turns::stamp_now;
 use crate::wire::{Author, Message, PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
