@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a242dc-6046-72e2-91e7-6c356bc91150",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published the agreed Coordinator responsibility paragraph verbatim under Standing in the canonical TermAl role reference, with the matching Engram paragraph independently confirmed.",
+    "completed_at": "2026-12-10T06:25:10.345564200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
