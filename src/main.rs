@@ -1090,12 +1090,9 @@ use federation_basis::*;
 mod federation_link;
 #[cfg(test)]
 use federation_link::*;
-mod federation_crypto;
+mod federation_security;
 #[cfg(test)]
-use federation_crypto::*;
-mod federation_security_context;
-#[cfg(test)]
-use federation_security_context::*;
+use federation_security::*;
 mod federation_attestation_status;
 
 mod federation_worker_observation;
@@ -1104,28 +1101,12 @@ use federation_worker_observation::*;
 mod federation_control;
 #[cfg(test)]
 use federation_control::*;
-mod federation_security_install;
-#[cfg(test)]
-use federation_security_install::*;
-mod federation_attestation;
-#[cfg(test)]
-use federation_attestation::*;
-mod federation_attestation_budget;
-#[cfg(test)]
-use federation_attestation_budget::*;
 mod federation_stdio_control;
 #[cfg(test)]
 use federation_stdio_control::*;
 mod federation_listener_control;
 #[cfg(test)]
 use federation_listener_control::*;
-mod federation_http_mac;
-#[cfg(test)]
-use federation_http_mac::*;
-mod federation_http_authenticate;
-#[cfg(test)]
-use federation_http_authenticate::*;
-mod federation_rpc_authenticated;
 
 mod federation_protocol;
 #[cfg(test)]

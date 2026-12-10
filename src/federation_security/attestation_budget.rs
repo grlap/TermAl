@@ -1,15 +1,15 @@
 // Owns separate SSH startup, peer-proof and local-install classifications.
 // Does not change durability deadlines or heartbeat liveness. Split from federation_monitor.rs.
 
-use crate::federation_attestation::federation_prove_central;
-use crate::federation_crypto::{
-    FEDERATION_CONTROL_PREFACE, federation_auth_refused, federation_read_frame,
-};
 use crate::federation_link::FederationChannel;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::federation_runtime_io::FederationControlIo;
-use crate::federation_security_context::FederationSecurityContext;
-use crate::federation_security_install::FederationControlGuard;
+use crate::federation_security::attestation::federation_prove_central;
+use crate::federation_security::context::FederationSecurityContext;
+use crate::federation_security::crypto::{
+    FEDERATION_CONTROL_PREFACE, federation_auth_refused, federation_read_frame,
+};
+use crate::federation_security::install::FederationControlGuard;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

@@ -1,8 +1,8 @@
 // Owns per-incarnation keys, replay reservation and bounded sender allocation.
 // Does not perform IO or grant application authority. New A1 context leaf.
 
-use crate::federation_crypto::federation_auth_refused;
 use crate::federation_link::{FederationChannel, FederationLinkState};
+use crate::federation_security::crypto::federation_auth_refused;
 use crate::wire::ApiError;
 use anyhow::Result;
 use sha2::Sha256;

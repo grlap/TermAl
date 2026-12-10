@@ -10,7 +10,7 @@ use crate::delegations::review_attempts::{
     ReviewAttemptSnapshot, SignedReviewAttempt, review_attempt_corrupt, review_attempt_key,
     review_attempt_mac, validate_review_snapshot,
 };
-use crate::federation_crypto::federation_verify_mac;
+use crate::federation_security::federation_verify_mac;
 use crate::mailboxes::{
     MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxIdempotencyRecord, MailboxStore,
     MailboxStoreErrorKind, begin_mailbox_write, mailbox_api_error,

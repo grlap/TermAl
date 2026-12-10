@@ -4,7 +4,7 @@
 use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
 use crate::federation_link::FederationChannel;
 use crate::federation_registry::FederationPeerSnapshot;
-use crate::federation_security_context::FederationSecurityContext;
+use crate::federation_security::FederationSecurityContext;
 use axum::http::StatusCode;
 use serde::Serialize;
 use std::collections::VecDeque;

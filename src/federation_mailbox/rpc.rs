@@ -2,13 +2,13 @@
 // Does not own SSH/link lifetimes or replay mutations. New extensions of
 // federation_rpc.rs and federation_runtime.rs for central mailbox routing.
 
-use crate::federation_crypto::FEDERATION_FRAME_LIMIT;
 use crate::federation_entrypoints::federation_binding_unknown_outcome;
 use crate::federation_link::FederationLinkLease;
 use crate::federation_mailbox::errors::federation_mailbox_read_advice;
 use crate::federation_mailbox::protocol::FEDERATION_MAILBOX_RESPONSE_BYTES;
 use crate::federation_prompt::federation_prompt_policy_unknown_outcome;
 use crate::federation_rpc::FederationRpcRoute;
+use crate::federation_security::FEDERATION_FRAME_LIMIT;
 use crate::host_utilization;
 use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::wire::ApiError;

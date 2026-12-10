@@ -4,7 +4,7 @@
 
 use crate::federation_link::{FederationChannel, FederationLinkState};
 use crate::federation_registry::{FederationPeerRecord, FederationPeerSnapshot, FederationRole};
-use crate::federation_security_context::FederationSecurityContext;
+use crate::federation_security::FederationSecurityContext;
 use crate::federation_worker_observation::FederationWorkerObservation;
 use crate::state::AppState;
 use serde_json::{Value, json};

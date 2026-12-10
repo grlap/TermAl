@@ -724,7 +724,7 @@ impl AppState {
         operation: MailboxRelayOperation,
         timeout: Option<Duration>,
     ) -> Result<T, MailboxRelayRequestError> {
-        use crate::federation_rpc_authenticated::FederationRpcRequestError;
+        use crate::federation_security::FederationRpcRequestError;
         use MailboxRelayRequestError::{
             AfterReadAuthority, BeforeReadAuthority, BeforeReadCapacity, BeforeReadDeadline, Read,
             ReadTimeout,

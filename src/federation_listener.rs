@@ -3,7 +3,6 @@
 
 use crate::federation_entrypoints::serve_federation_binding_command;
 use crate::federation_executor::{federation_executor_outcome_routes, federation_executor_routes};
-use crate::federation_http_authenticate::federation_authenticate_message;
 use crate::federation_link::{
     FEDERATION_PROTOCOL_VERSION, FederationChannel, FederationLinkLease, federation_stale_link,
 };
@@ -11,6 +10,7 @@ use crate::federation_mailbox::{federation_mailbox_routes, serve_federation_part
 use crate::federation_native_binding_proof::serve_federation_native_binding;
 use crate::federation_onboarding::federation_onboarding_routes;
 use crate::federation_protocol::FederationHealth;
+use crate::federation_security::federation_authenticate_message;
 use crate::host_utilization;
 use crate::mailbox_relay::{MailboxRelayPhaseTrace, mailbox_relay_rpc_routes};
 use crate::output_encoding::{Json, output_limit_http_guard};

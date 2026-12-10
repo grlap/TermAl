@@ -18,7 +18,7 @@ use crate::delegations::{
     delegation_result_output_page, delegation_uses_transcript_completeness_provenance,
     find_parent_delegation_index_locked, validate_delegation_result_output_page,
 };
-use crate::federation_crypto::{federation_mac, federation_random};
+use crate::federation_security::{federation_mac, federation_random};
 use crate::mailboxes::{
     MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxIdempotencyRecord, MailboxStore,
     begin_mailbox_write, mailbox_api_error,

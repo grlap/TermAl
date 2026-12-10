@@ -1,18 +1,16 @@
 // Owns symmetric authenticated heartbeat deadlines and freshness sequencing.
 // Does not carry commands or refresh liveness from RPCs. New A1 control FSM.
 
-use crate::federation_attestation::federation_attest_satellite;
 use crate::federation_control::settings::FederationControlEnd;
-use crate::federation_crypto::{
-    federation_auth_refused, federation_control_read_frame, federation_control_write_frame,
-    federation_decode, federation_encode, federation_mac, federation_random, federation_verify_mac,
-};
 use crate::federation_link::FederationChannel;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::federation_runtime::federation_wait_stop;
 use crate::federation_runtime_io::FederationControlIo;
-use crate::federation_security_context::FederationSecurityContext;
-use crate::federation_security_install::FederationControlGuard;
+use crate::federation_security::{
+    FederationControlGuard, FederationSecurityContext, federation_attest_satellite,
+    federation_auth_refused, federation_control_read_frame, federation_control_write_frame,
+    federation_decode, federation_encode, federation_mac, federation_random, federation_verify_mac,
+};
 use crate::wire::ApiError;
 use anyhow::Result;
 use std::sync::Arc;

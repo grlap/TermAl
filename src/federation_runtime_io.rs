@@ -1,15 +1,15 @@
 // Owns the OS boundary and timing used by the federation worker.
 // Does not select peers or grant authority. Split from federation_peer.rs.
 
-use crate::federation_attestation_budget::{
-    FEDERATION_ATTEST_TIMEOUT, FEDERATION_LINK_STARTUP_TIMEOUT, federation_timeout_from_env,
-};
 use crate::federation_control::FederationControlClock;
 use crate::federation_credentials::{
     FederationTransportCredentials, resolve_federation_credentials,
 };
 use crate::federation_process::{FederationSshProcess, start_federation_ssh};
 use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
+use crate::federation_security::{
+    FEDERATION_ATTEST_TIMEOUT, FEDERATION_LINK_STARTUP_TIMEOUT, federation_timeout_from_env,
+};
 use crate::federation_ssh_diagnostics::FederationSshDiagnostics;
 use crate::federation_ssh_settlement::FederationOsAccount;
 use crate::federation_worker_observation::FederationWorkerReporter;
