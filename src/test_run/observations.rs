@@ -1,4 +1,4 @@
-// Host-observed test executions beside test_runs.rs. New file.
+// Host-observed test executions beside index.rs. New file.
 // Owns durable provider execution identity and visibility; command recognition,
 // artifact validation, verification credit and tracker lifecycle stay with
 // their existing adapters. A native exit never constitutes verification.
@@ -26,6 +26,9 @@ use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
+use crate::test_run::InterruptTestRunMonitoringRequest;
+#[cfg(test)]
+use crate::test_run::TEST_RUN_PROJECTION_STARTED;
 use crate::test_run::artifacts::test_run_observation_launch_unconfirmed;
 use crate::test_run::compaction::{
     TestRunCompacted, test_run_compact_is_installed, test_run_compact_is_installed_with,
@@ -40,13 +43,10 @@ use crate::test_run::registration::{
     test_run_registration_view_from_observations, test_run_terminal_digest_matches,
     test_run_timestamp,
 };
-#[cfg(test)]
-use crate::test_runs::TEST_RUN_PROJECTION_STARTED;
-use crate::test_runs::{
+use crate::test_run::{TestRunDisk, test_run_display_path, test_run_path_key};
+use crate::test_run::{
     TestRunEntry, TestRunPreset, TestRunState, TestRunSummary, test_run_effective_project_id,
 };
-use crate::test_runs_api::InterruptTestRunMonitoringRequest;
-use crate::test_runs_disk::{TestRunDisk, test_run_display_path, test_run_path_key};
 use crate::wire::{ApiError, DeltaEvent};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -1332,7 +1332,7 @@ impl AppState {
 
     // A lifecycle revalidation leaves compaction selection to the idle
     // compaction step, which selects again at the revision this batch commits
-    // (test_runs.rs ticks it every 2 s), so the revalidating hold never builds
+    // (index.rs ticks it every 2 s), so the revalidating hold never builds
     // the full history projection that selection needs.
     pub(crate) fn persist_test_run_evidence_batch_deferring_compaction_locked(
         &self,

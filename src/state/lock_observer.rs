@@ -5,7 +5,7 @@
 // try-lock probes have no span. Missing samples and scheduling time are not causes.
 
 use crate::state::StateInner;
-use crate::test_runs_disk::test_run_truncate;
+use crate::test_run::test_run_truncate;
 use anyhow::Result;
 use serde::Serialize;
 use std::sync::{LazyLock, Mutex};

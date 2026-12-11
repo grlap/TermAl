@@ -70,13 +70,13 @@ use crate::engram_verification_record::{
     verification_binding_retry_detail,
 };
 use crate::state::{AppState, StateInner};
+use crate::test_run::TestRunState;
 use crate::test_run::{
     TestRunCommittedInput, TestRunCommittedInputOutcome, TestRunNamedRoot, TestRunRegistration,
     test_run_commit_id_valid, test_run_compact_is_installed, test_run_compact_is_installed_with,
     test_run_indexed_ids, test_run_registration_identity,
 };
-use crate::test_runs::TestRunState;
-use crate::test_runs_disk::{
+use crate::test_run::{
     TestRunJson, test_run_read_json, test_run_source_endpoints, test_run_terminal_state,
 };
 use crate::wire::ApiError;

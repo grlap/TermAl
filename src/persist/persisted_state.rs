@@ -89,13 +89,13 @@ use crate::state::{
     AppState, DurableGeminiConversation, EngramProjectResetFences, SessionRecord, StateInner,
     StateProjectionCache, next_state_lock_epoch, validate_persisted_remote_configs,
 };
+use crate::test_run::TestRunIndex;
 use crate::test_run::{
     RemoteTestRunFacts, TestRunCardRef, TestRunCommandObservation, TestRunCompacted,
     TestRunRegistration, TestRunWaitRecord, test_run_observation_boot,
     test_run_registration_final_observation, test_run_timestamp,
     typed_registration_matches_observation,
 };
-use crate::test_runs::TestRunIndex;
 use crate::turns::AppPreferences;
 use crate::wire::{
     Agent, CodexApprovalPolicy, CodexNotice, CodexReasoningEffort, CodexSandboxMode, CodexState,

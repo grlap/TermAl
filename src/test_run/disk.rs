@@ -5,7 +5,7 @@
 // stage-log tail with canonical path containment. Never writes to a run
 // directory and never decides passed or failed itself: those come from the
 // launcher's terminal results.json. Does not own the index, the state
-// snapshot or deltas (`test_runs.rs`), or HTTP (`test_runs_api.rs`).
+// snapshot or deltas (`index.rs`), or HTTP (`routes.rs`).
 
 use crate::api::file_content_hash;
 use crate::bounded_file_read::{
@@ -21,7 +21,7 @@ use crate::test_run::TEST_HISTORY_PARSED;
 use crate::test_run::{
     TestRunCommittedInput, test_run_native_input, test_run_registration_identity,
 };
-use crate::test_runs::{
+use crate::test_run::{
     TestRunDetail, TestRunDiagnostics, TestRunLogTail, TestRunPreflight, TestRunPreset,
     TestRunStageDetail, TestRunStageState, TestRunStageSummary, TestRunState,
 };
@@ -1631,7 +1631,7 @@ pub(crate) fn test_run_detail_reading_results(
             limitations: test_run_str(&results, "limitations"),
             committed_input: TestRunCommittedInput::read(&results),
             // The host's own record, never this directory: the exact run read
-            // fills it from the registration (src/test_runs_api.rs).
+            // fills it from the registration (src/test_run/routes.rs).
             verification_record: None,
         },
         test_run_terminal_state(&results),

@@ -7,7 +7,7 @@
 //! a real process's pid.
 //!
 //! Owns the index tests only. New module; the index is new in
-//! `test_runs.rs`, `test_runs_disk.rs` and `test_runs_api.rs`.
+//! `test_run/index.rs`, `test_run/disk.rs` and `test_run/routes.rs`.
 
 use super::*;
 

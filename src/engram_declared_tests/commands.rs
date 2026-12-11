@@ -27,7 +27,7 @@ use crate::engram_host_adapter::sha256_hex;
 use crate::engram_turn_checks::EngramVerificationKind;
 use crate::project_environment::project_environment_name;
 #[cfg(test)]
-use crate::test_runs_disk::test_run_argv;
+use crate::test_run::test_run_argv;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 #[cfg(test)]

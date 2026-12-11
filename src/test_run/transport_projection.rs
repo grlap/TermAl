@@ -4,11 +4,11 @@
 // uses the same cut as snapshots and the ordered broadcaster.
 
 use crate::state::{AppState, ImmutableStateSnapshot, StateInner};
+use crate::test_run::TestRunSummary;
 use crate::test_run::observations::{
     TestRunProjectionCut, TestRunProjectionSource, test_run_project_history,
 };
 use crate::test_run::overview::{SessionTestRunActivity, TestRunOverview, test_run_overview};
-use crate::test_runs::TestRunSummary;
 use crate::wire::StateSessionSummary;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

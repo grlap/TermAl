@@ -26,9 +26,9 @@ use crate::engram_turn_checks::reported_ends::engram_reported_end_lost_to_restar
 use crate::engram_turn_checks::verification_bind::EngramBindTarget;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
-use crate::test_runs_disk::test_run_process_writer_may_be_alive;
+use crate::test_run::test_run_process_writer_may_be_alive;
 #[cfg(test)]
-use crate::test_runs_disk::{test_run_source_id, test_run_source_input_matches};
+use crate::test_run::{test_run_source_id, test_run_source_input_matches};
 use crate::wire::Agent;
 #[cfg(test)]
 use anyhow::Result;

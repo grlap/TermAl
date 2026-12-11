@@ -5,7 +5,7 @@
 // (project and session attribution, the unknown reason, retention, list
 // order), change detection, rescan serialization, and the background rescan
 // thread with its directory stats. Does not own reading a run directory
-// (`test_runs_disk.rs`) or HTTP (`test_runs_api.rs`), and never starts,
+// (`disk.rs`) or HTTP (`routes.rs`), and never starts,
 // cancels or settles a run.
 
 use crate::declared_run::DeclaredRunExecution;
@@ -18,7 +18,16 @@ use crate::state::{AppState, StateInner};
 #[cfg(test)]
 use crate::test_run::TEST_HISTORY_SCAN_READY;
 #[cfg(test)]
+use crate::test_run::TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE;
+#[cfg(test)]
 use crate::test_run::TEST_TEST_RUN_INDEX_FINDS;
+use crate::test_run::serialize_test_run_detail_summary;
+use crate::test_run::{
+    TEST_RUN_COLD_DIR_SWEEP_BATCH, TestRunDirCache, TestRunDirectoryScan, TestRunDisk,
+    TestRunFileStamp, TestRunLiveness, TestRunRead, test_run_dir_stamp, test_run_display_path,
+    test_run_file_stamp, test_run_path_key, test_run_process_writer_may_be_alive,
+    test_runs_directories_cached, test_runs_git_common_dir,
+};
 use crate::test_run::{
     TestRunCardFailureRead, TestRunCommandObservation, TestRunCommittedInput, TestRunCompacted,
     TestRunCompactionPersistence, TestRunFirstSight, TestRunHistory,
@@ -31,15 +40,6 @@ use crate::test_run::{
     test_run_matching_registration, test_run_minimal_summary, test_run_observation_summary,
     test_run_project_entries, test_run_registration_view_from_observations,
     test_run_summaries_locked,
-};
-use crate::test_runs_api::serialize_test_run_detail_summary;
-#[cfg(test)]
-use crate::test_runs_disk::TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE;
-use crate::test_runs_disk::{
-    TEST_RUN_COLD_DIR_SWEEP_BATCH, TestRunDirCache, TestRunDirectoryScan, TestRunDisk,
-    TestRunFileStamp, TestRunLiveness, TestRunRead, test_run_dir_stamp, test_run_display_path,
-    test_run_file_stamp, test_run_path_key, test_run_process_writer_may_be_alive,
-    test_runs_directories_cached, test_runs_git_common_dir,
 };
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{DeltaEvent, SessionStatus};

@@ -10,7 +10,7 @@
 // queue and its dispatch rules are the delegation-wait ones
 // (`queue_delegation_wait_resume_locked`), reused unchanged.
 //
-// Does not own: the index (test_runs.rs, whose rescan thread refreshes waits
+// Does not own: the index (index.rs, whose rescan thread refreshes waits
 // after each scan and exempts their runs from retention), delegation waits
 // (delegations/waits.rs, not widened), the card (cards.rs), or the
 // waiting indicator (ui/).
@@ -40,12 +40,12 @@ use crate::test_run::remote_waits::{
     RemoteTestRunWaitLabel, remote_test_run_reference, remote_test_run_wait_label,
     remote_test_run_wait_section, remote_test_run_wait_verdict,
 };
-use crate::test_runs::{
+use crate::test_run::{
+    TestRunDisk, TestRunJson, TestRunRead, TestRunWaitEvidence, test_run_read_json,
+};
+use crate::test_run::{
     TestRunPreset, TestRunStageState, TestRunState, TestRunSummary, TestRunUnknownReason,
     test_run_effective_project_id,
-};
-use crate::test_runs_disk::{
-    TestRunDisk, TestRunJson, TestRunRead, TestRunWaitEvidence, test_run_read_json,
 };
 use crate::turns::stamp_now;
 use crate::wire::{ApiError, ApiErrorKind, DelegationWaitMode, DeltaEvent};

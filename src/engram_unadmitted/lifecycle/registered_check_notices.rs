@@ -12,12 +12,12 @@ use crate::engram_unadmitted::lifecycle::{
     ReceivedCheckNotice, registered_closing_clean_input, registered_launcher_notice,
 };
 use crate::state::{AppState, StateInner};
+use crate::test_run::TestRunState;
 use crate::test_run::{
     TestRunCommandObservation, TestRunRegistration, test_run_registered_disk_matches,
     test_run_runtime_identity, test_run_terminal_digest_matches,
 };
-use crate::test_runs::TestRunState;
-use crate::test_runs_disk::{
+use crate::test_run::{
     TestRunDisk, test_run_display_path, test_run_path_key, test_run_process_writer_may_be_alive,
 };
 use std::path::Path as FsPath;

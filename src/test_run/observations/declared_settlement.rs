@@ -12,7 +12,7 @@ use crate::engram_declared_tests::{engram_declared_outcome, engram_declared_resu
 use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
 use crate::engram_turn_checks::EngramHost;
 use crate::state::{AppState, SessionRecord};
-use crate::test_runs_disk::{test_run_display_path, test_run_path_key};
+use crate::test_run::{test_run_display_path, test_run_path_key};
 
 // A late event may name a previous turn. Reuse only an original binding still
 // retained for this exact observation; current declaration files cannot supply it.

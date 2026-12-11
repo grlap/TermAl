@@ -8,8 +8,8 @@
 // created, and applying card creation and updates to transcripts under the
 // state lock. Also the durable epoch at boot.
 //
-// Does not own: reading run directories (test_runs_disk.rs), the index and its
-// rescan (test_runs.rs, which calls into this file), run waits, or rendering
+// Does not own: reading run directories (disk.rs), the index and its
+// rescan (index.rs, which calls into this file), run waits, or rendering
 // (ui/, Termal::Codex). A card whose message has left the session's in-memory
 // transcript window is not updated by this changeset (see the doc's Card
 // updates section).
@@ -25,11 +25,11 @@ use crate::state::{AppState, PersistRequest, StateInner};
 #[cfg(test)]
 use crate::test_run::history_probe::TEST_HISTORY_EXCERPT;
 use crate::test_run::phase_trace::TestRunTracePersistence;
-use crate::test_runs::{
+use crate::test_run::{
     TestRunEntry, TestRunPreset, TestRunStageState, TestRunStageSummary, TestRunState,
     TestRunUnknownReason,
 };
-use crate::test_runs_disk::{
+use crate::test_run::{
     TestRunJson, test_run_diagnostics, test_run_read_json, test_run_str, test_run_truncate,
     test_run_valid_stage_name,
 };

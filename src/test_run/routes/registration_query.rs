@@ -2,7 +2,7 @@
 // detail route. Selection and identity fences stay with the existing exact
 // query; this projection never truncates or changes durable run evidence.
 
-use crate::test_runs::{TestRunDetailResponse, TestRunSummary};
+use crate::test_run::{TestRunDetailResponse, TestRunSummary};
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

@@ -11,7 +11,7 @@ use crate::federation_registry::{
 };
 use crate::federation_rpc::{FederationAuthenticatedPeer, FederationRpcClient, FederationRpcRoute};
 use crate::state::AppState;
-use crate::test_runs::TestRunState;
+use crate::test_run::TestRunState;
 use crate::turns::default_local_remote_id;
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -51,11 +51,11 @@ use crate::state::app_state::AppState;
 use crate::state::broadcast_worker::StateProjectionCache;
 use crate::state::lock_observer::next_state_lock_epoch;
 use crate::state::reset_fences::EngramProjectResetFences;
+use crate::test_run::TestRunIndex;
 use crate::test_run::{
     RemoteTestRunFacts, TestRunCardRef, TestRunCompactedStore, TestRunObservationStore,
     TestRunRegistrationStore, TestRunWaitRecord,
 };
-use crate::test_runs::TestRunIndex;
 use crate::turns::{AppPreferences, default_local_remote_id};
 #[cfg(test)]
 use crate::wire::ApiError;
@@ -374,7 +374,7 @@ pub(crate) struct StateInner {
     /// periodic root reconciliation.
     pub(crate) workspace_watch_live_roots: Arc<Mutex<WorkspaceWatchLiveRoots>>,
     /// The test launcher's runs, mirrored from their run directories by the
-    /// rescan in `test_runs.rs`. Memory only: disk stays the record.
+    /// rescan in `test_run/index.rs`. Memory only: disk stays the record.
     pub(crate) test_runs: TestRunIndex,
     // Retained history with maintained candidate indexes
     // (test_run/history_store.rs); mutations go through their helpers.

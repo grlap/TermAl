@@ -10,10 +10,10 @@ use crate::state::StateInner;
 use crate::test_run::compaction::TestRunCompacted;
 use crate::test_run::overview::test_run_attention_ids;
 use crate::test_run::registration::{TestRunRegistration, test_run_terminal_digest_matches};
-use crate::test_runs::{
+use crate::test_run::{
     TestRunEntry, TestRunIndex, TestRunScanned, test_run_summary_from_observations,
 };
-use crate::test_runs_disk::{test_run_display_path, test_run_path_key};
+use crate::test_run::{test_run_display_path, test_run_path_key};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};

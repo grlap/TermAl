@@ -11,7 +11,7 @@ use crate::engram_declared_tests::{
 use crate::engram_declared_tests::{engram_declared_candidate, engram_declared_words};
 use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
 use crate::state::AppState;
-use crate::test_runs_disk::test_run_path_key;
+use crate::test_run::test_run_path_key;
 
 impl AppState {
     pub(crate) fn end_untraced_declared_observation(

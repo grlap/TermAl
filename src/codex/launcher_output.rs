@@ -32,7 +32,7 @@ use crate::test_run::{
     current_typed_launch_turn, is_canonical_test_run_id, stale_typed_launch,
     test_run_runtime_identity,
 };
-use crate::test_runs_disk::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
+use crate::test_run::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
 use crate::turns::{infer_command_output_language, shell_language, stamp_now};
 use crate::wire::{Agent, ApiError, Author, CommandStatus, Message, SessionStatus};
 use anyhow::Result;

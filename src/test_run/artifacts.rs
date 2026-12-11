@@ -22,10 +22,10 @@ use crate::test_run::observations::{
     LauncherOutputOwner, TestRunCommandObservation, TestRunObservedArtifact,
     test_run_observation_matches_run, test_run_runtime_identity,
 };
-use crate::test_runs::{TestRunPreset, TestRunState, TestRunUnknownReason};
-use crate::test_runs_disk::{
+use crate::test_run::{
     TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_path_key,
 };
+use crate::test_run::{TestRunPreset, TestRunState, TestRunUnknownReason};
 use anyhow::Result;
 use std::collections::BTreeSet;
 use std::fs;

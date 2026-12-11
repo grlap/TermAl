@@ -1,4 +1,4 @@
-// Registration boundary beside src/test_runs.rs and src/test_runs_api.rs.
+// Registration boundary beside src/test_run/index.rs and src/test_run/routes.rs.
 // Owns durable launch identity, acknowledgement and bounded POST/GET diagnostic
 // spans; does not execute tests,
 // mint verification credit, settle tracker work, or authorize a restart.
@@ -52,11 +52,11 @@ use crate::test_run::registration_target::test_run_registration_target;
 use crate::test_run::typed_launch::{
     current_typed_launch_turn, typed_registration_matches_observation,
 };
-use crate::test_runs::{TestRunPreset, TestRunState, TestRunSummary, TestRunUnknownReason};
-use crate::test_runs_disk::{
+use crate::test_run::{
     TEST_RUN_STAGES_MAX, TestRunDisk, TestRunJson, test_run_display_path, test_run_path_key,
     test_run_read_json, test_run_truncate, test_run_valid_stage_name, test_runs_git_common_dir,
 };
+use crate::test_run::{TestRunPreset, TestRunState, TestRunSummary, TestRunUnknownReason};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{ApiError, DurabilityPendingOperation};
 use anyhow::Result;

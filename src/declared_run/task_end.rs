@@ -7,8 +7,8 @@ use crate::engram_declared_tests::{EngramTrxVerdict, engram_declared_artifact_re
 use crate::engram_host_adapter::sha256_hex;
 use crate::session::RuntimeToken;
 use crate::state::AppState;
+use crate::test_run::TestRunState;
 use crate::test_run::test_run_runtime_identity;
-use crate::test_runs::TestRunState;
 
 impl AppState {
     pub(crate) fn end_observed_declared_task(

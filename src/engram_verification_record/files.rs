@@ -11,7 +11,7 @@ use crate::engram_verification_record::progress::{
     EngramVerificationRecordFrozen, EngramVerificationRecordProgress,
 };
 use crate::test_run::TestRunRegistration;
-use crate::test_runs_disk::{TestRunJson, test_run_read_json};
+use crate::test_run::{TestRunJson, test_run_read_json};
 use anyhow::Result;
 use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};

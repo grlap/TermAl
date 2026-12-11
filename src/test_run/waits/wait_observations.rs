@@ -6,9 +6,9 @@ use super::{
     test_run_wait_verdict, test_run_wait_verdict_label,
 };
 use crate::state::StateInner;
+use crate::test_run::TestRunSummary;
 use crate::test_run::compaction::test_run_compact_is_installed;
 use crate::test_run::observations::TestRunCommandObservation;
-use crate::test_runs::TestRunSummary;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]

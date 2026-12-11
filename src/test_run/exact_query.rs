@@ -3,14 +3,14 @@
 // Split from test_runs_api.rs so native filesystem checks stay off the state lock.
 
 use crate::state::AppState;
+use crate::test_run::TestRunDisk;
 use crate::test_run::compaction::test_run_unavailable_artifact;
 use crate::test_run::observations::test_run_enrich_artifact_summary;
 use crate::test_run::registration::{
     TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registered_fallback,
     test_run_registration_view,
 };
-use crate::test_runs::{TestRunSummary, test_run_effective_project_id};
-use crate::test_runs_disk::TestRunDisk;
+use crate::test_run::{TestRunSummary, test_run_effective_project_id};
 use crate::wire::ApiError;
 use anyhow::Result;
 use std::fs;

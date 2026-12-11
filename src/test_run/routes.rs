@@ -2,8 +2,8 @@
 // list, one run's detail and a bounded stage-log tail (slice 1), registering
 // a run wait (slice 2), and an indexed run's raw results.json bytes with
 // their digest (a diagnostic read, never credit). Owns request parsing and the index
-// lookups. Does not own reading run directories (`test_runs_disk.rs`), the
-// index itself (`test_runs.rs`) or run waits (`test_run/waits.rs`), and never
+// lookups. Does not own reading run directories (`disk.rs`), the
+// index itself (`index.rs`) or run waits (`test_run/waits.rs`), and never
 // starts, cancels or reruns a run.
 
 use crate::api::{api_json_rejection, api_query_rejection, run_blocking_api};
@@ -21,11 +21,11 @@ use crate::test_run::{
     test_run_history_from_projection, test_run_native_completion_refusal_for_detail,
     test_run_needs_attention, test_run_summaries_locked, test_run_summary_ids,
 };
-use crate::test_runs::{
+use crate::test_run::{
     TestRunDetail, TestRunDetailResponse, TestRunListResponse, TestRunLogTail, TestRunState,
     TestRunSummary, TestRunUnknownReason,
 };
-use crate::test_runs_disk::{test_run_detail_with_writer_check, test_run_stage_log_tail};
+use crate::test_run::{test_run_detail_with_writer_check, test_run_stage_log_tail};
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
@@ -290,9 +290,8 @@ pub(crate) async fn get_test_run(
     .await
 }
 
-#[path = "test_run_registration_query.rs"]
-mod test_run_registration_query;
-pub(crate) use test_run_registration_query::*;
+mod registration_query;
+pub(crate) use registration_query::*;
 
 pub(crate) fn get_test_run_observed(
     state: AppState,

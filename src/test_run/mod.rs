@@ -5,6 +5,11 @@
 // or mints verification credit.
 //
 // One child per responsibility:
+// - index: the index of launcher runs, their summaries in the state
+//   snapshot and the rescan that fills it;
+// - disk: the reader of the launcher's run directories;
+// - routes: the HTTP routes of runs; its child registration_query is the
+//   bounded registration-confirmation projection of the detail route;
 // - registration: the durable launch identity of a run and its
 //   acknowledgement;
 // - registration_target: admission of the one registration path a request
@@ -47,13 +52,11 @@
 // - causal_completion_ready: completion-ready hints over the relay;
 // - causal_completion_notify: runner-side completion-ready notifications.
 //
-// Does not own: the run index, its HTTP routes and its disk reader
-// (test_runs.rs, test_runs_api.rs with test_run_registration_query.rs, and
-// test_runs_disk.rs), the launcher (scripts/test-launcher.mjs), or the
-// sending and settling of verification records
-// (src/engram_verification_record/).
+// Does not own: the launcher (scripts/test-launcher.mjs), or the sending
+// and settling of verification records (src/engram_verification_record/).
 //
-// The children were files in src/, named test_run_*.rs.
+// The children were files in src/, named test_run_*.rs; index, disk and
+// routes were test_runs.rs, test_runs_disk.rs and test_runs_api.rs.
 
 mod artifacts;
 mod cards;
@@ -65,11 +68,13 @@ mod causal_completion_scan;
 mod causal_request;
 mod committed_input;
 mod compaction;
+mod disk;
 mod evidence;
 mod exact_query;
 #[cfg(test)]
 mod history_probe;
 mod history_store;
+mod index;
 mod named_root;
 mod native_completion;
 mod observations;
@@ -78,6 +83,7 @@ mod phase_trace;
 mod registration;
 mod registration_target;
 mod remote_waits;
+mod routes;
 mod transport_projection;
 mod typed_launch;
 mod waits;
@@ -107,10 +113,29 @@ pub(crate) use self::compaction::{
     test_run_history_from_projection, test_run_indexed_ids, test_run_minimal_summary,
     test_run_summary_ids,
 };
+pub(crate) use self::disk::{
+    TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_JSON_MAX_BYTES, TEST_RUN_PATH_MAX_BYTES,
+    TEST_RUN_STAGES_MAX, TEST_RUN_TEXT_MAX_BYTES, TestRunDirCache, TestRunDirectoryScan,
+    TestRunDisk, TestRunFileStamp, TestRunJson, TestRunLiveness, TestRunRead, TestRunWaitEvidence,
+    test_run_argv, test_run_detail_with_writer_check, test_run_diagnostics, test_run_dir_stamp,
+    test_run_display_path, test_run_file_stamp, test_run_path_key,
+    test_run_process_writer_may_be_alive, test_run_read_json, test_run_results_are_terminal,
+    test_run_source_endpoints, test_run_source_id, test_run_source_input_matches,
+    test_run_stage_log_tail, test_run_stage_state, test_run_str, test_run_terminal_state,
+    test_run_truncate, test_run_valid_stage_name, test_runs_directories_cached,
+    test_runs_git_common_dir,
+};
 pub(crate) use self::evidence::TestRunEvidenceAssociation;
 pub(crate) use self::exact_query::{test_run_exact_query, test_run_registered_disk_matches};
 pub(crate) use self::history_store::{
     TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
+};
+pub(crate) use self::index::{
+    TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunDetail, TestRunDetailResponse, TestRunDiagnostics,
+    TestRunEntry, TestRunIndex, TestRunListResponse, TestRunLogTail, TestRunPreflight,
+    TestRunPreset, TestRunScanned, TestRunStageDetail, TestRunStageState, TestRunStageSummary,
+    TestRunState, TestRunSummary, TestRunUnknownReason, test_run_effective_project_id,
+    test_run_summary_from_observations,
 };
 pub(crate) use self::named_root::{
     TestRunNamedRoot, TestRunWorktreeKeys, test_run_held_claim_owns_name,
@@ -148,6 +173,11 @@ pub(crate) use self::registration_target::{
 pub(crate) use self::remote_waits::{
     RemoteTestRunFacts, RemoteTestRunWaitRecovery, remote_test_run_reference,
 };
+pub(crate) use self::routes::{
+    InterruptTestRunMonitoringRequest, create_test_run_wait, get_test_run, get_test_run_results,
+    get_test_run_stage_log, get_test_runs, interrupt_test_run_monitoring,
+    serialize_test_run_detail_summary,
+};
 pub(crate) use self::transport_projection::{
     SessionTestRunActivitySnapshot, TestRunActivitiesSnapshot, TestRunHistoryProjection,
     TestRunOverviewSnapshot,
@@ -171,7 +201,7 @@ pub(crate) use self::history_store::{
 #[cfg(test)]
 pub(crate) use self::{
     artifacts::*, cards::*, causal_completion::*, causal_completion_batch::*, causal_request::*,
-    committed_input::*, compaction::*, evidence::*, exact_query::*, named_root::*,
-    native_completion::*, observations::*, overview::*, phase_trace::*, registration::*,
-    remote_waits::*, typed_launch::*, waits::*,
+    committed_input::*, compaction::*, disk::*, evidence::*, exact_query::*, index::*,
+    named_root::*, native_completion::*, observations::*, overview::*, phase_trace::*,
+    registration::*, remote_waits::*, routes::*, typed_launch::*, waits::*,
 };

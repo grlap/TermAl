@@ -1,4 +1,4 @@
-// Resolved-detail retention beside src/test_runs.rs. New boundary.
+// Resolved-detail retention beside src/test_run/index.rs. New boundary.
 // Owns minimal durable identities/proofs and content-fenced compaction;
 // does not delete artifacts, mint credit, poll work or introduce an archive.
 
@@ -22,13 +22,11 @@ use crate::test_run::observations::{
 };
 use crate::test_run::phase_trace::TestRunTracePersistence;
 use crate::test_run::registration::TestRunRegistration;
-use crate::test_runs::{
+use crate::test_run::{
     TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunIndex, TestRunState, TestRunSummary,
     TestRunUnknownReason,
 };
-use crate::test_runs_disk::{
-    TestRunDisk, TestRunFileStamp, test_run_display_path, test_run_path_key,
-};
+use crate::test_run::{TestRunDisk, TestRunFileStamp, test_run_display_path, test_run_path_key};
 use crate::wire::DeltaEvent;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -620,7 +618,7 @@ impl AppState {
         // pass asked for it (`compaction_examined_revision` cleared). Fences
         // are polled above on every tick. Another subsystem's revision does
         // not select. A rescan selects only when it changed the index or the
-        // examined revision is cleared (test_runs.rs). An input an indexed
+        // examined revision is cleared (index.rs). An input an indexed
         // run's summary shows (state, restart risk, project, durability) is
         // caught by the rescan's summary diff; every other input that can make
         // a run eligible (waits, cards, registration failures, observation

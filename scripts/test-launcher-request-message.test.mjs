@@ -490,7 +490,7 @@ test("a hostless plain-input run keeps only its input: plain explanation", async
 });
 
 test("a registered run the host bound to no claim says so; a bound one, or one the host did not report, names no cause", async (t) => {
-  // The host's registration view reports `bound` (src/test_run_registration_query.rs);
+  // The host's registration view reports `bound` (src/test_run/routes/registration_query.rs);
   // a host built before it did reports nothing.
   const withoutBound = (run) => {
     const { bound, ...rest } = run;

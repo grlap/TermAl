@@ -18,6 +18,7 @@ use crate::mailboxes::mailbox_api_error;
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
+use crate::test_run::TestRunStageState;
 use crate::test_run::causal_completion::read_native_completion_unit;
 #[cfg(test)]
 use crate::test_run::causal_request::TestRunCausalAdmission;
@@ -29,8 +30,7 @@ use crate::test_run::observations::{
 use crate::test_run::registration::{
     TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCausalBinding, TestRunRegistration,
 };
-use crate::test_runs::TestRunStageState;
-use crate::test_runs_disk::{
+use crate::test_run::{
     TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_path_key,
 };
 use crate::wire::{ApiError, SessionStatus};

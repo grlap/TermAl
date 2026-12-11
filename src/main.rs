@@ -1000,7 +1000,11 @@ use mailbox_test_request::*;
 mod test_run;
 #[cfg(test)]
 use test_run::*;
-use test_run::{get_test_run_phase_traces, register_session_test_run};
+use test_run::{
+    create_test_run_wait, get_test_run, get_test_run_phase_traces, get_test_run_results,
+    get_test_run_stage_log, get_test_runs, interrupt_test_run_monitoring,
+    register_session_test_run,
+};
 mod federation_diagnostics;
 #[cfg(test)]
 use federation_diagnostics::FederationWorkerReporter;
@@ -1204,9 +1208,6 @@ mod work_visualizer;
 use work_visualizer::*;
 mod work_memories;
 use work_memories::*;
-mod test_runs;
-#[cfg(test)]
-use test_runs::*;
 mod declared_run;
 #[cfg(test)]
 use declared_run::*;
@@ -1214,9 +1215,6 @@ mod native_test_completion;
 
 mod coordination_causal_completion_ready;
 
-mod test_runs_disk;
-#[cfg(test)]
-use test_runs_disk::*;
 mod engram_verification_record;
 #[cfg(test)]
 use engram_verification_record::*;
@@ -1224,8 +1222,6 @@ mod engram_remote_verification;
 #[cfg(test)]
 use engram_remote_verification::CausalTestCompletionRecovery;
 
-mod test_runs_api;
-use test_runs_api::*;
 mod session;
 #[cfg(test)]
 use session::*;

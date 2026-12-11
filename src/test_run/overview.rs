@@ -4,7 +4,7 @@
 
 use crate::state::StateInner;
 use crate::test_run::compaction::{test_run_summary_ids, test_run_waited_ids};
-use crate::test_runs::{TestRunState, TestRunSummary};
+use crate::test_run::{TestRunState, TestRunSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 

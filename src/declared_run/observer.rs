@@ -55,7 +55,7 @@ use crate::test_run::{
     test_run_registration_target, test_run_runtime_identity, test_run_timestamp,
     test_run_worktree_keys,
 };
-use crate::test_runs_disk::{test_run_display_path, test_runs_git_common_dir};
+use crate::test_run::{test_run_display_path, test_runs_git_common_dir};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{ApiError, SessionStatus};
 use anyhow::{Context, Result, anyhow};

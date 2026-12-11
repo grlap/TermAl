@@ -9,9 +9,9 @@ use crate::test_run::committed_input::{TestRunCommittedInput, test_run_commit_id
 use crate::test_run::compaction::test_run_compact_is_installed;
 use crate::test_run::observations::{TestRunCommandObservation, test_run_observation_matches_run};
 use crate::test_run::registration::{TestRunRegistration, test_run_matching_registration};
+use crate::test_run::test_run_source_id;
 use crate::test_run::typed_launch::typed_registration_matches_observation;
-use crate::test_runs::{TestRunEntry, TestRunPreset, TestRunState, TestRunSummary};
-use crate::test_runs_disk::test_run_source_id;
+use crate::test_run::{TestRunEntry, TestRunPreset, TestRunState, TestRunSummary};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -57,7 +57,7 @@ use crate::output_encoding::Json;
 use crate::pinned_git_read::PinnedGitRead;
 use crate::runtime::TurnDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
-use crate::test_runs_disk::test_runs_git_common_dir;
+use crate::test_run::test_runs_git_common_dir;
 use crate::wire::{
     ApiError, DelegationAcceptanceEvaluation, DurabilityPendingOperation, SessionStatus,
 };

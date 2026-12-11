@@ -11,7 +11,7 @@ use crate::engram_verification_record::progress::{
 };
 use crate::state::StateInner;
 use crate::test_run::TestRunRegistration;
-use crate::test_runs::TestRunSummary;
+use crate::test_run::TestRunSummary;
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::Serialize;
