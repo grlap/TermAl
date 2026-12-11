@@ -1,8 +1,8 @@
 // Hyper constructs IoSlice values before calling the socket writer. Split at
 // its body boundary, not inside AsyncWrite, where that construction is too late.
 
-use crate::http_panic_context::HTTP_REQUEST_DIAGNOSTIC;
-use crate::http_panic_context::{
+use crate::http_serving::panic_context::HTTP_REQUEST_DIAGNOSTIC;
+use crate::http_serving::panic_context::{
     HttpPanicContext, begin_http_response_diagnostic, claim_http_write_diagnostic,
 };
 use crate::output_size::{

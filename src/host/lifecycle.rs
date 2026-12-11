@@ -8,7 +8,7 @@
 // bodies, prompts, store contents or absolute paths are written, formatted
 // panic text is withheld, and the heartbeat never takes the state lock.
 
-use crate::http_panic_context::{
+use crate::http_serving::panic_context::{
     HostPanicTrace, HttpPanicContext, capture_host_panic_trace, current_http_panic_context,
 };
 use crate::output_encoding::Json;
