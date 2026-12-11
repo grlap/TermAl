@@ -16,7 +16,7 @@
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::engram_host_adapter::{EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex};
 use crate::messages::cached_message_index_on_record;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::persist::{
     lock_sqlite_state_writer, open_sqlite_state_connection, open_sqlite_state_read_connection,
     persisted_message_position, sqlite_state_write_lock,

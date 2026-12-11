@@ -37,7 +37,7 @@ use crate::mailbox_relay::{
     MailboxRelayWriterAdmissionRefusal, mailbox_relay_diagnostic_metadata,
     mailbox_relay_refusal_body, mailbox_relay_writer_admission_body,
 };
-use crate::output_encoding::{
+use crate::output::encoding::{
     MAX_ENCODED_OUTPUT_BYTES, bound_finite_http_response_with_limit, restore_output_failure,
 };
 use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;

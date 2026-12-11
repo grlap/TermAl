@@ -4,7 +4,7 @@
 // owns journal reading and the exact recipient snapshot.
 
 use crate::api::run_blocking_api;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

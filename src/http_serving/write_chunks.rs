@@ -5,7 +5,7 @@ use crate::http_serving::panic_context::HTTP_REQUEST_DIAGNOSTIC;
 use crate::http_serving::panic_context::{
     HttpPanicContext, begin_http_response_diagnostic, claim_http_write_diagnostic,
 };
-use crate::output_size::{
+use crate::output::size::{
     OutputByteCount, OutputProducer, OutputSizeObserved, OutputSizeStage, observe_output_size,
 };
 use anyhow::Result;

@@ -13,7 +13,7 @@ use crate::federation_registry::{
     federation_mailbox_placement_authority, validate_federation_reference,
 };
 use crate::federation_rpc::FederationRpcRoute;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

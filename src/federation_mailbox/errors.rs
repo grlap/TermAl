@@ -11,7 +11,7 @@ use crate::federation_mailbox::rpc::{
     federation_mailbox_unknown_outcome,
 };
 use crate::mailboxes::mailbox_participant_retired_during_read;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::wire::{ApiError, ApiErrorKind};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

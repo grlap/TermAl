@@ -30,7 +30,7 @@ use crate::mailbox_relay::routes::{
 use crate::mailbox_relay::schema::mailbox_relay_store_id;
 use crate::mailbox_relay::store::relay_store_error;
 use crate::mailboxes::{mailbox_api_error, mailbox_summaries_for_session_with_empty};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;

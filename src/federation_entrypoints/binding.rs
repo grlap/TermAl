@@ -14,7 +14,7 @@ use crate::federation_mailbox::{
 use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationRole};
 use crate::federation_rpc::{FederationAuthenticatedPeer, federation_transport_unavailable};
 use crate::mailboxes::mailbox_api_error;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde_json::Value;

@@ -8,7 +8,7 @@ use crate::federation_registry::{
 };
 use crate::federation_rpc::listener::FederationAuthenticatedPeer;
 use crate::federation_rpc::rpc::federation_transport_unavailable;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

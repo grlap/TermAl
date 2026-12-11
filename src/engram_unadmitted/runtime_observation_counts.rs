@@ -10,7 +10,7 @@ use crate::engram_unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
     runtime_observation_row_contains, runtime_observation_session_row,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::{AppState, SessionRecord};
 use crate::wire::ApiError;
 use anyhow::Result;

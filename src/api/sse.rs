@@ -40,7 +40,7 @@
 // `empty_state_events_response` is the minimal skeleton.
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::output_encoding::{
+use crate::output::encoding::{
     Json, OutputEncodingError, encode_sse_json, encode_sse_json_with_limit, observe_output_limit,
     output_budget_bytes, output_encoding_api_error, output_limit_sse_event,
 };

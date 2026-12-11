@@ -16,7 +16,7 @@ use crate::api::run_blocking_api;
 #[cfg(not(windows))]
 use crate::host;
 use crate::host::command::Command;
-use crate::output_encoding::{
+use crate::output::encoding::{
     Json, MAX_ENCODED_OUTPUT_BYTES, OutputEncodingError, encode_sse_json,
     encode_sse_json_with_limit,
 };

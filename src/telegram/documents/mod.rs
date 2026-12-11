@@ -34,7 +34,7 @@ pub(crate) use self::upload::{TelegramDocumentSender, TelegramDocumentUpload};
 #[cfg(test)]
 pub(crate) use self::{files::*, upload::*};
 
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;
 use crate::telegram::clients::{TelegramApiClient, TelegramApiError};

@@ -29,7 +29,7 @@ use crate::engram_source::{
     AcceptanceEvaluationSourceClaim, acceptance_evaluation_claim_named_since,
     acceptance_evaluation_other_claim_named_since,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, StateInner};
 use crate::wire::{AcceptanceEvaluationSubmission, ApiError, DelegationAcceptanceEvaluation};

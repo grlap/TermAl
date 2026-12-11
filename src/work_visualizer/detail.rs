@@ -3,7 +3,7 @@
 // implicitly. Continuation headers deliberately do not replace item detail.
 
 use crate::api::{api_query_rejection, run_blocking_api};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use crate::work_visualizer::process::run_work_read_command;

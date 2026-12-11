@@ -24,7 +24,7 @@ use crate::federation_journal::rows::{
 };
 use crate::federation_journal::scan::{federation_journal_basis, federation_journal_snapshot};
 use crate::federation_registry::FederationRole;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};

@@ -7,7 +7,7 @@
 // `forward_state_broadcast_work` sends one piece of work through them. The
 // mailbox's tests are at the end. New file, split from state.rs.
 
-use crate::output_encoding::{encode_sse_json, observe_output_limit};
+use crate::output::encoding::{encode_sse_json, observe_output_limit};
 #[cfg(test)]
 use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
 use crate::state::broadcast_diff::StateDiffCounters;
@@ -470,7 +470,7 @@ impl StateBroadcastSenders {
 
     fn encode_delta_payload(
         event: &DeltaEvent,
-    ) -> Result<String, crate::output_encoding::OutputEncodingError> {
+    ) -> Result<String, crate::output::encoding::OutputEncodingError> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct ClassifiedDelta<'a> {

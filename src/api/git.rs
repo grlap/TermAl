@@ -27,7 +27,7 @@ use crate::git::{
     normalize_git_workdir_path, push_git_repo_for_root, resolve_git_repo_root,
     revert_git_file_action, run_git_pathspec_command, sync_git_repo_for_root,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::paths::resolve_existing_requested_path;
 use crate::state::AppState;
 use crate::wire::{

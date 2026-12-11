@@ -4,7 +4,7 @@
 // transcript payloads enter this observer. Session-local write rejections have
 // one bounded diagnostic (session id and concrete error), never a history store.
 
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::persist::PersistTickTimings;
 use crate::persist::{
     METADATA_UNIT_FIELDS, PersistMetadataUnits, PersistSessionRejection, SerializedPersistedSession,

@@ -17,7 +17,7 @@
 // while legacy connections exist; it carries no mark.
 
 use crate::orchestrators::OrchestratorInstance;
-use crate::output_encoding::{encode_sse_json, observe_output_limit};
+use crate::output::encoding::{encode_sse_json, observe_output_limit};
 #[cfg(test)]
 use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
 use crate::state::broadcast::filter_state_response_native_only;

@@ -68,11 +68,11 @@ use crate::git::{
     load_git_status_for_repo_root, normalize_git_workdir_path, resolve_git_repo_root,
 };
 use crate::mailboxes::mailbox_api_error;
-use crate::output_encoding::{
+use crate::output::encoding::{
     Json, ResponseMutationOutcome, encode_json_bounded, json_output_response, output_budget_bytes,
     output_encoding_api_error_at,
 };
-use crate::output_size::OutputSizeRevision;
+use crate::output::size::OutputSizeRevision;
 use crate::paths::pick_project_root_path;
 use crate::prompt_queue::DeferredTurnHandoff;
 use crate::prompt_queue::RuntimeRetrySlot;

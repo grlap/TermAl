@@ -12,7 +12,7 @@ use crate::engram_host_adapter::sha256_hex;
 use crate::engram_verification_record::{
     test_run_verification_read, test_run_verification_record_for_detail,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::test_run::{
     CreateTestRunWaitRequest, TestRunCompacted, TestRunRegistrationDiagnostics,

@@ -53,7 +53,7 @@ use crate::engram_source::command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_
 use crate::engram_source::id::EngramSourceId;
 use crate::engram_turn_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
 use crate::engram_unadmitted::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::pinned_git_read::PinnedGitRead;
 use crate::runtime::TurnDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};

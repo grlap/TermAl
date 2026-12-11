@@ -3,7 +3,7 @@
 // tracker writes. Source failures remain visible, never an empty success.
 
 use crate::api::{api_query_rejection, run_blocking_api};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::ApiError;

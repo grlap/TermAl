@@ -22,7 +22,7 @@ use crate::federation_rpc::{
     federation_transport_unavailable,
 };
 use crate::mailboxes::{MailboxStore, begin_mailbox_write, mailbox_api_error};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::state::AppState;
 use crate::wire::{ApiError, SessionStatus};

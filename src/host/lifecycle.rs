@@ -11,8 +11,8 @@
 use crate::http_serving::panic_context::{
     HostPanicTrace, HttpPanicContext, capture_host_panic_trace, current_http_panic_context,
 };
-use crate::output_encoding::Json;
-use crate::output_size::{OutputSizeReport, drain_output_size_reports};
+use crate::output::encoding::Json;
+use crate::output::size::{OutputSizeReport, drain_output_size_reports};
 use crate::state::AppState;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};

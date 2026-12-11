@@ -17,7 +17,7 @@
 // Extracted from remote.rs into its own module so remote.rs
 // stays focused on SSH transport + connection lifecycle.
 
-use crate::output_encoding::output_limit_details;
+use crate::output::encoding::output_limit_details;
 use crate::remote::{
     RemoteStreamingAuthority, RemoteStreamingResponse,
     TERMINAL_REMOTE_STREAM_READ_CANCEL_POLL_INTERVAL,

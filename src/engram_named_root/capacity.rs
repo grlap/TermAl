@@ -35,7 +35,7 @@ use crate::engram_named_root::release::{
 };
 use crate::engram_named_root::retained_runs::EngramNamedRootReadRefusal;
 use crate::engram_source::EngramWorkSourceRoot;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use crate::work_visualizer::{run_work_read_command, validate_work_read_target, work_host_reader};

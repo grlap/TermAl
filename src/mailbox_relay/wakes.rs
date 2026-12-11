@@ -22,7 +22,7 @@ use crate::mailboxes::{
     MailboxUnreadWakeup, MailboxWakeBoundary, MailboxWakeupRecovery, begin_mailbox_write,
     mailbox_api_error, rewrite_queued_wake_as_continuation,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::prompt_queue::queued_prompt_kept_standalone;
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session::{QueuedPromptSource, sync_pending_prompts};

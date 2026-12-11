@@ -3,7 +3,7 @@
 // Split from registration.rs's console-only diagnostics.
 
 use crate::api::api_query_rejection;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, StateLockBlock};
 #[cfg(test)]

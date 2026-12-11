@@ -8,7 +8,7 @@ use crate::federation_onboarding::record::FederationOnboardingReport;
 use crate::federation_onboarding::verify::verify_federation_satellite;
 use crate::federation_registry::{FederationPeerRecord, federation_snapshot_locked};
 use crate::federation_rpc::federation_transport_unavailable;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

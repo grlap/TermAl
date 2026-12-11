@@ -8,7 +8,7 @@ use crate::federation_registry::identity::{
     FederationHostIdentity, FederationRole, FederationSettings,
 };
 use crate::federation_registry::mutations::FederationSettingsFence;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;

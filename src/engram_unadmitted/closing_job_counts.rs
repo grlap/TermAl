@@ -6,7 +6,7 @@
 
 use crate::api::run_blocking_api;
 use crate::engram_unadmitted::worker::ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

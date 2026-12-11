@@ -6,7 +6,7 @@
 // delegation_mcp.rs.
 
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
-use crate::output_encoding::OutputLimitResponse;
+use crate::output::encoding::OutputLimitResponse;
 use crate::runtime::session_stable_retry_delay;
 #[cfg(test)]
 use crate::runtime::session_stable_retry_jitter_percent;

@@ -10,7 +10,7 @@ use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, FederationMembershipState, FederationPeerSnapshot,
     federation_next_generation,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::persist::PersistedState;
 use crate::persist::federation_persist_image;
 use crate::state::AppState;

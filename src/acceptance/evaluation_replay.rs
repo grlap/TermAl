@@ -23,7 +23,7 @@ use crate::delegation_mcp::{
 use crate::delegations::{delegation_is_terminal, find_parent_delegation_index_locked};
 use crate::engram_host_adapter::engram_host_workdir;
 use crate::engram_host_adapter::{EngramCliOutput, EngramConnectionConfig, EngramTransportError};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{

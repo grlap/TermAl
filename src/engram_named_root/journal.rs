@@ -8,7 +8,7 @@ use crate::engram_named_root::binding::{
     EngramNamedRootJournal, EngramNamedRootKind, engram_named_root_journal_limit,
 };
 use crate::engram_turn_checks::EngramBasisCapture;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::{AppState, StateInner};
 use crate::wire::{AcceptanceEvaluationSubmission, ApiError, DelegationStatus};
 use anyhow::Result;

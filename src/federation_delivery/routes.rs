@@ -27,7 +27,7 @@ use crate::mailbox_test_request::{MailboxTestRequest, deserialize_mailbox_test_r
 use crate::mailboxes::{
     MailboxAppendReceipt, SendMailboxMessageRequest, begin_mailbox_write, mailbox_api_error,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::{AppState, StateInner, StateMutexGuard};
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -27,7 +27,7 @@ use crate::coordination::board::{
     CoordinationBoardListPage, CoordinationBoardListRequest, CoordinationBoardSetInput,
     CoordinationBoardSetReceipt, CoordinationBoardStoreError, CoordinationBoardStoreErrorKind,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::turns::default_local_remote_id;
 use crate::wire::ApiError;

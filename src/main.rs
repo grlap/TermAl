@@ -1311,10 +1311,9 @@ use http_serving::panic_context::*;
 use http_serving::write_chunks::*;
 mod wire;
 use wire::*;
-mod output_encoding;
-use output_encoding::*;
-mod output_size;
-use output_size::*;
+mod output;
+use output::encoding::*;
+use output::size::*;
 mod instructions;
 #[cfg(test)]
 use instructions::*;

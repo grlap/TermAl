@@ -18,7 +18,7 @@ use crate::federation_rpc::{
     FederationAuthenticatedPeer, FederationListenerState, FederationRpcClient, FederationRpcRoute,
     federation_transport_unavailable,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

@@ -9,7 +9,7 @@
 // New module; the per-session path it calls lives in session/lifecycle.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::prompt_queue::queue_pause_reason::QueuePauseReason;
 use crate::session::OperatorStopFence;
 use crate::state::AppState;

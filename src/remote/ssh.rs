@@ -37,7 +37,7 @@
 // `use super::*;` gives it the crate root's types and imports.
 
 use crate::host::command::Command;
-use crate::output_encoding::output_limit_details;
+use crate::output::encoding::output_limit_details;
 use crate::remote::{
     MAX_REMOTE_ACTION_OUTPUT_BYTES, MAX_REMOTE_ACTION_OUTPUT_CHARS, MAX_REMOTE_ERROR_BODY_BYTES,
     MAX_REMOTE_ERROR_BODY_CHARS, NEXT_REMOTE_FORWARD_PORT, REMOTE_ACTION_TIMEOUT,

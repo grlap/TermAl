@@ -30,7 +30,7 @@ use crate::engram_named_root::reclamation::{
     engram_root_reclamation_idle_owner, engram_root_reclamation_reader_exists,
 };
 use crate::engram_source::EngramWorkSourceRoot;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::persist::PersistedState;
 use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};

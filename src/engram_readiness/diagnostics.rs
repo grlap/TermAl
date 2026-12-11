@@ -11,7 +11,7 @@ use crate::engram_host_adapter::{
 };
 #[cfg(test)]
 use crate::engram_readiness::test_seam::staged_test_engram_readiness_output;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;
 use crate::turns::{EngramHostSettings, LOCAL_REMOTE_ID};

@@ -23,7 +23,7 @@ use crate::engram_verification_record::{
 use crate::federation_registry::FederationHostIdentity;
 use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::{TestRunCausalRequest, mailbox_test_message_selector_valid};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::persist::open_sqlite_state_read_connection;
 use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::sse_broadcast::PersistDispatch;

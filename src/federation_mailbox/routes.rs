@@ -32,7 +32,7 @@ use crate::federation_rpc::{
     FederationAuthenticatedPeer, FederationListenerState, FederationRpcRoute,
 };
 use crate::mailboxes::{MailboxReadResponse, MailboxSummary};
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;

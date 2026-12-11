@@ -13,7 +13,7 @@ use crate::federation_rpc::{
     FederationAuthenticatedPeer, FederationListenerState, federation_transport_unavailable,
 };
 use crate::mailboxes::mailbox_api_error;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::Router;

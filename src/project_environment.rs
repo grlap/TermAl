@@ -17,7 +17,7 @@ use crate::engram_declared_tests::{
 #[cfg(test)]
 use crate::engram_mcp_config::EngramMcpRuntimeConfig;
 use crate::host::command::Command;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 #[cfg(test)]
 use crate::runtime::PromptImageAttachment;
 #[cfg(test)]

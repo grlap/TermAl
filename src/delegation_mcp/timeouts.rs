@@ -43,7 +43,7 @@ use crate::engram_named_root::{
 };
 use crate::engram_source::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
 use crate::federation_mailbox::FEDERATION_MAILBOX_UNKNOWN_OUTCOME;
-use crate::output_encoding::output_limit_details;
+use crate::output::encoding::output_limit_details;
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use anyhow::Result;
 use axum::http::StatusCode;

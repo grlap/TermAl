@@ -21,7 +21,7 @@ use crate::mailboxes::{
     AcknowledgeMailboxRequest, MailboxAppendReceipt, MailboxMessage, MailboxReadResponse,
     MailboxStoreError, MailboxStoreErrorKind, MailboxSummary, ReadMailboxRequest,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::state::AppState;
 use crate::wire::{ApiError, ApiErrorKind, SubmitDelegationReviewResultRequest};
 use anyhow::Result;

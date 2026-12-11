@@ -4,7 +4,7 @@
 // This module deliberately does not own transport, connection caching, or
 // remote state/delta application.
 
-use crate::output_encoding::{MAX_ENCODED_OUTPUT_BYTES, ResponseMutationOutcome};
+use crate::output::encoding::{MAX_ENCODED_OUTPUT_BYTES, ResponseMutationOutcome};
 use crate::remote::{RemoteConnection, RemoteProjectBinding, RemoteRequestLease};
 use crate::state::{AppState, StateInner};
 use crate::turns::RemoteConfig;

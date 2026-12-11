@@ -9,7 +9,7 @@ use crate::engram_source::command::{
     engram_source_issue_now, parse_engram_source_observation,
 };
 use crate::engram_source::id::EngramSourceId;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::{AppState, StateInner};
 use crate::turns::{EngramHostSettings, LOCAL_REMOTE_ID};

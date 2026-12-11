@@ -33,7 +33,7 @@ use crate::api::{
     api_json_rejection, api_query_rejection, file_content_hash, file_metadata_mtime_ms,
     run_blocking_api,
 };
-use crate::output_encoding::{
+use crate::output::encoding::{
     Json, ResponseMutationOutcome, json_output_response, output_budget_bytes,
 };
 use crate::paths::{

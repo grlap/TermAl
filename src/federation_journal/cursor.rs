@@ -3,7 +3,7 @@
 
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_registry::FederationRole;
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use axum::http::StatusCode;
 use axum::response::Response;
 use base64::Engine as _;

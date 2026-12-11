@@ -362,5 +362,5 @@ pub(crate) async fn output_size_http_observer(
 }
 
 #[cfg(test)]
-#[path = "tests/output_size.rs"]
+#[path = "../tests/output_size.rs"]
 mod output_size_tests;

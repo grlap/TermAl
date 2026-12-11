@@ -14,7 +14,7 @@ use crate::federation_mailbox::references::reference_publication_observe_error;
 use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, federation_next_generation, validate_federation_reference,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::persist::PersistedState;
 use crate::persist::federation_persist_image;
 use crate::state::AppState;

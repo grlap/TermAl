@@ -20,7 +20,7 @@ use crate::engram_host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramConnectionConfig,
     EngramProjectSettings,
 };
-use crate::output_encoding::Json;
+use crate::output::encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::{AppState, StateInner};
 use crate::turns::LOCAL_REMOTE_ID;
