@@ -10,10 +10,18 @@
 // - process: the bounded transport of one Engram Work read command and
 //   the validation of the program it launches;
 // - detail: the detail and notes window of one Work item: its wire types,
-//   the read, the normalization of Engram's show receipt, and the route.
+//   the read, the normalization of Engram's show receipt, and the route;
+// - work_memories: project-memory browsing for Work; it uses the bounded
+//   read transport of process and the read admission of this file.
 //
-// The three children were files in src/, named work_visualizer_*.rs; this
-// file was src/work_visualizer.rs.
+// types, process and detail are private. work_memories is declared
+// pub(crate) and nothing of it is re-exported here: its items are named by
+// path, as work_visualizer::work_memories::item, or through the import in
+// main.rs.
+//
+// types, process and detail were files in src/, named
+// work_visualizer_*.rs; work_memories was src/work_memories.rs; this file
+// was src/work_visualizer.rs.
 
 use crate::api::{api_query_rejection, run_blocking_api};
 use crate::engram::host_adapter::{
@@ -45,12 +53,15 @@ mod detail;
 mod process;
 mod types;
 
+// Named by path from outside; see the header.
+pub(crate) mod work_memories;
+
 pub(crate) use self::detail::get_project_work_detail;
 pub(crate) use self::process::run_work_read_command;
 
-// The test tree takes the children's names through this glob. A name this
-// file imported by name would shadow the glob for it, so the two imports of
-// children's names above are for non-test builds only.
+// The test tree takes the private children's names through this glob. A
+// name this file imported by name would shadow the glob for it, so the two
+// imports of children's names above are for non-test builds only.
 #[cfg(test)]
 pub(crate) use self::{detail::*, process::*, types::*};
 

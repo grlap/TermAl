@@ -1141,9 +1141,8 @@ mod acceptance;
 use acceptance::*;
 use coordination::cli::*;
 mod work_visualizer;
+use work_visualizer::work_memories::*;
 use work_visualizer::*;
-mod work_memories;
-use work_memories::*;
 mod declared_run;
 #[cfg(test)]
 use declared_run::*;
