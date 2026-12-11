@@ -9,7 +9,7 @@ use crate::federation_onboarding::record::{
 #[cfg(not(windows))]
 use crate::host_command::Command;
 #[cfg(windows)]
-use crate::windows_launch;
+use crate::windows_native;
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ pub(crate) fn run_federation_engram_probe(
 ) -> FederationEngramOnboardingOutcome {
     run_federation_engram_probe_with(config, |config| {
         #[cfg(windows)]
-        let mut command = windows_launch::LaunchSpec::new(&config.binary);
+        let mut command = windows_native::LaunchSpec::new(&config.binary);
         #[cfg(not(windows))]
         let mut command = Command::new(&config.binary);
         command.args(&config.args).current_dir(&config.project_root);

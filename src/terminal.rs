@@ -25,7 +25,7 @@ use crate::state::{
 #[cfg(test)]
 use crate::terminal_test_child_temp::terminal_test_child_temp_env;
 #[cfg(windows)]
-use crate::windows_launch;
+use crate::windows_native;
 use crate::wire::{
     ApiError, ApiErrorKind, REMOTE_TERMINAL_COMMAND_TIMEOUT, TERMINAL_COMMAND_CANCEL_POLL_INTERVAL,
     TERMINAL_COMMAND_MAX_CHARS, TERMINAL_OUTPUT_MAX_BYTES, TERMINAL_OUTPUT_READER_JOIN_TIMEOUT,
@@ -560,7 +560,7 @@ fn run_terminal_shell_command_with_timeout_and_stream(
     #[cfg(windows)]
     let (process, process_tree) = {
         child_command.current_dir(workdir);
-        let launch = windows_launch::prepare(&child_command).map_err(|err| {
+        let launch = windows_native::prepare(&child_command).map_err(|err| {
             ApiError::internal(format!("failed to start terminal command: {err}"))
         })?;
         (launch.process(), launch)
@@ -1149,7 +1149,7 @@ impl TerminalWait for SharedChild {
     }
 }
 #[cfg(windows)]
-impl TerminalWait for windows_launch::WindowsChild {
+impl TerminalWait for windows_native::WindowsChild {
     fn terminal_wait(&self) -> io::Result<std::process::ExitStatus> {
         self.wait()
     }
@@ -1334,7 +1334,7 @@ fn assign_terminal_process_to_job(
 
 /// Builds the platform shell command used by the terminal panel.
 #[cfg(windows)]
-type TerminalShellCommand = windows_launch::LaunchSpec;
+type TerminalShellCommand = windows_native::LaunchSpec;
 #[cfg(not(windows))]
 pub(crate) type TerminalShellCommand = Command;
 pub(crate) fn build_terminal_shell_command(command: &str) -> (&'static str, TerminalShellCommand) {

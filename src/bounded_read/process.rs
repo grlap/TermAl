@@ -28,7 +28,7 @@ use crate::terminal::terminal_process_group_id;
 #[cfg(any(not(windows), test))]
 use crate::terminal::{TerminalProcessTree, configure_terminal_process_tree};
 #[cfg(windows)]
-use crate::windows_launch;
+use crate::windows_native;
 #[cfg(windows)]
 use anyhow::bail;
 use anyhow::{Context, Result};
@@ -210,7 +210,7 @@ impl BoundedReadObservation {
 }
 
 #[cfg(windows)]
-pub(crate) type BoundedReadCommand = windows_launch::LaunchSpec;
+pub(crate) type BoundedReadCommand = windows_native::LaunchSpec;
 #[cfg(not(windows))]
 pub(crate) type BoundedReadCommand = Command;
 
@@ -331,7 +331,7 @@ pub(crate) fn run_bounded_read_windows_with_setup(
     command: &mut BoundedReadCommand,
     deadline: std::time::Instant,
     output_limit: usize,
-    before_observe: impl FnOnce(&Arc<windows_launch::WindowsChild>) -> Result<()>,
+    before_observe: impl FnOnce(&Arc<windows_native::WindowsChild>) -> Result<()>,
 ) -> Result<std::process::Output> {
     let mut observed = BoundedReadObservation::new();
     let result = run_bounded_read_windows_observed(
@@ -349,7 +349,7 @@ fn run_bounded_read_windows_observed(
     command: &mut BoundedReadCommand,
     deadline: std::time::Instant,
     output_limit: usize,
-    before_observe: impl FnOnce(&Arc<windows_launch::WindowsChild>) -> Result<()>,
+    before_observe: impl FnOnce(&Arc<windows_native::WindowsChild>) -> Result<()>,
     observed: &mut BoundedReadObservation,
 ) -> Result<std::process::Output> {
     check_capture_cancellation()?;
@@ -367,7 +367,7 @@ fn run_bounded_read_windows_observed(
         .into());
     }
     let mut lock_wait = Duration::ZERO;
-    let launch = windows_launch::prepare_with_lock_timing(command, &mut lock_wait);
+    let launch = windows_native::prepare_with_lock_timing(command, &mut lock_wait);
     observed.launch_lock_wait = Some(lock_wait);
     let launch = Arc::new(launch?);
     let process = launch.process();
@@ -415,7 +415,7 @@ fn run_bounded_read_windows_observed(
         observed.stage = "spawn";
         check_capture_cancellation()?;
         if current_capture_cancellation().is_some() {
-            if let windows_launch::ContainmentStatus::Unavailable { reason } = launch.containment()
+            if let windows_native::ContainmentStatus::Unavailable { reason } = launch.containment()
             {
                 // The leader is still suspended. Error cleanup terminates it
                 // before it can run code or create an unowned descendant.

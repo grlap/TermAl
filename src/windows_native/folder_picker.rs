@@ -23,7 +23,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindowAsync};
 use windows::core::{HRESULT, HSTRING, Interface, Ref, Result as WindowsResult, implement, w};
 
-pub(super) fn pick(default_workdir: &str) -> Result<Option<String>, String> {
+pub(crate) fn pick(default_workdir: &str) -> Result<Option<String>, String> {
     let default_workdir = default_workdir.to_owned();
     std::thread::Builder::new()
         .name("project-folder-picker".into())

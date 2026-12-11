@@ -7,7 +7,7 @@ folder mode. The dialog opens on the backend host's desktop, not on a remote
 browser's machine. Manual entry remains available for other platforms and
 hosts without an interactive desktop.
 
-`windows_folder_picker.rs` owns a dedicated COM STA thread with per-monitor-v2
+`src/windows_native/folder_picker.rs` owns a dedicated COM STA thread with per-monitor-v2
 DPI awareness. A one-shot folder event queues normal restoration and requests
 foreground activation. Windows focus policy may refuse foreground activation;
 later folder navigation does not repeatedly raise the window. The thread's

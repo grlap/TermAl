@@ -11,7 +11,7 @@ use crate::host_command::Command;
 use crate::state::AppState;
 use crate::turns::LOCAL_REMOTE_ID;
 #[cfg(windows)]
-use crate::windows_folder_picker;
+use crate::windows_native;
 use crate::wire::{ApiError, Project};
 use anyhow::Result;
 use std::collections::HashSet;
@@ -446,7 +446,7 @@ pub(crate) fn pick_project_root_path(default_workdir: &str) -> Result<Option<Str
 
     #[cfg(windows)]
     {
-        return windows_folder_picker::pick(default_workdir)
+        return windows_native::pick_folder(default_workdir)
             .map_err(|err| ApiError::internal(format!("failed to open folder picker: {err}")))?
             .map(|selected| resolve_project_root_path(&selected))
             .transpose();

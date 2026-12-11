@@ -235,7 +235,7 @@ fn native_windows_bounded_read_reports_inheritance_lock_budget() {
     command
         .args([
             "--exact",
-            "windows_launch::tests::native_windows_lock_budget_child",
+            "windows_native::launch::tests::native_windows_lock_budget_child",
             "--nocapture",
             "--test-threads=1",
         ])

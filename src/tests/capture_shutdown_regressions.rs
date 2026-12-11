@@ -248,7 +248,7 @@ fn uncontained_capture_is_refused_before_it_can_spawn_a_descendant() {
     let directory = root.clone();
     let (result_tx, result_rx) = mpsc::channel();
     lifetime.spawn("unavailable-containment-control", move || {
-        let mut command = windows_launch::LaunchSpec::new("node");
+        let mut command = windows_native::LaunchSpec::new("node");
         // The descendant completes before its leader. RED therefore proves
         // real descendant execution without leaking an uncontained process.
         command.args(["-e", r#"const r=require('node:child_process').spawnSync(process.execPath,['-e',"require('node:fs').writeFileSync(process.argv[1], 'descendant-ran')",process.argv[1]],{stdio:'ignore'}); if(r.error) throw r.error; process.exit(r.status);"#]);

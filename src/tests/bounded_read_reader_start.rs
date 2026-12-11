@@ -76,7 +76,7 @@ fn legacy_git_version() -> anyhow::Result<std::process::Output> {
 
 #[cfg(windows)]
 fn native_git_version() -> anyhow::Result<std::process::Output> {
-    let mut spec = crate::windows_launch::LaunchSpec::new("git");
+    let mut spec = crate::windows_native::LaunchSpec::new("git");
     spec.arg("--version");
     crate::run_bounded_read_command(&mut spec, Instant::now() + GUARD, 4096, false)
 }

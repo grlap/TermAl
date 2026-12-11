@@ -16,7 +16,7 @@ use crate::federation_registry::{FEDERATION_PROFILE_SCHEMA_VERSION, FederationEx
 #[cfg(not(windows))]
 use crate::host_command::Command;
 #[cfg(windows)]
-use crate::windows_launch;
+use crate::windows_native;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;
@@ -61,7 +61,7 @@ pub(crate) fn federation_probe_command(
 ) -> Result<String, ApiError> {
     federation_probe_command_with(program, args, directory, |program, args, directory| {
         #[cfg(windows)]
-        let mut command = windows_launch::LaunchSpec::new(program);
+        let mut command = windows_native::LaunchSpec::new(program);
         #[cfg(not(windows))]
         let mut command = Command::new(program);
         command.args(args).current_dir(directory);

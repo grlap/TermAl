@@ -41,7 +41,7 @@ mod host_utilization;
 #[cfg(test)]
 use host_command::Command;
 #[cfg(windows)]
-mod windows_launch;
+mod windows_native;
 #[cfg(test)]
 use std::convert::Infallible;
 #[cfg(test)]
@@ -1397,9 +1397,6 @@ use terminal::*;
 mod paths;
 #[cfg(test)]
 use paths::*;
-// Isolated module owns COM lifetimes, pub(super) entry point and platform tests.
-#[cfg(windows)]
-mod windows_folder_picker;
 
 mod orchestrators;
 use orchestrators::*;

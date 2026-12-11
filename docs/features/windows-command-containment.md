@@ -1,6 +1,6 @@
 # Windows command containment
 
-`src/windows_launch.rs` is the native launch primitive used by the terminal
+`src/windows_native/launch.rs` is the native launch primitive used by the terminal
 panel and bounded reads (review Git/checker, Work and toolchain probes).
 Unix keeps its existing `Command`, `SharedChild` and process-group behavior.
 The Engram runtime adapter still uses its existing transport; this change does

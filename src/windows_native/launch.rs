@@ -26,7 +26,6 @@ use windows_sys::Win32::System::SystemServices::JOB_OBJECT_QUERY;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::System::WindowsProgramming::PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_DISABLE_PROCESS_TREE;
 
-#[path = "windows_capture_job.rs"]
 mod capture_job;
 pub(crate) use capture_job::CaptureJob;
 
@@ -1014,5 +1013,5 @@ fn prepare_with_hook_and_lock_timing(
 }
 
 #[cfg(test)]
-#[path = "tests/windows_launch.rs"]
+#[path = "../tests/windows_launch.rs"]
 mod tests;

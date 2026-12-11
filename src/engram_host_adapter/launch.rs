@@ -12,7 +12,7 @@ use crate::host_command::Command;
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;
 #[cfg(windows)]
-use crate::windows_launch;
+use crate::windows_native;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::fs;
@@ -172,7 +172,7 @@ pub(crate) fn resolve_engram_host_program(
         // Share the native Windows search used by finite reads, modeled on
         // std::process::Command: application/system directories then PATH,
         // with .exe for an extensionless name. A PATH batch shim cannot win.
-        let wide = windows_launch::resolve_program_path(&windows_launch::LaunchSpec::new(binary))
+        let wide = windows_native::resolve_program_path(&windows_native::LaunchSpec::new(binary))
             .map_err(|error| {
             EngramTransportError::spawn_failed(format!(
                 "failed resolving Engram program {}: {error}",

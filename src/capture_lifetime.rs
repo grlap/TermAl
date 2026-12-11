@@ -5,7 +5,7 @@ use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 #[cfg(test)]
 use crate::test_temp_root::TestTempRoot;
 #[cfg(windows)]
-use crate::windows_launch;
+use crate::windows_native;
 use anyhow::Result;
 #[cfg(not(windows))]
 use shared_child::SharedChild;
@@ -60,7 +60,7 @@ pub(crate) struct CaptureCancellationState {
     #[cfg(unix)]
     pending_reads: HashMap<usize, Arc<SharedChild>>,
     #[cfg(windows)]
-    pending_jobs: HashMap<usize, Arc<windows_launch::CaptureJob>>,
+    pending_jobs: HashMap<usize, Arc<windows_native::CaptureJob>>,
 }
 
 thread_local! {
@@ -196,7 +196,7 @@ impl CaptureCancellation {
     }
 
     #[cfg(windows)]
-    pub(crate) fn retain_job(self: &Arc<Self>, job: Arc<windows_launch::CaptureJob>) {
+    pub(crate) fn retain_job(self: &Arc<Self>, job: Arc<windows_native::CaptureJob>) {
         let id = Arc::as_ptr(&job) as usize;
         if self
             .state
