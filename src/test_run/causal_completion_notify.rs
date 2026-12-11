@@ -3,7 +3,7 @@
 // traversing retained history. SQLite read-back still owns publication proof.
 
 use crate::api::run_blocking_api;
-use crate::federation_link::federation_stale_link;
+use crate::federation::link::federation_stale_link;
 use crate::mailbox_relay::{MailboxRelayOperation, mailbox_relay_peer_current_locked};
 use crate::mailbox_test_request::MailboxTestMode;
 use crate::native_test_completion;

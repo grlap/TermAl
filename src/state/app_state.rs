@@ -12,8 +12,8 @@ use crate::coordination::board::CoordinationBoardStore;
 #[cfg(test)]
 use crate::engram::host_adapter::EngramBudgetClock;
 use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
-use crate::federation_executor::FederationExecutorWakeSignal;
-use crate::federation_runtime::FederationPeerHandles;
+use crate::federation::executor::FederationExecutorWakeSignal;
+use crate::federation::runtime::FederationPeerHandles;
 use crate::host;
 use crate::mailboxes::MailboxStore;
 use crate::persist::PersistObserver;

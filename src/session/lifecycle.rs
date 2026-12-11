@@ -60,7 +60,7 @@ use crate::engram::unadmitted::{
     ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_pending,
     engram_closing_focus_refuses_explicit_start,
 };
-use crate::federation_mailbox::federation_mailbox_root_locked;
+use crate::federation::mailbox::federation_mailbox_root_locked;
 use crate::messages::{
     SESSION_STOPPED_BY_USER_MESSAGE, SESSION_STOPPING_MESSAGE, cancel_pending_interaction_messages,
     clear_active_turn_file_change_tracking, finish_active_turn_file_change_tracking,

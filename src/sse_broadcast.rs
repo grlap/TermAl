@@ -71,7 +71,7 @@ use crate::api::{
 };
 use crate::capture_lifetime::CaptureLifetime;
 use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
-use crate::federation_executor::FederationExecutorWakeSignal;
+use crate::federation::executor::FederationExecutorWakeSignal;
 use crate::output::encoding::{encode_sse_json, observe_output_limit};
 use crate::persist::{
     PersistSessionRejection, persist_created_session, persist_locked_state_to_sqlite_report,

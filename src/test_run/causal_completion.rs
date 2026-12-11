@@ -1,8 +1,8 @@
 // Original-request completion reads over the authenticated mailbox relay.
 // This owner never imports observer facts, probes artifacts, or grants credit.
 
-use crate::federation_link::{FederationLinkLease, federation_stale_link};
-use crate::federation_registry::FederationHostIdentity;
+use crate::federation::link::{FederationLinkLease, federation_stale_link};
+use crate::federation::registry::FederationHostIdentity;
 use crate::mailbox_relay::{
     MailboxRelayPrincipal, mailbox_relay_peer_current_locked, mailbox_relay_store_id,
     mailbox_relay_uuid,

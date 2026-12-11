@@ -21,8 +21,8 @@ after that worker shuts down.
 // wording). The cfg(test) imports below are what the store tests
 // (tests.rs, `use super::*`) take from this file's scope.
 
-use crate::federation_executor::FederationExecutorReservationCache;
-use crate::federation_mailbox::{
+use crate::federation::executor::FederationExecutorReservationCache;
+use crate::federation::mailbox::{
     FederationMailboxClientRead, FederationMailboxReadCache, NativeMailboxRouteMiss,
 };
 use crate::mailbox_relay::{

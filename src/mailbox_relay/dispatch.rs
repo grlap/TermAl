@@ -1,12 +1,12 @@
 // Immutable enrollment evidence and current authority for metadata-only relay
 // wake promotion/provider admission. History access has a separate authority.
 
-use crate::federation_executor::{
+use crate::federation::executor::{
     FederationExecutorWakeSignal, federation_satellite_central_current_locked,
 };
-use crate::federation_link::{FederationLinkLease, FederationLinkState, federation_stale_link};
-use crate::federation_mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
-use crate::federation_registry::{
+use crate::federation::link::{FederationLinkLease, FederationLinkState, federation_stale_link};
+use crate::federation::mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
+use crate::federation::registry::{
     FederationMembershipState, FederationPeerSnapshot, FederationRole, federation_snapshot_locked,
 };
 use crate::mailbox_relay::protocol::{

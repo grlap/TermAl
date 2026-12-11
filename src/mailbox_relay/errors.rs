@@ -5,7 +5,7 @@
 // New module following the separate domain-mailbox error boundary's pattern.
 
 use crate::engram::host_adapter::sha256_hex;
-use crate::federation_registry::FEDERATION_STALE_AUTHORITY;
+use crate::federation::registry::FEDERATION_STALE_AUTHORITY;
 use crate::mailbox_relay::protocol::{
     MAILBOX_RELAY_VERSION, MailboxRelayOperation, MailboxRelayRequest, mailbox_relay_uuid,
 };

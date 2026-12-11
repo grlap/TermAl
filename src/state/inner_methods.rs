@@ -47,7 +47,7 @@ use crate::engram::source::{
 };
 use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::mark_closing_focus_row_refused;
-use crate::federation_mailbox::new_federation_native_creation_id;
+use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
 use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::detach_retained_session_messages;

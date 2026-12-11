@@ -6,7 +6,7 @@
 
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::caller::{delegation_child_session_ids, is_root_peer_session};
-use crate::federation_mailbox::{
+use crate::federation::mailbox::{
     FederationMailboxAlias, federation_directory_alias_available, mailbox_peer_session_listing,
     mailbox_reference_handle, resolve_domain_mailbox_reference_with_basis,
 };

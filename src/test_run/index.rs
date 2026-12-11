@@ -11,7 +11,7 @@
 use crate::declared_run::DeclaredRunExecution;
 use crate::engram::source::EngramSourceId;
 use crate::engram::verification_record::TestRunVerificationRecordView;
-use crate::federation_mailbox::mailbox_reference_handle;
+use crate::federation::mailbox::mailbox_reference_handle;
 use crate::paths::normalize_user_facing_path;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
 use crate::state::{AppState, StateInner};

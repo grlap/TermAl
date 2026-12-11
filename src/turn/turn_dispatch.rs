@@ -73,7 +73,7 @@ use crate::engram::named_root::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram::source::finish_engram_named_root_selection_locked;
 use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::engram_opening_waits_for_predecessor;
-use crate::federation_executor::FederationExecutorLiveOwner;
+use crate::federation::executor::FederationExecutorLiveOwner;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 #[cfg(test)]
 use crate::mailbox_relay::TEST_MAILBOX_RELAY_AFTER_SEND_REVALIDATION;

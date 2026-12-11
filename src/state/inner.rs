@@ -39,11 +39,11 @@ use crate::engram::source::EngramSourceCapture;
 use crate::engram::source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram::source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
 use crate::engram::verification_record::EngramVerificationRecordLook;
-use crate::federation_diagnostics::{
+use crate::federation::diagnostics::{
     FederationAttestationObservation, FederationDurabilityDiagnostics,
 };
-use crate::federation_mailbox::FederationCatalogChildren;
-use crate::federation_registry::FederationState;
+use crate::federation::mailbox::FederationCatalogChildren;
+use crate::federation::registry::FederationState;
 use crate::orchestrators::OrchestratorInstance;
 use crate::persist::{PersistMetadataWatermarks, PersistTracked};
 #[cfg(test)]

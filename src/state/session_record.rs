@@ -19,7 +19,7 @@ use crate::engram::named_root::EngramNamedRootState;
 use crate::engram::source::EngramPendingNamingSelection;
 use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::EngramRuntimeObservedTurn;
-use crate::federation_mailbox::FederationMailboxBinding;
+use crate::federation::mailbox::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::gemini::GeminiConversationState;
 use crate::mailboxes::MailboxContinuationCoverage;

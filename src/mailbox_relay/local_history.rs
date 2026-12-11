@@ -1,7 +1,7 @@
 // A native root's already committed home-local history is its own data even
 // after the remote peer disconnects or is revoked. This grants no wake/send.
 
-use crate::federation_mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
+use crate::federation::mailbox::{FederationMailboxAdmission, federation_mailbox_root_locked};
 use crate::mailbox_relay::protocol::{
     MailboxRelayHome, MailboxRelayOperation, MailboxRelayPrincipal, MailboxRelaySummary,
 };

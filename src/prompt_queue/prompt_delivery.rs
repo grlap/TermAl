@@ -40,7 +40,7 @@ use crate::api::{
 };
 use crate::claude::claude_frame_is_top_level;
 use crate::engram::host_adapter::sha256_hex;
-use crate::federation_executor::{
+use crate::federation::executor::{
     FederationExecutorHandoffIdentity, FederationExecutorOperation,
     federation_executor_target_locked,
 };

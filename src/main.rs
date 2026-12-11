@@ -1000,89 +1000,68 @@ use test_run::{
     get_test_run_stage_log, get_test_runs, interrupt_test_run_monitoring,
     register_session_test_run,
 };
-mod federation_diagnostics;
-#[cfg(test)]
-use federation_diagnostics::FederationWorkerReporter;
-
-mod federation_delivery;
-#[cfg(test)]
-use federation_delivery::*;
-use federation_delivery::{
-    cancel_federation_intent_route, gc_federation_intent_route, get_federation_intent_route,
-    prepare_federation_intent_route, retry_federation_intent_route,
-};
-mod federation_executor;
-use federation_executor::get_federation_executor_operation;
-#[cfg(test)]
-use federation_executor::*;
 mod remote_prompt;
 #[cfg(test)]
 use remote_prompt::*;
 
-mod federation_entrypoints;
+#[macro_use]
+mod federation;
 #[cfg(test)]
-use federation_entrypoints::*;
-use federation_entrypoints::{
+use federation::control::*;
+#[cfg(test)]
+use federation::delivery::*;
+use federation::delivery::{
+    cancel_federation_intent_route, gc_federation_intent_route, get_federation_intent_route,
+    prepare_federation_intent_route, retry_federation_intent_route,
+};
+#[cfg(test)]
+use federation::diagnostics::FederationWorkerReporter;
+#[cfg(test)]
+use federation::entrypoints::*;
+use federation::entrypoints::{
     activate_federation_satellite_route, reserve_federation_mailbox_placement_route,
 };
-
-#[macro_use]
-mod federation_mailbox;
+use federation::executor::get_federation_executor_operation;
 #[cfg(test)]
-use federation_mailbox::*;
-use federation_mailbox::{
+use federation::executor::*;
+use federation::image_identity::*;
+use federation::journal::*;
+#[cfg(test)]
+use federation::link::*;
+#[cfg(test)]
+use federation::mailbox::*;
+use federation::mailbox::{
     get_or_create_federation_mailbox, join_federation_mailboxes,
     list_federation_mailbox_directory_with_query, list_federation_mailbox_participants_with_basis,
     list_federation_mailbox_references, negotiate_federation_mailboxes,
     provision_federation_mailbox_reference, resolve_federation_mailbox_reference,
 };
-
-mod federation_registry;
 #[cfg(test)]
-use federation_registry::*;
-use federation_registry::{
-    get_federation, update_federation_settings, update_federation_ssh_host_route,
-};
-mod federation_prompt;
-#[cfg(test)]
-use federation_prompt::*;
-mod federation_onboarding;
-#[cfg(test)]
-use federation_onboarding::*;
-use federation_onboarding::{
+use federation::onboarding::*;
+use federation::onboarding::{
     enroll_federation_satellite, get_federation_onboarding_report,
     verify_federation_satellite_route,
 };
+#[cfg(test)]
+use federation::prompt::*;
+#[cfg(test)]
+use federation::registry::*;
+use federation::registry::{
+    get_federation, update_federation_settings, update_federation_ssh_host_route,
+};
+#[cfg(test)]
+use federation::rpc::*;
+use federation::runtime::start_federation_runtime;
+#[cfg(test)]
+use federation::runtime::*;
+#[cfg(test)]
+use federation::security::*;
+#[cfg(test)]
+use federation::ssh::*;
 
-mod federation_image_identity;
-use federation_image_identity::*;
-
-mod federation_journal;
-use federation_journal::*;
 mod remote;
 #[cfg(test)]
 use remote::*;
-mod federation_ssh;
-#[cfg(test)]
-use federation_ssh::*;
-mod federation_link;
-#[cfg(test)]
-use federation_link::*;
-mod federation_security;
-#[cfg(test)]
-use federation_security::*;
-
-mod federation_control;
-#[cfg(test)]
-use federation_control::*;
-
-mod federation_rpc;
-#[cfg(test)]
-use federation_rpc::*;
-mod federation_runtime;
-use federation_runtime::start_federation_runtime;
-#[cfg(test)]
-use federation_runtime::*;
 
 #[cfg(test)]
 mod test_support;

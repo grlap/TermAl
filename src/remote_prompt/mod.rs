@@ -20,7 +20,7 @@
 // Does not own: permission, lifecycle, queueing or retry. Only the primary
 // session queue runs a prompt, and runtime facts come from the primary
 // PromptDelivery (src/prompt_queue/prompt_delivery.rs). Admission and
-// policy over these values are in src/federation_prompt/.
+// policy over these values are in src/federation/prompt/.
 //
 // The children were files in src/, named remote_prompt_*.rs.
 

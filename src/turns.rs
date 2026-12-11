@@ -19,7 +19,7 @@ use crate::codex::{
     CODEX_MODEL_DISCOVERY_TIMEOUT, codex_command, codex_initialize_params,
     prepare_termal_codex_home, read_codex_model_options,
 };
-use crate::federation_registry::FederationSettings;
+use crate::federation::registry::FederationSettings;
 use crate::gemini::default_gemini_effort_preference;
 use crate::opencode::normalize_opencode_model;
 use crate::recorders::TurnRecorder;

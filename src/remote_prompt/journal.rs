@@ -6,7 +6,7 @@
 // policy. Production needs compact identity owned by the real delivery path.
 
 #[cfg(test)]
-use crate::federation_executor::federation_executor_test_cut;
+use crate::federation::executor::federation_executor_test_cut;
 use crate::mailboxes::{
     MailboxStore, MailboxStoreErrorKind, begin_mailbox_write, mailbox_store_error,
 };

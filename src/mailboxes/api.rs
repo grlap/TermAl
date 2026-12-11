@@ -5,12 +5,12 @@
 // the handlers call. New file, split from mailboxes.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::federation_delivery::SendMailboxApiRequest;
-use crate::federation_mailbox::{
+use crate::federation::delivery::SendMailboxApiRequest;
+use crate::federation::mailbox::{
     FederationMailboxOperation, NativeMailboxNamespace, OriginalMailboxLookup,
     federation_mailbox_root_locked, mailbox_reference_handle,
 };
-use crate::federation_registry::FEDERATION_STALE_AUTHORITY;
+use crate::federation::registry::FEDERATION_STALE_AUTHORITY;
 use crate::mailbox_relay::{
     MailboxRelayListing, MailboxRelayLocator, MailboxRelayUnavailableDomain,
     MailboxUnavailablePriorDomain,

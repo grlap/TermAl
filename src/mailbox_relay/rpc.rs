@@ -2,18 +2,18 @@
 // Owns no provider/executor entry point and performs no network I/O under state/SQL locks.
 
 use crate::api::run_blocking_api;
-use crate::federation_link::{FederationLinkLease, FederationLinkState, federation_stale_link};
-use crate::federation_mailbox::{
+use crate::federation::link::{FederationLinkLease, FederationLinkState, federation_stale_link};
+use crate::federation::mailbox::{
     FEDERATION_MAILBOX_REQUEST_BYTES, federation_mailbox_central_checked,
     federation_mailbox_display_name, federation_mailbox_root_locked,
     federation_mailbox_unknown_outcome, federation_participation_qualified,
 };
-use crate::federation_registry::{FederationHostIdentity, FederationRole};
-use crate::federation_rpc::{
+use crate::federation::registry::{FederationHostIdentity, FederationRole};
+use crate::federation::rpc::{
     FederationAuthenticatedPeer, FederationListenerState, FederationRpcRoute,
     federation_transport_unavailable,
 };
-use crate::federation_runtime::FederationPeerHandle;
+use crate::federation::runtime::FederationPeerHandle;
 use crate::mailbox_relay::errors::{
     MailboxRelayPhaseScope, MailboxRelayWriterAdmissionRefusal, mailbox_relay_phase,
     native_mailbox_home_association_missing,
@@ -726,7 +726,7 @@ impl AppState {
         operation: MailboxRelayOperation,
         timeout: Option<Duration>,
     ) -> Result<T, MailboxRelayRequestError> {
-        use crate::federation_security::FederationRpcRequestError;
+        use crate::federation::security::FederationRpcRequestError;
         use MailboxRelayRequestError::{
             AfterReadAuthority, BeforeReadAuthority, BeforeReadCapacity, BeforeReadDeadline, Read,
             ReadTimeout,

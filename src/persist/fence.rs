@@ -15,8 +15,8 @@ use crate::engram::named_root::{
     engram_named_root_release_in_metadata, engram_named_root_release_selection_cleared,
 };
 use crate::engram::source::{EngramSourceSightingOwner, source_observation_removal_content};
-use crate::federation_entrypoints::FederationBindingsFence;
-use crate::federation_executor::FederationExecutorOperation;
+use crate::federation::entrypoints::FederationBindingsFence;
+use crate::federation::executor::FederationExecutorOperation;
 use crate::gemini::GeminiConversationState;
 use crate::persist::PersistTickTimings;
 use crate::persist::federation_committed_image_matches;

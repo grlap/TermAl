@@ -8,9 +8,9 @@ use crate::coordination::persist::{
     validate_current_coordination_schema,
 };
 use crate::engram::import::EngramImportReconciliationJournal;
-use crate::federation_delivery::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
-use crate::federation_executor::FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL;
-use crate::federation_executor::FEDERATION_EXECUTOR_SCHEMA_SQL;
+use crate::federation::delivery::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
+use crate::federation::executor::FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL;
+use crate::federation::executor::FEDERATION_EXECUTOR_SCHEMA_SQL;
 use crate::mailbox_relay::{initialize_mailbox_relay_schema, mailbox_relay_store_id};
 use crate::persist::{
     PERSISTED_STATE_METADATA_DESERIALIZE_COUNT, PersistMetadataUnits, ensure_sqlite_state_schema,

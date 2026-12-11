@@ -14,8 +14,8 @@ The current format adds the home wake wire-choice column. An older reader
 refuses that floor before reading or retrying the pinned wakes.
 */
 
-use crate::federation_delivery::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
-use crate::federation_executor::{
+use crate::federation::delivery::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
+use crate::federation::executor::{
     FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL, FEDERATION_EXECUTOR_SCHEMA_SQL,
 };
 #[cfg(test)]

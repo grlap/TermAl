@@ -42,7 +42,7 @@
 //
 // Outside this module, on the same bridge: the acceptance evaluation
 // replay tool (acceptance/evaluation_replay.rs) and domain mailbox
-// participants (federation_mailbox/bridge.rs).
+// participants (federation/mailbox/bridge.rs).
 
 #[cfg(test)]
 use crate::Mode;

@@ -7,12 +7,12 @@
 // (wake_recovery.rs) or the store's wakeup reads (store_wakeups.rs).
 // New file, split from mailboxes.rs.
 
-use crate::federation_link::FederationLinkLease;
-use crate::federation_mailbox::{
+use crate::federation::link::FederationLinkLease;
+use crate::federation::mailbox::{
     FederationMailboxBinding, federation_mailbox_participant_current_locked,
     mailbox_reference_handle,
 };
-use crate::federation_registry::{FederationPeerSnapshot, federation_snapshot_locked};
+use crate::federation::registry::{FederationPeerSnapshot, federation_snapshot_locked};
 use crate::mailbox_relay::{
     MailboxRelayDrainOwner, MailboxRelayLocator, MailboxRelayPrincipal, MailboxRelayWakeSegment,
     local_mailbox_head_for_relay, mailbox_fifo_authority_is_fenced, mailbox_fifo_entry_is_runnable,

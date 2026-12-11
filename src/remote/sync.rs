@@ -24,7 +24,7 @@ use crate::SessionSequence;
 use crate::claude::ClaudeOutstandingWork;
 use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::engram::host_adapter::EngramSessionState;
-use crate::federation_mailbox::new_federation_native_creation_id;
+use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::ids::LocalProjectId;
 use crate::ids::LocalSessionId;
 use crate::ids::RemoteProjectId;

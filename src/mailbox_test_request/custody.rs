@@ -8,7 +8,7 @@ use crate::engram::source::EngramWorkSourceRoot;
 use crate::engram::verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordRootState,
 };
-use crate::federation_mailbox::federation_mailbox_root_locked;
+use crate::federation::mailbox::federation_mailbox_root_locked;
 use crate::mailbox_relay::MailboxRelayPrincipal;
 use crate::mailbox_test_request::{
     MAILBOX_TEST_REQUEST_MAX_BYTES, MailboxTestAssociation, MailboxTestCapturedTarget,

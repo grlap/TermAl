@@ -3,7 +3,7 @@
 // Split from persist_federation.rs to keep stored values separate from defaults.
 
 use crate::engram::host_adapter::sha256_hex;
-use crate::federation_registry::{FederationSettings, FederationState};
+use crate::federation::registry::{FederationSettings, FederationState};
 use crate::persist::PersistedState;
 use crate::persist::read_federation_host_identity;
 use crate::persist::read_persisted_metadata_fields;

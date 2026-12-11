@@ -61,7 +61,7 @@ use crate::engram::source::{
     refresh_engram_source_root_prompt_locked,
 };
 use crate::engram::unadmitted::mark_runtime_observation_source_uncertain;
-use crate::federation_executor::{
+use crate::federation::executor::{
     FederationExecutorHandoffIdentity, federation_executor_target_locked,
 };
 use crate::git::{

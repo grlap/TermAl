@@ -102,7 +102,7 @@ use crate::delegations::{
     DelegationInventoryState, delegation_inventory_file_identity, delegation_inventory_fingerprint,
     delegation_inventory_hash_row, verify_delegation_inventory_source,
 };
-use crate::federation_image_identity::FederationImageFileIdentity;
+use crate::federation::image_identity::FederationImageFileIdentity;
 use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
 #[cfg(all(not(windows), test))]
 use crate::test_support::temp_paths::{remove_test_directory, test_temp_dir};

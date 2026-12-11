@@ -1,9 +1,9 @@
 // Home-owned relay membership, atomic append/wake, and metadata-only sender pins.
 // Does not choose a host, authorize a caller, mirror bodies, or send network traffic.
 
-use crate::federation_delivery::federation_delivery_conflict;
-use crate::federation_mailbox::native_sender_has_domain_intent;
-use crate::federation_registry::FederationPeerSnapshot;
+use crate::federation::delivery::federation_delivery_conflict;
+use crate::federation::mailbox::native_sender_has_domain_intent;
+use crate::federation::registry::FederationPeerSnapshot;
 use crate::mailbox_relay::dispatch::validate_mailbox_relay_wake_peer;
 use crate::mailbox_relay::protocol::{
     MAILBOX_RELAY_VERSION, MailboxRelayAppend, MailboxRelayConversation, MailboxRelayPrincipal,

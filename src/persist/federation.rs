@@ -3,7 +3,7 @@
 // persistence module used by persist/mod.rs and the ordinary state writer.
 
 use crate::engram::host_adapter::sha256_hex;
-use crate::federation_registry::{
+use crate::federation::registry::{
     FederationHostIdentity, FederationQuarantineReason, federation_next_generation,
 };
 use crate::persist::PersistedState;

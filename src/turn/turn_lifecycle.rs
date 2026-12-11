@@ -51,7 +51,7 @@ use crate::delegations::{
 };
 use crate::engram::source::EngramObservedTurnOutcome;
 use crate::engram::turn_checks::EngramHost;
-use crate::federation_executor::FederationExecutorHandoffIdentity;
+use crate::federation::executor::FederationExecutorHandoffIdentity;
 #[cfg(windows)]
 use crate::messages::session_message_count;
 use crate::messages::{

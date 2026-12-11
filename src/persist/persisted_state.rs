@@ -54,11 +54,11 @@ use crate::engram::unadmitted::{
 use crate::engram::verification_record::{
     ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, TestRunVerificationAck,
 };
-use crate::federation_diagnostics::FederationDurabilityDiagnostics;
-use crate::federation_mailbox::{
+use crate::federation::diagnostics::FederationDurabilityDiagnostics;
+use crate::federation::mailbox::{
     FederationCatalogChildren, FederationMailboxBinding, new_federation_native_creation_id,
 };
-use crate::federation_registry::FederationState;
+use crate::federation::registry::FederationState;
 use crate::gemini::GeminiConversationState;
 use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{build_message_positions, normalize_prompt_history};

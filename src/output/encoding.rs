@@ -1,7 +1,7 @@
 // Encoded HTTP/SSE output has one safety budget. Domain data and transcript
 // retention remain owned by their existing producers.
 
-use crate::federation_security::FEDERATION_MAC_HEADER;
+use crate::federation::security::FEDERATION_MAC_HEADER;
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;
 use axum::extract::rejection::JsonRejection;
