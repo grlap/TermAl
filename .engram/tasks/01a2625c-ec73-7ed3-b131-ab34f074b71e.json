@@ -1,0 +1,37 @@
+{
+  "id": "01a2625c-ec73-7ed3-b131-ab34f074b71e",
+  "external_ref": null,
+  "title": "Short-lived TermAl and Engram status messages make the conversation jump",
+  "outcome": "Stop automatic conversation jumps caused by brief temporary TermAl or Engram system status rows. Delay their appearance until the status has been continuously present for five seconds and keep each row visible for at least four seconds after it first appears. Keep normal permanent transcript messages and action requests available on their existing rendering path.",
+  "acceptance": [
+    "In the ordinary conversation view, a temporary system status from TermAl or Engram (including delivery and waiting/progress) is absent before its five-second threshold and adds no row when cleared before that threshold. A status still present at the threshold appears. Timer state belongs to the logical status and session, so rerenders, duplicate updates and a different session or status cannot restart or inherit the wrong timer.",
+    "Once shown, the temporary row stays visible for at least four seconds from its first display even if the status clears sooner. At or after that minimum the row clears when its status has cleared, and a status still active remains visible. Normal durable transcript messages, actionable requests and existing explicit user controls retain their existing availability.",
+    "Deterministic conversation-view tests exercise both TermAl and Engram temporary notices and the timing boundaries using a controlled clock, including resolve before show, clear after show, a still-active notice at the end of the hold, and a durable or action-required message. Verify rendered rows and normal transcript behavior."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 3,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "conversation",
+    "greg-reported",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
