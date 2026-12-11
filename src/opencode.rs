@@ -10,7 +10,7 @@
 // that a usable provider credential exists.
 
 use crate::codex::find_command_on_path;
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::wire::{Agent, AgentReadiness, AgentReadinessStatus};
 use anyhow::{Result, bail};
 use std::path::{Path as FsPath, PathBuf};

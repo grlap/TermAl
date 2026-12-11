@@ -32,7 +32,7 @@ use crate::federation_security::http_mac::{
     federation_http_representation, federation_mac_header, federation_parse_mac,
     federation_response_representation,
 };
-use crate::host_utilization;
+use crate::host;
 use crate::mailbox_relay::{
     MAILBOX_RELAY_RPC_ROUTE, MailboxRelayOperation, UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE,
     mailbox_relay_verified_refusal, mailbox_relay_verified_writer_admission,
@@ -675,7 +675,7 @@ impl FederationRpcClient {
         #[cfg(test)]
         let request_started_at = std::time::Instant::now();
         let timeout = if telemetry {
-            host_utilization::PEER_DEADLINE
+            host::utilization::PEER_DEADLINE
         } else {
             Duration::from_secs(10)
         };

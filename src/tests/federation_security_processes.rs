@@ -37,7 +37,7 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = Arc::new(host_command::spawn_shared(&mut command).unwrap());
+        let child = Arc::new(host::command::spawn_shared(&mut command).unwrap());
         let input = child.take_stdin().unwrap();
         let stdout = child.take_stdout().unwrap();
         let stderr = child.take_stderr().unwrap();

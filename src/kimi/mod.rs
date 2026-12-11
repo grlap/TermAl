@@ -27,7 +27,7 @@ use crate::acp::{
 };
 use crate::codex::{display_path_for_user, home_dir};
 use crate::delegations::read_only_session_delegation_block_locked;
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::paths::normalize_user_facing_path;
 use crate::runtime::AcpPendingRequestMap;
 use crate::session::{AcpAgent, RuntimeToken};

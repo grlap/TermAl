@@ -11,7 +11,7 @@
 // for both kinds of server. Ending signals only the process TermAl started;
 // on Linux the keeper signals only its own children.
 
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::session::SharedCodexStdoutActivityState;
 #[cfg(not(target_os = "linux"))]
 use crate::session::kill_child_process;

@@ -10,7 +10,7 @@ use crate::acp::{
     acp_session_config_options, current_acp_config_option_value, has_acp_config_option_list,
     matching_acp_config_option_value, send_acp_config_request,
 };
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::persist::SQLITE_BUSY_TIMEOUT;
 use crate::runtime::{
     AcpJsonRpcError, AcpPendingRequestMap, AcpResponseError, AcpRuntimeState, GeminiConfigReply,

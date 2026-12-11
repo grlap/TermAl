@@ -7,7 +7,7 @@ use crate::engram_host_adapter::work_session::EngramTransportError;
 #[cfg(not(windows))]
 use crate::engram_host_adapter::work_session::engram_command;
 use crate::engram_source::{engram_source_before_deadline, engram_source_binary};
-use crate::host_command::Command;
+use crate::host::command::Command;
 #[cfg(windows)]
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;

@@ -1,5 +1,5 @@
 //! Owns the host lifecycle journal's classification, bound and content
-//! witnesses (src/host_lifecycle.rs): how the previous instance ended, the
+//! witnesses (src/host/lifecycle.rs): how the previous instance ended, the
 //! size bound with rotation, metadata-only heartbeats taken without the state
 //! lock, and the panic record. Journals live under each test's own temp root.
 use super::*;

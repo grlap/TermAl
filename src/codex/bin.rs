@@ -27,7 +27,7 @@
 // `"command started"` / `"command completed"` display strings the
 // session sidebar expects. Called from `app_requests.rs`.
 
-use crate::host_command::Command;
+use crate::host::command::Command;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::fs;

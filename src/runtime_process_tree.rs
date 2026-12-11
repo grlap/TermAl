@@ -6,7 +6,7 @@
 // Failed attempts retain the exact handles. Kill-on-close is a backstop, not
 // evidence; an unresolved launch continues to gate later dedicated launches.
 
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::prompt_queue::HumanResumeOwner;
 use crate::prompt_queue::QueuedTurnOwner;
 #[cfg(windows)]

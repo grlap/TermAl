@@ -12,7 +12,7 @@ use crate::federation_ssh::diagnostics::{
 };
 use crate::federation_ssh::ssh::{FederationForwards, federation_ssh_command_args};
 use crate::federation_ssh::stdio_control::federation_stdio_control;
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::remote::spawn_remote_ssh;
 use crate::turns::{RemoteConfig, RemoteTransport};
 use crate::wire::{ApiError, ApiErrorKind};

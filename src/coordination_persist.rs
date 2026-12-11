@@ -19,7 +19,7 @@ use crate::federation_executor::{
     FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL, FEDERATION_EXECUTOR_SCHEMA_SQL,
 };
 #[cfg(test)]
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::mailbox_relay::{
     MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL, MAILBOX_RELAY_SCHEMA_SQL,
     MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL, initialize_mailbox_relay_schema,

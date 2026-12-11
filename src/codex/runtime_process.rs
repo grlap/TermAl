@@ -37,7 +37,7 @@ use crate::codex::turn_cleanup::{
     shared_codex_bad_json_streak_failure_detail, truncate_child_stdout_log_line,
 };
 use crate::codex::turn_started::SHARED_CODEX_TURN_STARTED_WATCHDOG;
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::owned_codex_server::{
     OwnedCodexServer, OwnedCodexServerLaunch, owned_codex_server_exited,
 };

@@ -33,7 +33,7 @@ async fn host_utilization_authenticated_read_failures_do_not_retire_peer_health(
                         }
                         3 => "malformed snapshot".into_response(),
                         _ => "x"
-                            .repeat(host_utilization::RESPONSE_BYTES + 1)
+                            .repeat(host::utilization::RESPONSE_BYTES + 1)
                             .into_response(),
                     }
                 }
@@ -248,7 +248,7 @@ async fn host_utilization_refresh_cap_keeps_six_enrolled_peers_and_does_not_over
             .unwrap()
             .insert(peer_id, Arc::new(FederationPeerHandle { channel, rpc }));
     }
-    let runtime = host_utilization::Runtime::start(app.clone()).unwrap();
+    let runtime = host::utilization::Runtime::start(app.clone()).unwrap();
     let first = tokio::time::timeout(crate::TEST_PHASE_DEADLOCK_GUARD, async {
         let mut ids = HashSet::new();
         for _ in 0..4 {

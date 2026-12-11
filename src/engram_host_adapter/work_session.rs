@@ -70,7 +70,7 @@ use crate::engram_unadmitted::{
     EngramRuntimeObservationReport, EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot,
     RuntimeScopeMismatch,
 };
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::opencode::OPENCODE_CONFIG_AUTO;
 use crate::session::{RuntimeToken, kill_child_process};
 use crate::state::{AppState, SessionRecord, StateInner};

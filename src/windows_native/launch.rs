@@ -799,9 +799,9 @@ fn prepare_with_hook_and_lock_timing(
             }
             let waiting = std::time::Instant::now();
             #[cfg(not(test))]
-            let inheritance_guard = crate::host_command::inheritance_lock();
+            let inheritance_guard = crate::host::command::inheritance_lock();
             #[cfg(test)]
-            let mut inheritance_guard = crate::host_command::telemetry::acquire("native_create");
+            let mut inheritance_guard = crate::host::command::telemetry::acquire("native_create");
             *lock_wait += waiting.elapsed();
             #[cfg(test)]
             inheritance_guard.phase("duplicate_handles");

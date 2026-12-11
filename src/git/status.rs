@@ -6,7 +6,7 @@ use super::{
     git_command, git_mode_is_submodule, normalize_git_status_code, normalize_git_workdir_path,
     resolve_git_repo_root,
 };
-use crate::host_command::Command;
+use crate::host::command::Command;
 #[cfg(test)]
 use crate::test_temp_root::TestTempRoot;
 use crate::wire::{

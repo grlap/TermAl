@@ -18,7 +18,7 @@
 // signals only its own unreaped children, whose pids cannot be reused while
 // they stay unreaped.
 
-use crate::host_command::Command;
+use crate::host::command::Command;
 #[cfg(test)]
 use anyhow::anyhow;
 use anyhow::{Context, Result, bail};

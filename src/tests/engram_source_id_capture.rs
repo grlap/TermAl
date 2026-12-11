@@ -395,7 +395,7 @@ fn source_owner_slow_warning_is_preserved_on_the_diagnostic_stream() {
         assert_eq!(actual, expected);
         return;
     }
-    let output = crate::host_command::Command::new(std::env::current_exe().unwrap())
+    let output = crate::host::command::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "tests::engram_source_id_capture::source_owner_slow_warning_is_preserved_on_the_diagnostic_stream",

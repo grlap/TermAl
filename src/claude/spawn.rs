@@ -59,7 +59,7 @@ use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::coordination_instructions::termal_root_mailbox_guidance;
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
 use crate::engram_mcp_config::apply_agent_process_env;
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::recorders::{SessionRecorder, TurnRecorder};

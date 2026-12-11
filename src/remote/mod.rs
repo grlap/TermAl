@@ -80,7 +80,7 @@ pub(crate) use terminal::{
 };
 pub(crate) use terminal::{forward_remote_terminal_stream_response, remote_authority_io_error};
 
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::orchestrators::CreateOrchestratorInstanceResponse;
 use crate::state::AppState;
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig, RemoteTransport};

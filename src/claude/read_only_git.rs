@@ -7,7 +7,7 @@ use crate::claude::turn_processing::{
     claude_git_long_option_abbreviates, claude_git_subcommand_index,
 };
 use crate::delegation_mcp::merge_owned_agent_shell_env_into_codex_config;
-use crate::host_command::Command;
+use crate::host::command::Command;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;

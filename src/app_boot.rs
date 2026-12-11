@@ -62,7 +62,7 @@ use crate::engram_host_adapter::engram_host_workdir;
 use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
-use crate::host_utilization;
+use crate::host;
 use crate::mailboxes::{MAILBOX_WRITER_ADMISSION_TIMEOUT, MailboxStore};
 use crate::owned_codex_server::OwnedCodexServerRegistry;
 #[cfg(test)]
@@ -1218,7 +1218,7 @@ impl AppState {
             agent_readiness_cache,
             agent_readiness_refresh_lock: Arc::new(Mutex::new(())),
             federation_peer_handles: FederationPeerHandles::default(),
-            host_utilization: Arc::new(host_utilization::Cache::default()),
+            host_utilization: Arc::new(host::utilization::Cache::default()),
             federation_executor_wake_signal: Arc::new(FederationExecutorWakeSignal::default()),
             test_run_phase_traces: TestRunPhaseTraces::default(),
             remote_registry: Arc::new(

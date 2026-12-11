@@ -36,7 +36,7 @@
 // this file was extracted from `src/remote.rs` and is a module of its own;
 // `use super::*;` gives it the crate root's types and imports.
 
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::output_encoding::output_limit_details;
 use crate::remote::{
     MAX_REMOTE_ACTION_OUTPUT_BYTES, MAX_REMOTE_ACTION_OUTPUT_CHARS, MAX_REMOTE_ERROR_BODY_BYTES,

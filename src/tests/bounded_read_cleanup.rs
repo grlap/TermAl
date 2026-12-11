@@ -231,7 +231,7 @@ fn bounded_read_cleanup_native_live_group_control_is_killed_and_reaped() {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     configure_terminal_process_tree(&mut command);
-    let process = Arc::new(host_command::spawn_shared(&mut command).unwrap());
+    let process = Arc::new(host::command::spawn_shared(&mut command).unwrap());
     let tree = TerminalProcessTree::attach(&process).unwrap();
     let stdout = process.take_stdout().unwrap();
     let (tx, rx) = mpsc::channel();

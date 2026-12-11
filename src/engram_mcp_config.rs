@@ -20,7 +20,7 @@ use crate::engram_host_adapter::{
     engram_runtime_actor_identity, engram_seat_id, join_engram_cli_output,
     spawn_engram_cli_output_reader, wait_engram_cli_command,
 };
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::session::{RuntimeToken, SessionRuntime, kill_child_process};
 use crate::state::{AppState, EngramMcpInstalledDescriptor, SessionRecord, StateInner};
 use crate::terminal::configure_terminal_process_tree;

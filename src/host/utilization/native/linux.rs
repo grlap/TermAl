@@ -1,6 +1,6 @@
 // Linux host counters: bounded proc/sysfs reads and statvfs, with no commands.
 use super::{CpuCounter, NetworkCounter, Reading, bounded_read, load_average};
-use crate::host_utilization::{
+use crate::host::utilization::{
     MAX_INTERFACES, Memory, Metric, Reason, Volume, utc_now, valid_label,
 };
 use anyhow::Result;

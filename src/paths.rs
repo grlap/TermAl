@@ -7,7 +7,7 @@
 // plumbing is distinct from HTTP handler code.
 
 #[cfg(target_os = "macos")]
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::state::AppState;
 use crate::turns::LOCAL_REMOTE_ID;
 #[cfg(windows)]

@@ -42,7 +42,7 @@ impl Satellite {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let child = Arc::new(host_command::spawn_shared(&mut command).unwrap());
+        let child = Arc::new(host::command::spawn_shared(&mut command).unwrap());
         let input = child.take_stdin().unwrap();
         let output = child.take_stdout().unwrap();
         let (tx, lines) = mpsc::channel();

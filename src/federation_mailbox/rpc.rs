@@ -9,7 +9,7 @@ use crate::federation_mailbox::protocol::FEDERATION_MAILBOX_RESPONSE_BYTES;
 use crate::federation_prompt::federation_prompt_policy_unknown_outcome;
 use crate::federation_rpc::FederationRpcRoute;
 use crate::federation_security::FEDERATION_FRAME_LIMIT;
-use crate::host_utilization;
+use crate::host;
 use crate::remote_prompt::REMOTE_PROMPT_STATUS_BYTES;
 use crate::wire::ApiError;
 use axum::http::StatusCode;
@@ -43,7 +43,7 @@ impl FederationRpcRoute {
 
     pub(crate) fn response_limit(&self) -> usize {
         match self {
-            Self::HostUtilization(_) => host_utilization::RESPONSE_BYTES,
+            Self::HostUtilization(_) => host::utilization::RESPONSE_BYTES,
             Self::PromptPolicy(_, _) => REMOTE_PROMPT_STATUS_BYTES,
             Self::Mailbox(_, _) | Self::MailboxRelay(_, _) => FEDERATION_MAILBOX_RESPONSE_BYTES,
             Self::ExecutorWake(_, _) | Self::ExecutorOutcome(_, _) => 32 * 1024,

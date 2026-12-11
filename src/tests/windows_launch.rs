@@ -244,7 +244,7 @@ fn native_windows_bounded_read_reports_inheritance_lock_budget() {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let child = Arc::new(crate::host_command::spawn_shared(&mut command).unwrap());
+    let child = Arc::new(crate::host::command::spawn_shared(&mut command).unwrap());
     let (stdout, stdout_ended) = collect_pipe(child.take_stdout().unwrap());
     let (stderr, stderr_ended) = collect_pipe(child.take_stderr().unwrap());
     let (exit_tx, exit_rx) = std::sync::mpsc::channel();
@@ -313,7 +313,7 @@ fn native_windows_lock_budget_child() {
         // queues for the window. The expiry is delivered at that event and
         // takes effect at the read's next deadline check, once the launch has
         // left the window. No sleep or launch-speed margin decides the failure.
-        crate::host_command::telemetry::on_next_contention(move || {
+        crate::host::command::telemetry::on_next_contention(move || {
             crate::TEST_BOUNDED_READ_DEADLINE_AFTER_SETUP
                 .with(|deadline| deadline.set(Some(Instant::now() - Duration::from_secs(1))));
             waiting_tx.send(()).unwrap();
@@ -789,7 +789,7 @@ fn native_windows_launch_matches_command_argv_environment_cwd_and_bytes() {
         .env("TERMAL_NATIVE_REMOVED", "set then removed")
         .env_remove("TERMAL_NATIVE_REMOVED")
         .env("TERMAL_NATIVE_UNICODE", "界");
-    let expected = crate::host_command::reference_output(&mut command).unwrap();
+    let expected = crate::host::command::reference_output(&mut command).unwrap();
     let (actual, status) = output(&spec, false);
     assert!(matches!(status, ContainmentStatus::Contained));
     assert_eq!(actual.status.code(), expected.status.code());
@@ -820,7 +820,7 @@ fn native_windows_launch_matches_command_executable_resolution() {
             .arg("parity")
             .env("PATH", &directory)
             .current_dir(&directory);
-        let expected = crate::host_command::reference_output(&mut command).unwrap();
+        let expected = crate::host::command::reference_output(&mut command).unwrap();
         let (actual, _) = output(&spec, false);
         assert_eq!(actual.status.code(), expected.status.code());
         assert_eq!(actual.stdout, expected.stdout);
@@ -1023,7 +1023,7 @@ fn native_windows_launch_serializes_stdio_with_a_concurrent_standard_child() {
         let (attempt_tx, attempt_rx) = std::sync::mpsc::channel();
         let legacy = scope.spawn(move || {
             crate::tests::phase_sync::wait_for_gate(&legacy_gate, true);
-            assert!(crate::host_command::inheritance_is_locked());
+            assert!(crate::host::command::inheritance_is_locked());
             attempt_tx.send(()).unwrap();
             let mut command = crate::Command::new("node.exe");
             command
@@ -1082,7 +1082,7 @@ fn host_windows_command_capture_releases_the_lock_before_waiting() {
             if reference {
                 let mut command = std::process::Command::new("node.exe");
                 command.arg(fixture()).arg("hold").arg(output_marker);
-                return crate::host_command::reference_output(&mut command).unwrap();
+                return crate::host::command::reference_output(&mut command).unwrap();
             }
             crate::Command::new("node.exe")
                 .arg(fixture())

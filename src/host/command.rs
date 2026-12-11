@@ -7,7 +7,6 @@ use std::sync::{Mutex, MutexGuard};
 #[cfg(windows)]
 static INHERITANCE_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(all(windows, test))]
-#[path = "host_command_telemetry.rs"]
 pub(crate) mod telemetry;
 #[cfg(windows)]
 pub(crate) fn inheritance_lock() -> MutexGuard<'static, ()> {

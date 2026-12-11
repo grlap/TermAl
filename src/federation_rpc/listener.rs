@@ -11,7 +11,7 @@ use crate::federation_onboarding::federation_onboarding_routes;
 use crate::federation_rpc::native_binding_proof::serve_federation_native_binding;
 use crate::federation_rpc::protocol::FederationHealth;
 use crate::federation_security::federation_authenticate_message;
-use crate::host_utilization;
+use crate::host;
 use crate::mailbox_relay::{MailboxRelayPhaseTrace, mailbox_relay_rpc_routes};
 use crate::output_encoding::{Json, output_limit_http_guard};
 use crate::output_size::output_size_http_observer;
@@ -62,7 +62,7 @@ pub(crate) fn federation_router_with_relay(
         .route("/federation/v1/health", get(federation_health))
         .route(
             "/federation/v1/host-utilization",
-            get(host_utilization::serve_pair),
+            get(host::utilization::serve_pair),
         )
         .route(
             "/federation/v1/mailbox/native-binding",

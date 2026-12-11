@@ -31,7 +31,7 @@ use crate::federation_security::http_mac::{
     federation_check_request_headers, federation_http_representation, federation_mac_header,
     federation_parse_mac, federation_response_representation,
 };
-use crate::host_utilization;
+use crate::host;
 use crate::mailbox_relay::{
     MAILBOX_RELAY_RPC_ROUTE, MailboxRelayHomeRpcStage, MailboxRelayPhaseTrace,
     MailboxRelayWriterAdmissionRefusal, mailbox_relay_diagnostic_metadata,
@@ -181,7 +181,7 @@ pub(crate) async fn federation_authenticate_message(
     let response_limit = if prompt_policy_request {
         REMOTE_PROMPT_STATUS_BYTES
     } else if telemetry_request {
-        host_utilization::RESPONSE_BYTES
+        host::utilization::RESPONSE_BYTES
     } else if executor_request {
         32 * 1024
     } else if mailbox_request || relay_request {

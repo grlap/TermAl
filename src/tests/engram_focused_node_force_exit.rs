@@ -11,7 +11,7 @@ fn engram_node_force_exit_recognizes_the_maintained_helper_arguments() {
     // Read the actual exported stage argv, so a later gate flag cannot silently
     // diverge from a duplicated list in this test. Importing starts no tests.
     let launcher = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/test-launcher.mjs");
-    let output = crate::host_command::Command::new("node")
+    let output = crate::host::command::Command::new("node")
         .args(["--input-type=module", "-e", "import { pathToFileURL } from 'node:url'; const { helperTestArgs } = await import(pathToFileURL(process.argv[2]).href); console.log(JSON.stringify(helperTestArgs));"])
         .arg("termal-metadata-probe")
         .arg(launcher)

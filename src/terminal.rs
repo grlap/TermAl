@@ -8,8 +8,8 @@
 
 use crate::api::run_blocking_api;
 #[cfg(not(windows))]
-use crate::host_command;
-use crate::host_command::Command;
+use crate::host;
+use crate::host::command::Command;
 use crate::output_encoding::{
     Json, MAX_ENCODED_OUTPUT_BYTES, OutputEncodingError, encode_sse_json,
     encode_sse_json_with_limit,
@@ -569,7 +569,7 @@ fn run_terminal_shell_command_with_timeout_and_stream(
     configure_terminal_process_tree(&mut child_command);
     #[cfg(not(windows))]
     let process = Arc::new(
-        host_command::spawn_shared(
+        host::command::spawn_shared(
             child_command
                 .current_dir(workdir)
                 .stdin(Stdio::null())

@@ -20,9 +20,9 @@ use crate::engram_host_adapter::ENGRAM_CALL_WARNING_AFTER;
 use crate::engram_host_adapter::engram_command;
 use crate::engram_host_adapter::warn_slow_engram_call;
 #[cfg(any(not(windows), test))]
-use crate::host_command;
+use crate::host;
 #[cfg(any(not(windows), test))]
-use crate::host_command::Command;
+use crate::host::command::Command;
 #[cfg(not(windows))]
 use crate::terminal::terminal_process_group_id;
 #[cfg(any(not(windows), test))]
@@ -145,7 +145,7 @@ pub(crate) struct BoundedReadObservation {
     // Where the two pipe readers stood when collecting them failed.
     pipe_readers: Option<String>,
     #[cfg(all(windows, test))]
-    lock_observation: host_command::telemetry::Observation,
+    lock_observation: host::command::telemetry::Observation,
 }
 
 impl BoundedReadObservation {
@@ -166,7 +166,7 @@ impl BoundedReadObservation {
             cleanup_certified: None,
             pipe_readers: None,
             #[cfg(all(windows, test))]
-            lock_observation: host_command::telemetry::Observation::new(),
+            lock_observation: host::command::telemetry::Observation::new(),
         }
     }
 
@@ -825,7 +825,7 @@ fn run_bounded_read_process_input_observed(
         .stderr(Stdio::piped());
     // new(Child) calls try_wait and can reap an already-exited leader. spawn
     // preserves the PID even if exit happens before it returns to this worker.
-    let process = Arc::new(host_command::spawn_shared(command)?);
+    let process = Arc::new(host::command::spawn_shared(command)?);
     let tree = match if own_tree {
         TerminalProcessTree::attach(&process).map(Some)
     } else {

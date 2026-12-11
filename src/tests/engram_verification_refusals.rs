@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn summary(run_dir: &FsPath) -> String {
-    let output = crate::host_command::Command::new("node")
+    let output = crate::host::command::Command::new("node")
         .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/test-launcher.mjs"))
         .arg("summary")
         .arg(run_dir)

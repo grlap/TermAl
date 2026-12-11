@@ -232,7 +232,7 @@ fn native_node_counts_with_force_exit(
     let _placement = TestTempRootDirectoryScope::repository_local();
     let root = TestTempRoot::create("termal-node-count-producer");
     fs::write(root.join("fixture.test.mjs"), source).unwrap();
-    let mut command = crate::host_command::Command::new("node");
+    let mut command = crate::host::command::Command::new("node");
     command.arg("--test");
     if force_exit {
         command.arg("--test-force-exit");
@@ -254,7 +254,7 @@ fn native_node_counts_with_force_exit(
     let log = root.join("native.log");
     fs::write(&log, &text).unwrap();
     let parser = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/test-counts.mjs");
-    let parsed = crate::host_command::Command::new("node")
+    let parsed = crate::host::command::Command::new("node")
         .args(["--input-type=module", "-e", "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url'; const { focusedTestCounts } = await import(pathToFileURL(process.argv[1]).href); console.log(JSON.stringify(focusedTestCounts(readFileSync(process.argv[2], 'utf8')) ?? null));"])
         .arg(parser).arg(log)
         .env_remove("NODE_TEST_CONTEXT")
@@ -359,7 +359,7 @@ fn engram_node_ordinary_commands_have_no_launcher_specific_notice() {
 
 #[test]
 fn engram_node_launcher_native_result_and_parser_controls() {
-    let output = crate::host_command::Command::new("node")
+    let output = crate::host::command::Command::new("node")
         .args([
             "--test",
             "--test-name-pattern",

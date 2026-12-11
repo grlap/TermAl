@@ -13,7 +13,7 @@ use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
-use crate::host_utilization;
+use crate::host;
 use crate::mailboxes::MailboxStore;
 use crate::owned_codex_server::OwnedCodexServerRegistry;
 use crate::persist::PersistObserver;
@@ -207,7 +207,7 @@ pub(crate) struct AppState {
     /// Runtime-only handles; the supervisor owns insert/remove and shutdown.
     pub(crate) federation_peer_handles: FederationPeerHandles,
     /// Observational cache; never persisted or used for execution admission.
-    pub(crate) host_utilization: Arc<host_utilization::Cache>,
+    pub(crate) host_utilization: Arc<host::utilization::Cache>,
     pub(crate) federation_executor_wake_signal: Arc<FederationExecutorWakeSignal>,
     pub(crate) test_run_phase_traces: TestRunPhaseTraces,
     /// Tracks the newest `_sseFallback` revision already recovered per remote

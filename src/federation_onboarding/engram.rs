@@ -7,7 +7,7 @@ use crate::federation_onboarding::record::{
     FederationEngramOnboardingOutcome, FederationEngramProbeStatus, FederationEngramProbeSummary,
 };
 #[cfg(not(windows))]
-use crate::host_command::Command;
+use crate::host::command::Command;
 #[cfg(windows)]
 use crate::windows_native;
 use crate::wire::ApiError;

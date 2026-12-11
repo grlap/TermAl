@@ -22,24 +22,22 @@ src/orchestrators.rs, and the Telegram relay in src/telegram/.
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 // Every `eprintln!` in the crate, in every module,
-// goes through the host console log (host_log.rs): in server mode each line
+// goes through the host console log (host/log.rs): in server mode each line
 // gets a UTC timestamp and recurring diagnostics are rate limited per kind.
 macro_rules! eprintln {
     () => {
-        $crate::host_log::host_log_line(::std::format_args!(""))
+        $crate::host::log::host_log_line(::std::format_args!(""))
     };
     ($($arg:tt)*) => {
-        $crate::host_log::host_log_line(::std::format_args!($($arg)*))
+        $crate::host::log::host_log_line(::std::format_args!($($arg)*))
     };
 }
 
 #[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-mod host_command;
-mod host_log;
-mod host_utilization;
+mod host;
 #[cfg(test)]
-use host_command::Command;
+use host::command::Command;
 #[cfg(windows)]
 mod windows_native;
 #[cfg(test)]
@@ -178,7 +176,7 @@ async fn run() -> Result<()> {
 
 /// Runs the backend server.
 async fn run_server() -> Result<()> {
-    host_log::enable_host_console();
+    host::log::enable_host_console();
     let boot_started = std::time::Instant::now();
     let cwd_path = std::env::current_dir().context("failed to resolve current directory")?;
     let ui_dist_dir = cwd_path.join("ui").join("dist");
@@ -232,7 +230,7 @@ async fn run_server() -> Result<()> {
     // and, from then on, how this instance ends.
     let host_lifecycle = HostLifecycle::start(&state);
     let federation_runtime = start_federation_runtime(state.clone());
-    let utilization_runtime = host_utilization::Runtime::start(state.clone())
+    let utilization_runtime = host::utilization::Runtime::start(state.clone())
         .context("failed to start host utilization sampler")?;
 
     println!("TermAl backend");
@@ -461,7 +459,7 @@ fn app_router_with_acceptance_policy_limiter(
         )
         .route("/api/settings", post(update_app_settings))
         .route("/api/federation", get(get_federation))
-        .merge(host_utilization::routes())
+        .merge(host::utilization::routes())
         .route("/api/federation/journal", get(get_federation_journal))
         .route(
             "/api/federation/executor-operation",
@@ -1224,11 +1222,18 @@ mod file_event_attribution;
 use file_event_attribution::*;
 
 mod persist;
+#[cfg(test)]
+use host::lifecycle::{
+    HOST_LIFECYCLE_FILE, HOST_LIFECYCLE_MAX_BYTES, HOST_LIFECYCLE_PANIC_MESSAGE_BYTES,
+    HOST_LIFECYCLE_PREVIOUS_FILE, HostHeartbeatCounters, HostLifecycleJournal, HostLifecycleRecord,
+    HostLifecycleRuntime, HostLifecycleStop, HostPreviousEnd, host_lifecycle_classify,
+    host_lifecycle_diagnostics_body, host_lifecycle_location, host_lifecycle_panic_hook,
+    host_lifecycle_panic_message,
+};
+use host::lifecycle::{HostLifecycle, HostShutdownOutcome, get_host_lifecycle_diagnostics};
 use persist::get_persistence_diagnostics;
 #[cfg(test)]
 use persist::*;
-mod host_lifecycle;
-use host_lifecycle::*;
 mod coordination_persist;
 #[cfg(test)]
 use coordination_persist::*;

@@ -162,7 +162,7 @@ fn unresolved_unix_child_keeps_capture_shutdown_incomplete_and_retains_root() {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            let child = Arc::new(host_command::spawn_shared(&mut command).unwrap());
+            let child = Arc::new(host::command::spawn_shared(&mut command).unwrap());
             let killing = child.clone();
             let _registration = register_capture_child(move || {
                 let _ = killing.kill();

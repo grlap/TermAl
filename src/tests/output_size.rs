@@ -1,6 +1,6 @@
 //! Observation must preserve frames, errors, metadata and lazy polling.
 use super::*;
-use crate::host_lifecycle::{HostLifecycle, HostLifecycleRecord, host_lifecycle_classify};
+use crate::host::lifecycle::{HostLifecycle, HostLifecycleRecord, host_lifecycle_classify};
 use crate::http_panic_context::{HostPanicTrace, HttpPanicContext};
 use crate::output_encoding::Json;
 use crate::test_temp_root::{TestTempRoot, TestTempRootDirectoryScope};

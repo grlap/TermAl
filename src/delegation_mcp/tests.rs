@@ -873,7 +873,7 @@ fn delegation_mcp_and_cli_remain_runnable_after_host_executable_replacement() {
         ] {
             // A provider is a different executable from the host. Launch through
             // sh so /proc/self/exe would incorrectly select sh, not our image.
-            let output = crate::host_command::Command::new("/bin/sh")
+            let output = crate::host::command::Command::new("/bin/sh")
                 .args(["-c", "exec \"$1\" --list", "termal-client", executable])
                 .output()
                 .expect("configured command should remain executable");
@@ -899,7 +899,7 @@ fn delegation_mcp_and_cli_remain_runnable_after_host_executable_replacement() {
         // No writable executable descriptor for another test's fork to inherit.
         fs::hard_link(&source_executable, &fixture_executable)
             .expect("link the test image without changing the real host");
-        let output = crate::host_command::Command::new(&fixture_executable)
+        let output = crate::host::command::Command::new(&fixture_executable)
             .args(["--exact", test_name.as_str(), "--nocapture"])
             .env(CHILD_ENV, &fixture_executable)
             .env(SOURCE_ENV, &source_executable)
@@ -915,7 +915,7 @@ fn delegation_mcp_and_cli_remain_runnable_after_host_executable_replacement() {
                 .find_map(|line| line.split_once(CLI_MARKER).map(|(_, path)| path))
                 .expect("fixture reports its actual CLI command");
             // The resolver process has exited; an ordinary CLI must still run.
-            let output = crate::host_command::Command::new("/bin/sh")
+            let output = crate::host::command::Command::new("/bin/sh")
                 .args(["-c", "exec \"$1\" --list", "termal-client", command])
                 .output()
                 .expect("ordinary CLI should outlive its resolving host");

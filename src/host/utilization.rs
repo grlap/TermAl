@@ -14,19 +14,19 @@ mod native;
 mod runtime;
 #[cfg(test)]
 mod tests;
-pub(super) use runtime::{Runtime, routes, serve_pair};
+pub(crate) use runtime::{Runtime, routes, serve_pair};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 const STALE_AFTER: Duration = Duration::from_secs(30);
-pub(super) const PEER_DEADLINE: Duration = Duration::from_secs(2);
+pub(crate) const PEER_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_INTERFACES: usize = 64;
 const MAX_VOLUMES: usize = 32;
 const MAX_VOLUME_PATHS: usize = 128;
 const MAX_CONFIGURATION_INPUTS: usize = 4096;
 const MAX_HOSTS: usize = 256;
 const MAX_LABEL_BYTES: usize = 256;
-pub(super) const RESPONSE_BYTES: usize = 64 * 1024;
+pub(crate) const RESPONSE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -209,7 +209,7 @@ struct Interface {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
     schema_version: u32,
     host: Option<FederationHostIdentity>,
     os: String,
@@ -380,7 +380,7 @@ struct Image {
     central: Option<bool>,
 }
 #[derive(Default)]
-pub(super) struct Cache {
+pub(crate) struct Cache {
     image: RwLock<Image>,
     // Held until the actual sampler exits or unwinds, even after bounded
     // shutdown detaches it. A failed thread spawn releases it separately.

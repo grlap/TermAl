@@ -2,7 +2,7 @@ use super::*;
 use crate::app_router;
 use crate::codex::TEST_CODEX_APP_SERVER_FIXTURES;
 use crate::codex::{codex_profile_home, spawn_codex_runtime_owned_by};
-use crate::host_command::Command;
+use crate::host::command::Command;
 use crate::owned_codex_server::{CodexServerOwnership, end_owned_codex_server};
 use crate::persist::PersistedSessionRecord;
 use crate::persist::persist_state;
