@@ -16,7 +16,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as slashPalette from "./session-slash-palette";
 import {
@@ -25,6 +25,7 @@ import {
 } from "./AgentSessionPanel";
 import { splitAgentCommandResolverTail } from "./session-agent-command-submission";
 import { VirtualizedConversationMessageList } from "./VirtualizedConversationMessageList";
+import { SessionQueueStatus } from "./SessionQueueStatus";
 import { SessionActivityStrip } from "./session-activity-cards";
 import { notifyMessageStackScrollWrite } from "../message-stack-scroll-sync";
 import { MessageCard } from "../message-cards";
@@ -290,36 +291,22 @@ function createAgentSessionPanelHarness(
     draftAttachmentsBySessionId: {},
   });
 
-  return (overrides: Partial<AgentSessionPanelProps> = {}) => (
-    <AgentSessionPanel
-      paneId="pane-1"
-      viewMode="session"
-      activeSessionId={activeSession?.id ?? null}
-      isLoading={false}
-      isUpdating={false}
-      commandMessages={[]}
-      diffMessages={[]}
-      scrollContainerRef={scrollContainerRef}
-      onApprovalDecision={() => {}}
-      onUserInputSubmit={async () => {}}
-      onMcpElicitationSubmit={() => {}}
-      onCodexAppRequestSubmit={() => {}}
-      onCancelQueuedPrompt={() => {}}
-      onSessionSettingsChange={() => {}}
-      conversationSearchQuery=""
-      conversationSearchMatchedItemKeys={conversationSearchMatchedItemKeys}
-      conversationSearchActiveItemKey={null}
-      onConversationSearchItemMount={() => {}}
-      renderCommandCard={() => null}
-      renderDiffCard={() => null}
-      renderMessageCard={(message) => (
-        <article className="message-card">{message.id}</article>
-      )}
-      renderPromptSettings={() => null}
-      {...panelProps}
-      {...overrides}
-    />
-  );
+  return (overrides: Partial<AgentSessionPanelProps> = {}) => {
+    const props: AgentSessionPanelProps = {
+      paneId: "pane-1", viewMode: "session", activeSessionId: activeSession?.id ?? null,
+      isLoading: false, isUpdating: false, commandMessages: [], diffMessages: [], scrollContainerRef,
+      onApprovalDecision: () => {}, onUserInputSubmit: async () => {}, onMcpElicitationSubmit: () => {},
+      onCodexAppRequestSubmit: () => {}, onCancelQueuedPrompt: () => {}, onSessionSettingsChange: () => {},
+      conversationSearchQuery: "", conversationSearchMatchedItemKeys, conversationSearchActiveItemKey: null,
+      onConversationSearchItemMount: () => {}, renderCommandCard: () => null, renderDiffCard: () => null,
+      renderMessageCard: message => <article className="message-card">{message.id}</article>,
+      renderPromptSettings: () => null, ...panelProps, ...overrides,
+    };
+    return <>
+      <AgentSessionPanel {...props} />
+      {props.viewMode === "session" && <SessionQueueStatus {...props} />}
+    </>;
+  };
 }
 
 function renderSessionPanelWithDefaults(
@@ -403,6 +390,285 @@ function lastJsonRequestBody(
 }
 
 describe("AgentSessionPanel conversation caching", () => {
+  // jsdom has no layout. Present each observed label unless the test drives
+  // a clipped list explicitly.
+  beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly notify: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+      observe(target: Element) {
+        this.notify([{ target, boundingClientRect: new DOMRect(0, 0, 156, 18), isIntersecting: true, intersectionRatio: 1 }]);
+      }
+      disconnect() {}
+    });
+  });
+
+  it.each(["before", "after"] as const)("keeps the settled delivery readable when it resolves %s the list opens", settlement => {
+    vi.useFakeTimers();
+    const reports = new Map<Element, (ratio: number) => void>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly notify: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+      observe(target: Element) {
+        reports.set(target, ratio => this.notify([{
+          target, boundingClientRect: new DOMRect(0, 0, 156, 18), isIntersecting: ratio > 0, intersectionRatio: ratio,
+        }]));
+      }
+      disconnect() {}
+    });
+    const session = makeSession("overlapping-deliveries");
+    renderSessionPanelWithDefaults({ activeSession: session });
+    const first = { promptId: "first", disposition: "ambiguous" as const, attempt: 1 };
+    const second = { ...first, promptId: "retired" };
+    const queued = [{ id: "first", text: "first", timestamp: "10:00" }];
+    publishSessions([{ ...session, pendingPrompts: queued, promptDeliveries: [first, second] }]);
+    advanceDeliveryNotice();
+    const [firstLabel, secondLabel] = screen.getAllByText("Delivery outcome unknown");
+    act(() => { reports.get(firstLabel)?.(1); reports.get(secondLabel)?.(0.5); });
+    advanceDeliveryNotice();
+    const settle = () => publishSessions([{ ...session, pendingPrompts: queued,
+      promptDeliveries: [first, { ...second, disposition: "accepted" }] }]);
+    if (settlement === "before") settle();
+    fireEvent.click(screen.getByRole("button", { name: "2 notices" }));
+    act(() => reports.get(secondLabel)?.(1));
+    if (settlement === "after") settle();
+    advanceDeliveryNotice(4999);
+    expect(secondLabel).toBeInTheDocument();
+    expect(secondLabel).toHaveTextContent(/was uncertain.*accepted/i);
+    advanceDeliveryNotice(1);
+    expect(secondLabel).not.toBeInTheDocument();
+    expect(firstLabel).toBeInTheDocument();
+  });
+
+  it("keeps the empty transcript state when delivery feedback is beside the composer", () => {
+    vi.useFakeTimers();
+    const session = makeSession("only-notice", {
+      messages: [], pendingPrompts: [{ id: "prompt", text: "hello", timestamp: "10:00" }],
+      promptDeliveries: [{ promptId: "prompt", disposition: "ambiguous", attempt: 1 }],
+    });
+    renderSessionPanelWithDefaults({ activeSession: session });
+    const emptyState = screen.getByText("Live session is ready");
+    advanceDeliveryNotice();
+    expect(screen.getByText("Delivery outcome unknown")).toBeVisible();
+    expect(emptyState).toBeVisible();
+  });
+
+  it("starts the readable interval on a list scroll when the browser has no IntersectionObserver", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const session = makeSession("scrolled-notice", {
+      messages: [], pendingPrompts: [{ id: "prompt", text: "hello", timestamp: "10:00" }],
+      promptDeliveries: [{ promptId: "prompt", disposition: "ambiguous", attempt: 1 }],
+    });
+    renderSessionPanelWithDefaults({ activeSession: session });
+    advanceDeliveryNotice();
+    const label = screen.getByText("Delivery outcome unknown");
+    const list = label.closest<HTMLElement>(".queue-status-list")!;
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 180, 32));
+    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 4, 156, 18));
+    fireEvent.scroll(list);
+    publishSessions([{ ...session, pendingPrompts: [] }]);
+    advanceDeliveryNotice(4999);
+    expect(screen.getByText("Delivery was uncertain")).toBeVisible();
+    advanceDeliveryNotice(1);
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+  });
+
+  it("keeps the first delivery in place when it settles ahead of another notice", () => {
+    vi.useFakeTimers();
+    const prompts = ["first", "second"].map(id => ({ id, text: id, timestamp: "10:00" }));
+    const session = makeSession("settled-order", {
+      messages: [], pendingPrompts: prompts,
+      promptDeliveries: prompts.map(({ id }) => ({ promptId: id, disposition: "ambiguous", attempt: 1 })),
+    });
+    renderSessionPanelWithDefaults({ activeSession: session });
+    advanceDeliveryNotice();
+    const [first, second] = screen.getAllByLabelText("Prompt delivery status");
+    publishSessions([{ ...session, pendingPrompts: [prompts[1]],
+      promptDeliveries: [{ promptId: "first", attempt: 1, disposition: "accepted" }, session.promptDeliveries![1]] }]);
+    advanceDeliveryNotice(4999);
+    expect(screen.getAllByLabelText("Prompt delivery status")[0]).toBe(first);
+    expect(first).toHaveTextContent(/was uncertain.*accepted/i);
+    advanceDeliveryNotice(1);
+    expect(screen.getByLabelText("Prompt delivery status")).toBe(second);
+  });
+
+  it("observes a new ambiguous receipt after the backend retires its queue entry", () => {
+    vi.useFakeTimers();
+    const entry = { id: "sent", timestamp: "10:00", text: "Current command" };
+    const handoff = { promptId: entry.id, attempt: 1, disposition: "handingOff" as const };
+    const old = { promptId: "old", attempt: 1, disposition: "ambiguous" as const, reason: "Historical receipt" };
+    const session = makeSession("receipt-only", { pendingPrompts: [entry], promptDeliveries: [old, handoff] });
+    renderSessionPanelWithDefaults({ activeSession: session });
+    const uncertain = { ...handoff, disposition: "ambiguous" as const, reason: "Current attempt" };
+    publishSessions([{ ...session, pendingPrompts: [], promptDeliveries: [old, uncertain] }]);
+    advanceDeliveryNotice(4999);
+    expect(screen.queryByRole("article", { name: "Prompt delivery status" })).toBeNull();
+    advanceDeliveryNotice(1);
+    const row = screen.getByLabelText("Prompt delivery status");
+    expect(row).toHaveTextContent("Delivery outcome unknown");
+    expect(row).toHaveTextContent("Current attempt");
+    expect(within(row).queryByRole("button")).toBeNull();
+    publishSessions([{ ...session, pendingPrompts: [], promptDeliveries: [old, { ...handoff, disposition: "accepted" }] }]);
+    advanceDeliveryNotice(4999);
+    expect(row).toHaveTextContent(/was uncertain.*accepted/i);
+    advanceDeliveryNotice(1);
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+    const retry = { ...uncertain, attempt: 2 };
+    publishSessions([{ ...session, pendingPrompts: [], promptDeliveries: [old, retry] }]);
+    advanceDeliveryNotice(4999);
+    publishSessions([{ ...session, pendingPrompts: [], promptDeliveries: [old, { ...retry, disposition: "accepted" }] }]);
+    advanceDeliveryNotice();
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+  });
+
+  it("observes the first live receipt after a bounded tail with no delivery history", () => {
+    vi.useFakeTimers();
+    const tail = makeSession("bounded-tail", {
+      messages: makeTextMessages(1), messageStartIndex: 20, messageCount: 21,
+      messagesLoaded: false, hasOlderHistory: true,
+    });
+    renderSessionPanelWithDefaults({ activeSession: tail });
+    const receipt = { promptId: "retired", attempt: 1, disposition: "ambiguous" as const };
+    publishSessions([{ ...tail, promptDeliveries: [receipt] }]);
+    advanceDeliveryNotice(4999);
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+    advanceDeliveryNotice(1);
+    expect(screen.getByLabelText("Prompt delivery status")).toHaveTextContent("Delivery outcome unknown");
+  });
+
+  it("clears a retired receipt after its reading interval while the server retains it", () => {
+    vi.useFakeTimers();
+    const session = makeSession("retired-reading");
+    const receipt = { promptId: "retired", attempt: 1, disposition: "ambiguous" as const };
+    const update = { ...session, promptDeliveries: [receipt] };
+    renderSessionPanelWithDefaults({ activeSession: session });
+    publishSessions([update]);
+    advanceDeliveryNotice();
+    const row = screen.getByLabelText("Prompt delivery status");
+    advanceDeliveryNotice(4999);
+    expect(row).toBeInTheDocument();
+    expect(row).toHaveTextContent("Delivery outcome unknown");
+    advanceDeliveryNotice(1);
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+    publishSessions([{ ...update, promptDeliveries: [{ ...receipt, reason: "Later detail" }] }]);
+    advanceDeliveryNotice();
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+  });
+
+  it("keeps a queued prompt mounted and updates Cancel when only its delivery receipt changes", () => {
+    vi.useFakeTimers();
+    const prompt = { id: "head", timestamp: "10:00", text: "Original queued command" };
+    const session = makeSession("handoff-geometry", { pendingPrompts: [prompt] });
+    const onCancelQueuedPrompt = vi.fn();
+    renderSessionPanelWithDefaults({ activeSession: session, onCancelQueuedPrompt });
+    const body = screen.getByText(prompt.text);
+    const cancel = screen.getByRole("button", { name: "Cancel queued prompt" });
+    const transition = (disposition: "pending" | "handingOff") => publishSessions([{
+      ...session, promptDeliveries: [{ promptId: prompt.id, attempt: 1, disposition }],
+    }]);
+    transition("pending");
+    transition("handingOff");
+    expect(screen.getByText(prompt.text)).toBe(body);
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    expect(onCancelQueuedPrompt).not.toHaveBeenCalled();
+    advanceDeliveryNotice();
+    expect(within(screen.getByLabelText("Prompt delivery status")).queryByRole("button", { name: "Show prompt" })).toBeNull();
+    transition("pending");
+    expect(screen.getByText(prompt.text)).toBe(body);
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    expect(onCancelQueuedPrompt).toHaveBeenCalledWith(session.id, prompt.id);
+  });
+
+  it("treats hydrated unqueued receipts as history and shows a later ambiguous attempt", () => {
+    vi.useFakeTimers();
+    const summary = makeSession("receipt-history", {
+      messages: [], messagesLoaded: true, promptHistoryRedacted: true,
+    });
+    renderSessionPanelWithDefaults({ activeSession: summary });
+    const old = { promptId: "old", attempt: 1, disposition: "ambiguous" as const };
+    const full = { ...summary, promptHistoryRedacted: false, promptDeliveries: [old] };
+    publishSessions([full]);
+    advanceDeliveryNotice();
+    publishSessions([{ ...full, promptDeliveries: [{ ...old, reason: "Details reloaded" }] }]);
+    advanceDeliveryNotice();
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+    publishSessions([{ ...full, promptDeliveries: [{ ...old, attempt: 2, reason: "New attempt" }] }]);
+    advanceDeliveryNotice();
+    expect(screen.getByLabelText("Prompt delivery status")).toHaveTextContent("New attempt");
+  });
+
+  it("does not announce a dismissed live delivery again when only its receipt remains", () => {
+    vi.useFakeTimers();
+    const session = makeSession("dismiss-current", { messages: [], pendingPrompts: [] });
+    const prompt = { id: "current", text: "test", timestamp: "10:00" };
+    const receipt = { promptId: prompt.id, attempt: 1, disposition: "ambiguous" as const };
+    const retired = { ...session, promptDeliveries: [receipt] };
+    renderSessionPanelWithDefaults({ activeSession: session,
+      onCancelQueuedPrompt: () => publishSessions([retired]) });
+    publishSessions([{ ...retired, pendingPrompts: [prompt] }]);
+    advanceDeliveryNotice();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+    advanceDeliveryNotice();
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+  });
+
+  it("resets the notice list when the user collapses it or only one notice remains", () => {
+    const prompts = ["first", "second"].map(id => ({ id, text: id, timestamp: "10:00" }));
+    const session = makeSession("notice-list", {
+      messages: [], pendingPrompts: prompts,
+      promptDeliveries: prompts.map(({ id }) => ({ promptId: id, disposition: "accepted", attempt: 1 })),
+    });
+    renderSessionPanelWithDefaults({ activeSession: session });
+    fireEvent.click(screen.getAllByRole("button", { name: "Show prompt" })[0]);
+    const collapse = screen.getByRole("button", { name: "Collapse" });
+    expect(collapse).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(collapse);
+    expect(screen.getAllByRole("button", { name: "Show prompt" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "2 notices" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "2 notices" }));
+    publishSessions([{ ...session, pendingPrompts: [prompts[0]] }]);
+    publishSessions([session]);
+    expect(screen.getByRole("button", { name: "2 notices" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows Resume only when the stopped queue contains a confirmed prompt", () => {
+    const stopped = makeSession("session-enter", {
+      status: "idle", queuePaused: true, preview: "Turn stopped by user.",
+    });
+    const onResumeSessionQueue = vi.fn();
+    renderSessionPanelWithDefaults({ activeSession: stopped, onResumeSessionQueue });
+    const prompt = { id: "optimistic-send-1", localOnly: true, timestamp: "10:01", text: "New command" };
+    publishSessions([{ ...stopped, pendingPrompts: [prompt] }]);
+    expect(screen.getByText("New command")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Resume queued prompts" })).toBeNull();
+
+    publishSessions([{ ...stopped, pendingPrompts: [{ ...prompt, id: "confirmed", localOnly: false }] }]);
+    fireEvent.click(screen.getByRole("button", { name: "Resume queued prompts" }));
+    expect(onResumeSessionQueue).toHaveBeenCalledWith(stopped.id);
+  });
+
+  it("keeps a resolved ambiguous delivery readable for five seconds from first display", () => {
+    vi.useFakeTimers();
+    const prompt = { id: "unsure", text: "Check this", timestamp: "10:00" };
+    const session = makeSession("session-read", {
+      pendingPrompts: [prompt],
+      promptDeliveries: [{ promptId: prompt.id, attempt: 1, disposition: "ambiguous" }],
+    });
+    renderSessionPanelWithDefaults({ activeSession: session });
+    advanceDeliveryNotice(4999);
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+    advanceDeliveryNotice(1);
+    expect(screen.getByText("Delivery outcome unknown")).toBeVisible();
+    publishSessions([{ ...session, pendingPrompts: [],
+      promptDeliveries: [{ promptId: prompt.id, attempt: 1, disposition: "accepted" }] }]);
+    advanceDeliveryNotice(4999);
+    expect(screen.getByLabelText("Prompt delivery status")).toHaveTextContent(/was uncertain.*accepted/i);
+    advanceDeliveryNotice(1);
+    expect(screen.queryByLabelText("Prompt delivery status")).toBeNull();
+  });
+
   it("does not render a queued prompt once the matching message is visible", () => {
     const activeSession = makeSession("session-a", {
       messages: [
@@ -466,31 +732,31 @@ describe("AgentSessionPanel conversation caching", () => {
       pendingPrompts: [{ id: "handoff", timestamp: "10:01", text: "Prompt" }],
       promptDeliveries: [{ promptId: "handoff", disposition: "handingOff", attempt: 1 }],
     });
-    const { container } = renderSessionPanelWithDefaults({
+    renderSessionPanelWithDefaults({
       activeSession,
       renderMessageCard: message => <article>{message.type === "text" ? message.text : message.id}</article>,
     });
     const durable = screen.getByText("Durable answer");
     advanceDeliveryNotice(4999);
-    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
     advanceDeliveryNotice(1);
     expect(screen.getByText("Prompt handoff in progress")).toBeVisible();
 
     const cleared = { ...activeSession, pendingPrompts: [], promptDeliveries: [] };
     advanceDeliveryNotice(500);
     publishSessions([cleared]);
-    advanceDeliveryNotice(3499);
+    advanceDeliveryNotice(4499);
     expect(screen.getByText("Prompt handoff ended")).toBeVisible();
     expect(screen.getByText("Durable answer")).toBe(durable);
     advanceDeliveryNotice(1);
-    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
 
     publishSessions([activeSession]);
     advanceDeliveryNotice();
-    advanceDeliveryNotice(4000);
+    advanceDeliveryNotice(5000);
     expect(screen.getByText("Prompt handoff in progress")).toBeVisible();
     publishSessions([cleared]);
-    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
   });
 
   it("keeps durable Engram history and approval actions available while a notice is delayed", () => {
@@ -542,7 +808,7 @@ describe("AgentSessionPanel conversation caching", () => {
     expect(row).toHaveTextContent("Prompt queued");
     expect(row).toHaveTextContent("Provider rejected handoff before write");
     expect(within(row).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
-    advanceDeliveryNotice(3999);
+    advanceDeliveryNotice(4999);
     expect(row).toBeVisible();
     advanceDeliveryNotice(1);
     expect(row).not.toBeInTheDocument();
@@ -585,7 +851,7 @@ describe("AgentSessionPanel conversation caching", () => {
     expect(screen.getByText("Initial reason")).toBeVisible();
 
     act(() => {
-      startTransition(() => { vi.advanceTimersByTime(4000); });
+      startTransition(() => { vi.advanceTimersByTime(5000); });
       flushSync(() => syncComposerSessionsStore({
         sessions: [{ ...activeSession, promptDeliveries: [{ ...delivery, reason: "Updated reason" }] }],
         draftsBySessionId: {},
@@ -753,6 +1019,9 @@ describe("AgentSessionPanel conversation caching", () => {
     const user = userEvent.setup();
     const row = within(screen.getByLabelText("Prompt delivery status"));
     const reasonText = row.getByText(reason);
+    const list = reasonText.closest<HTMLElement>(".queue-status-list")!;
+    vi.spyOn(list, "clientHeight", "get").mockReturnValue(32);
+    vi.spyOn(reasonText.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 1, 100, 20));
     expect(screen.queryByRole("tooltip", { hidden: true })).not.toBeInTheDocument();
     act(() => row.getByRole("button", { name: "Show prompt" }).focus());
     await user.tab();
@@ -775,7 +1044,7 @@ describe("AgentSessionPanel conversation caching", () => {
     expect(dismiss).toHaveFocus();
   });
 
-  it("closes the tooltip and releases Escape when the focused reason scrolls out of the transcript", async () => {
+  it("closes the tooltip and releases Escape when the focused reason scrolls out of the queue notices", async () => {
     vi.useFakeTimers();
     const onEscape = vi.fn();
     const reason = "Earlier delivery could not be established.";
@@ -796,7 +1065,7 @@ describe("AgentSessionPanel conversation caching", () => {
     advanceDeliveryNotice();
     vi.useRealTimers();
     const user = userEvent.setup();
-    const scrollport = screen.getByTestId("transcript");
+    const scrollport = screen.getByLabelText("Prompt delivery status").closest<HTMLElement>(".queue-status-list")!;
     const trigger = screen.getByText(reason).parentElement!;
     vi.spyOn(scrollport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 20, 300, 100));
     vi.spyOn(scrollport, "clientHeight", "get").mockReturnValue(100);
@@ -938,6 +1207,12 @@ describe("AgentSessionPanel conversation caching", () => {
     rerender(<SearchHarness query="Searchable" active />);
     expect(matchesInLayout).toHaveBeenLastCalledWith("Searchable");
     expect(within(row).getByRole("button", { name: "Hide prompt" })).toHaveAttribute("aria-expanded", "true");
+    rerender(<SearchHarness query="" active={false} />);
+    expect(within(row).getByRole("button", { name: "Show prompt" })).toBeVisible();
+    await user.click(within(row).getByRole("button", { name: "Show prompt" }));
+    rerender(<SearchHarness query="original" active />);
+    rerender(<SearchHarness query="" active={false} />);
+    expect(within(row).getByRole("button", { name: "Hide prompt" })).toBeVisible();
   });
 
   it("does not carry deferred transcript cards into an empty active session", async () => {
@@ -1122,13 +1397,14 @@ describe("AgentSessionPanel conversation caching", () => {
     expect(onResumeSessionQueue).toHaveBeenCalledWith("session-a");
   });
 
-  it("shows the paused-queue card with a Resume action instead of the handoff spinner after Stop", () => {
+  it.each([false, true])("shows the paused-queue card with a Resume action after Stop, hasNewerHistory=%s", (hasNewerHistory) => {
     const onResumeSessionQueue = vi.fn();
     renderSessionPanelWithDefaults({
       activeSession: makeSession("session-a", {
         status: "idle",
         queuePaused: true,
         preview: "Turn stopped by user.",
+        hasNewerHistory,
         messages: [
           {
             id: "message-user",
@@ -1157,7 +1433,7 @@ describe("AgentSessionPanel conversation caching", () => {
     });
 
     const pausedCard = screen
-      .getByText("Queue paused")
+      .getByText("Codex was stopped; the queue is paused")
       .closest(".activity-card-queue-paused");
     expect(pausedCard).not.toBeNull();
     expect(

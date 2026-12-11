@@ -129,6 +129,7 @@ export function MessageAttachmentList({
 
 export function MessageSlot({
   children,
+  alwaysWrap = false,
   itemKey,
   messageId,
   isSearchMatch = false,
@@ -136,13 +137,14 @@ export function MessageSlot({
   onSearchItemMount,
 }: {
   children: ReactNode;
+  alwaysWrap?: boolean;
   itemKey?: string;
   messageId?: string;
   isSearchMatch?: boolean;
   isSearchActive?: boolean;
   onSearchItemMount?: (itemKey: string, node: HTMLElement | null) => void;
 }) {
-  if (!itemKey && !messageId) {
+  if (!alwaysWrap && !itemKey && !messageId) {
     return <>{children}</>;
   }
 

@@ -66,8 +66,7 @@ export function SessionActivityStrip(options: SessionActivityOptions) {
   );
 }
 
-// A paused queue is actionable transcript content, not transient activity.
-// Keep Resume beside the queued prompts until the backend releases its latch.
+// Resume stays available until the backend releases its queue latch.
 // The text describes the ordinary explicit pause and its stored preview.
 export function QueuePausedIndicator({
   agent,
@@ -92,15 +91,11 @@ export function QueuePausedIndicator({
       role="status"
       aria-live="polite"
     >
-      <div className="activity-pause-glyph" aria-hidden="true" />
-      <div className="activity-card-copy">
-        <div className="activity-card-heading">
-          <div className="card-label">Queue paused</div>
-        </div>
-        <h3>{heading}</h3>
-        {detail ? <p>{detail}</p> : null}
+      <details className="queue-pause-details">
+        <summary title={heading}>{heading}</summary>
+        {detail && <p>{detail}</p>}
         <p>{waiting}</p>
-      </div>
+      </details>
       {onResume ? (
         <button
           className="queue-resume-button"
@@ -120,6 +115,7 @@ export const PendingPromptCard = memo(
     prompt,
     sessionId,
     onCancel,
+    cancelDisabled = false,
     onOpenMailbox,
     searchQuery = "",
     searchHighlightTone = "match",
@@ -127,6 +123,7 @@ export const PendingPromptCard = memo(
     prompt: PendingPrompt;
     sessionId: string;
     onCancel?: () => void;
+    cancelDisabled?: boolean;
     onOpenMailbox: (mailboxId: string) => void;
     searchQuery?: string;
     searchHighlightTone?: SearchHighlightTone;
@@ -170,6 +167,7 @@ export const PendingPromptCard = memo(
             <button
               className="pending-prompt-dismiss"
               type="button"
+              disabled={cancelDisabled}
               onClick={onCancel}
               aria-label="Cancel queued prompt"
             >
@@ -235,6 +233,8 @@ export const PendingPromptCard = memo(
   },
   (previous, next) =>
     previous.prompt === next.prompt &&
+    previous.cancelDisabled === next.cancelDisabled &&
+    Boolean(previous.onCancel) === Boolean(next.onCancel) &&
     previous.sessionId === next.sessionId &&
     previous.onOpenMailbox === next.onOpenMailbox &&
     previous.searchQuery === next.searchQuery &&

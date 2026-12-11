@@ -5,6 +5,7 @@
 import type {
   ClipboardEvent as ReactClipboardEvent,
   JSX,
+  ReactNode,
   RefObject,
 } from "react";
 import type {
@@ -216,6 +217,7 @@ export type SessionBodyProps = {
 };
 
 export type AgentSessionPanelFooterProps = {
+  queueStatus?: ReactNode;
   paneId: string;
   viewMode: PaneViewMode;
   isPaneActive: boolean;

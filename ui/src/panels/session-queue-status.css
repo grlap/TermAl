@@ -1,0 +1,92 @@
+/* Reserve the same line beside the composer for every queue state. Its own
+   scrollport and disclosures never resize the conversation above it. */
+.session-queue-status {
+  --queue-line-height: 2rem;
+  position: relative;
+  flex: 0 0 var(--queue-line-height);
+  min-inline-size: 0;
+  block-size: var(--queue-line-height);
+  container: queue-notices / inline-size;
+  z-index: 3;
+}
+
+.queue-status-overlay {
+  position: absolute;
+  inset-inline: var(--space-2xl);
+  inset-block-end: 0;
+}
+
+.queue-status-controls {
+  display: flex;
+  align-items: end;
+  gap: var(--space-sm);
+  z-index: 3;
+}
+
+.composer > .session-queue-status .queue-status-overlay {
+  inset-inline: 0;
+}
+
+.queue-status-list {
+  flex: 1;
+  min-width: 0;
+  max-height: max(var(--queue-line-height), min(18rem, 40vh));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-card);
+}
+
+.queue-status-list[data-expanded="false"] > :not(:first-child) {
+  display: none;
+}
+
+.queue-status-list > .message-slot {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
+
+.queue-status-overlay .activity-card-queue-paused {
+  max-width: none;
+  padding: 0.15rem 0.3rem;
+  border-radius: var(--control-radius-button);
+  font-size: 0.8rem;
+  align-items: start;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.queue-pause-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-pause-details summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  line-height: 1.55rem;
+}
+
+.queue-pause-details p {
+  overflow-wrap: anywhere;
+}
+
+.queue-status-count {
+  flex: none;
+  align-self: end;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius-button);
+  cursor: pointer;
+}
+
+@container queue-notices (max-width: 30rem) {
+  .prompt-delivery-row-label {
+    order: -1;
+    flex-basis: 100%;
+  }
+}

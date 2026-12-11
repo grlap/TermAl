@@ -437,6 +437,23 @@ describe("native scroll attachment authority", () => {
     expect(scrollIntoView).toHaveBeenCalledOnce();
   });
 
+  it("reveals the highlighted text within a composer notice without moving the transcript", () => {
+    const view = renderNativeConversation(false, 400);
+    view.update({ searching: true, searchPendingPrompt: true });
+    const list = document.createElement("div");
+    list.className = "queue-status-list";
+    const slot = list.appendChild(document.createElement("article"));
+    const highlight = slot.appendChild(document.createElement("mark"));
+    highlight.className = "search-highlight is-active";
+    slot.scrollIntoView = vi.fn();
+    highlight.scrollIntoView = vi.fn();
+    const top = view.node.scrollTop;
+    act(() => view.state.handleConversationSearchItemMount("pendingPrompt:search-message", slot));
+    expect(highlight.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", behavior: "auto" });
+    expect(slot.scrollIntoView).not.toHaveBeenCalled();
+    expect(view.node.scrollTop).toBe(top);
+  });
+
   it("keeps a newer top navigation when a selected pending prompt mounts late", () => {
     const view = renderNativeConversation(false, 400, {
       anchor: { messageId: "reader-message", viewportOffsetPx: 0 },

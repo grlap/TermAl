@@ -1376,7 +1376,6 @@ export function useAppLiveStateTransport(
       setLastDelegationRepairRequestedRevision: (revision: number) => {
         reconnectState.setLastDelegationRepairRequestedRevision(revision);
       },
-      startSessionHydration,
       stateDiffBaselineRevisionRef: params.stateDiffBaselineRevisionRef,
       stateDiffAlignmentPendingRef,
       requestStateDiffAlignment: () => requestFullStateAlignment(),

@@ -12,6 +12,7 @@ import { getSessionRecordSnapshotForTesting } from "./session-store";
 import { requestSessionHistoryAroundPage, requestSessionHistoryNewerPage, requestSessionHistoryOlderPage, requestSessionHistoryTailPage } from "./session-history-demand";
 import { SESSION_HISTORY_PAGE_MESSAGE_COUNT } from "./session-tail-policy";
 import { SESSION_HYDRATION_RETRY_DELAYS_MS } from "./app-live-state-hydration";
+import { RECONNECT_STATE_RESYNC_DELAY_MS } from "./app-shell-internals";
 import { buildVirtualizedMessageLayout, estimateConversationMessageHeight } from "./panels/conversation-virtualization";
 import type { EngramControlMessage, Session, TextMessage } from "./types";
 import {
@@ -233,7 +234,290 @@ afterEach(async () => {
   else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
 });
 
+function presentDeliveryLabel() {
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private notify: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) {
+      this.notify([{ target, boundingClientRect: new DOMRect(0, 0, 156, 18), isIntersecting: true, intersectionRatio: 1 }]);
+    }
+    disconnect() {}
+  });
+}
+
 describe("App transcript loss ownership", () => {
+  it.each([
+    ["state", "handingOff", "during reading"],
+    ["stateDiff", "pending", "during reading"],
+    ["stateDiff", "handingOff", "after reading"],
+  ] as const)(
+    "shows uncertainty after promotion when %s advances a %s receipt and acceptance arrives %s",
+    async (eventType, disposition, acceptance) => {
+      const observed = observeApp();
+      const context = await renderAppWithProjectAndSession();
+      try {
+        const prompt = { id: "promoted", text: "My next command", timestamp: "10:00" };
+        const receipt = { promptId: prompt.id, attempt: 1, disposition };
+        const initial = { ...wireSession(2, [body(0)], 1), queueProjectionHash: "queued",
+          pendingPrompts: [prompt], promptDeliveries: [receipt] };
+        await seed(observed, initial);
+        const promoted = { ...body(1, prompt.text), id: prompt.id, author: "you" as const };
+        act(() => latestEventSource().dispatchNamedEvent("delta", JSON.stringify({
+          type: "messageCreated", revision: 3, sessionId: ID, sessionSeq: 3, bodySeqEpoch: INSTANCE,
+          messageId: prompt.id, messageIndex: 1, messageCount: 2, message: promoted,
+          status: "active", preview: prompt.text, sessionMutationStamp: 3,
+          sessionQueue: { pendingPrompts: [], queuePaused: false, queueProjectionHash: "empty" },
+        })));
+        await settleAsyncUi();
+        observed.expectBodies([body(0), promoted], true);
+        expect(observed.store().pendingPrompts ?? []).toHaveLength(0);
+        const summary = { ...recoveryState(3).sessions[0], messageCount: 2, queueProjectionHash: "empty" };
+        const baseline = { ...recoveryState(4), ...observed.supportingSlices(), stateDiffBase: true, sessions: [summary] };
+        act(() => latestEventSource().dispatchNamedEvent("state", baseline));
+        await settleAsyncUi();
+        expect(observed.store().promptDeliveries).toEqual([receipt]);
+
+        vi.useFakeTimers();
+        const uncertain = { ...receipt, messageId: prompt.id, disposition: "ambiguous" as const };
+        const uncertainSession = { ...wireSession(3, [body(0), promoted], 2), sessionMutationStamp: 4,
+          queueProjectionHash: "empty", promptDeliveries: [uncertain] };
+        const reply = { revision: 5, serverInstanceId: INSTANCE, session: uncertainSession };
+        const tail = vi.spyOn(api, "fetchSessionTail").mockResolvedValue(reply);
+        const delayed = createDeferred<typeof reply>();
+        if (eventType === "state") tail.mockReturnValueOnce(delayed.promise);
+        async function publishSummary(revision: number, sessionMutationStamp: number) {
+          const changed = [{ ...summary, sessionMutationStamp }];
+          const payload = eventType === "state" ? { ...baseline, revision, sessions: changed } : {
+            serverInstanceId: INSTANCE, baseRevision: revision - 1, revision,
+            header: { ...baseline, testRunWaits: [], delegationWaits: [], pendingEngramMcpRevocationSessionIds: [] },
+            sessions: { changed, removed: [] }, delegations: { changed: [], removed: [] },
+          };
+          act(() => latestEventSource().dispatchNamedEvent(eventType, payload));
+          await settleAsyncUi();
+        }
+        await publishSummary(5, 4);
+        expect(tail.mock.calls.map(([id]) => id)).toEqual([ID]);
+        if (eventType === "state") {
+          const marker = { id: "marker", sessionId: ID, kind: "decision" as const, name: "Keep this",
+            color: "#3b82f6", messageId: prompt.id, messageIndexHint: 1, createdAt: "10:00:00",
+            updatedAt: "10:00:00", createdBy: "user" as const };
+          act(() => latestEventSource().dispatchNamedEvent("delta", JSON.stringify({
+            type: "conversationMarkerCreated", revision: 6, sessionId: ID, sessionMutationStamp: 5, marker,
+          })));
+          await settleAsyncUi();
+          expect(observed.store().markers).toEqual([marker]);
+          tail.mockResolvedValue({ ...reply, revision: 6,
+            session: { ...uncertainSession, sessionMutationStamp: 5, markers: [marker] } });
+          await act(async () => { delayed.resolve(reply); await flushUiWork(); });
+          await advanceTimers(SESSION_HYDRATION_RETRY_DELAYS_MS[0]);
+          expect(tail.mock.calls.map(([id]) => id)).toEqual([ID, ID]);
+          expect(observed.store().markers).toEqual([marker]);
+        }
+        expect(observed.store().promptDeliveries).toEqual([uncertain]);
+        presentDeliveryLabel();
+        await advanceTimers(4999);
+        expect(document.querySelector(".prompt-delivery-row")).toBeNull();
+        await advanceTimers(1);
+        const notice = document.querySelector(".prompt-delivery-row");
+        expect(notice).toHaveTextContent("Delivery outcome unknown");
+        if (acceptance === "after reading") {
+          await advanceTimers(5000);
+          expect(notice).not.toBeInTheDocument();
+        }
+        const revision = observed.revision()! + 1;
+        const stamp = observed.store().sessionMutationStamp! + 1;
+        const previousReads = tail.mock.calls.length;
+        const accepted = { ...uncertain, disposition: "accepted" as const };
+        tail.mockResolvedValue({ ...reply, revision, session: { ...uncertainSession, sessionMutationStamp: stamp,
+          markers: observed.store().markers, promptDeliveries: [accepted] } });
+        await publishSummary(revision, stamp);
+        if (acceptance === "during reading") {
+          expect(tail).toHaveBeenCalledTimes(previousReads + 1);
+          expect(document.querySelector(".prompt-delivery-row")).toBe(notice);
+          expect(notice).toHaveTextContent(/was uncertain.*accepted/i);
+          await advanceTimers(5000);
+        } else {
+          expect(tail).toHaveBeenCalledTimes(previousReads);
+        }
+        expect(document.querySelector(".prompt-delivery-row")).toBeNull();
+        observed.expectBodies([body(0), promoted], true);
+      } finally {
+        context.cleanup();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["HTTP before stream reopen", "notice expiry before retry"])(
+    "keeps the retired delivery current through %s", async scenario => {
+      const observed = observeApp();
+      const context = await renderAppWithProjectAndSession();
+      try {
+        const message = body(0, "Promoted command");
+        const handoff = { promptId: message.id, attempt: 1, disposition: "handingOff" as const };
+        const session = { ...wireSession(2, [message], 1), queueProjectionHash: "empty", promptDeliveries: [handoff] };
+        await seed(observed, session);
+        vi.useFakeTimers();
+        presentDeliveryLabel();
+        const uncertain = { ...handoff, disposition: "ambiguous" as const };
+        const tail = vi.spyOn(api, "fetchSessionTail").mockResolvedValue({ revision: 3, serverInstanceId: INSTANCE,
+          session: { ...session, sessionMutationStamp: 3, promptDeliveries: [uncertain] } });
+        const summary = { ...recoveryState(3).sessions[0], bodySeq: 2, messageCount: 1, queueProjectionHash: "empty" };
+        const state = { ...recoveryState(3), ...observed.supportingSlices(), sessions: [summary] };
+        const stream = latestEventSource();
+        act(() => stream.dispatchNamedEvent("state", state));
+        await settleAsyncUi();
+        await advanceTimers(5000);
+        const notice = document.querySelector(".prompt-delivery-row");
+        expect(notice).toHaveTextContent("Delivery outcome unknown");
+        expect(tail).toHaveBeenCalledTimes(1);
+        const updated = { ...state, revision: 4, sessions: [{ ...summary, sessionMutationStamp: 4 }] };
+        if (scenario === "HTTP before stream reopen") {
+          const accepted = { ...handoff, disposition: "accepted" as const };
+          tail.mockResolvedValue({ revision: 4, serverInstanceId: INSTANCE, session: {
+            ...session, sessionMutationStamp: 4, promptDeliveries: [accepted] } });
+          const http = vi.spyOn(api, "fetchState").mockResolvedValue(updated);
+          act(() => stream.dispatchError());
+          await advanceTimers(RECONNECT_STATE_RESYNC_DELAY_MS);
+          expect(http).toHaveBeenCalled();
+          expect(observed.store().sessionMutationStamp).toBe(4);
+          act(() => { stream.dispatchOpen(); stream.dispatchNamedEvent("state", updated); });
+          await settleAsyncUi();
+          expect(document.querySelector(".prompt-delivery-row")).toBe(notice);
+          expect(notice).toHaveTextContent(/was uncertain.*accepted/i);
+        } else {
+          await advanceTimers(4999);
+          tail.mockRejectedValueOnce(new Error("Receipt unavailable"));
+          act(() => stream.dispatchNamedEvent("state", updated));
+          await settleAsyncUi();
+          expect(tail).toHaveBeenCalledTimes(2);
+          await advanceTimers(1);
+          expect(notice).not.toBeInTheDocument();
+          await advanceTimers(SESSION_HYDRATION_RETRY_DELAYS_MS[0]);
+        }
+        expect(tail).toHaveBeenCalledTimes(2);
+        observed.expectBodies([message], true);
+      } finally { context.cleanup(); vi.useRealTimers(); }
+    },
+  );
+
+  it.each(["recovers", "stays unavailable"])("retries a failed receipt read on a certified transcript when the endpoint %s", async outcome => {
+    const observed = observeApp();
+    const context = await renderAppWithProjectAndSession();
+    try {
+      const prompt = { id: "head", text: "Next command", timestamp: "10:00" };
+      const receipt = { promptId: prompt.id, attempt: 1, disposition: "pending" as const };
+      const initial = { ...wireSession(2, [body(0)], 1), queueProjectionHash: "same-queue",
+        pendingPrompts: [prompt], promptDeliveries: [receipt] };
+      await seed(observed, initial);
+      vi.useFakeTimers();
+      const cancel = document.querySelector('button[aria-label="Cancel queued prompt"]');
+      expect(cancel).toBeEnabled();
+      const readError = new Error("Temporary read failure");
+      const tail = vi.spyOn(api, "fetchSessionTail").mockRejectedValue(readError);
+      if (outcome === "recovers") {
+        tail.mockRejectedValueOnce(readError).mockResolvedValue({ revision: 3, serverInstanceId: INSTANCE,
+          session: { ...initial, sessionMutationStamp: 3, promptDeliveries: [{ ...receipt, disposition: "handingOff" }] } });
+      }
+      const summary = { ...recoveryState(3).sessions[0], bodySeq: 2, messageCount: 1, queueProjectionHash: "same-queue" };
+      const state = { ...recoveryState(3), ...observed.supportingSlices(), sessions: [summary] };
+      act(() => latestEventSource().dispatchNamedEvent("state", state));
+      await settleAsyncUi();
+      expect(tail).toHaveBeenCalledTimes(1);
+      expect(observed.store().messagesLoaded).toBe(true);
+      act(() => latestEventSource().dispatchNamedEvent("state", state));
+      for (const delay of SESSION_HYDRATION_RETRY_DELAYS_MS) await advanceTimers(delay);
+      if (outcome === "recovers") {
+        expect(tail.mock.calls.map(([id]) => id)).toEqual([ID, ID]);
+        expect(cancel).toBeDisabled();
+      } else {
+        expect(tail).toHaveBeenCalledTimes(1 + SESSION_HYDRATION_RETRY_DELAYS_MS.length);
+        await advanceTimers(SESSION_HYDRATION_RETRY_DELAYS_MS[SESSION_HYDRATION_RETRY_DELAYS_MS.length - 1]);
+        expect(tail).toHaveBeenCalledTimes(1 + SESSION_HYDRATION_RETRY_DELAYS_MS.length);
+      }
+    } finally {
+      context.cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["state", "stateDiff"] as const)("updates Cancel from a receipt-only %s with an unchanged transcript", async eventType => {
+    const observed = observeApp();
+    const context = await renderAppWithProjectAndSession();
+    try {
+      const prompt = { id: "queued-head", text: "Next command", timestamp: "10:00" };
+      const receipt = { promptId: prompt.id, attempt: 0, disposition: "pending" as const };
+      const first = { ...wireSession(2, [body(0)], 1), queueProjectionHash: "same-queue",
+        pendingPrompts: [prompt], promptDeliveries: [receipt] };
+      await seed(observed, first);
+      const cancel = document.querySelector('button[aria-label="Cancel queued prompt"]');
+      const message = document.querySelector('[data-message-id="history-0"]');
+      expect(cancel).toBeEnabled();
+      expect(message).toBeInTheDocument();
+
+      const metadata = { ...recoveryState(2).sessions[0], bodySeq: 2, messageCount: 1, queueProjectionHash: "same-queue" };
+      const other = { ...metadata, id: "another-session", queueProjectionHash: "other-queue" };
+      const snapshot = { ...recoveryState(3), ...observed.supportingSlices(), stateDiffBase: true };
+      act(() => latestEventSource().dispatchNamedEvent("state", { ...snapshot, sessions: [metadata, other] }));
+      await settleAsyncUi();
+      const fetchTail = vi.spyOn(api, "fetchSessionTail");
+      async function emit(revision: number, sessionStamp: number, otherStamp: number, queueProjectionHash = "same-queue") {
+        const changed = [{ ...metadata, sessionMutationStamp: sessionStamp, queueProjectionHash }, { ...other, sessionMutationStamp: otherStamp }];
+        const payload = eventType === "state" ? { ...snapshot, revision, sessions: changed } : {
+          serverInstanceId: INSTANCE, baseRevision: revision - 1, revision,
+          header: { ...snapshot, testRunWaits: [], delegationWaits: [], pendingEngramMcpRevocationSessionIds: [] },
+          sessions: { changed, removed: [] }, delegations: { changed: [], removed: [] },
+        };
+        act(() => latestEventSource().dispatchNamedEvent(eventType, payload));
+        await settleAsyncUi();
+      }
+      for (const [revision, disposition] of [[4, "handingOff"], [5, "pending"]] as const) {
+        const session = { ...first, sessionMutationStamp: revision,
+          promptDeliveries: [{ ...receipt, attempt: 1, disposition }] };
+        fetchTail.mockResolvedValue({ revision, serverInstanceId: INSTANCE, session });
+        await emit(revision, revision, 2);
+        expect(observed.store().sessionMutationStamp).toBe(revision);
+        expect(observed.store().promptDeliveries?.[0].disposition).toBe(disposition);
+        expect(document.querySelector('button[aria-label="Cancel queued prompt"]')).toBe(cancel);
+        expect(document.querySelector('[data-message-id="history-0"]')).toBe(message);
+        if (disposition === "handingOff") expect(cancel).toBeDisabled();
+        else expect(cancel).toBeEnabled();
+      }
+      await emit(6, 5, 6);
+      await emit(7, 4, 6);
+      expect(fetchTail.mock.calls.map(([id]) => id)).toEqual([ID, ID]);
+
+      // A rollback can arrive while the read for the write-ahead receipt is in flight.
+      const handoffRead = createDeferred<Awaited<ReturnType<typeof api.fetchSessionTail>>>();
+      const rollbackRead = createDeferred<Awaited<ReturnType<typeof api.fetchSessionTail>>>();
+      fetchTail.mockReturnValueOnce(handoffRead.promise).mockReturnValueOnce(rollbackRead.promise);
+      await emit(8, 8, 6);
+      await emit(9, 9, 6);
+      expect(fetchTail).toHaveBeenCalledTimes(3);
+      await act(async () => {
+        handoffRead.resolve({ revision: 8, serverInstanceId: INSTANCE,
+          session: { ...first, sessionMutationStamp: 8, promptDeliveries: [{ ...receipt, attempt: 2, disposition: "handingOff" }] } });
+        await flushUiWork();
+      });
+      expect(cancel).toBeEnabled();
+      expect(observed.store().sessionMutationStamp).toBe(9);
+      await act(async () => {
+        rollbackRead.resolve({ revision: 9, serverInstanceId: INSTANCE,
+          session: { ...first, sessionMutationStamp: 9, promptDeliveries: [{ ...receipt, attempt: 2 }] } });
+        await flushUiWork();
+      });
+      expect(observed.store().promptDeliveries?.[0]).toMatchObject({ disposition: "pending", attempt: 2 });
+      expect(fetchTail.mock.calls.map(([id]) => id)).toEqual([ID, ID, ID, ID]);
+
+      // The next summary can already include retirement of that head.
+      const retired = { ...first, sessionMutationStamp: 10, pendingPrompts: [], queueProjectionHash: "empty-queue",
+        promptDeliveries: [{ ...receipt, attempt: 3, disposition: "ambiguous" as const }] };
+      fetchTail.mockResolvedValue({ revision: 10, serverInstanceId: INSTANCE, session: retired });
+      await emit(10, 10, 6, "empty-queue");
+      expect(observed.store().promptDeliveries).toEqual(retired.promptDeliveries);
+      expect(cancel).not.toBeInTheDocument();
+    } finally { context.cleanup(); }
+  });
+
 
   it("keeps certified local bodies visible through lagged recovery and rejects a stale snapshot", async () => {
     const observed = observeApp();

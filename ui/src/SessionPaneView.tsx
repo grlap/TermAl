@@ -55,6 +55,7 @@ import {
   AgentSessionPanel,
   AgentSessionPanelFooter,
 } from "./panels/AgentSessionPanel";
+import { SessionQueueStatus } from "./panels/SessionQueueStatus";
 import { SessionActivityStrip } from "./panels/session-activity-cards";
 import { TestRunSessionMarker } from "./test-runs-context";
 import {
@@ -704,6 +705,19 @@ export function SessionPaneView({
     queuedPromptHistoryAffordanceCount > 0
       ? "Jump to latest"
       : newResponseIndicatorLabel;
+
+  const queueStatus = isSessionTabActive && pane.viewMode === "session" && activeSession ? (
+    <SessionQueueStatus
+      activeSessionId={activeSession.id}
+      onResumeSessionQueue={onResumeSessionQueue}
+      onCancelQueuedPrompt={onCancelQueuedPrompt}
+      onOpenMailbox={handleOpenMailboxFromPendingPrompt}
+      conversationSearchQuery={hasSessionFindQuery ? sessionFindQuery : ""}
+      conversationSearchMatchedItemKeys={sessionSearchMatchedItemKeys}
+      conversationSearchActiveItemKey={activeSessionSearchMatch?.itemKey ?? null}
+      onConversationSearchItemMount={handleConversationSearchItemMount}
+    />
+  ) : null;
 
   const showDelegatedChildFooter =
     isDelegatedChildSession &&
@@ -1978,6 +1992,7 @@ export function SessionPaneView({
           }
         />
       ) : null}
+      {isDelegatedChildSession && queueStatus}
       {showDelegatedChildFooter ? (
         <footer className="composer delegated-child-footer">
           {effectiveShowNewResponseIndicator ? (
@@ -2039,6 +2054,7 @@ export function SessionPaneView({
         activeDiffPreviewTab ||
         isDelegatedChildSession ? null : (
         <AgentSessionPanelFooter
+          queueStatus={queueStatus}
           paneId={pane.id}
           viewMode={pane.viewMode}
           isPaneActive={isActive}

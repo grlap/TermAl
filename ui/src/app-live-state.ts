@@ -167,6 +167,8 @@ import type {
   UseAppLiveStateReturn,
 } from "./app-live-state-types";
 import {
+  needsQueueReceipt,
+  queueHydrationAfterSummary,
   resolveAdoptStateSessionOptions,
   shouldRequestSessionTailRead,
   releaseSessionHydrationFlight,
@@ -349,7 +351,7 @@ export function useAppLiveState(
   tailReadBackstop.retainOnly(visibleHydrationSessionIdsRef.current);
   const hydrationMismatchSessionIdsRef = useRef<Set<string>>(new Set());
   const queuedHydrationSessionIdsRef = useRef<Set<string>>(new Set());
-  const queuedTailRepairSessionIdsRef = useRef<Set<string>>(new Set());
+  const queuedTailRepairsRef = useRef(new Map<string, "tail" | "queueReceipt">());
   const queuedTextRepairHydrationSessionIdsRef = useRef<Set<string>>(new Set());
   const olderHistoryLoadsRef = useRef<OlderHistoryLoadRegistry>(new Map());
   const historyDemandListenerRef = useRef<ReturnType<typeof addSessionHistoryPageDemandListener> | null>(null);
@@ -361,6 +363,7 @@ export function useAppLiveState(
   const hydrationRetryTimersRef = useRef<Map<string, {
     timerId: number;
     masterRetryOwed: boolean;
+    receiptRetryOwed?: boolean;
     terminalOutputLimit?: boolean;
   }>>(new Map());
   const hydrationRetryAttemptsRef = useRef<Map<string, number>>(new Map());
@@ -550,25 +553,28 @@ export function useAppLiveState(
 
   function scheduleHydrationRetry(
     sessionId: string,
-    options: { capAttempts?: boolean; ownerTailRead?: boolean } = {},
+    options: { capAttempts?: boolean; ownerTailRead?: boolean; refreshQueueReceipt?: boolean } = {},
   ) {
     if (!isMountedRef.current) return;
     const masterRetryOwed = options.ownerTailRead !== true && sessionStillNeedsHydration(sessionId);
     const pending = hydrationRetryTimersRef.current.get(sessionId);
+    const receiptRetryOwed = options.refreshQueueReceipt === true &&
+      sessionsRef.current.some(session => session.id === sessionId);
     if (pending) {
       // Coalesce the request without losing master's distinct restart action
       // or charging an attempt for a second request absorbed by this timer.
       if (masterRetryOwed) pending.masterRetryOwed = true;
+      if (receiptRetryOwed && !pending.terminalOutputLimit) pending.receiptRetryOwed = true;
       return;
     }
-    if (!(options.ownerTailRead === true
+    if (!receiptRetryOwed && !(options.ownerTailRead === true
       ? params.sessionAuthority.needsTailRead(sessionId, visibleHydrationSessionIdsRef.current.has(sessionId))
       : masterRetryOwed)) {
       return;
     }
 
     const attempt = hydrationRetryAttemptsRef.current.get(sessionId) ?? 0;
-    if (options.capAttempts === true) {
+    if (receiptRetryOwed || options.capAttempts === true) {
       const cappedAttempt =
         hydrationCappedRetryAttemptsRef.current.get(sessionId) ?? 0;
       if (cappedAttempt >= SESSION_HYDRATION_MAX_RETRY_ATTEMPTS) {
@@ -581,14 +587,18 @@ export function useAppLiveState(
         Math.min(attempt, SESSION_HYDRATION_MAX_RETRY_ATTEMPTS - 1)
       ];
     hydrationRetryAttemptsRef.current.set(sessionId, attempt + 1);
-    const retry = { timerId: 0, masterRetryOwed };
+    const retry = { timerId: 0, masterRetryOwed, receiptRetryOwed };
     retry.timerId = window.setTimeout(() => {
       hydrationRetryTimersRef.current.delete(sessionId);
       if (!isMountedRef.current) {
         return;
       }
-      if (retry.masterRetryOwed && sessionStillNeedsHydration(sessionId)) {
+      if (retry.receiptRetryOwed && needsQueueReceipt(sessionsRef.current.find(session => session.id === sessionId))) {
+        startSessionHydration(sessionId, { forceTailRepair: true, refreshQueueReceipt: true });
+      } else if (retry.masterRetryOwed && sessionStillNeedsHydration(sessionId)) {
         startSessionHydration(sessionId);
+      } else if (retry.receiptRetryOwed) {
+        clearHydrationRetry(sessionId);
       }
       requestSessionTailRead(sessionId);
     }, delayMs);
@@ -885,11 +895,9 @@ export function useAppLiveState(
           availableSessionIds.has(sessionId),
         ),
       );
-      queuedTailRepairSessionIdsRef.current = new Set(
-        [...queuedTailRepairSessionIdsRef.current].filter((sessionId) =>
-          availableSessionIds.has(sessionId),
-        ),
-      );
+      for (const sessionId of queuedTailRepairsRef.current.keys()) {
+        if (!availableSessionIds.has(sessionId)) queuedTailRepairsRef.current.delete(sessionId);
+      }
       tailLoadedSessionIdsRef.current = new Set(
         [...tailLoadedSessionIdsRef.current].filter((sessionId) =>
           availableSessionIds.has(sessionId),
@@ -969,6 +977,12 @@ export function useAppLiveState(
           availableUnknownModelKeys.has(key),
         ),
       );
+    }
+    // HTTP recovery and both stream projections omit receipts. Schedule from
+    // the accepted summary while its previous session stamp is still known.
+    for (const summary of nextSessions) {
+      const hydration = queueHydrationAfterSummary(previousSessionsById.get(summary.id), summary);
+      if (hydration) startSessionHydration(summary.id, hydration);
     }
   }
 
@@ -1080,7 +1094,7 @@ export function useAppLiveState(
   // `/api/state` so the global revision/session metadata catches up.
   function adoptFetchedSession(
     session: Session, revision: number, serverInstanceId: string,
-    requestContext: SessionHydrationRequestContext,
+    requestContext: SessionHydrationRequestContext, refreshQueueReceipt: boolean,
   ): AdoptFetchedSessionOutcome {
     const authority = params.sessionAuthority;
     const latestSessions = sessionsRef.current;
@@ -1107,6 +1121,10 @@ export function useAppLiveState(
     flushAndCancelPendingSessionRender(next);
     startTransition(() => authority.publish());
     hydrationMismatchSessionIdsRef.current.delete(session.id);
+    // The transcript owner can accept body coverage while retaining newer
+    // resident metadata. That success does not fulfill a receipt read.
+    if (refreshQueueReceipt && (decision.outcome === "partialCoverage" ||
+        getHydrationMutationStamp(adopted) !== getHydrationMutationStamp(session))) return "stale";
     return decision.outcome;
   }
 
@@ -1150,7 +1168,19 @@ export function useAppLiveState(
     sessionId: string,
     options?: SessionHydrationOptions,
   ) {
-    if (transportOutputLimitedRef.current || hydrationRetryTimersRef.current.get(sessionId)?.terminalOutputLimit) return;
+    const retry = hydrationRetryTimersRef.current.get(sessionId);
+    if (transportOutputLimitedRef.current || retry?.terminalOutputLimit) return;
+    // A request starting before the retry deadline can serve its receipt demand.
+    // A text-only repair uses history, so queue the targeted tail behind it.
+    if (retry?.receiptRetryOwed && !hydratingSessionIdsRef.current.has(sessionId)) {
+      window.clearTimeout(retry.timerId);
+      hydrationRetryTimersRef.current.delete(sessionId);
+      if (options?.allowDivergentTextRepairAfterNewerRevision) {
+        queuedTailRepairsRef.current.set(sessionId, "queueReceipt");
+      } else {
+        options = { ...options, forceTailRepair: true, refreshQueueReceipt: true };
+      }
+    }
     if (
       options?.forceTailRepair || options?.allowDivergentTextRepairAfterNewerRevision
     ) {
@@ -1170,7 +1200,8 @@ export function useAppLiveState(
         queuedHydrationSessionIdsRef.current.add(sessionId);
       }
       if (options?.forceTailRepair === true) {
-        queuedTailRepairSessionIdsRef.current.add(sessionId);
+        if (options.refreshQueueReceipt) queuedTailRepairsRef.current.set(sessionId, "queueReceipt");
+        else if (!queuedTailRepairsRef.current.has(sessionId)) queuedTailRepairsRef.current.set(sessionId, "tail");
       }
       if (options?.allowDivergentTextRepairAfterNewerRevision === true) {
         queuedTextRepairHydrationSessionIdsRef.current.add(sessionId);
@@ -1242,6 +1273,7 @@ export function useAppLiveState(
               ...requestContext,
               kind: "partialTail",
             },
+            options?.refreshQueueReceipt === true,
           );
           switch (tailAdoptOutcome) {
             case "partialCoverage":
@@ -1417,6 +1449,14 @@ export function useAppLiveState(
           partialTailAppendProofsRef.current.delete(sessionId);
         }
         releaseSessionHydrationFlight(hydratingSessionIdsRef.current, sessionId);
+        // A queued request takes precedence over scheduling a retry. Keep the
+        // failed receipt demand on that flight even when text repair goes first.
+        if (shouldRetryHydration && options?.refreshQueueReceipt &&
+            (queuedTextRepairHydrationSessionIdsRef.current.has(sessionId) ||
+             queuedTailRepairsRef.current.has(sessionId) || queuedHydrationSessionIdsRef.current.has(sessionId))) {
+          queuedTailRepairsRef.current.set(sessionId, "queueReceipt");
+        }
+        const queuedTail = queuedTailRepairsRef.current.get(sessionId);
         if (
           queuedTextRepairHydrationSessionIdsRef.current.delete(sessionId) &&
           isMountedRef.current
@@ -1425,11 +1465,13 @@ export function useAppLiveState(
             allowDivergentTextRepairAfterNewerRevision: true,
           });
         } else if (
-          queuedTailRepairSessionIdsRef.current.delete(sessionId) &&
+          queuedTail !== undefined &&
           isMountedRef.current
         ) {
+          queuedTailRepairsRef.current.delete(sessionId);
           startSessionHydration(sessionId, {
             forceTailRepair: true,
+            refreshQueueReceipt: queuedTail === "queueReceipt",
             queueAfterCurrent: true,
           });
         } else if (
@@ -1441,6 +1483,7 @@ export function useAppLiveState(
           scheduleHydrationRetry(sessionId, {
             capAttempts: retryHydrationWithCap,
             ownerTailRead: options?.ownerTailRead === true,
+            refreshQueueReceipt: options?.refreshQueueReceipt === true,
           });
         }
         // Slot release can reopen the gate even without another stream event.
@@ -1665,7 +1708,7 @@ export function useAppLiveState(
       hydratingSessionIdsRef.current.clear();
       hydratedSessionIdsRef.current.clear();
       queuedHydrationSessionIdsRef.current.clear();
-      queuedTailRepairSessionIdsRef.current.clear();
+      queuedTailRepairsRef.current.clear();
       queuedTextRepairHydrationSessionIdsRef.current.clear();
       tailLoadedSessionIdsRef.current.clear();
       olderHistoryLoadsRef.current.clear();

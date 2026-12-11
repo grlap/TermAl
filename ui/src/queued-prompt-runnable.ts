@@ -4,7 +4,8 @@
 // or provably never will (rejected) is never sent again, so it is delivery
 // history rather than queued work. A row with no receipt, or one that is
 // pending or still handing off, can still run.
-// Does not own: rendering or dismissing rows. It mirrors the backend's
+// Also classifies which dispositions have a separate delivery status row.
+// The session panel owns rendering and dismissal. Dispatch mirrors the backend's
 // delivery-history rule (src/prompt_queue/prompt_delivery.rs,
 // queued_prompt_is_delivery_history and session_has_runnable_queued_prompt),
 // which deliberately counts more rows as work than queue selection does.
@@ -15,6 +16,10 @@ type QueuedPromptSource = {
   pendingPrompts?: PendingPrompt[];
   promptDeliveries?: PromptDeliveryView[];
 };
+
+export function hasDeliveryStatusRow(disposition: PromptDeliveryView["disposition"]) {
+  return disposition === "accepted" || disposition === "ambiguous" || disposition === "handingOff";
+}
 
 export function queuedPromptCanRun(
   promptId: string,

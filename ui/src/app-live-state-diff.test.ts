@@ -165,7 +165,6 @@ function makeContext(overrides: Partial<StateDiffEventHandlerContext> = {}): Sta
     sessionsRef: { current: sessions },
     setBackendConnectionIssueDetail: vi.fn(),
     setIsLoading: vi.fn(),
-    startSessionHydration: vi.fn(),
     stateDiffBaselineRevisionRef: { current: 5 },
     stateDiffAlignmentPendingRef: { current: false },
     syncLiveSessionResumeWatchdogBaselines: vi.fn(),

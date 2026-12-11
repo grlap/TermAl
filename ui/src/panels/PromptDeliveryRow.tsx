@@ -1,9 +1,10 @@
 // Owns the compact delivery status, full reason and prompt disclosure.
-// Queue policy and callbacks remain in AgentSessionPanel.
+// SessionQueueStatus owns queue policy and the readable interval.
 // Split from ui/src/panels/AgentSessionPanel.tsx.
 
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useStableEvent } from "./use-stable-event";
 import "./prompt-delivery-row.css";
 
 export function PromptDeliveryRow({
@@ -12,30 +13,73 @@ export function PromptDeliveryRow({
   onDismiss,
   promptContent,
   searchRevealQuery,
+  collapseVersion,
+  onFirstVisible,
 }: {
   label: string;
   reason: string;
   onDismiss?: () => void;
   promptContent?: ReactNode;
   searchRevealQuery: string | null;
+  collapseVersion: number;
+  onFirstVisible?: () => void;
 }) {
   const promptId = useId();
-  const [disclosure, setDisclosure] = useState({
-    searchRevealQuery,
-    expanded: searchRevealQuery !== null,
-  });
-  const { expanded } = disclosure;
+  const [disclosure, setDisclosure] = useState({ manual: false, hideSearch: false, searchRevealQuery, collapseVersion });
+  const expanded = disclosure.manual || (searchRevealQuery !== null && !disclosure.hideSearch);
   // The active match must be visible when the pane's layout effect scrolls to it.
-  if (disclosure.searchRevealQuery !== searchRevealQuery) {
-    setDisclosure({ searchRevealQuery, expanded: searchRevealQuery !== null || expanded });
+  if (disclosure.collapseVersion !== collapseVersion) {
+    setDisclosure({ manual: false, hideSearch: true, searchRevealQuery, collapseVersion });
+  } else if (disclosure.searchRevealQuery !== searchRevealQuery) {
+    setDisclosure({ ...disclosure, hideSearch: false, searchRevealQuery });
   }
 
   const headerRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLElement>(null);
   const reasonRef = useRef<HTMLSpanElement>(null);
   const tooltipRef = useRef<HTMLSpanElement>(null);
   const [reasonFocused, setReasonFocused] = useState(false);
   const [reasonHovered, setReasonHovered] = useState(false);
   const showReason = reasonFocused || reasonHovered;
+  const awaitingPresentation = !!onFirstVisible;
+  const reportPresentation = useStableEvent(() => onFirstVisible?.());
+
+  useLayoutEffect(() => {
+    const label = labelRef.current;
+    const list = label?.closest<HTMLElement>(".queue-status-list");
+    if (!awaitingPresentation || !label || !list) return;
+    const reportIfReadable = () => {
+      const bounds = label.getBoundingClientRect();
+      const viewport = list.getBoundingClientRect();
+      if (bounds.height > 0 && bounds.width > 0 && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom &&
+          bounds.left >= viewport.left && bounds.right <= viewport.right && label.scrollWidth <= label.clientWidth) {
+        reportPresentation();
+        return true;
+      }
+      return false;
+    };
+    if (reportIfReadable()) return;
+    if (typeof IntersectionObserver === "undefined") {
+      const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(reportIfReadable);
+      resize?.observe(list);
+      resize?.observe(label);
+      list.addEventListener("scroll", reportIfReadable);
+      window.addEventListener("resize", reportIfReadable);
+      return () => {
+        resize?.disconnect();
+        list.removeEventListener("scroll", reportIfReadable);
+        window.removeEventListener("resize", reportIfReadable);
+      };
+    }
+    let observing = true;
+    const observer = new IntersectionObserver(entries => {
+      if (observing && entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= 1 &&
+          entry.boundingClientRect.width > 0 && entry.boundingClientRect.height > 0) &&
+          label.scrollWidth <= label.clientWidth) reportPresentation();
+    }, { root: list, threshold: 1 });
+    observer.observe(label);
+    return () => { observing = false; observer.disconnect(); };
+  }, [awaitingPresentation, reportPresentation]);
 
   useLayoutEffect(() => {
     const header = headerRef.current;
@@ -43,7 +87,7 @@ export function PromptDeliveryRow({
     const tooltip = tooltipRef.current;
     if (!showReason || !header || !trigger || !tooltip) return;
 
-    const scrollport = trigger.closest<HTMLElement>(".message-stack");
+    const scrollport = trigger.closest<HTMLElement>(".queue-status-list, .message-stack");
     const isTriggerVisible = ({ top, bottom }: DOMRect) => {
       if (!scrollport) return true;
       const clipTop = scrollport.getBoundingClientRect().top + scrollport.clientTop;
@@ -112,12 +156,12 @@ export function PromptDeliveryRow({
             aria-label={expanded ? "Hide prompt" : "Show prompt"}
             aria-expanded={expanded}
             aria-controls={promptId}
-            onClick={() => setDisclosure(previous => ({ ...previous, expanded: !previous.expanded }))}
+            onClick={() => setDisclosure({ ...disclosure, manual: !expanded, hideSearch: expanded })}
           >
             <span aria-hidden="true" />
           </button>
         ) : null}
-        <strong className="prompt-delivery-row-label" title={label}>{label}</strong>
+        <strong ref={labelRef} className="prompt-delivery-row-label" title={label}>{label}</strong>
         <span
           className="prompt-delivery-row-reason"
           ref={reasonRef}

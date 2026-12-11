@@ -3282,6 +3282,12 @@ export function useSessionPaneScrollState({
   });
 
   function scrollToSessionSearchMatch(node: HTMLElement) {
+    if (node.closest(".queue-status-list")) {
+      // Reveal the match inside the composer-adjacent notices without detaching the transcript.
+      const highlight = node.querySelector<HTMLElement>("mark.search-highlight.is-active");
+      (highlight ?? node).scrollIntoView({ block: "nearest", behavior: "auto" });
+      return;
+    }
     setTailFollowIntent(false);
     node.scrollIntoView({
       block: "center",

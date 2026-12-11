@@ -24,7 +24,6 @@ import type { DelegationStateSummary, DelegationWaitRecord, StateResponse } from
 import { describeBackendConnectionIssueDetail } from "./backend-connection";
 import { pruneLiveTransportActivitySessions } from "./live-updates";
 import { isServerInstanceMismatch } from "./state-revision";
-import type { SessionHydrationOptions } from "./app-live-state-hydration";
 import type { ReconnectRecoveryStateSnapshot } from "./app-live-state-reconnect-state";
 import type { RequestStateResyncOptions } from "./app-live-state-resync-options";
 import type { SessionReadRef } from "./transcript-repair-authority";
@@ -248,7 +247,6 @@ export type StateDiffEventHandlerContext = {
   sessionsRef: SessionReadRef;
   setBackendConnectionIssueDetail: (detail: string | null) => void;
   setIsLoading: (loading: boolean) => void;
-  startSessionHydration: (sessionId: string, options?: SessionHydrationOptions) => void;
   stateDiffBaselineRevisionRef: MutableRefObject<number | null>;
   /**
    * An alignment request is outstanding. Cleared when a marked full state
@@ -319,28 +317,8 @@ export function createStateDiffEventHandler(context: StateDiffEventHandlerContex
         context.clearRecoveredBackendRequestError();
         return;
       }
-      const previousById = new Map(
-        context.sessionsRef.current.map((session) => [session.id, session]),
-      );
       if (!context.adoptStateDiff(diff)) return;
       void context.confirmReconnectRecoveryFromStateEvent();
-      for (const summary of diff.sessions.changed) {
-        // Same queue-body repair a full adoption starts: summaries omit
-        // pending prompt bodies, so a changed queue identity needs a read.
-        const previous = previousById.get(summary.id);
-        const mutationAdvanced =
-          previous != null &&
-          summary.sessionMutationStamp != null &&
-          previous.sessionMutationStamp !== summary.sessionMutationStamp;
-        const queueProjectionChanged =
-          summary.queueProjectionHash != null
-            ? previous?.queueProjectionHash !== summary.queueProjectionHash
-            : (previous?.pendingPrompts?.length ?? 0) > 0 ||
-              previous?.queuePaused !== summary.queuePaused;
-        if (mutationAdvanced && queueProjectionChanged) {
-          context.startSessionHydration(summary.id, { queueAfterCurrent: true });
-        }
-      }
       const sessions = context.sessionsRef.current;
       context.cancelStaleSendResponseRecoveryPollForSessions(
         sessions.map((session) => session.id),

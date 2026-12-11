@@ -5327,7 +5327,7 @@ textarea {
 }
 
 .conversation-queued-tail {
-  /* Only queued prompts and their stable Resume action belong in this group. */
+  /* Ordinary queued prompts and source-tracking recovery follow the transcript. */
   display: grid;
   gap: var(--message-stack-gap);
   align-content: start;
@@ -9373,7 +9373,12 @@ textarea {
     transform 160ms ease;
 }
 
-.pending-prompt-dismiss:hover {
+.pending-prompt-dismiss:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pending-prompt-dismiss:hover:enabled {
   background: var(--pending-dismiss-hover-bg);
   color: var(--pending-dismiss-hover-fg);
 }
@@ -9909,13 +9914,23 @@ textarea {
   }
 }
 
-@container session-composer (max-width: 20rem) {
+/* Keep Stop on the same row when a narrow pane switches between Send and
+   Queue. Wrapping it onto a second row resizes the transcript on every turn. */
+@container session-composer (max-width: 28rem) {
   .composer-actions {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
   }
 
-  .composer-actions > .send-button {
-    grid-column: 1;
+  .composer-actions > .composer-action-split,
+  .composer-actions .composer-action-primary {
+    min-width: 0;
+  }
+
+  .composer-actions .composer-action-primary,
+  .composer-actions > button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -10612,11 +10627,6 @@ textarea {
 
   .composer-row {
     align-items: stretch;
-  }
-
-  .composer-actions {
-    display: grid;
-    grid-template-columns: 1fr;
   }
 
   .composer-actions > .composer-stop-button,

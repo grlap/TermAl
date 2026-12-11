@@ -6,9 +6,65 @@ import type {
   AdoptSessionsOptions,
   AdoptStateOptions,
 } from "./app-live-state-types";
+import { queuedPromptCanRun } from "./queued-prompt-runnable";
+import type { PromptDeliveryView, Session, StateSessionSummary } from "./types";
+
+// Only a mounted queue notice knows whether an ambiguous receipt is live or
+// silent history, and when its reading interval has finished.
+type AmbiguousNoticeReader = (sessionId: string, receipt: PromptDeliveryView, queued: boolean) => boolean;
+const ambiguousNoticeReaders = new Set<AmbiguousNoticeReader>();
+
+export function registerAmbiguousNoticeReader(reader: AmbiguousNoticeReader) {
+  ambiguousNoticeReaders.add(reader);
+  return () => { ambiguousNoticeReaders.delete(reader); };
+}
+
+export function needsQueueReceipt(session: Session | undefined): boolean {
+  if (!session?.promptDeliveries?.length) return false;
+  const queue = session.pendingPrompts ?? [];
+  const head = queue.find(prompt =>
+    !prompt.localOnly && queuedPromptCanRun(prompt.id, session.promptDeliveries));
+  const queuedIds = new Set(queue.map(prompt => prompt.id));
+  return session.promptDeliveries.some(receipt => {
+    const queued = queuedIds.has(receipt.promptId);
+    if (receipt.disposition === "ambiguous") {
+      for (const reader of ambiguousNoticeReaders) {
+        if (reader(session.id, receipt, queued)) return true;
+      }
+    }
+    // Promotion can remove the prompt before the provider acknowledges it.
+    return receipt.disposition === "handingOff" ||
+      (receipt.disposition === "pending" && (receipt.promptId === head?.id || !queued));
+  });
+}
+
+export function queueHydrationAfterSummary(
+  previous: Session | undefined,
+  summary: StateSessionSummary,
+): SessionHydrationOptions | undefined {
+  if (!previous || summary.sessionMutationStamp == null ||
+      previous.sessionMutationStamp === summary.sessionMutationStamp) return;
+
+  // Promotion removes the head before the provider acknowledges delivery.
+  // Later summaries can change its receipt without changing the queue or body.
+  const sameBody = summary.bodySeq != null && summary.bodySeq === previous.bodySeq &&
+    summary.bodySeqEpoch != null && summary.bodySeqEpoch === previous.bodySeqEpoch;
+  const stampAdvanced = previous.sessionMutationStamp != null && summary.sessionMutationStamp > previous.sessionMutationStamp;
+  if (stampAdvanced && sameBody && summary.queueProjectionHash != null && needsQueueReceipt(previous)) {
+    return { queueAfterCurrent: true, forceTailRepair: true, refreshQueueReceipt: true };
+  }
+
+  const queueChanged = summary.queueProjectionHash == null
+    ? !!previous.pendingPrompts?.length || previous.queuePaused !== summary.queuePaused
+    : previous.queueProjectionHash !== summary.queueProjectionHash;
+  if (queueChanged) return { queueAfterCurrent: true };
+}
+
 export type SessionHydrationOptions = {
   allowDivergentTextRepairAfterNewerRevision?: boolean;
   forceTailRepair?: boolean;
+  /** The summary omitted a changed receipt. A certified transcript cannot satisfy this read. */
+  refreshQueueReceipt?: boolean;
   ownerTailRead?: boolean;
   queueAfterCurrent?: boolean;
   /** Sent by the periodic backstop; every other tail read is new demand. */

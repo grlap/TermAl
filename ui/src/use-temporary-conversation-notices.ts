@@ -5,9 +5,9 @@ const SHOW_DELAY_MS = 5000;
 const MINIMUM_VISIBLE_MS = 4000;
 
 type Visibility<T> = { observation: object } & (
-  | { phase: "pending" }
+  | { phase: "pending"; lastValue: T }
   // The show delay elapsed; a visible row may still be waiting for space.
-  | { phase: "ready" }
+  | { phase: "ready"; lastValue: T }
   | { phase: "holding"; lastValue: T }
   // The minimum hold elapsed; release when the active status disappears.
   | { phase: "visible" }
@@ -19,7 +19,13 @@ type NoticeTimer = { id: number; observation: object; phase: "pending" | "holdin
 // independent of changing labels, progress details, or snapshot identity.
 export function useTemporaryConversationNotices<T>(
   active: ReadonlyMap<string, T>,
-  { canDisplay = true, limit = Infinity }: { canDisplay?: boolean; limit?: number } = {},
+  { canDisplay = true, limit = Infinity, minimumVisibleMs, requirePresentation = false, retainUntilPresented }: {
+    canDisplay?: boolean;
+    limit?: number;
+    minimumVisibleMs?: number;
+    requirePresentation?: boolean;
+    retainUntilPresented?: (value: T) => boolean;
+  } = {},
 ) {
   const [visibility, setVisibility] = useState<ReadonlyMap<string, Visibility<T>>>(
     () => new Map(),
@@ -32,12 +38,12 @@ export function useTemporaryConversationNotices<T>(
       if (notices.size >= limit) break;
       if (entry.phase !== "pending" && active.has(key)) {
         notices.set(key, active.get(key)!);
-      } else if (entry.phase === "holding") {
+      } else if (entry.phase === "holding" || (entry.phase === "ready" && retainUntilPresented?.(entry.lastValue))) {
         notices.set(key, entry.lastValue);
       }
     }
     return notices;
-  }, [active, canDisplay, limit, visibility]);
+  }, [active, canDisplay, limit, retainUntilPresented, visibility]);
 
   useLayoutEffect(() => {
     const scheduled = timers.current;
@@ -60,15 +66,17 @@ export function useTemporaryConversationNotices<T>(
       }
     }
 
-    function schedule(key: string, observation: object, phase: NoticeTimer["phase"]) {
+    function schedule(key: string, observation: object, phase: NoticeTimer["phase"], duration: number) {
       if (scheduled.has(key)) return;
       const id = window.setTimeout(() => {
         setVisibility(previous => {
           const entry = previous.get(key);
           if (entry?.observation !== observation || entry.phase !== phase) return previous;
-          return new Map(previous).set(key, { observation, phase: phase === "pending" ? "ready" : "visible" });
+          return new Map(previous).set(key, entry.phase === "pending"
+            ? { observation, phase: "ready", lastValue: entry.lastValue }
+            : { observation, phase: "visible" });
         });
-      }, phase === "pending" ? SHOW_DELAY_MS : MINIMUM_VISIBLE_MS);
+      }, duration);
       // Keep ownership until React applies the callback's transition. An
       // intervening synchronous snapshot must not arm this timer a second time.
       scheduled.set(key, { id, observation, phase });
@@ -76,26 +84,26 @@ export function useTemporaryConversationNotices<T>(
 
     for (const [key, entry] of visibility) {
       const isActive = active.has(key);
-      if (!isActive && entry.phase !== "holding") {
+      if (!isActive && entry.phase !== "holding" && !(entry.phase === "ready" && retainUntilPresented?.(entry.lastValue))) {
         transitions.set(key, null);
         continue;
       }
 
       if (entry.phase === "pending") {
-        schedule(key, entry.observation, "pending");
-      } else if (entry.phase === "ready" && displayed.has(key)) {
+        schedule(key, entry.observation, "pending", SHOW_DELAY_MS);
+      } else if (entry.phase === "ready" && displayed.has(key) && !requirePresentation) {
         // Only a notice with a visible row in this commit begins its hold.
-        transitions.set(key, { ...entry, phase: "holding", lastValue: active.get(key)! });
+        transitions.set(key, { ...entry, phase: "holding", lastValue: displayed.get(key)! });
       } else if (entry.phase === "holding") {
-        schedule(key, entry.observation, "holding");
+        schedule(key, entry.observation, "holding", minimumVisibleMs ?? MINIMUM_VISIBLE_MS);
         if (isActive && entry.lastValue !== active.get(key)) {
           transitions.set(key, { ...entry, lastValue: active.get(key)! });
         }
       }
     }
 
-    for (const key of active.keys()) {
-      if (!visibility.has(key)) transitions.set(key, { phase: "pending", observation: {} });
+    for (const [key, value] of active) {
+      if (!visibility.has(key)) transitions.set(key, { phase: "pending", observation: {}, lastValue: value });
     }
     if (transitions.size > 0) {
       setVisibility(previous => {
@@ -113,18 +121,33 @@ export function useTemporaryConversationNotices<T>(
         return next;
       });
     }
-  }, [active, displayed, visibility]);
+  }, [active, displayed, minimumVisibleMs, requirePresentation, retainUntilPresented, visibility]);
+
+  // A scrollable list can mount rows outside its viewport. Capture this
+  // observation so a late notification cannot start a subsequent attempt.
+  function onFirstPresentation(key: string) {
+    const entry = visibility.get(key);
+    const value = displayed.get(key);
+    if (entry?.phase !== "ready" || value === undefined) return;
+    return () => setVisibility(previous => previous.get(key) === entry
+      ? new Map(previous).set(key, { ...entry, phase: "holding", lastValue: value })
+      : previous);
+  }
 
   // Explicit dismissal releases the visual hold. Active state still follows
   // the backend's ordinary removal path.
   const releaseHold = useCallback((key: string) => {
     setVisibility(previous => {
       const entry = previous.get(key);
-      return entry?.phase === "holding"
+      return entry?.phase === "holding" || entry?.phase === "ready"
         ? new Map(previous).set(key, { observation: entry.observation, phase: "visible" })
         : previous;
     });
   }, []);
 
-  return { displayed, releaseHold };
+  function hasFinishedReadingInterval(key: string) {
+    return visibility.get(key)?.phase === "visible";
+  }
+
+  return { displayed, releaseHold, onFirstPresentation, hasFinishedReadingInterval };
 }

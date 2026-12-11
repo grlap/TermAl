@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor, within } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionPaneView } from "./SessionPaneView";
@@ -72,7 +72,7 @@ vi.mock("./panels/AgentSessionPanel", async () => {
         </div>
       );
     },
-    AgentSessionPanelFooter: () => <div data-testid="agent-session-footer" />,
+    AgentSessionPanelFooter: ({ queueStatus }: { queueStatus?: ReactNode }) => <footer data-testid="agent-session-footer">{queueStatus}</footer>,
   };
 });
 
@@ -243,6 +243,26 @@ describe("SessionPaneView session-store synchronization", () => {
     })} />);
     expect(within(rendered.container).queryByRole("button", { name: "Open session Engram::Merger" })).toBeNull();
     expect(rendered.container.querySelector(".message-meta-author")).toHaveTextContent(target.name);
+  });
+
+  it("keeps queue feedback outside the transcript when a stopped session receives a new prompt", () => {
+    vi.useFakeTimers();
+    const session = makeSession({ status: "idle", queuePaused: true, preview: "Turn stopped by user." });
+    const publish = (next: Session) => act(() =>
+      upsertSessionStoreSession({ session: next, committedDraft: "", draftAttachments: [] }));
+    publish(session);
+    const view = renderSessionPaneView(session);
+    const transcript = within(view.container).getByLabelText("Session transcript");
+    const prompt = { id: "local-prompt", timestamp: "10:01", text: "Next command" };
+    publish({ ...session, pendingPrompts: [{ ...prompt, localOnly: true }] });
+    expect(view.queryByRole("button", { name: "Resume queued prompts" })).toBeNull();
+    publish({ ...session, pendingPrompts: [prompt] });
+    expect(transcript).not.toContainElement(view.getByRole("button", { name: "Resume queued prompts" }));
+    publish({ ...session, pendingPrompts: [prompt],
+      promptDeliveries: [{ promptId: prompt.id, attempt: 1, disposition: "ambiguous" }] });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(transcript).not.toContainElement(view.getByText("Delivery outcome unknown"));
+    expect(view.getByRole("button", { name: "Dismiss" })).toBeEnabled();
   });
 
   it("passes local sending, stopping and delegation waits to the trailing slot", () => {

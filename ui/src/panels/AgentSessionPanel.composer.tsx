@@ -1444,7 +1444,7 @@ export const SessionComposer = memo(function SessionComposer({
     );
 
   return (
-    <footer className="composer">
+    <>
       {codexAccountAction && (
         <CodexAccountDialog
           initialAction={codexAccountAction}
@@ -1770,7 +1770,7 @@ export const SessionComposer = memo(function SessionComposer({
           )}
         </div>
       ) : null}
-    </footer>
+    </>
   );
 }, (previous, next) =>
   previous.paneId === next.paneId &&
