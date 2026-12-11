@@ -13,12 +13,12 @@ use crate::codex::home::prepare_codex_home_from;
 use crate::codex::home::{
     CodexHomeAuth, prepare_codex_home, resolve_termal_codex_home, validate_managed_codex_home_path,
 };
+use crate::codex::owned_server::{CodexServerOwnership, OwnedCodexServerLaunch};
 use crate::codex::runtime_process::start_codex_runtime_process;
+use crate::codex::shared_profile::{SharedCodexProfile, shared_codex_read_only_sandbox_path};
 use crate::engram_mcp_config::apply_agent_process_env;
 use crate::host::command::Command;
-use crate::owned_codex_server::{CodexServerOwnership, OwnedCodexServerLaunch};
 use crate::session::{CodexRuntimeHandle, SharedCodexRuntime, SharedCodexSessionHandle};
-use crate::shared_codex_profile::{SharedCodexProfile, shared_codex_read_only_sandbox_path};
 use crate::state::AppState;
 use anyhow::{Result, anyhow, bail};
 #[cfg(test)]
@@ -238,7 +238,7 @@ fn codex_app_server_command(
         // read-only sandbox can start; delegated workspace-write threads also
         // select this process environment. Their sandbox and approval policy
         // still travel per thread. The Codex executable itself was resolved
-        // above, before PATH changes; see `shared_codex_profile.rs`.
+        // above, before PATH changes; see `shared_profile.rs`.
         let path = shared_codex_read_only_sandbox_path().ok_or_else(|| {
             anyhow!("cannot build the PATH for the sandbox-compatible Codex app-server")
         })?;

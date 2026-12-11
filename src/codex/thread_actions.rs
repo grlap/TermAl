@@ -43,6 +43,7 @@ use crate::codex::delegation_release::{
     CODEX_THREAD_RECONCILIATION_TIMEOUT, CodexDelegationRelease, CodexReleaseOutcome,
     CodexRestoreOwner,
 };
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::messages::{
     codex_thread_messages_from_json, push_session_markdown_note_on_record,
     replace_session_messages_on_record,
@@ -52,7 +53,6 @@ use crate::runtime::{CodexResponseError, codex_fast_service_tier};
 use crate::session::{
     record_has_archived_codex_thread, set_record_codex_thread_state, set_record_external_session_id,
 };
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{
     AppState, codex_approval_policy_from_json_value, codex_reasoning_effort_from_json_value,
     codex_sandbox_mode_from_json_value, default_forked_codex_session_name,

@@ -1,9 +1,10 @@
 // Owns terminal shared-Codex child resource release and the off-lock barrier
 // before follow-up. Does not kill shared processes, sweep historical sessions,
 // or change Claude/ACP cleanup; a child's own app-server it ends only when the
-// release cannot run (`owned_codex_server.rs`). The reservation is installed with the terminal
+// release cannot run (`owned_server.rs`). The reservation is installed with the terminal
 // state; only its post-commit ticket may enqueue the external side effect.
 
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::delegations::{DetachedDelegationChildRuntime, delegation_is_terminal};
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::runtime::{CodexResponseError, CodexRuntimeCommand};
@@ -11,7 +12,6 @@ use crate::session::{
     SessionRuntime, SharedCodexRuntime, SharedCodexSessionHandle, record_has_archived_codex_thread,
     set_record_codex_thread_state,
 };
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::wire::{Agent, ApiError, CodexThreadState, DelegationRecord, DelegationStatus};
 use anyhow::Result;

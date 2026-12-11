@@ -1247,11 +1247,14 @@ mod acp;
 use acp::*;
 mod codex;
 #[cfg(test)]
+use codex::owned_server::*;
+#[cfg(test)]
+use codex::repl::*;
+#[cfg(test)]
+use codex::shared_profile::*;
+#[cfg(test)]
 use codex::*;
 use codex::{codex_account_action, get_codex_token_usage_diagnostics};
-mod owned_codex_server;
-#[cfg(test)]
-use owned_codex_server::*;
 
 mod turn;
 #[cfg(test)]
@@ -1262,11 +1265,6 @@ use project_environment::*;
 mod sse_broadcast;
 #[cfg(test)]
 use sse_broadcast::*;
-mod shared_codex_mgr;
-
-mod shared_codex_profile;
-#[cfg(test)]
-use shared_codex_profile::*;
 mod workspace_queries;
 #[cfg(test)]
 use workspace_queries::*;
@@ -1314,9 +1312,6 @@ use recorders::*;
 mod claude;
 #[cfg(test)]
 use claude::*;
-mod repl_codex;
-#[cfg(test)]
-use repl_codex::*;
 mod api;
 use api::*;
 mod http_write_chunks;

@@ -13,10 +13,10 @@
 // Extracted from state.rs into its own module so state.rs
 // stays focused on the core state model.
 
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
 use crate::messages::session_message_count;
 use crate::session::{set_record_codex_thread_state, set_record_external_session_id};
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{SessionRecord, is_delegated_child_bootstrap_title};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{

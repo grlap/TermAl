@@ -11,7 +11,7 @@
 // when TermAl ends the delegation's server and when TermAl itself exits. Also
 // owns the TermAl side of the launch: the keeper command and the pipe.
 //
-// Does not own when a server ends (`owned_codex_server.rs`), nor the JSON-RPC
+// Does not own when a server ends (`owned_server.rs`), nor the JSON-RPC
 // wire (the module's other files): the app-server inherits the keeper's
 // stdio, so TermAl talks to it exactly as before. Windows keeps its
 // kill-on-close job and other Unix hosts end only the server. The keeper

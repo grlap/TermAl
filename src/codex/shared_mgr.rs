@@ -22,7 +22,7 @@
 // `src/turn/turn_lifecycle.rs`).
 //
 // Profiles. On Windows, read-only sessions and delegated workspace-write
-// threads each have a separate app-server (`src/shared_codex_profile.rs`).
+// threads each have a separate app-server (`src/codex/shared_profile.rs`).
 // Everything above holds per profile; an exit leaves other profiles alone.
 //
 // Mutex pattern. Each profile's slot lives in `Arc<Mutex<Option<_>>>`
@@ -46,17 +46,17 @@
 // action helper here (`resolve_codex_thread_action_context`) is the
 // shared prologue for the operations in `src/codex/thread_actions.rs`.
 
-use crate::codex::spawn_shared_codex_runtime;
-use crate::owned_codex_server::{
+use crate::codex::owned_server::{
     CodexServerOwnership, owned_codex_server_profile, owned_codex_server_stdout_silence,
 };
+use crate::codex::shared_profile::SharedCodexProfile;
+use crate::codex::spawn_shared_codex_runtime;
 use crate::prompt_queue::session_has_runnable_queued_prompt;
 use crate::runtime::{CodexResponseError, CodexRuntimeCommand};
 use crate::session::{
     CodexThreadActionContext, RuntimeToken, SessionRuntime, SharedCodexRuntime,
     normalized_codex_thread_state,
 };
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::AppState;
 use crate::wire::{Agent, ApiError, SessionStatus};
 use anyhow::{Context, Result};
@@ -76,7 +76,7 @@ impl AppState {
     /// exits, [`Self::clear_shared_codex_runtime_if_matches`] zeros this
     /// slot so the next caller triggers a fresh spawn.
     ///
-    /// Each profile has a slot of its own (`shared_codex_profile.rs`); a
+    /// Each profile has a slot of its own (`shared_profile.rs`); a
     /// session uses the one its sandbox mode needs.
     pub(crate) fn shared_codex_runtime_for(
         &self,

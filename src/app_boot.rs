@@ -42,6 +42,7 @@
 
 use crate::acceptance::ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY;
 use crate::capture_lifetime::CaptureLifetime;
+use crate::codex::owned_server::OwnedCodexServerRegistry;
 use crate::codex::{
     DiscoveredCodexThreads, collect_codex_discovery_scopes, discover_codex_threads,
 };
@@ -64,7 +65,6 @@ use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
 use crate::host;
 use crate::mailboxes::{MAILBOX_WRITER_ADMISSION_TIMEOUT, MailboxStore};
-use crate::owned_codex_server::OwnedCodexServerRegistry;
 #[cfg(test)]
 use crate::persist::PersistObservedTick;
 use crate::persist::PersistTickTimings;

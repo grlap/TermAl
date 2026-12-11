@@ -11,6 +11,10 @@ agent integration only needs one normalization layer.
 */
 
 use crate::MAX_IMAGE_ATTACHMENT_BYTES;
+use crate::codex::repl::{
+    ReplCodexSessionState, pump_repl_codex_turn, remember_repl_codex_thread_id,
+    send_repl_codex_json_rpc_request, shutdown_repl_codex_process, spawn_repl_codex_stdout_reader,
+};
 use crate::codex::{
     CODEX_MODEL_DISCOVERY_TIMEOUT, codex_command, codex_initialize_params,
     prepare_termal_codex_home, read_codex_model_options,
@@ -19,10 +23,6 @@ use crate::federation_registry::FederationSettings;
 use crate::gemini::default_gemini_effort_preference;
 use crate::opencode::normalize_opencode_model;
 use crate::recorders::TurnRecorder;
-use crate::repl_codex::{
-    ReplCodexSessionState, pump_repl_codex_turn, remember_repl_codex_thread_id,
-    send_repl_codex_json_rpc_request, shutdown_repl_codex_process, spawn_repl_codex_stdout_reader,
-};
 use crate::runtime::{
     PromptImageAttachment, TurnConfig, codex_fast_service_tier_value, codex_sandbox_policy_value,
     json_rpc_notification_message, unresolved_codex_fast_error, write_codex_json_rpc_message,

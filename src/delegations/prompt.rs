@@ -198,7 +198,7 @@ fn delegation_prompt_write_policy(write_policy: &DelegationWritePolicy) -> Strin
 /// A read-only Codex child runs in Codex's read-only sandbox on every
 /// platform. On Windows that sandbox cannot start the Store-packaged
 /// PowerShell 7, so a read-only session runs on an app-server of its own
-/// whose shell is Windows PowerShell 5.1 (`shared_codex_profile.rs`).
+/// whose shell is Windows PowerShell 5.1 (`codex/shared_profile.rs`).
 fn delegation_codex_sandbox_mode(write_policy: &DelegationWritePolicy) -> CodexSandboxMode {
     match write_policy {
         DelegationWritePolicy::ReadOnly => CodexSandboxMode::ReadOnly,

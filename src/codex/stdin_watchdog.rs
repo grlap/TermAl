@@ -4,7 +4,7 @@
 // budget. New file, split from codex.rs.
 
 use crate::codex::events::shared_codex_trace_enabled;
-use crate::owned_codex_server::{end_owned_codex_server, is_unfinished_owned_codex_server};
+use crate::codex::owned_server::{end_owned_codex_server, is_unfinished_owned_codex_server};
 use crate::runtime::CodexRuntimeCommand;
 use crate::session::kill_child_process;
 use crate::state::AppState;

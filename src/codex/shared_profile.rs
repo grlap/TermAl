@@ -13,8 +13,8 @@
 // Root workspace-write sessions keep the default process, and existing threads
 // keep their home.
 //
-// Does not own: the runtime slots and their lifecycle (shared_codex_mgr.rs),
-// spawning the process (codex/spawn.rs), or the sandbox mode a delegation child
+// Does not own: the runtime slots and their lifecycle (shared_mgr.rs),
+// spawning the process (spawn.rs), or the sandbox mode a delegation child
 // is given (delegations/prompt.rs). New file.
 
 use crate::state::SessionRecord;

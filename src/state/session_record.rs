@@ -9,6 +9,7 @@
 use crate::acceptance::{EngramNamedRootContinuation, EngramNamedRootSettledKey};
 use crate::api::WorkspaceFileChangeKind;
 use crate::claude::{ClaudeOutstandingWork, UnassignedClaudeObservation, UnmediatedClaudeTurn};
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
 use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::engram_host_adapter::{
@@ -41,7 +42,6 @@ use crate::session::{
     DeferredStopCallback, QueuedPromptRecord, RuntimeToken, SessionBodySequence,
     SessionRestartRecovery, SessionRuntime, sync_pending_prompts,
 };
-use crate::shared_codex_profile::SharedCodexProfile;
 #[cfg(doc)]
 use crate::state::inner::StateInner;
 use crate::state::stop::{RuntimeStopOwner, RuntimeStopOwnerKind};
@@ -151,7 +151,7 @@ pub(crate) struct SessionRecord {
     /// The app-server profile whose Codex home holds this session's thread,
     /// fixed when the session attaches to an app-server before it has a
     /// thread. `None` for a thread created before profiles existed, which
-    /// lives in the default home. See `shared_codex_profile.rs`.
+    /// lives in the default home. See `codex/shared_profile.rs`.
     pub(crate) codex_thread_profile: Option<SharedCodexProfile>,
     /// The Codex account generation this thread was saved under
     /// (`codex::account`). `None` for a thread saved before generations

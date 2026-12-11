@@ -6,6 +6,7 @@
 
 use crate::app_boot::PersistSettlementLifetime;
 use crate::capture_lifetime::CaptureLifetime;
+use crate::codex::owned_server::OwnedCodexServerRegistry;
 use crate::codex::{CodexAccountControl, CodexTokenUsageDiagnostics};
 use crate::coordination::board::CoordinationBoardStore;
 #[cfg(test)]
@@ -15,7 +16,6 @@ use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
 use crate::host;
 use crate::mailboxes::MailboxStore;
-use crate::owned_codex_server::OwnedCodexServerRegistry;
 use crate::persist::PersistObserver;
 use crate::prompt_queue::RuntimeRetrySlots;
 use crate::remote::RemoteRegistry;
@@ -172,7 +172,7 @@ pub(crate) struct AppState {
     /// not retire read-only reviewers or default-profile root threads.
     pub(crate) shared_codex_workspace_write_runtime: Arc<Mutex<Option<SharedCodexRuntime>>>,
     /// Delegation-owned app-servers by runtime id, with the profile whose
-    /// Codex home they use (`owned_codex_server.rs`).
+    /// Codex home they use (`codex/owned_server.rs`).
     pub(crate) owned_codex_servers: OwnedCodexServerRegistry,
     pub(crate) codex_account: Arc<CodexAccountControl>,
     /// Bounded in-memory per-turn Codex token-usage diagnostics. Kept outside

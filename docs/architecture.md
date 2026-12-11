@@ -1677,8 +1677,8 @@ termal/
 |   |                        # fork/archive/unarchive/compact/rollback Codex thread;
 |   |                        # scan Codex home for pre-existing threads;
 |   |                        # validation helpers for Codex payloads
-|   |-- shared_codex_mgr.rs  # shared Codex app-server lifecycle + exit cascade
-|   |-- repl_codex.rs        # REPL-mode Codex driver
+|   |   |-- shared_mgr.rs    # shared Codex app-server lifecycle + exit cascade
+|   |   |-- repl.rs          # REPL-mode Codex driver
 |   |-- acp/                 # ACP (Cursor / Gemini / OpenCode / Kimi) protocol driver
 |   |-- gemini.rs            # Gemini-specific dotenv + GEMINI_CLI_SYSTEM_SETTINGS setup
 |   |-- opencode.rs          # OpenCode executable resolution + bounded readiness diagnostics

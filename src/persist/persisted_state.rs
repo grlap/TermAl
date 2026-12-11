@@ -20,6 +20,7 @@ use crate::acceptance::{
     EngramEvaluationCheckpoint, EngramNamedRootContinuation, EngramNamedRootSettledKey,
 };
 use crate::claude::ClaudeOutstandingWork;
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::codex::{CodexTerminalArchive, restore_codex_terminal_archive_barrier};
 use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination::instructions::SessionRoleNoticeState;
@@ -84,7 +85,6 @@ use crate::session::{
     QueuedPromptRecord, SessionBodySequence, SessionRestartRecovery, SessionRuntime,
     sync_codex_thread_state, sync_pending_prompts,
 };
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{
     AppState, DurableGeminiConversation, EngramProjectResetFences, SessionRecord, StateInner,
     StateProjectionCache, next_state_lock_epoch, validate_persisted_remote_configs,

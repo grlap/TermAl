@@ -1,23 +1,23 @@
 // Owns a delegation's dedicated Codex app-server as a process tree: how it is
 // launched so that the tree stays addressable (Linux: under a keeper, a child
-// subreaper that ends the tree, see `codex/keeper.rs`; other Unix: a session
+// subreaper that ends the tree, see `keeper.rs`; other Unix: a session
 // of its own; Windows: a kill-on-close job), the registry that lets runtime
 // lookups recognise it, the Codex home its launches reuse, and ending the
 // whole tree, on a cleanup worker, once the last handle to the server drops
 // or a release that could not run ends it explicitly.
 //
 // Does not own the shared per-profile app-servers, which serve many sessions
-// and keep their own lifetime, nor the JSON-RPC wire, which `codex/` runs
-// for both kinds of server. Ending signals only the process TermAl started;
-// on Linux the keeper signals only its own children.
+// and keep their own lifetime, nor the JSON-RPC wire, which the rest of
+// `codex/` runs for both kinds of server. Ending signals only the process
+// TermAl started; on Linux the keeper signals only its own children.
 
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::host::command::Command;
 use crate::session::SharedCodexStdoutActivityState;
 #[cfg(not(target_os = "linux"))]
 use crate::session::kill_child_process;
 #[cfg(target_os = "linux")]
 use crate::session::wait_for_shared_child_exit_timeout;
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::{AppState, SessionRecord};
 #[cfg(target_os = "linux")]
 use anyhow::bail;

@@ -15,6 +15,9 @@ use crate::codex::events::handle_shared_codex_app_server_message;
 use crate::codex::home::{
     format_runtime_stderr_prefix, runtime_stderr_timestamp, should_forward_runtime_stderr_line,
 };
+use crate::codex::owned_server::{
+    OwnedCodexServer, OwnedCodexServerLaunch, owned_codex_server_exited,
+};
 use crate::codex::prompt::{
     handle_shared_codex_prompt_command, handle_shared_codex_prompt_command_result,
 };
@@ -24,6 +27,7 @@ use crate::codex::rpc::{
     send_codex_json_rpc_request, shared_codex_runtime_command_error_detail,
     start_codex_json_rpc_request_with_id, wait_for_codex_json_rpc_response,
 };
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::codex::start_turn::{
     handle_shared_codex_start_turn, handle_shared_codex_start_turn_inner,
 };
@@ -38,9 +42,6 @@ use crate::codex::turn_cleanup::{
 };
 use crate::codex::turn_started::SHARED_CODEX_TURN_STARTED_WATCHDOG;
 use crate::host::command::Command;
-use crate::owned_codex_server::{
-    OwnedCodexServer, OwnedCodexServerLaunch, owned_codex_server_exited,
-};
 use crate::runtime::process_tree::{DedicatedRuntimeChild, spawn_dedicated_runtime};
 use crate::runtime::{
     CodexPendingRequestMap, CodexResponseError, CodexRuntimeCommand,
@@ -51,7 +52,6 @@ use crate::runtime::{
 use crate::session::{
     RuntimeToken, SharedCodexRuntime, SharedCodexStdoutActivityState, kill_child_process,
 };
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::AppState;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};

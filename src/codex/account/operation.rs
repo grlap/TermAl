@@ -8,13 +8,13 @@ use crate::codex::home::resolve_source_codex_home_dir;
 use crate::codex::home::{
     managed_codex_home_has_grant, reconcile_managed_codex_home, validate_managed_codex_homes,
 };
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::codex::{codex_profile_home, spawn_codex_account_runtime};
 #[cfg(test)]
 use crate::session::RefusedKillWaitRanOut;
 #[cfg(test)]
 use crate::session::TEST_PHASE_DEADLOCK_GUARD;
 use crate::session::{SharedCodexRuntime, wait_for_shared_child_exit_timeout};
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

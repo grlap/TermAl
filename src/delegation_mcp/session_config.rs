@@ -349,7 +349,7 @@ impl AppState {
         // TermAl-owned servers alone, and no tracker descriptor even if a
         // caller passes one. This withholds the tracker's MCP tools; the
         // tracker's CLI in the child's shell is held by Codex's read-only
-        // sandbox, which an evaluator runs in (`shared_codex_profile.rs`).
+        // sandbox, which an evaluator runs in (`codex/shared_profile.rs`).
         let acceptance_evaluator = self.session_is_acceptance_evaluator_child(parent_session_id);
         let (read_only_child, session_role) = {
             let inner = self.inner.lock().expect("state mutex poisoned");

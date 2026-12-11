@@ -4,8 +4,8 @@
 // plain `termal codex`, this module runs one turn at a time against a
 // per-session Codex app-server subprocess and prints transcript events
 // to stdout. It is the single-shot counterpart to the shared-Codex
-// runtime in src/codex/ (which multiplexes N concurrent sessions over
-// one long-lived helper for server mode).
+// runtime beside it in src/codex/ (which multiplexes N concurrent sessions
+// over one long-lived helper for server mode).
 //
 // Covers: `ReplCodexSessionState`, `DynTurnRecorderRef`, the stdout-reader
 // thread, JSON-RPC request plumbing, the main pump loop, message + global

@@ -17,12 +17,13 @@
 // can stay focused on the StateInner state model and its impls.
 
 use crate::acp::{ACP_CANCEL_GRACE, wait_for_acp_turn_settle};
+use crate::codex::owned_server::OwnedCodexServer;
+use crate::codex::shared_profile::SharedCodexProfile;
 use crate::codex::{find_command_on_path, trace_shared_codex_event};
 use crate::gemini::{gemini_acp_command, resolve_gemini_executable};
 use crate::host::command::Command;
 use crate::kimi::{kimi_acp_command, resolve_kimi_executable};
 use crate::opencode::{opencode_command, resolve_opencode_executable};
-use crate::owned_codex_server::OwnedCodexServer;
 use crate::prompt_queue::DeferredTurnHandoff;
 #[cfg(windows)]
 use crate::runtime::process_tree::RuntimeProcessTree;
@@ -32,7 +33,6 @@ use crate::runtime::{
 };
 #[cfg(test)]
 use crate::session::lifecycle::TEST_PHASE_DEADLOCK_GUARD;
-use crate::shared_codex_profile::SharedCodexProfile;
 use crate::wire::{
     Agent, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, CodexThreadState,
     SessionModelOption,
@@ -134,7 +134,7 @@ pub(crate) struct SharedCodexRuntime {
     pub(crate) thread_sessions: SharedCodexThreadMap,
     pub(crate) stdout_activity: SharedCodexStdoutActivityState,
     /// `Some` only for a delegation's dedicated app-server: dropping the last
-    /// clone ends that server's whole process tree (`owned_codex_server.rs`).
+    /// clone ends that server's whole process tree (`codex/owned_server.rs`).
     pub(crate) owner: Option<Arc<OwnedCodexServer>>,
 }
 

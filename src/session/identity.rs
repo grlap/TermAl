@@ -18,7 +18,7 @@
 // and finish.
 //
 // Codex thread state. When the shared Codex runtime (see
-// `shared_codex_mgr.rs`) pushes a `thread/started` or `thread/resumed`
+// `codex/shared_mgr.rs`) pushes a `thread/started` or `thread/resumed`
 // notification, `set_codex_thread_state_if_runtime_matches` stamps
 // the per-session `codex_thread_state` so the UI's thread indicator
 // updates in sync with the external id.
@@ -517,7 +517,7 @@ impl AppState {
     /// notifications. The `_if_runtime_matches` guard ensures a
     /// stale notification from a prior app-server cannot overwrite
     /// the thread state owned by the current runtime (see
-    /// `shared_codex_mgr.rs` for why the shared runtime can be
+    /// `codex/shared_mgr.rs` for why the shared runtime can be
     /// replaced mid-flight).
     pub(crate) fn set_codex_thread_state_if_runtime_matches(
         &self,

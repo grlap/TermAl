@@ -6,15 +6,20 @@
 // Around the runtime: handling the app-server's messages, the JSON-RPC
 // request plumbing, routing a user's answers back, thread discovery,
 // recovery and actions, the reviewer MCP gate, a delegation's keeper and
-// release, and the account operation. Does not own the protocol and
-// session-state types (runtime/mod.rs, session/runtime.rs), the slot that holds
-// a profile's shared runtime (shared_codex_mgr.rs) or a delegation's own
-// server (owned_codex_server.rs).
+// release, the account operation, the slot that holds a profile's shared
+// runtime, a profile's spawn settings, a delegation's own server, and the
+// REPL driver. Does not own the protocol and session-state types
+// (runtime/mod.rs, session/runtime.rs).
 //
 // This file is the module's parent: it declares the child modules, one per
 // area, and re-exports what the rest of termal names. The first eleven
-// children below are split from the former single codex.rs. The others were
-// files beside it, named codex_*.rs, and the directory codex_account/.
+// children below are split from the former single codex.rs. The next were
+// files beside it, named codex_*.rs, and the directory codex_account/. The
+// last four were files at the top of src/: shared_codex_mgr.rs,
+// shared_codex_profile.rs, owned_codex_server.rs and repl_codex.rs. None of
+// those four is re-exported here. The items of three are named by path, as
+// codex::<child>::item, and in tests also through the globs in main.rs;
+// shared_mgr holds only methods of AppState.
 //
 // Children:
 // - spawn: a session's runtime handle, and the command and Codex home an
@@ -78,6 +83,15 @@
 // - mcp: MCP server status for the composer's `/mcp` command.
 // - account: admission and public status of the local Codex account
 //   operation, with its routes and its wire.
+// - shared_mgr: the slot per profile that holds the shared app-server
+//   runtime: its lazy start and the fan-out when it exits.
+// - shared_profile: which profile a session runs under, the Codex home
+//   scope of each profile, and the PATH of a read-only-sandbox server.
+// - owned_server: a delegation's dedicated app-server as a process tree,
+//   its registry, and ending the server with what the platform can prove
+//   is its tree (on Unix hosts other than Linux, the server alone).
+// - repl: the blocking runtime behind `termal repl codex`, one turn at a
+//   time against a per-session app-server.
 
 mod account;
 mod app_requests;
@@ -94,13 +108,17 @@ mod keeper;
 mod launcher_output;
 mod mcp;
 mod notices;
+pub(crate) mod owned_server;
 mod prompt;
+pub(crate) mod repl;
 mod responses;
 mod reviewer_mcp;
 mod reviewer_mcp_lifecycle;
 mod rpc;
 mod runtime_process;
 mod setup_slot;
+pub(crate) mod shared_mgr;
+pub(crate) mod shared_profile;
 mod spawn;
 mod start_turn;
 mod stdin_watchdog;
