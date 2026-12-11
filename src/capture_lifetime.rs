@@ -3,7 +3,7 @@
 
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 #[cfg(windows)]
 use crate::windows_native;
 use anyhow::Result;

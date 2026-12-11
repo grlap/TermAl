@@ -5,7 +5,7 @@
 // New module; consolidates the private temp-root guards previously scattered
 // across state, mailbox, board-route, and agent-command tests.
 
-use super::*;
+use crate::*;
 
 /// Suffix of the sibling file that names the test which created a root.
 const TEST_TEMP_ROOT_OWNER_SUFFIX: &str = ".owner";

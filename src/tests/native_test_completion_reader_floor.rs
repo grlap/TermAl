@@ -19,7 +19,7 @@ use crate::persist::{
 };
 use crate::state::StateInner;
 use crate::test_run::TestRunRegistration;
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

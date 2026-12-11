@@ -23,7 +23,7 @@ use crate::persist::{
 #[cfg(test)]
 use crate::response_board::RESPONSE_BOARD_DEFAULT_TAB_ID;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 #[cfg(test)]
 use anyhow::Result;
 #[cfg(test)]

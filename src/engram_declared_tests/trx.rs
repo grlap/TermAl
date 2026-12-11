@@ -28,7 +28,7 @@ use crate::engram_turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY
 use crate::git::git_command;
 use crate::pinned_git_read::PinnedGitRead;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use anyhow::Result;
 use std::path::Path as FsPath;
 use std::time::Duration;

@@ -22,7 +22,7 @@ use crate::mailbox_relay::{
 use crate::persist::{
     sqlite_state_writer_issued_tickets, wait_for_sqlite_state_writer_issued_tickets,
 };
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use std::sync::mpsc;
 
 mod continuation_migration;

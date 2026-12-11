@@ -35,9 +35,9 @@ use crate::persist::{
 };
 use crate::remote_prompt::{remote_prompt_storage_schema_sql, validate_remote_prompt_journals};
 #[cfg(test)]
-use crate::test_temp_paths::test_temp_dir;
+use crate::test_support::temp_paths::test_temp_dir;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 #[cfg(test)]

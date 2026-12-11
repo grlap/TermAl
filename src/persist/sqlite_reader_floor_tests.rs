@@ -6,7 +6,7 @@ use super::*;
 use crate::engram_session_obligations::EngramSessionObligationLedger;
 use crate::persist::read_federation_persist_image;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use crate::turns::stamp_now;
 use crate::wire::Agent;
 use crate::wire::PendingPrompt;

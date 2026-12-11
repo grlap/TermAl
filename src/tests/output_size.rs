@@ -3,7 +3,7 @@ use super::*;
 use crate::host::lifecycle::{HostLifecycle, HostLifecycleRecord, host_lifecycle_classify};
 use crate::http_panic_context::{HostPanicTrace, HttpPanicContext};
 use crate::output_encoding::Json;
-use crate::test_temp_root::{TestTempRoot, TestTempRootDirectoryScope};
+use crate::test_support::temp_root::{TestTempRoot, TestTempRootDirectoryScope};
 use axum::Router;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::IntoResponse;

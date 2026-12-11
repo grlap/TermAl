@@ -8,7 +8,7 @@ use super::{
 };
 use crate::host::command::Command;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use crate::wire::{
     ApiError, GitStatusFile, GitStatusResponse, GitSubmoduleCheckout, GitSubmoduleFiles,
     GitSubmoduleStatus,

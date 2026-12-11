@@ -26,7 +26,7 @@ use crate::persist::{
 #[cfg(test)]
 use crate::state::StateInner;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 #[cfg(test)]
 use rusqlite::OptionalExtension;
 #[cfg(test)]

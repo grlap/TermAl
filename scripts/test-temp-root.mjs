@@ -23,14 +23,14 @@ const retiringDirName = "retiring";
 const retiringClaimPrefix = "retiring-";
 const retiringStagingPrefix = ".tmp-";
 // A Rust fixture root `<name>` names its creating test in `<name>.owner`
-// (src/test_temp_root.rs).
+// (src/test_support/temp_root.rs).
 const ownerSuffix = ".owner";
 const maxOwnerBytes = 512;
 const productName = "termal";
 const ownedOutsidePrefixes = ["termal-"];
 const staleAgeMs = 48 * 60 * 60 * 1000;
 const maxSweepRemovals = 64;
-// Matches WINDOWS_FIXTURE_DIRECTORY_BUDGET in src/test_temp_paths.rs.
+// Matches WINDOWS_FIXTURE_DIRECTORY_BUDGET in src/test_support/temp_paths.rs.
 export const WINDOWS_FIXTURE_DIRECTORY_BUDGET = 67;
 
 // Characters that could reshape a report line: C0 and C1 controls, DEL, and

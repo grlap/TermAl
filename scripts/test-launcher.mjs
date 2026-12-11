@@ -948,7 +948,7 @@ function cargoOutputEnvironment(env, name, platform = process.platform) {
 }
 
 // A run's Rust panics are recorded by the test binary itself
-// (src/test_panic_journal.rs) to this file in the run directory, outside
+// (src/test_support/panic_journal.rs) to this file in the run directory, outside
 // libtest's output capture. The record survives a test process abort, which
 // loses everything libtest had captured.
 export const PANIC_JOURNAL_ENV = "TERMAL_TEST_PANIC_JOURNAL";

@@ -1,6 +1,6 @@
 // Owns the launcher's side of the Rust panic journal: the environment it
 // gives a run's commands (RUST_BACKTRACE, and the journal path the test
-// binary's hook writes to, src/test_panic_journal.rs), and the summary lines
+// binary's hook writes to, src/test_support/panic_journal.rs), and the summary lines
 // it prints for a Rust stage that ended abnormally. Does not own the hook
 // itself, which the Rust regression in src/tests/test_panic_journal.rs
 // covers. New file, split from nothing.

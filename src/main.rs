@@ -1085,15 +1085,11 @@ use federation_runtime::start_federation_runtime;
 use federation_runtime::*;
 
 #[cfg(test)]
-mod test_temp_paths;
+mod test_support;
 #[cfg(test)]
-use test_temp_paths::*;
+use test_support::temp_paths::*;
 #[cfg(test)]
-mod test_temp_root;
-#[cfg(test)]
-use test_temp_root::*;
-#[cfg(test)]
-mod test_panic_journal;
+use test_support::temp_root::*;
 
 mod state;
 use state::*;

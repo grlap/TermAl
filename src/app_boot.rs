@@ -97,7 +97,7 @@ use crate::state::{
 use crate::telegram::TelegramRelayRuntime;
 use crate::test_run::TestRunPhaseTraces;
 #[cfg(test)]
-use crate::test_temp_root::test_boot_temp_root;
+use crate::test_support::temp_root::test_boot_temp_root;
 use anyhow::{Context, Result, anyhow};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;

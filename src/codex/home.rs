@@ -25,7 +25,7 @@
 
 use crate::coordination::instructions::render_termal_host_guidance;
 #[cfg(test)]
-use crate::test_temp_paths::test_temp_dir;
+use crate::test_support::temp_paths::test_temp_dir;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Local;
 use std::fs;

@@ -1,6 +1,6 @@
 use super::*;
 use crate::MessageSequence;
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 
 mod sqlite_message_storage_tests {
     use super::*;

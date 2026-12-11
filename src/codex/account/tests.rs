@@ -13,7 +13,7 @@ use crate::session::queue_prompt_on_record;
 use crate::session::set_record_external_session_id;
 use crate::session::{CodexRuntimeHandle, SessionRuntime, SharedCodexSessionHandle};
 use crate::state::StateInner;
-use crate::test_temp_root::{TestTempRoot, boot_on_test_temp_root};
+use crate::test_support::temp_root::{TestTempRoot, boot_on_test_temp_root};
 use crate::turns::stamp_now;
 use crate::wire::{CodexSandboxMode, SendMessageRequest};
 use crate::wire::{Message, PendingPrompt};

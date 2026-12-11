@@ -32,7 +32,7 @@ use crate::state::remote_delta_replay::{RemoteDeltaHydrationKey, RemoteDeltaRepl
 use crate::telegram::TelegramRelayRuntime;
 use crate::test_run::TestRunPhaseTraces;
 #[cfg(test)]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 #[cfg(test)]
 use crate::wire::Agent;
 use std::collections::{HashMap, HashSet};

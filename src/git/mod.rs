@@ -13,9 +13,9 @@ use crate::MAX_FILE_CONTENT_BYTES;
 use crate::api::stable_text_hash;
 use crate::host::command::Command;
 #[cfg(test)]
-use crate::test_temp_paths::test_temp_dir;
+use crate::test_support::temp_paths::test_temp_dir;
 #[cfg(all(windows, test))]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use crate::turns::infer_language_from_path;
 use crate::wire::{
     ApiError, ApiErrorKind, GitDiffChangeType, GitDiffDocumentContent, GitDiffDocumentSide,

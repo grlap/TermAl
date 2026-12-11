@@ -1108,7 +1108,7 @@ a run two variables:
   recorded as `panicJournal` in `results.json`.
 
 When that variable is set, the test binary installs a panic hook once, as it
-loads (`src/test_panic_journal.rs`). For each panic the hook appends two JSON
+loads (`src/test_support/panic_journal.rs`). For each panic the hook appends two JSON
 lines, joined by process id and sequence number:
 1. The panic line: time, message, location and a backtrace.
 2. The thread line: the thread's name. libtest names a test's thread after the

@@ -10,7 +10,7 @@ use crate::coordination::persist::{
     validate_coordination_schema_version, validate_current_coordination_schema,
 };
 use crate::federation_executor::{FederationExecutorOperation, federation_executor_read};
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 

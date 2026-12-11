@@ -9,7 +9,7 @@ use crate::response_board::{
     ensure_sqlite_response_board_schema, response_board_select_columns,
     response_board_tab_select_sql,
 };
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 
 mod sqlite_maintenance_tests {
     use super::*;

@@ -29,7 +29,7 @@ use crate::federation_registry::FederationHostIdentity;
 use crate::mailbox_relay::{MailboxRelayHome, MailboxRelayLocator};
 use crate::mailboxes::mailbox_sqlite_write_error;
 #[cfg(target_os = "linux")]
-use crate::test_temp_root::TestTempRoot;
+use crate::test_support::temp_root::TestTempRoot;
 use crate::wire::{
     AgentCommand, AgentCommandKind, DelegationAttemptState, DelegationMode, DelegationRecord,
     DelegationStatus,
