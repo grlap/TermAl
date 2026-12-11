@@ -1,0 +1,28 @@
+{
+  "id": "01a2641d-fde6-7401-899a-1494c186011c",
+  "external_ref": null,
+  "title": "A first enqueue from another browser is absent from a fully loaded session",
+  "outcome": "An observer that receives only the queue summary for another browser’s first enqueue can see the confirmed prompt and its current queue actions.",
+  "acceptance": [
+    "From a certified, fully loaded session with an empty queue and no prior receipt, an admitted full-state or state-diff summary with a changed queue hash makes the first queued prompt and its applicable actions visible without any transcript-body change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "live-state",
+    "queue",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a26413-55f5-7462-86d2-466d2b9bc1b8",
+  "external_ref": null,
+  "title": "Avoid repeated tail reads for permanent queued delivery history",
+  "outcome": "A historical queued prompt whose ambiguous receipt cannot settle remains readable and dismissible without triggering a tail read on each metadata-only update.",
+  "acceptance": [
+    "In a visible session with a permanent queued history row, same-body updates with an unchanged queue hash cause no extra tail fetches for that row. Newly observed attempts that can still settle continue to refresh."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delivery",
+    "performance",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

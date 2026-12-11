@@ -1,0 +1,27 @@
+{
+  "id": "01a2641e-2afe-74c0-b4bc-7885e4c14910",
+  "external_ref": null,
+  "title": "Preserve session footer memoization when the pane renders during streaming",
+  "outcome": "A pane render with unchanged queue-status and footer inputs can reuse the existing footer without hiding actual changes to its notices or controls.",
+  "acceptance": [
+    "With a mounted session and stable footer inputs, an unrelated pane update does not trigger an extra footer render, while a changed status or action still reaches the user."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
