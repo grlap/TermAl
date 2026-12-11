@@ -52,7 +52,7 @@ use crate::acp::spawn_acp_runtime_with_environment;
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
 use crate::claude::{ClaudeRoleHookDelivery, spawn_claude_runtime_with_environment};
 use crate::codex::{CODEX_MODEL_DISCOVERY_TIMEOUT, spawn_codex_runtime_owned_by};
-use crate::coordination_instructions::{
+use crate::coordination::instructions::{
     InFlightSessionRoleNotice, PendingClaudeRoleHookTurn, format_session_role_notice,
 };
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;

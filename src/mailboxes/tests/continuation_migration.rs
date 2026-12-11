@@ -3,8 +3,8 @@
 use super::*;
 use crate::TEST_COORDINATION_BEFORE_UPGRADE;
 use crate::TEST_COORDINATION_UPGRADE_BEFORE_COMMIT;
-use crate::coordination_persist::remove_empty_test_request_custody_columns_for_test;
-use crate::coordination_persist::{
+use crate::coordination::persist::remove_empty_test_request_custody_columns_for_test;
+use crate::coordination::persist::{
     COORDINATION_SQLITE_SCHEMA_VERSION, MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL,
     coordination_schema_objects, ensure_sqlite_coordination_schema,
     validate_coordination_schema_version, validate_current_coordination_schema,

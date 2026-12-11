@@ -7,8 +7,8 @@
 //! rather than widening visibility further for tests.
 
 use super::*;
-use crate::coordination_persist::remove_empty_test_request_custody_columns_for_test;
-use crate::coordination_persist::{
+use crate::coordination::persist::remove_empty_test_request_custody_columns_for_test;
+use crate::coordination::persist::{
     COORDINATION_SCHEMA_V1_SQL, MAILBOX_READ_PAGES_SCHEMA_SQL, coordination_schema_objects,
     ensure_sqlite_coordination_schema, validate_coordination_schema_version,
     validate_current_coordination_schema,

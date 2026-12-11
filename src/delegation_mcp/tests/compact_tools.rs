@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::app_router;
-use crate::coordination_persist::resolve_coordination_persistence_path;
+use crate::coordination::persist::resolve_coordination_persistence_path;
 use crate::mailboxes::MailboxStore;
 use crate::tests;
 use std::sync::Arc;

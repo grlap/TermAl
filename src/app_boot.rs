@@ -45,10 +45,10 @@ use crate::capture_lifetime::CaptureLifetime;
 use crate::codex::{
     DiscoveredCodexThreads, collect_codex_discovery_scopes, discover_codex_threads,
 };
-use crate::coordination_board::{
+use crate::coordination::board::{
     CoordinationBoardStore, CoordinationBoardStoreError, CoordinationBoardStoreErrorKind,
 };
-use crate::coordination_persist::{
+use crate::coordination::persist::{
     bootstrap_coordination_database, resolve_coordination_persistence_path,
 };
 #[cfg(test)]

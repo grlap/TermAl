@@ -5,7 +5,7 @@
 // mailboxes.rs.
 
 #[cfg(test)]
-use crate::coordination_persist::ensure_sqlite_coordination_schema_for_path;
+use crate::coordination::persist::ensure_sqlite_coordination_schema_for_path;
 use crate::federation_executor::FederationExecutorReservationCache;
 use crate::federation_mailbox::FederationMailboxReadCache;
 use crate::mailbox_relay::{

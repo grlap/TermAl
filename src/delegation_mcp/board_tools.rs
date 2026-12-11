@@ -1,10 +1,10 @@
 // The coordination board tools: list, get and set, with the correlation
 // of a set's receipt to its request, the rendering of a set error and
 // the transport-safety shape check of a board key. Does not own the
-// store's key grammar or write authorization (src/coordination_board.rs,
-// src/board_routes.rs). New file, split from delegation_mcp.rs.
+// store's key grammar or write authorization (src/coordination/board.rs,
+// src/coordination/board_routes.rs). New file, split from delegation_mcp.rs.
 
-use crate::coordination_board::{COORDINATION_BOARD_MAX_KEY_BYTES, CoordinationBoardSetReceipt};
+use crate::coordination::board::{COORDINATION_BOARD_MAX_KEY_BYTES, CoordinationBoardSetReceipt};
 use crate::delegation_mcp::arguments::{optional_nonempty_string, required_string, required_u64};
 use crate::delegation_mcp::bridge::TermalDelegationMcpBridge;
 use crate::delegation_mcp::http::TermalDelegationResponseError;

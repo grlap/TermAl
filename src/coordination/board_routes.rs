@@ -5,7 +5,7 @@ Owns: session-scoped board routes (list/get/set — scope deletion is
 deliberately route-less, see the comment where its handler used to live),
 their wire request types, caller→scope resolution (session → local project →
 scope id), and store-error → ApiError mapping. Deliberately does NOT own: store
-semantics, validation, CAS/idempotency (src/coordination_board.rs — the store
+semantics, validation, CAS/idempotency (src/coordination/board.rs — the store
 is the single validation authority and its Validation messages pass through
 verbatim), MCP tool exposure (src/delegation_mcp/), or UI rendering.
 The split design mirrors the handlers in src/mailboxes/api.rs.
@@ -22,7 +22,7 @@ Wire notes:
 */
 
 use crate::api::{api_json_rejection, api_query_rejection, run_blocking_api};
-use crate::coordination_board::{
+use crate::coordination::board::{
     COORDINATION_BOARD_MAX_AUTHOR_NAME_BYTES, CoordinationBoardGetResponse,
     CoordinationBoardListPage, CoordinationBoardListRequest, CoordinationBoardSetInput,
     CoordinationBoardSetReceipt, CoordinationBoardStoreError, CoordinationBoardStoreErrorKind,

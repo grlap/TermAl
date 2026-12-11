@@ -16,7 +16,7 @@
  * moved here from another file.
  */
 
-use crate::coordination_instructions::{
+use crate::coordination::instructions::{
     TERMAL_MAILBOX_COVERAGE_GUIDANCE, TERMAL_MAILBOX_GUIDANCE, TERMAL_MAILBOX_WAKE_GUIDANCE,
 };
 use crate::delegation_mcp::{
@@ -1495,5 +1495,4 @@ pub(crate) fn run_coordination_cli(invocation: CoordinationCliInvocation) -> Res
 }
 
 #[cfg(test)]
-#[path = "coordination_cli_tests.rs"]
-mod coordination_cli_tests;
+mod tests;

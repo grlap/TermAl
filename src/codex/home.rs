@@ -23,7 +23,7 @@
 // to tag every line with `[YYYY-MM-DDTHH:MM:SS label]` so interleaved
 // subprocess output is navigable.
 
-use crate::coordination_instructions::render_termal_host_guidance;
+use crate::coordination::instructions::render_termal_host_guidance;
 #[cfg(test)]
 use crate::test_temp_paths::test_temp_dir;
 use anyhow::{Context, Result, anyhow, bail};

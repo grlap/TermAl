@@ -7,7 +7,7 @@
 use crate::app_boot::PersistSettlementLifetime;
 use crate::capture_lifetime::CaptureLifetime;
 use crate::codex::{CodexAccountControl, CodexTokenUsageDiagnostics};
-use crate::coordination_board::CoordinationBoardStore;
+use crate::coordination::board::CoordinationBoardStore;
 #[cfg(test)]
 use crate::engram_host_adapter::EngramBudgetClock;
 use crate::engram_unadmitted::EngramRuntimeObservationLifetime;

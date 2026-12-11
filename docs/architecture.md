@@ -1615,13 +1615,13 @@ termal/
 |   |-- paths.rs             # path resolution, canonicalization, project-scoped guards
 |   |
 |   |-- # Durable coordination
-|   |-- coordination_persist.rs # current coordination.sqlite schema init + validation
+|   |-- coordination/persist.rs # current coordination.sqlite schema init + validation
 |   |-- mailboxes/           # durable edge-triggered peer messages + cursors
 |   |-- delegations/review_results.rs # typed review validation, projection + recovery
 |   |-- delegations/review_attempts.rs # retained terminal cuts + explicit immutable result selection
 |   |-- delegations/review_custody.rs # bounded authenticated mailbox slots + publication CAS
-|   |-- coordination_board.rs # level-triggered project facts + CAS/idempotency
-|   |-- board_routes.rs      # authorized board list/get/set HTTP handlers
+|   |-- coordination/board.rs # level-triggered project facts + CAS/idempotency
+|   |-- coordination/board_routes.rs # authorized board list/get/set HTTP handlers
 |   |-- delegation_mcp/      # parent-scoped delegation, mailbox, and board MCP bridge
 |   |
 |   |-- # Sessions + turns + messages

@@ -8,8 +8,8 @@ events** that wake sessions. Board writes never wake anyone: if a change
 needs someone's attention *now*, send a mailbox message pointing at the key.
 
 Tracker: tm-uwx.7 (design v1.1 on the bead records the negotiated contract
-with code citations). Store: `src/coordination_board.rs`. HTTP surface:
-`src/board_routes.rs`. MCP tools: `src/delegation_mcp/`
+with code citations). Store: `src/coordination/board.rs`. HTTP surface:
+`src/coordination/board_routes.rs`. MCP tools: `src/delegation_mcp/`
 (`termal_board_list` / `termal_board_get` / `termal_board_set`).
 
 Board tables live beside mailbox tables in

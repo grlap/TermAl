@@ -2,7 +2,7 @@
 // Legacy byte fixtures describe the old public/persisted contract; no source,
 // instruction files, run artifacts or live store are read by these tests.
 use super::*;
-use crate::coordination_cli::{CoordinationCliCommand, validate_coordination_cli_output};
+use crate::coordination::cli::{CoordinationCliCommand, validate_coordination_cli_output};
 use crate::federation_registry::FederationHostIdentity;
 use crate::mailbox_relay::{
     MAILBOX_RELAY_VERSION, MailboxRelayAppend, MailboxRelayConversation, MailboxRelayHome,

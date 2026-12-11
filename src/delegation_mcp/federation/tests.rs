@@ -1,7 +1,7 @@
 // Observable fixture projections and command registration only. Existing
 // route tests own networking, sampling, authentication and runtime lifecycle.
 use super::*;
-use crate::coordination_cli::{
+use crate::coordination::cli::{
     CoordinationCliCommand, parse_coordination_cli_args_with_default_session_id,
     render_coordination_cli_output, validate_coordination_cli_output,
 };

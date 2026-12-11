@@ -1,9 +1,9 @@
 // Add columns through the existing coordination migration transaction. The
 // historical table definitions remain frozen for schema admission and import.
 
-use crate::coordination_persist::causal_pending_legacy_quarantine;
+use crate::coordination::persist::causal_pending_legacy_quarantine;
 #[cfg(test)]
-use crate::coordination_persist::remove_empty_test_request_settlement_columns_for_test;
+use crate::coordination::persist::remove_empty_test_request_settlement_columns_for_test;
 use crate::mailbox_test_request::{
     MAILBOX_TEST_REQUEST_MAX_BYTES, MailboxTestPayload, MailboxTestSenderScope,
     validate_mailbox_test_payload,

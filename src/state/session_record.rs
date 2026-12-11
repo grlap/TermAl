@@ -10,7 +10,7 @@ use crate::acceptance::{EngramNamedRootContinuation, EngramNamedRootSettledKey};
 use crate::api::WorkspaceFileChangeKind;
 use crate::claude::{ClaudeOutstandingWork, UnassignedClaudeObservation, UnmediatedClaudeTurn};
 use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
-use crate::coordination_instructions::SessionRoleNoticeState;
+use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::engram_host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramSessionState,
 };

@@ -52,7 +52,7 @@ use crate::acceptance::{
     TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME,
 };
 #[cfg(test)]
-use crate::coordination_instructions::TERMAL_MAILBOX_GUIDANCE;
+use crate::coordination::instructions::TERMAL_MAILBOX_GUIDANCE;
 #[cfg(test)]
 use crate::wire::{Agent, DelegationWritePolicy};
 #[cfg(test)]

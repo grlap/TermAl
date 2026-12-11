@@ -68,15 +68,12 @@ pub(crate) const COORDINATION_RELAY_WAKE_FORMAT_PREDECESSOR: &str =
 pub(crate) const COORDINATION_RELAY_INTENTS_PENDING_INDEX_PREDECESSOR: &str = "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1-home-wake-format-1";
 pub(crate) const COORDINATION_SQLITE_SCHEMA_VERSION: &str = "8-direct-prompt-1-test-request-custody-1-remote-verification-1-causal-pending-1-home-wake-format-1-relay-intents-pending-index-1";
 
-#[path = "coordination_test_request_custody.rs"]
-mod coordination_test_request_custody;
-pub(crate) use coordination_test_request_custody::*;
-#[path = "coordination_remote_verification.rs"]
-mod coordination_remote_verification;
-pub(crate) use coordination_remote_verification::*;
-#[path = "coordination_causal_pending.rs"]
-mod coordination_causal_pending;
-pub(crate) use coordination_causal_pending::*;
+mod test_request_custody;
+pub(crate) use test_request_custody::*;
+mod remote_verification;
+pub(crate) use remote_verification::*;
+mod causal_pending;
+pub(crate) use causal_pending::*;
 
 // Built only by boot-time schema admission, before the mailbox connection mutex
 // exists. The covering key range keeps orphaned archive reads off message bodies.
@@ -110,8 +107,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-#[path = "coordination_schema_work_tests.rs"]
-mod coordination_schema_work_tests;
+mod schema_work_tests;
 
 // Version 2 adds durable read receipts without rewriting any mailbox cursor or
 // message. Unacknowledged reads from version 1 must be repeated after upgrade.
@@ -423,7 +419,7 @@ fn matching_historical_coordination_schema_version(
     schema: &[CoordinationSchemaObject],
 ) -> Result<Option<&'static str>> {
     #[cfg(test)]
-    let _lookup = coordination_schema_work_tests::span("historical.lookup", None);
+    let _lookup = schema_work_tests::span("historical.lookup", None);
     for &version in HISTORICAL_COORDINATION_SCHEMA_VERSIONS {
         if cached_coordination_schema_objects_for_version(version)? == schema {
             return Ok(Some(version));
@@ -447,7 +443,7 @@ fn build_coordination_schema_objects_for_version(
     version: &str,
 ) -> Result<Vec<CoordinationSchemaObject>> {
     #[cfg(test)]
-    let _canonical = coordination_schema_work_tests::span("canonical", Some(version));
+    let _canonical = schema_work_tests::span("canonical", Some(version));
     let connection = rusqlite::Connection::open_in_memory()
         .context("failed to open the canonical coordination schema database")?;
     connection
@@ -649,7 +645,7 @@ fn validate_coordination_schema_version_inner(
     let expected_schema = cached_coordination_schema_objects_for_version(version)?;
     let actual_schema = {
         #[cfg(test)]
-        let _inspection = coordination_schema_work_tests::span("inspection.validation", None);
+        let _inspection = schema_work_tests::span("inspection.validation", None);
         coordination_schema_objects(connection)?
     };
     let expected_inventory = expected_schema
@@ -687,7 +683,7 @@ fn validate_coordination_schema_contents(
     migrate_damaged_causal_rows: bool,
 ) -> Result<()> {
     #[cfg(test)]
-    let _contents = coordination_schema_work_tests::span("inspection.contents", None);
+    let _contents = schema_work_tests::span("inspection.contents", None);
     let stored_schema_version = connection
         .query_row(
             "SELECT value FROM meta WHERE key = 'coordination_schema_version'",
@@ -761,7 +757,7 @@ fn validate_coordination_schema_contents(
 
 pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connection) -> Result<()> {
     #[cfg(test)]
-    let _ensure = coordination_schema_work_tests::span("ensure", None);
+    let _ensure = schema_work_tests::span("ensure", None);
     // Current and empty stores need no historical canonical schemas. Keep the
     // complete layout and marker/record checks in one snapshot; a matching
     // marker alone never authorizes an open. Historical admission below
@@ -773,7 +769,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
         )?;
         let actual_schema = {
             #[cfg(test)]
-            let _inspection = coordination_schema_work_tests::span("inspection.snapshot", None);
+            let _inspection = schema_work_tests::span("inspection.snapshot", None);
             coordination_schema_objects(&inspection)?
         };
         if !actual_schema.is_empty()
@@ -798,7 +794,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
         )?;
         let schema = {
             #[cfg(test)]
-            let _inspection = coordination_schema_work_tests::span("inspection.snapshot", None);
+            let _inspection = schema_work_tests::span("inspection.snapshot", None);
             coordination_schema_objects(&inspection)?
         };
         let version = if schema.is_empty() {
@@ -838,7 +834,7 @@ pub(crate) fn ensure_sqlite_coordination_schema(connection: &rusqlite::Connectio
             // Another process may have upgraded while we waited for SQLite.
             let locked_schema = {
                 #[cfg(test)]
-                let _inspection = coordination_schema_work_tests::span("inspection.locked", None);
+                let _inspection = schema_work_tests::span("inspection.locked", None);
                 coordination_schema_objects(&transaction)?
             };
             if let Some(old_version) =
@@ -986,12 +982,12 @@ pub(crate) fn ensure_sqlite_coordination_schema_for_path(
 ) -> Result<()> {
     let write_lock = {
         #[cfg(test)]
-        let _domain = coordination_schema_work_tests::span("writer.domain", None);
+        let _domain = schema_work_tests::span("writer.domain", None);
         sqlite_state_write_lock(path)
     };
     let _write_guard = {
         #[cfg(test)]
-        let _admission = coordination_schema_work_tests::span("writer.admission", None);
+        let _admission = schema_work_tests::span("writer.admission", None);
         lock_sqlite_state_writer(&write_lock)
     };
     // This connection-local setting must precede the initialization transaction.

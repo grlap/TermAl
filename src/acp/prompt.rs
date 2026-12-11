@@ -14,7 +14,7 @@ use crate::acp::session_setup::{
     ACP_SESSION_SETUP_TIMEOUT, AcpEngramMcpSource, AcpSessionPurpose, PreparedAcpSession,
     prepare_acp_session_with_budget,
 };
-use crate::coordination_instructions::termal_root_mailbox_guidance;
+use crate::coordination::instructions::termal_root_mailbox_guidance;
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::kimi::{configure_kimi_mode, set_kimi_mode_gate_armed};
 use crate::prompt_queue::PromptDeliveryOutcome;

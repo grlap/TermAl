@@ -163,7 +163,7 @@ direction/format marks, and capped at 160 characters plus an ellipsis; the
 durable metadata is unchanged. The protocol is taught by the MCP tool
 descriptions, coordination CLI help, this document, and managed host instructions,
 not appended to every wake. One agent-neutral body in
-`src/coordination_instructions.rs` mirrors this prose contract and is consumed
+`src/coordination/instructions.rs` mirrors this prose contract and is consumed
 verbatim by the Codex `AGENTS.md` section, Claude initialize's
 `appendSystemPrompt`, and a separate text block after the user's task in the
 first `session/prompt` for a fresh Gemini, Cursor or OpenCode conversation

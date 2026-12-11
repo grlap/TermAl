@@ -11,7 +11,7 @@ use crate::acceptance::{
     acceptance_evaluation_replay_tool_definition, acceptance_evaluation_request_tool_definition,
     acceptance_evaluation_submit_tool_definition, acceptance_evidence_read_tool_definition,
 };
-use crate::coordination_instructions::TERMAL_MAILBOX_GUIDANCE;
+use crate::coordination::instructions::TERMAL_MAILBOX_GUIDANCE;
 use crate::delegation_mcp::federation::federation_status_tool_definition;
 use crate::delegation_mcp::named_root_release::named_root_release_tool_definition;
 use crate::delegation_mcp::source_root::source_root_tool_definition;

@@ -19,7 +19,7 @@ steps create a colleague's root session in a project.
 | `termal_spawn_session` | A parent creates a bounded child delegation: reviewer, explorer or coding worker. The parent integrates coding subwork; the child does not land independently. Use the delegation contract for write policies, isolated worktrees, result packets and waits. |
 
 The coordination CLI currently supports `sessions list` and mailbox operations;
-there is **no `sessions create` subcommand** (`src/coordination_cli.rs:19`). An
+there is **no `sessions create` subcommand** (`src/coordination/cli.rs:19`). An
 HTTP client such as PowerShell can call the supported API from a shell. A REPL
 (`termal repl` / `termal cli`) is not a root-session creation client for the host.
 

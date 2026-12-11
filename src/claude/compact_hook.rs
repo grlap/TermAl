@@ -28,7 +28,7 @@
 // for the role hook's registered id and UserPromptSubmit is matched before the
 // compact one, and a request id is not answered again while it is pending or
 // among the settled ids kept (the same limit). The answer carries the delivery
-// `coordination_instructions.rs` prepares
+// `coordination/instructions.rs` prepares
 // (`prepare_claude_role_hook_delivery`) and is empty when it prepares none.
 // The request has its own lifecycle (`ClaudeRoleHook`): as the writer takes
 // the request it tries to commit the delivery and writes an empty answer when

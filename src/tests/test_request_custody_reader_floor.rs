@@ -1,6 +1,6 @@
 // Exercise disposable databases through the production admission owners.
 use super::*;
-use crate::coordination_persist::{
+use crate::coordination::persist::{
     COORDINATION_SCHEMA_V1_SQL, COORDINATION_TEST_REQUEST_CUSTODY_PREDECESSOR,
     MAILBOX_CONTINUATION_DECLARATIONS_SCHEMA_SQL, MAILBOX_READ_PAGES_SCHEMA_SQL,
     MAILBOX_REVIEW_CUSTODY_INDEX_SCHEMA_SQL, coordination_schema_objects,

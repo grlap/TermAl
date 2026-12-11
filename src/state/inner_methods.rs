@@ -37,7 +37,7 @@
 use crate::MessageSequence;
 use crate::claude::ClaudeOutstandingWork;
 use crate::codex::codex_discovery_scope_contains;
-use crate::coordination_instructions::SessionRoleNoticeState;
+use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
 use crate::engram_host_adapter::EngramSessionState;
 use crate::engram_named_root::engram_run_retired;

@@ -3,7 +3,7 @@
 // original pending membership or admission. New owner, not a source split.
 
 use crate::api::run_blocking_api;
-use crate::coordination_causal_completion_ready::CausalReadyPlan;
+use crate::coordination::causal_completion_ready::CausalReadyPlan;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_registry::FederationHostIdentity;
 use crate::mailbox_relay::{

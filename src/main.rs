@@ -1143,9 +1143,9 @@ use engram_import::*;
 mod prompt_queue;
 #[cfg(test)]
 use prompt_queue::*;
-mod coordination_instructions;
+mod coordination;
 #[cfg(test)]
-use coordination_instructions::*;
+use coordination::instructions::*;
 mod delegation_mcp;
 use delegation_mcp::*;
 
@@ -1174,8 +1174,7 @@ mod bounded_read;
 use bounded_read::*;
 mod acceptance;
 use acceptance::*;
-mod coordination_cli;
-use coordination_cli::*;
+use coordination::cli::*;
 mod engram_mcp_config;
 #[cfg(test)]
 use engram_mcp_config::*;
@@ -1187,8 +1186,6 @@ mod declared_run;
 #[cfg(test)]
 use declared_run::*;
 mod native_test_completion;
-
-mod coordination_causal_completion_ready;
 
 mod engram_verification_record;
 #[cfg(test)]
@@ -1223,6 +1220,8 @@ use file_event_attribution::*;
 
 mod persist;
 #[cfg(test)]
+use coordination::persist::*;
+#[cfg(test)]
 use host::lifecycle::{
     HOST_LIFECYCLE_FILE, HOST_LIFECYCLE_MAX_BYTES, HOST_LIFECYCLE_PANIC_MESSAGE_BYTES,
     HOST_LIFECYCLE_PREVIOUS_FILE, HostHeartbeatCounters, HostLifecycleJournal, HostLifecycleRecord,
@@ -1234,17 +1233,12 @@ use host::lifecycle::{HostLifecycle, HostShutdownOutcome, get_host_lifecycle_dia
 use persist::get_persistence_diagnostics;
 #[cfg(test)]
 use persist::*;
-mod coordination_persist;
-#[cfg(test)]
-use coordination_persist::*;
 mod mailboxes;
 use mailboxes::*;
 
-mod coordination_board;
 #[cfg(test)]
-use coordination_board::*;
-mod board_routes;
-use board_routes::*;
+use coordination::board::*;
+use coordination::board_routes::*;
 mod response_board;
 use response_board::*;
 mod runtime;

@@ -1,7 +1,7 @@
 /*
  * Coordination CLI tests.
  *
- * Owns only assertions for `src/coordination_cli.rs`: the argument grammar,
+ * Owns only assertions for `src/coordination/cli.rs`: the argument grammar,
  * exit-code classification, message-source resolution, the root-caller guard,
  * and the exact HTTP contracts the CLI forwards through the delegation MCP
  * bridge. It reuses the local HTTP fixture from `delegation_mcp/tests.rs` so

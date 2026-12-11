@@ -9,7 +9,7 @@ use crate::Mode;
 use crate::acceptance::{
     TERMAL_READ_ACCEPTANCE_EVIDENCE_TOOL_NAME, TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME,
 };
-use crate::coordination_cli::coordination_cli_help;
+use crate::coordination::cli::coordination_cli_help;
 use crate::delegation_mcp::agent_config::{
     TERMAL_DELEGATION_MCP_COMPACT_TOOLS_FLAG, TERMAL_DELEGATION_MCP_SERVER_NAME,
 };
