@@ -14,10 +14,10 @@
       "inventory_root": "08ced1edce92eccba2c960185cbea5f479bece04a8c70d7d3aa11b3c4c6fa624",
       "task_count": 6222,
       "cut": {
-        "position": 361104,
+        "position": 361178,
         "anchor": {
           "object_kind": "work_observation",
-          "object_id": "70206387c8a541b388dd872860d56382"
+          "object_id": "f63e615998774763b5bb3b02c33d531c"
         }
       }
     }
