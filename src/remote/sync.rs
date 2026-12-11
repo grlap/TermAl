@@ -25,10 +25,6 @@ use crate::claude::ClaudeOutstandingWork;
 use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::engram::host_adapter::EngramSessionState;
 use crate::federation::mailbox::new_federation_native_creation_id;
-use crate::ids::LocalProjectId;
-use crate::ids::LocalSessionId;
-use crate::ids::RemoteProjectId;
-use crate::ids::RemoteSessionId;
 use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{
     build_message_positions, normalize_prompt_history, prompt_history_from_messages,
@@ -37,6 +33,10 @@ use crate::orchestrators::{OrchestratorInstance, OrchestratorSessionInstance, Pe
 use crate::persist::PersistedSessionRecord;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::ProviderHandoffObservations;
+use crate::remote::ids::LocalProjectId;
+use crate::remote::ids::LocalSessionId;
+use crate::remote::ids::RemoteProjectId;
+use crate::remote::ids::RemoteSessionId;
 use crate::remote::{
     REMOTE_STREAM_LIVE, REMOTE_STREAM_OUTPUT_LIMIT, REMOTE_STREAM_PENDING, RemoteConnection,
     RemoteRegistry,
@@ -1232,7 +1232,7 @@ pub(crate) fn local_project_id_for_remote_project(
     local_project_ids_by_remote_project_id: &HashMap<RemoteProjectId, LocalProjectId>,
     remote_project_id: Option<&str>,
 ) -> Option<LocalProjectId> {
-    // `Borrow<str>` impl on `RemoteProjectId` (see `src/ids.rs`) lets
+    // `Borrow<str>` impl on `RemoteProjectId` (see `src/remote/ids.rs`) lets
     // `HashMap::get` accept the raw `&str` directly without allocating a
     // temporary `RemoteProjectId` wrapper. Matters on the hot remote-sync
     // path where this helper runs under the state mutex for every session

@@ -51,9 +51,9 @@
 // src/remote/terminal.rs (terminal stream forwarding); src/tests/remote.rs
 // (pin tests).
 
-use crate::ids::LocalProjectId;
 use crate::paths::normalize_optional_identifier;
 use crate::remote::RemoteCreateMissingProjectStatus;
+use crate::remote::ids::LocalProjectId;
 use crate::remote::{
     REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
     RemoteAuthorityApplyError, remote_create_authority_error, same_remote_routing_config,

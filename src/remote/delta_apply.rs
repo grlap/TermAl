@@ -10,12 +10,12 @@
 // the authority and durability audit harder without crossing the Rust module
 // size threshold.
 
-use crate::ids::LocalProjectId;
 use crate::messages::{
     build_message_positions, global_message_index, insert_message_on_record,
     message_index_on_record, session_message_count,
 };
 use crate::remote::RemoteAuthorityApplyError;
+use crate::remote::ids::LocalProjectId;
 use crate::remote::{RemoteConnection, RemoteRequestLease};
 use crate::remote::{
     delta_event_revision, ensure_remote_proxy_session_summary_record,

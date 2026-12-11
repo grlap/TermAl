@@ -1229,8 +1229,6 @@ use delegations::delegation_inventory_http_guard;
 #[cfg(test)]
 use delegations::*;
 
-mod ids;
-
 mod server_instance_lock;
 #[cfg(test)]
 use server_instance_lock::*;

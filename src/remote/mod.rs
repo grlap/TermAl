@@ -10,13 +10,14 @@ This layer keeps the browser on one local origin while proxying REST calls,
 bridging SSE streams, and rewriting local/remote identifiers.
 */
 
-// The nine children below were top-level files of src/, named
-// remote_<child>.rs. summary_compat, the child of sync, was
-// src/remote_summary_compat.rs.
+// The ten children below were top-level files of src/: nine were named
+// remote_<child>.rs and ids was src/ids.rs. summary_compat, the child of
+// sync, was src/remote_summary_compat.rs.
 mod authority;
 mod codex_proxies;
 mod create_proxies;
 mod delta_apply;
+mod ids;
 mod routes;
 mod session_proxies;
 mod ssh;
