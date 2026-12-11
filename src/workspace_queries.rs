@@ -19,7 +19,7 @@
 // remote host, so this backend forwards the query rather than
 // answering locally.
 
-use crate::api_files::{read_agent_command_resolver_metadata, read_claude_agent_commands};
+use crate::api::{read_agent_command_resolver_metadata, read_claude_agent_commands};
 use crate::delegations::validate_delegation_cwd_input;
 use crate::instructions::search_instruction_phrase;
 use crate::paths::{

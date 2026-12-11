@@ -14,7 +14,7 @@
 // responses on a test TCP server driven by `test_shared_codex_runtime`.
 // Production surfaces: `app_router` plus the `create_session`,
 // `get_session`, `state_events`, `archive_codex_thread`, `unarchive_codex_thread`,
-// `rollback_codex_thread`, `fork_codex_thread` handlers in src/api.rs.
+// `rollback_codex_thread`, `fork_codex_thread` handlers in src/api/.
 
 use super::*;
 

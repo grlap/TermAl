@@ -1,7 +1,7 @@
 // Terminal command wire types + size/timeout constants.
 //
 // Groups the DTOs + tuning constants consumed by the terminal
-// execution routes in `terminal.rs` + `api.rs` and the remote-proxy
+// execution routes in `terminal.rs` and the remote-proxy
 // path in `remote_terminal.rs`. Split out of wire.rs because the
 // terminal command pipeline has the densest constant-vocabulary in
 // the crate (output caps, timeout windows, SSE framing bounds) and

@@ -20,7 +20,7 @@
 // `build_instruction_search_graph`, `read_instruction_document`, and
 // `classify_instruction_document_kind`. All traversal helpers live in
 // `src/instructions.rs` (extracted earlier this session); the HTTP surface
-// is `src/api.rs::search_instructions`.
+// is `src/api/files.rs::search_instructions`.
 
 use super::*;
 

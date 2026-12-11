@@ -3097,7 +3097,7 @@ async fn shutdown_signal_wakes_a_subscriber_registered_before_the_signal() {
     let state = test_app_state();
     let mut shutdown_rx = state.subscribe_shutdown_signal();
     let waiter = tokio::spawn(async move {
-        // Mirror the production helper in `api_sse.rs::wait_for_shutdown_signal`:
+        // Mirror the production helper in `api/sse.rs::wait_for_shutdown_signal`:
         // returns immediately on the sticky-true case, otherwise loops until
         // the value flips.
         if *shutdown_rx.borrow_and_update() {

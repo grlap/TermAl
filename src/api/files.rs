@@ -10,8 +10,8 @@
 // - `read_directory` — lists a directory's entries for the file
 //   tree panel.
 //
-// `validate_file_base_hash` is the concurrency check shared between
-// `write_file` and the patch-file-action route in `api_git.rs`.
+// `validate_file_base_hash` is the concurrency check `write_file` runs
+// before and after it creates the file's parent directory.
 //
 // The tail of this file owns the two **discovery** routes that scan
 // the session workdir for agent-specific configuration:

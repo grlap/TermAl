@@ -4,8 +4,8 @@
 // control response (bundled, project, and user-scoped entries). TermAl
 // merges both into one sorted list served to the frontend command palette.
 //
-// Surfaces exercised: `read_claude_agent_commands` in `api.rs` (filesystem
-// scan), `claude_agent_commands` in `runtime.rs` (initialize-response
+// Surfaces exercised: `read_claude_agent_commands` in `api/files.rs` (filesystem
+// scan), `claude_agent_commands` in `claude/args.rs` (initialize-response
 // parser for native slash commands), and `sync_session_agent_commands` on
 // `AppState` (cache merge + revision bump). The revision counter matters
 // because the web UI polls session `agent_commands_revision` to invalidate

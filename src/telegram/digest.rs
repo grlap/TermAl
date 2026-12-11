@@ -6,7 +6,7 @@ This module owns the presentation layer for compact project digests
 and slash-command responses.
 */
 
-use crate::api_sse::stable_text_hash;
+use crate::api::stable_text_hash;
 use crate::telegram::clients::{
     TelegramDigestMessageSender, TelegramInlineKeyboardButton, TelegramInlineKeyboardMarkup,
     TelegramMessageSender, TelegramPromptClient, TelegramSessionStatus, TelegramStateProject,

@@ -1,6 +1,6 @@
 // Owns the parity tests for the two selectors that choose a project's
 // automatic prompt target: the project digest's
-// `latest_project_prompt_target_session` (api.rs), over the digest's
+// `latest_project_prompt_target_session` (api/mod.rs), over the digest's
 // project-scoped session list, and Telegram's
 // `find_latest_telegram_project_prompt_session` (telegram/digest.rs), over
 // the `/api/state` projection. One table of cases is projected into both

@@ -9,7 +9,7 @@
 //
 // Production surfaces under test: `StateInner::create_session`,
 // `AppState::request_stop_session`, `AppState::kill_session`, and the Axum
-// Stop/kill routes in `src/api.rs`.
+// Stop/kill routes in `src/api/mod.rs`.
 
 use super::*;
 

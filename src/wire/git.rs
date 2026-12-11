@@ -1,6 +1,6 @@
 // Git HTTP wire types — requests, responses, and file-level status shapes.
 //
-// Groups all DTOs consumed or returned by `api_git.rs` routes. Split
+// Groups all DTOs consumed or returned by `api/git.rs` routes. Split
 // out of wire.rs to keep the shared type vocabulary navigable.
 
 use serde::{Deserialize, Serialize};

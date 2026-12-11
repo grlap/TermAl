@@ -66,7 +66,7 @@
 // broadcaster thread) we fall back to synchronous serialize + broadcast so tests
 // can still assert SSE behaviour.
 
-use crate::api_sse::{
+use crate::api::{
     WorkspaceFileChangeEvent, WorkspaceFilesChangedEvent, workspace_files_covering_invalidation,
 };
 use crate::capture_lifetime::CaptureLifetime;
@@ -797,7 +797,7 @@ impl AppState {
     /// returned receiver's `borrow_and_update()` immediately reads `true`,
     /// so SSE handlers accepted in the brief window between Ctrl+C and
     /// graceful-shutdown completion observe the signal regardless of
-    /// timing. Used by `api_sse.rs::state_events` and the production
+    /// timing. Used by `api/sse.rs::state_events` and the production
     /// graceful-shutdown plumbing in `main.rs::run_server`.
     pub(crate) fn subscribe_shutdown_signal(&self) -> tokio::sync::watch::Receiver<bool> {
         self.shutdown_signal_tx.subscribe()

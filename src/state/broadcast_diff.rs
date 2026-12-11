@@ -5,7 +5,7 @@
 //
 // Does not own: mailbox order, coalescing or loss (`broadcast.rs`),
 // the worker lifetime (`broadcast_worker.rs`), or which connection
-// forwards which event kind (`api_sse.rs`).
+// forwards which event kind (`api/sse.rs`).
 //
 // A diff is cumulative from the last cut emitted successfully. Without that
 // base (worker start, a mailbox loss, a failed emission, a new server

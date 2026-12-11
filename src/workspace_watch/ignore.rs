@@ -2,7 +2,7 @@
 // this module does not walk repositories or alter check-credit observations.
 // Queries are batched per workdir, off the watcher callback and StateInner.
 
-use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::api::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
 use crate::bounded_read::run_bounded_read_input;
 use crate::engram_check::engram_path_key;
 use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};

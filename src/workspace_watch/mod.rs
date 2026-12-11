@@ -28,7 +28,7 @@
 // file was src/workspace_watch.rs.
 
 use crate::api::file_metadata_mtime_ms;
-use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::api::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
 use crate::paths::normalize_user_facing_path;
 use crate::state::AppState;
 use crate::turns::LOCAL_REMOTE_ID;

@@ -7,7 +7,7 @@
 // `DurableGeminiConversation`. New file, split from state.rs.
 
 use crate::acceptance::{EngramNamedRootContinuation, EngramNamedRootSettledKey};
-use crate::api_sse::WorkspaceFileChangeKind;
+use crate::api::WorkspaceFileChangeKind;
 use crate::claude::{ClaudeOutstandingWork, UnassignedClaudeObservation, UnmediatedClaudeTurn};
 use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
 use crate::coordination_instructions::SessionRoleNoticeState;

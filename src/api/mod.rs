@@ -12,6 +12,45 @@ changes live in state/, runtime process logic lives in runtime.rs, and the
 turn normalization layer lives in turns.rs.
 */
 
+// Children, each a group of handlers with its own header:
+// - files: file read and write, directory listing, agent-command discovery
+// - git: the session-workdir git routes
+// - sse: the state event stream and its payload types
+// They were src/api_files.rs, src/api_git.rs and src/api_sse.rs.
+mod files;
+mod git;
+mod sse;
+
+// One test, compiled on Unix only, calls this.
+#[cfg(all(test, unix))]
+pub(crate) use files::read_agent_command_file;
+#[cfg(test)]
+pub(crate) use files::{
+    MAX_AGENT_COMMAND_FILE_BYTES, parse_agent_command_delegation_mode,
+    parse_agent_command_resolver_metadata, strip_markdown_frontmatter,
+};
+pub(crate) use files::{
+    list_agent_commands, read_agent_command_resolver_metadata, read_claude_agent_commands,
+    read_directory, read_file, resolve_agent_command, search_instructions, write_file,
+};
+pub(crate) use git::{
+    apply_git_file_action, commit_git_changes, push_git_changes, read_git_diff, read_git_status,
+    sync_git_changes,
+};
+#[cfg(test)]
+pub(crate) use git::{ensure_git_path_write_allowed, ensure_git_repo_root_write_allowed};
+pub(crate) use sse::{
+    FileChangeSummaryEntry, StateEventPayload, WorkspaceFileChangeEvent, WorkspaceFileChangeKind,
+    WorkspaceFilesChangedEvent, request_full_state, stable_text_hash, state_events,
+    workspace_files_covering_invalidation,
+};
+#[cfg(test)]
+pub(crate) use sse::{
+    LegacyStateSubscriber, NativeOnlyStateSubscriber, empty_state_events_response,
+    fallback_state_events_payload, request_state_diff_base, state_events_stream,
+    state_snapshot_payload_for_sse,
+};
+
 use crate::acp::set_acp_turn_active;
 use crate::engram_named_root::{
     acknowledge_engram_root_retirements_locked, engram_turn_root_capture_explained_locked,

@@ -1,6 +1,6 @@
 // Remote-only decoding compatibility for summary fields retired by older peers.
 // The canonical wire types stay strict; no discarded value reaches apply logic.
-use crate::api_sse::StateEventPayload;
+use crate::api::StateEventPayload;
 use crate::orchestrators::{CreateOrchestratorInstanceResponse, OrchestratorInstance};
 use crate::wire::{
     CreateProjectResponse, DeltaEvent, StateResponse, apply_mirrored_delegation_child_ids,

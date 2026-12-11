@@ -27,7 +27,7 @@
 // view. Those rows never create receipts or authorize delivery/retry.
 // Does not own the queue or its hold
 // (session/interaction.rs, queued_prompt_durability.rs), promotion and
-// hand-off (turn_dispatch.rs, api.rs) or the runtimes' events (claude/,
+// hand-off (turn_dispatch.rs, api/mod.rs) or the runtimes' events (claude/,
 // codex/, acp/), which report here. New module beside
 // queued_prompt_durability.rs.
 

@@ -328,7 +328,7 @@ resolution:
 
 - current session agent is `Claude`
 - current command is `/review-code`
-- current target path is `src/api.rs`
+- current target path is `src/api/mod.rs`
 - current workdir is the project root
 
 Both root classes matter. A structural root without activation context does not

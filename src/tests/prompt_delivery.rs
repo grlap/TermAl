@@ -2237,7 +2237,7 @@ fn reloaded_delivery(fixture: &Fixture, prompt_id: &str) -> PromptDelivery {
 }
 
 /// A deferred hand-off of `turn_generation` to the fixture's runtime, as a
-/// Stop in progress defers one (`api.rs`).
+/// Stop in progress defers one (`api/mod.rs`).
 fn deferred_hand_off(fixture: &Fixture, turn_generation: u64, text: &str) -> DeferredTurnHandoff {
     DeferredTurnHandoff(Arc::new(Mutex::new(Some(TurnDispatch::PersistentClaude {
         human_prompt_id: None,

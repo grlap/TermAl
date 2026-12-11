@@ -3,14 +3,14 @@
 //
 // These are the helpers behind the `/api/git/...` endpoints; the HTTP
 // handlers (`read_git_status`, `read_git_diff`, `apply_git_file_action`,
-// `commit_git_changes`, `push_git_changes`, `sync_git_changes`) stay in
-// api.rs, along with the low-level status-code parsing in the 7000s block.
+// `commit_git_changes`, `push_git_changes`, `sync_git_changes`) are in
+// src/api/git.rs.
 //
 // Extracted from api.rs into its own module so HTTP handler
 // code and git-command plumbing live in separate files.
 
 use crate::MAX_FILE_CONTENT_BYTES;
-use crate::api_sse::stable_text_hash;
+use crate::api::stable_text_hash;
 use crate::host_command::Command;
 #[cfg(test)]
 use crate::test_temp_paths::test_temp_dir;

@@ -9,7 +9,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{WorkspaceFileWatchScope, ingest_workspace_notify_event};
-use crate::api_sse::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
+use crate::api::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
 use crate::state::AppState;
 use crate::workspace_watch::WorkspaceDirtyFact;
 #[cfg(test)]

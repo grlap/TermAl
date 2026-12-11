@@ -14,7 +14,7 @@ CLI args
 Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
 pub mod exports. The behavior is split across
-src/api.rs, src/state/, src/runtime.rs, src/turns.rs, src/remote.rs,
+src/api/, src/state/, src/runtime.rs, src/turns.rs, src/remote.rs,
 src/orchestrators.rs, and the Telegram relay in src/telegram/.
 */
 
@@ -251,7 +251,7 @@ async fn run_server() -> Result<()> {
     //   1. Wait for Ctrl+C / SIGTERM.
     //   2. Notify all live SSE handlers to break out of their stream loops.
     //
-    // Step 2 is mandatory: the SSE handler in `api_sse.rs::state_events`
+    // Step 2 is mandatory: the SSE handler in `api/sse.rs::state_events`
     // holds `broadcast::Receiver` clones for the state/delta/file event
     // channels, and its loop only exits on `RecvError::Closed`. The
     // matching `Sender` halves live on `AppState`, and we deliberately
@@ -266,7 +266,7 @@ async fn run_server() -> Result<()> {
         // Sticky `watch`-based signal: SSE handlers subscribed before this
         // point see the value flip via `changed()`, and handlers that begin
         // setup AFTER this point observe the `true` value on their initial
-        // `borrow_and_update()` pre-check — see api_sse.rs::state_events.
+        // `borrow_and_update()` pre-check — see api/sse.rs::state_events.
         shutdown_state_for_signal.trigger_shutdown_signal();
     };
     let result = serve_http_with_panic_context(listener, app, graceful_shutdown_future)
@@ -1374,12 +1374,6 @@ mod http_write_chunks;
 use http_write_chunks::*;
 mod http_panic_context;
 use http_panic_context::*;
-mod api_git;
-use api_git::*;
-mod api_files;
-use api_files::*;
-mod api_sse;
-use api_sse::*;
 mod wire;
 use wire::*;
 mod output_encoding;

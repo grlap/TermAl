@@ -6,7 +6,7 @@ use super::{
     WorkspaceEventClass, merge_workspace_file_change_kind, workspace_file_change_kind,
     workspace_file_event_classification,
 };
-use crate::api_sse::WorkspaceFileChangeKind;
+use crate::api::WorkspaceFileChangeKind;
 use crate::paths::normalize_user_facing_path;
 use notify::{Event as NotifyEvent, EventKind as NotifyEventKind};
 use std::collections::BTreeMap;

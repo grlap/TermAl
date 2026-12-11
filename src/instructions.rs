@@ -6,9 +6,10 @@ seed discovery, reference sanitization, transitive-edge tracing, document
 classification, and path normalization for Claude / Codex / Gemini
 instruction files.
 
-The HTTP handler (`search_instructions`) and the request/response structs
-(`InstructionSearchQuery`, `InstructionSearchResponse`, ...) stay in
-`api.rs`. This file owns only the traversal logic; what other files use is
+The HTTP handler (`search_instructions`) is in `src/api/files.rs` and the
+request/response structs (`InstructionSearchQuery`,
+`InstructionSearchResponse`, ...) are in `src/wire/instructions.rs`.
+This file owns only the traversal logic; what other files use is
 `pub(crate)` and imported at the crate root.
 */
 

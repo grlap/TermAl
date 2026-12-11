@@ -473,8 +473,8 @@ once.
   written; from 2026-11-22 the persist module and fourteen other production
   modules on `master` were built that way. Of them only `src/persist/mod.rs`
   still includes a source fragment, `direct_prompt.rs`.
-- *Precedent.* `host_command` and `windows_launch` are real modules with a
-  `pub(crate)` surface on `master` today.
+- *Precedent.* At `28e9ed5`, `host_command` and `windows_launch` were real
+  modules with a `pub(crate)` surface on `master`.
 - *Reviewer guidance.* `.claude/reviewers/architecture.md` would add one
   check: flag a new fragment, or a new field access from outside, for state
   that a component owns. Its statement that one large `main.rs` is an

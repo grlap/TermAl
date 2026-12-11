@@ -1,4 +1,4 @@
-// Tests for the project digest surfaces in `src/api.rs`.
+// Tests for the project digest surfaces in `src/api/mod.rs`.
 //
 // A "project digest" is TermAl's rollup of a project's current state: a
 // headline, a done summary, the live status line, and a short list of

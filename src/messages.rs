@@ -20,7 +20,7 @@
 // + commit_locked() + SSE broadcasting.
 
 use crate::MessageSequence;
-use crate::api_sse::{FileChangeSummaryEntry, WorkspaceFileChangeKind};
+use crate::api::{FileChangeSummaryEntry, WorkspaceFileChangeKind};
 use crate::diff_change_set_id;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::state::{ACTIVE_TURN_FILE_CHANGE_GRACE, AppState, SessionRecord, StateInner};

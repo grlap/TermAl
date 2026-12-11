@@ -19,11 +19,11 @@
 // with the corresponding `Message` variants and share types like
 // `UserInputQuestion` / `McpElicitationAction` /
 // `InteractionRequestState`. The routes that consume them are in
-// `api.rs`'s tail section (`submit_approval`, `submit_user_input`,
+// `api/mod.rs`'s tail section (`submit_approval`, `submit_user_input`,
 // `submit_mcp_elicitation`, `submit_codex_app_request`), but those
 // routes are thin; all the vocabulary lives here.
 
-use crate::api_sse::FileChangeSummaryEntry;
+use crate::api::FileChangeSummaryEntry;
 use crate::engram_host_adapter::EngramControlCard;
 use crate::persisted_state::session_flag_is_false;
 use crate::test_run::{TestRunCardSnapshot, test_run_card_preview_text};
