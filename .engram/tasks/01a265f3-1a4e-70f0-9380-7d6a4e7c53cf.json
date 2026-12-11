@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a265c9-18ed-77c3-86a3-1a871429d6d8",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Central Windows compatibility verified on the retained releases. TermAl df4858d9 accepted host_work_v1 from Engram df172218 in the isolated session's named-root operation (HTTP 200, generation 1). Both private processes exited. Independent evaluation 542e517f564c486fa5a3f4c4f3ccfb0f passed the sole criterion on revision 5 at evidence cut 30, citing the original result 1b709a23098a486a94f865a599a20c44. Portable report serves the open WinB parent. No WinB execution or landing.",
+    "completed_at": "2026-12-11T16:58:32.934106300Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
