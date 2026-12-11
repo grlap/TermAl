@@ -23,7 +23,6 @@
 // `note_engram_command_finished_with_capture` in lifecycle.rs,
 // unchanged; the rest is new.
 
-use crate::capture_lifetime::CaptureLifetime;
 use crate::claude::EngramObservationProvenance;
 #[cfg(test)]
 use crate::engram::check::engram_focused_stage_line_missing;
@@ -51,6 +50,7 @@ use crate::engram::turn_checks::lifecycle::{
     engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,
     engram_unrecorded_check_line,
 };
+use crate::host_reads::capture_lifetime::CaptureLifetime;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
 use crate::wire::Agent;

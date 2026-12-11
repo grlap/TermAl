@@ -1,7 +1,6 @@
 // Complete owner identity for ordinary observations. Legacy text is retained
 // only for decoding saved requests/checkpoints; new captures never invent it.
 
-use crate::capture_lifetime::without_capture_cancellation;
 use crate::engram::check::{engram_exact_path_key, engram_worktree_root_path};
 use crate::engram::host_adapter::engram_host_workdir;
 use crate::engram::host_adapter::{EngramExecutionSourceBasis, engram_operation_timeout};
@@ -16,8 +15,9 @@ use crate::engram::source::roots::{EngramBasisPlace, engram_source_root_common_d
 use crate::engram::unadmitted::{
     ENGRAM_OBSERVATION_MAX_SOURCE_BYTES, EngramRuntimeClosingScope, engram_observation_text,
 };
+use crate::host_reads::capture_lifetime::without_capture_cancellation;
 #[cfg(test)]
-use crate::source_capture::SourceBasisRefusal;
+use crate::host_reads::source_capture::SourceBasisRefusal;
 use crate::state::AppState;
 use anyhow::{Result, bail};
 use std::fs;

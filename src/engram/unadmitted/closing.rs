@@ -25,7 +25,7 @@ use crate::engram::unadmitted::capture::{
 };
 use crate::engram::unadmitted::delivery::EngramRuntimeObservationReport;
 #[cfg(test)]
-use crate::source_capture::SourceBasisRefusal;
+use crate::host_reads::source_capture::SourceBasisRefusal;
 use crate::state::AppState;
 use anyhow::Result;
 use serde_json::{Value, json};

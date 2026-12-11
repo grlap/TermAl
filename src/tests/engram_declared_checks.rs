@@ -61,7 +61,7 @@ fn collect_declared_seed_tree(
     let full = root.join(relative);
     let meta = fs::symlink_metadata(&full).expect("inspect declared seed entry");
     assert!(
-        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        !crate::host_reads::bounded_file_read::file_metadata_is_link(&meta),
         "declared seed must not contain links: {}",
         full.display()
     );
@@ -2614,7 +2614,7 @@ fn declared_turn_seed_matches_uncached_declared_repo_and_stays_isolated() {
         ] {
             let path = seeded.root.join(file);
             let meta = fs::symlink_metadata(&path).expect("inspect materialized file");
-            assert!(!crate::bounded_file_read::file_metadata_is_link(&meta));
+            assert!(!crate::host_reads::bounded_file_read::file_metadata_is_link(&meta));
             assert_eq!(
                 fs::read(&path).expect("read seeded file"),
                 fs::read(uncached.root.join(file)).expect("read uncached file"),

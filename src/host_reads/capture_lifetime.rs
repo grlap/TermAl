@@ -1,7 +1,7 @@
 // Process-local ownership of read-only capture workers. Caller timeouts do not
 // retire workers: the host retains their handles and cancels them at shutdown.
 
-use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
 #[cfg(test)]
 use crate::test_support::temp_root::TestTempRoot;
 #[cfg(windows)]

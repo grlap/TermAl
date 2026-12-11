@@ -32,7 +32,7 @@ fn collect_wait_fixture_git_seed_tree(
     let full = root.join(relative);
     let meta = fs::symlink_metadata(&full).expect("inspect wait fixture git seed entry");
     assert!(
-        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        !crate::host_reads::bounded_file_read::file_metadata_is_link(&meta),
         "wait fixture git seed must not contain links: {}",
         full.display()
     );
@@ -1251,7 +1251,7 @@ fn wait_fixture_seed_materializes_clean_isolated_git_repository() {
             ""
         );
         let head_meta = fs::symlink_metadata(fixture.root.join(".git").join("HEAD")).unwrap();
-        assert!(!crate::bounded_file_read::file_metadata_is_link(&head_meta));
+        assert!(!crate::host_reads::bounded_file_read::file_metadata_is_link(&head_meta));
     }
     fs::write(first.root.join("untracked.txt"), "only in first\n").unwrap();
     assert_eq!(

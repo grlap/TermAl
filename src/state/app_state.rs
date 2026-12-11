@@ -4,7 +4,6 @@
 // of the areas they serve; this file has only the test helper for the
 // temporary root. New file, split from state.rs.
 
-use crate::capture_lifetime::CaptureLifetime;
 use crate::codex::owned_server::OwnedCodexServerRegistry;
 use crate::codex::{CodexAccountControl, CodexTokenUsageDiagnostics};
 use crate::coordination::board::CoordinationBoardStore;
@@ -14,6 +13,7 @@ use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation::executor::FederationExecutorWakeSignal;
 use crate::federation::runtime::FederationPeerHandles;
 use crate::host;
+use crate::host_reads::capture_lifetime::CaptureLifetime;
 use crate::mailboxes::MailboxStore;
 use crate::persist::PersistObserver;
 use crate::prompt_queue::RuntimeRetrySlots;

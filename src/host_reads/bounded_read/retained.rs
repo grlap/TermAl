@@ -3,7 +3,7 @@
 // Split from the cleanup boundary in cleanup.rs.
 
 #[cfg(not(windows))]
-use crate::capture_lifetime::{CaptureCancellation, current_capture_cancellation};
+use crate::host_reads::capture_lifetime::{CaptureCancellation, current_capture_cancellation};
 #[cfg(not(windows))]
 use shared_child::SharedChild;
 #[cfg(any(not(windows), test))]

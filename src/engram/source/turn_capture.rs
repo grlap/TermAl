@@ -4,7 +4,7 @@
 #[cfg(test)]
 use crate::engram::host_adapter::EngramExecutionSourceBasis;
 #[cfg(test)]
-use crate::source_capture::SourceBasisRefusal;
+use crate::host_reads::source_capture::SourceBasisRefusal;
 
 #[cfg(test)]
 pub(crate) type EngramSourceCapture =

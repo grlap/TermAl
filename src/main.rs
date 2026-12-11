@@ -1126,22 +1126,17 @@ use coordination::instructions::*;
 mod delegation_mcp;
 use delegation_mcp::*;
 
-mod pinned_git_read;
-#[cfg(test)]
-use pinned_git_read::*;
-mod bounded_file_read;
+mod host_reads;
 #[cfg(all(not(windows), test))]
-use bounded_file_read::*;
-mod capture_lifetime;
+use host_reads::bounded_file_read::*;
 #[cfg(test)]
-use capture_lifetime::*;
-mod source_capture;
+use host_reads::bounded_read::*;
 #[cfg(test)]
-use source_capture::*;
-
-mod bounded_read;
+use host_reads::capture_lifetime::*;
 #[cfg(test)]
-use bounded_read::*;
+use host_reads::pinned_git_read::*;
+#[cfg(test)]
+use host_reads::source_capture::*;
 mod acceptance;
 use acceptance::*;
 use coordination::cli::*;

@@ -38,7 +38,8 @@ impl CommittedWorktreeOverlaySeed {
     fn assert_ordinary_dir(path: &FsPath) {
         let metadata = fs::symlink_metadata(path).unwrap();
         assert!(
-            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_dir(),
+            !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
+                && metadata.is_dir(),
             "expected ordinary directory: {}",
             path.display()
         );
@@ -47,7 +48,8 @@ impl CommittedWorktreeOverlaySeed {
     fn assert_ordinary_file(path: &FsPath) {
         let metadata = fs::symlink_metadata(path).unwrap();
         assert!(
-            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_file(),
+            !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
+                && metadata.is_file(),
             "expected ordinary regular file: {}",
             path.display()
         );
@@ -80,7 +82,7 @@ impl CommittedWorktreeOverlaySeed {
                 }
                 Ok(metadata) => {
                     assert!(
-                        !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                        !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
                             && metadata.is_dir(),
                         "destination contains non-directory or link: {}",
                         current.display()
@@ -136,7 +138,7 @@ impl CommittedWorktreeOverlaySeed {
             let child_path = root.join(&child_rel);
             let metadata = fs::symlink_metadata(&child_path).unwrap();
             assert!(
-                !crate::bounded_file_read::file_metadata_is_link(&metadata),
+                !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata),
                 "Git worktree seed contains a link: {}",
                 child_path.display()
             );
@@ -199,7 +201,7 @@ impl CommittedWorktreeOverlaySeed {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Ok(metadata) => {
                 assert!(
-                    !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                    !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
                         && metadata.is_dir(),
                     "Git worktree seed objects/info must be an ordinary directory: {}",
                     objects_info_dir.display()

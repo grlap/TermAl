@@ -1,6 +1,5 @@
 // The configured program supplies Engram's complete source_id for a requested root.
 use crate::api::run_blocking_api;
-use crate::bounded_read::{BoundedReadCommand, run_engram_bounded_read_command_with_stderr_limit};
 use crate::engram::host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
 use crate::engram::host_adapter::{engram_host_workdir, resolve_engram_source_program};
 use crate::engram::source::command::{
@@ -9,6 +8,9 @@ use crate::engram::source::command::{
     engram_source_issue_now, parse_engram_source_observation,
 };
 use crate::engram::source::id::EngramSourceId;
+use crate::host_reads::bounded_read::{
+    BoundedReadCommand, run_engram_bounded_read_command_with_stderr_limit,
+};
 use crate::output::encoding::Json;
 use crate::paths::normalize_user_facing_path;
 use crate::state::{AppState, StateInner};

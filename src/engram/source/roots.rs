@@ -18,7 +18,6 @@ use crate::acceptance::{
     prune_invalid_named_root_continuations_for_work_locked, record_engram_root_named_in_turn,
 };
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::capture_lifetime::CaptureLifetime;
 use crate::declared_run::declared_run_opening_notice;
 use crate::delegations::MAX_DELEGATION_CWD_CHARS;
 use crate::engram::check::{
@@ -53,8 +52,9 @@ use crate::engram::source::command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE
 use crate::engram::source::id::EngramSourceId;
 use crate::engram::turn_checks::{ENGRAM_CHECK_CREDIT_LINE_PREFIX, engram_merge_credit_lines};
 use crate::engram::unadmitted::ENGRAM_SETTLED_RECORD_LINE_PREFIX;
+use crate::host_reads::capture_lifetime::CaptureLifetime;
+use crate::host_reads::pinned_git_read::PinnedGitRead;
 use crate::output::encoding::Json;
-use crate::pinned_git_read::PinnedGitRead;
 use crate::runtime::TurnDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::test_run::test_runs_git_common_dir;

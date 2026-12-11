@@ -9,7 +9,7 @@
 // the wait it was given: the response decoder (`decode_response_within`,
 // which `decode_response` calls with the ordinary timeout) and the
 // safe-replay POST within a budget (`post_json_with_safe_replay_within`).
-// Does not own the server budgets these cover (`pinned_git_read.rs`,
+// Does not own the server budgets these cover (`host_reads/pinned_git_read.rs`,
 // `engram/source/roots.rs`, `acceptance/evaluation_api.rs`,
 // `engram/host_adapter/work_session.rs`, the Codex child lifecycle constants), the tools
 // that make these calls (the module's tool handlers and `source_root.rs`),
@@ -43,8 +43,8 @@ use crate::engram::named_root::{
 };
 use crate::engram::source::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
 use crate::federation::mailbox::FEDERATION_MAILBOX_UNKNOWN_OUTCOME;
+use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::output::encoding::output_limit_details;
-use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use anyhow::Result;
 use axum::http::StatusCode;
 use serde_json::Value;

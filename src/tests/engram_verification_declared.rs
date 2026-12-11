@@ -83,7 +83,7 @@ fn collect_native_declared_seed_tree(
     let full = root.join(relative);
     let meta = fs::symlink_metadata(&full).expect("inspect native declared seed entry");
     assert!(
-        !crate::bounded_file_read::file_metadata_is_link(&meta),
+        !crate::host_reads::bounded_file_read::file_metadata_is_link(&meta),
         "native declared seed must not contain links: {}",
         full.display()
     );
@@ -805,7 +805,7 @@ fn native_fixture_seed_materializes_clean_isolated_git_repository() {
         assert!(fixture.root.join(".gitignore").is_file());
         assert!(fixture.root.join("termal-tests.toml").is_file());
         let meta = fs::symlink_metadata(fixture.root.join("termal-tests.toml")).unwrap();
-        assert!(!crate::bounded_file_read::file_metadata_is_link(&meta));
+        assert!(!crate::host_reads::bounded_file_read::file_metadata_is_link(&meta));
     }
     fs::write(first.root.join("termal-tests.toml"), "# mutated\n").unwrap();
     assert_eq!(

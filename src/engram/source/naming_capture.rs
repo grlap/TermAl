@@ -13,7 +13,7 @@ use crate::engram::source::command::{
 use crate::engram::source::owner::{engram_source_owner_observe_with, engram_source_owner_run};
 use crate::engram::source::roots::engram_source_root_common_dir;
 use crate::engram::source::turn_capture::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
-use crate::source_capture::bounded_source_capture;
+use crate::host_reads::source_capture::bounded_source_capture;
 use crate::state::{AppState, StateInner};
 use anyhow::{Result, bail};
 use std::fs;

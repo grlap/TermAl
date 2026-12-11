@@ -3,9 +3,6 @@
 // Uses existing process-tree ownership, a process deadline and bounded EOF grace.
 
 #[cfg(not(windows))]
-use crate::bounded_read::bounded_read_command;
-use crate::bounded_read::{BoundedReadCommand, run_engram_bounded_read_command};
-#[cfg(not(windows))]
 use crate::engram::host_adapter::apply_engram_connection_environment;
 #[cfg(all(windows, test))]
 use crate::engram::host_adapter::engram_test_child_temp_env;
@@ -16,6 +13,9 @@ use crate::engram::host_adapter::{resolve_engram_host_program, validate_engram_h
 use crate::engram::mcp_config::{
     ENGRAM_ACTOR_CONTEXT_ENV, ENGRAM_ACTOR_ID_ENV, ENGRAM_HOME_ENV, ENGRAM_SESSION_ID_ENV,
 };
+#[cfg(not(windows))]
+use crate::host_reads::bounded_read::bounded_read_command;
+use crate::host_reads::bounded_read::{BoundedReadCommand, run_engram_bounded_read_command};
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde_json::Value;

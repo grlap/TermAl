@@ -6,13 +6,13 @@
 // (`engram/turn_checks/lifecycle.rs`). Split out of `engram/turn_checks/lifecycle.rs`.
 
 #[cfg(test)]
-use crate::bounded_read::{BoundedReadCommand, run_bounded_read_command};
-#[cfg(test)]
 use crate::engram::check::paths::{
     engram_canonical_path_key, engram_path_within, engram_worktree_root,
 };
 #[cfg(test)]
 use crate::engram::check::recognition::{EngramCheckCommand, engram_truncate_utf8};
+#[cfg(test)]
+use crate::host_reads::bounded_read::{BoundedReadCommand, run_bounded_read_command};
 #[cfg(test)]
 use std::path::{Path as FsPath, PathBuf};
 #[cfg(test)]

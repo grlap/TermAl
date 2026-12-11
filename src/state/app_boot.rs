@@ -41,7 +41,6 @@
 // when editing; nothing else needs to live in this file.
 
 use crate::acceptance::ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY;
-use crate::capture_lifetime::CaptureLifetime;
 use crate::codex::owned_server::OwnedCodexServerRegistry;
 use crate::codex::{
     DiscoveredCodexThreads, collect_codex_discovery_scopes, discover_codex_threads,
@@ -64,6 +63,7 @@ use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation::executor::FederationExecutorWakeSignal;
 use crate::federation::runtime::FederationPeerHandles;
 use crate::host;
+use crate::host_reads::capture_lifetime::CaptureLifetime;
 use crate::mailboxes::{MAILBOX_WRITER_ADMISSION_TIMEOUT, MailboxStore};
 #[cfg(test)]
 use crate::persist::PersistObservedTick;

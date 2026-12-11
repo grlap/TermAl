@@ -3,9 +3,11 @@
 // Extracted from process.rs; the worker remains the sole waiter.
 
 #[cfg(not(windows))]
-use crate::bounded_read::process::read_child_has_exited;
+use crate::host_reads::bounded_read::process::read_child_has_exited;
 #[cfg(not(windows))]
-use crate::bounded_read::retained::{BoundedReadReapState, retain_unresolved_bounded_read};
+use crate::host_reads::bounded_read::retained::{
+    BoundedReadReapState, retain_unresolved_bounded_read,
+};
 #[cfg(any(not(windows), test))]
 use anyhow::{Result, anyhow};
 #[cfg(not(windows))]

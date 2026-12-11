@@ -26,7 +26,7 @@ use crate::engram::host_adapter::{EngramExecutionOutcome, sha256_hex};
 use crate::engram::turn_checks::{ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES};
 #[cfg(test)]
 use crate::git::git_command;
-use crate::pinned_git_read::PinnedGitRead;
+use crate::host_reads::pinned_git_read::PinnedGitRead;
 #[cfg(test)]
 use crate::test_support::temp_root::TestTempRoot;
 use anyhow::Result;

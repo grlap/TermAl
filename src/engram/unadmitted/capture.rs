@@ -37,7 +37,7 @@ use crate::engram::unadmitted::observation::{
     engram_source_sighting_request, engram_unadmitted_turn_request,
 };
 use crate::engram::unadmitted::worker::runtime_observation_retry_delay;
-use crate::source_capture::SourceBasisRefusal;
+use crate::host_reads::source_capture::SourceBasisRefusal;
 use crate::state::{AppState, SessionRecord, StateInner};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

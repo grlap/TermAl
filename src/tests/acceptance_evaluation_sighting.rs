@@ -69,7 +69,7 @@ impl<'a> SightingSeedCollector<'a> {
         let full = self.root.join(relative);
         let meta = fs::symlink_metadata(&full).expect("inspect sighting worktree seed entry");
         assert!(
-            !crate::bounded_file_read::file_metadata_is_link(&meta),
+            !crate::host_reads::bounded_file_read::file_metadata_is_link(&meta),
             "sighting worktree seed must not contain links: {}",
             full.display()
         );
@@ -228,7 +228,7 @@ impl SightingLinkedWorktreeSeed {
             Err(error) => panic!("inspect {}: {error}", git_dir.display()),
             Ok(git_meta) => {
                 assert!(
-                    !crate::bounded_file_read::file_metadata_is_link(&git_meta)
+                    !crate::host_reads::bounded_file_read::file_metadata_is_link(&git_meta)
                         && git_meta.is_dir(),
                     "fixture .git must be a real empty directory: {}",
                     git_dir.display()
@@ -1329,7 +1329,7 @@ fn named_root_parent_seed_materializes_valid_isolated_linked_worktree() {
             "M judged.txt"
         );
         let meta = fs::symlink_metadata(wt.join("judged.txt")).unwrap();
-        assert!(!crate::bounded_file_read::file_metadata_is_link(&meta));
+        assert!(!crate::host_reads::bounded_file_read::file_metadata_is_link(&meta));
     }
     let wt_a = normalize_user_facing_path(FsPath::new(&named_root_a));
     let wt_b = normalize_user_facing_path(FsPath::new(&named_root_b));

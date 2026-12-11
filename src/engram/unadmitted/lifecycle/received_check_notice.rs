@@ -5,7 +5,6 @@
 // Presentation confirms receipt of the registered run's historical record.
 
 use super::runtime_observation_check_owner;
-use crate::capture_lifetime::check_capture_cancellation;
 use crate::engram::host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramBindingTarget, EngramControlWorkBinding,
 };
@@ -23,6 +22,7 @@ use crate::engram::verification_record::{
     engram_verification_record_digest_answers, engram_verification_record_frozen,
     engram_verification_record_is_host_body, engram_verification_record_receipt_check,
 };
+use crate::host_reads::capture_lifetime::check_capture_cancellation;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
 use crate::test_run::TestRunState;

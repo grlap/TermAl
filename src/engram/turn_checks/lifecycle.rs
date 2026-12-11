@@ -2,7 +2,6 @@
 // runtime provenance. Generic observations remain uncredited; explicit native
 // registration owns verification evidence and its producer receipts.
 
-use crate::capture_lifetime::CaptureLifetime;
 use crate::claude::{
     ClaudeHazardCause, ClaudeObservationDisposition, EngramObservationProvenance,
     claude_exclude_observation, claude_observation_disposition,
@@ -81,8 +80,9 @@ use crate::engram::verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,
     engram_verification_record_unassociable_locked,
 };
+use crate::host_reads::capture_lifetime::CaptureLifetime;
 #[cfg(test)]
-use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::TestRunState;
 use crate::test_run::test_run_display_path;

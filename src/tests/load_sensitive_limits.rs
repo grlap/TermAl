@@ -1,6 +1,6 @@
 // The operation limits and the relations the limits and waits
 // derived from them must keep. The limits live in their owners
-// (engram/host_adapter/work_session.rs, engram/readiness/diagnostics.rs, pinned_git_read.rs,
+// (engram/host_adapter/work_session.rs, engram/readiness/diagnostics.rs, host_reads/pinned_git_read.rs,
 // engram/source/roots.rs, acceptance/evaluation_api.rs); the bridge waits in
 // delegation_mcp/timeouts.rs. Exact values belong to those owners.
 use super::*;

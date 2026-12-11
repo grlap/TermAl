@@ -47,7 +47,8 @@ impl RunGitSeed {
     fn assert_ordinary_dir(path: &FsPath) {
         let metadata = fs::symlink_metadata(path).unwrap();
         assert!(
-            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_dir(),
+            !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
+                && metadata.is_dir(),
             "expected ordinary directory: {}",
             path.display()
         );
@@ -56,7 +57,8 @@ impl RunGitSeed {
     fn assert_ordinary_file(path: &FsPath) {
         let metadata = fs::symlink_metadata(path).unwrap();
         assert!(
-            !crate::bounded_file_read::file_metadata_is_link(&metadata) && metadata.is_file(),
+            !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
+                && metadata.is_file(),
             "expected ordinary regular file: {}",
             path.display()
         );
@@ -75,7 +77,7 @@ impl RunGitSeed {
                 }
                 Ok(metadata) => {
                     assert!(
-                        !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                        !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
                             && metadata.is_dir(),
                         "destination contains non-directory or link: {}",
                         current.display()
@@ -165,7 +167,7 @@ impl RunGitSeed {
         let path = root.join(relative);
         let metadata = fs::symlink_metadata(&path).unwrap();
         assert!(
-            !crate::bounded_file_read::file_metadata_is_link(&metadata),
+            !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata),
             "Git seed contains a link: {}",
             path.display()
         );
@@ -204,7 +206,7 @@ impl RunGitSeed {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Ok(metadata) => {
                 assert!(
-                    !crate::bounded_file_read::file_metadata_is_link(&metadata)
+                    !crate::host_reads::bounded_file_read::file_metadata_is_link(&metadata)
                         && metadata.is_dir(),
                     "destination .git must be an ordinary empty directory when pre-created: {}",
                     git_entry.display()

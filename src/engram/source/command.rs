@@ -2,9 +2,9 @@
 // Owns bounded envelope admission, not Git's committed-input predicate, source
 // authority, the content revision, or the run/review fingerprint algorithms.
 
-use crate::capture_lifetime::check_capture_cancellation;
 use crate::engram::host_adapter::{ENGRAM_CALL_BUDGET_MS, is_lowercase_hex};
 use crate::engram::source::id::EngramSourceId;
+use crate::host_reads::capture_lifetime::check_capture_cancellation;
 use crate::paths::normalize_user_facing_path;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;

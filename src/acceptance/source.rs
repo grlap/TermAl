@@ -20,8 +20,8 @@ use crate::engram::source::{
     engram_source_now, engram_source_root_common_dir,
 };
 use crate::engram::unadmitted::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
-use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
-use crate::source_capture::bounded_source_capture;
+use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::host_reads::source_capture::bounded_source_capture;
 use crate::state::AppState;
 use crate::wire::{AcceptanceEvaluationOpenWrite, ApiError, DelegationAcceptanceEvaluation};
 use anyhow::Result;

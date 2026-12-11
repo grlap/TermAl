@@ -69,9 +69,9 @@
 use crate::api::{
     WorkspaceFileChangeEvent, WorkspaceFilesChangedEvent, workspace_files_covering_invalidation,
 };
-use crate::capture_lifetime::CaptureLifetime;
 use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation::executor::FederationExecutorWakeSignal;
+use crate::host_reads::capture_lifetime::CaptureLifetime;
 use crate::output::encoding::{encode_sse_json, observe_output_limit};
 use crate::persist::{
     PersistSessionRejection, persist_created_session, persist_locked_state_to_sqlite_report,

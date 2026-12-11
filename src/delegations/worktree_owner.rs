@@ -9,9 +9,9 @@
 // automatically, which continues separately; only the owner record and the
 // follow-up refusal were kept.
 
-use crate::bounded_file_read::file_metadata_is_reparse;
 use crate::delegations::worktree_location::DELEGATION_WORKTREE_DETAIL_MAX_CHARS;
 use crate::delegations::{find_parent_delegation_index_locked, git_boundary, truncate_chars};
+use crate::host_reads::bounded_file_read::file_metadata_is_reparse;
 use crate::paths::normalize_path_best_effort;
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, DelegationRecord, DelegationWritePolicy};

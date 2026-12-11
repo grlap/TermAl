@@ -2,18 +2,6 @@
 // reads. Owns child/group and bounded pipe observation, not caller authority,
 // command construction or response parsing. Shared by pinned Git and other host-owned reads.
 
-#[cfg(not(windows))]
-use crate::bounded_read::cleanup::{
-    UnixBoundedReadGroup, admit_bounded_read_group, finish_bounded_read_group,
-};
-#[cfg(not(windows))]
-use crate::bounded_read::retained::{
-    BoundedReadReapState, remove_reaped_bounded_read, retain_unresolved_bounded_read,
-};
-use crate::capture_lifetime::{
-    capture_deadline, check_capture_cancellation, check_capture_stopped,
-    current_capture_cancellation, register_capture_child,
-};
 #[cfg(windows)]
 use crate::engram::host_adapter::ENGRAM_CALL_WARNING_AFTER;
 #[cfg(not(windows))]
@@ -23,6 +11,18 @@ use crate::engram::host_adapter::warn_slow_engram_call;
 use crate::host;
 #[cfg(any(not(windows), test))]
 use crate::host::command::Command;
+#[cfg(not(windows))]
+use crate::host_reads::bounded_read::cleanup::{
+    UnixBoundedReadGroup, admit_bounded_read_group, finish_bounded_read_group,
+};
+#[cfg(not(windows))]
+use crate::host_reads::bounded_read::retained::{
+    BoundedReadReapState, remove_reaped_bounded_read, retain_unresolved_bounded_read,
+};
+use crate::host_reads::capture_lifetime::{
+    capture_deadline, check_capture_cancellation, check_capture_stopped,
+    current_capture_cancellation, register_capture_child,
+};
 #[cfg(not(windows))]
 use crate::terminal::terminal_process_group_id;
 #[cfg(any(not(windows), test))]
