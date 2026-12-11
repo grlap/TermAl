@@ -1,0 +1,29 @@
+{
+  "id": "01a26726-c9a3-77f0-b42e-abb6060098e2",
+  "external_ref": null,
+  "title": "Offer bounded TermAl session discovery for targeted coordination lookups",
+  "outcome": "Let a coordinator find the current authorized native session for a role or exact destination without receiving and locally parsing the full session directory. Supply optional role, project and host filters and a stable exact-name or native-ID lookup while preserving routing identity and the existing access rules.",
+  "acceptance": [
+    "Supported targeted discovery returns only the relevant visible matches for the provided role/project/host or exact identity and preserves the stable native route, project and role information needed to route safely.",
+    "Existing unfiltered callers keep their established behavior. Ambiguous matches and unavailable hosts remain distinguishable without silently choosing a different route."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "discovery",
+    "termal-mcp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

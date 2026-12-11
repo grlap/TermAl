@@ -1,0 +1,29 @@
+{
+  "id": "01a26726-c95c-7ec0-9a3a-f57f59dfa04e",
+  "external_ref": null,
+  "title": "Determine which ownership-return steps can be avoided when the author's root is still valid",
+  "outcome": "Explain the repeated author return workflow after a Merger landing. Determine whether existing acceptance already grants ownership and whether the author's previously named root can be validated under the returned claim without another explicit re-claim or agent turn. Preserve explicit acceptance, current claim authority and fresh source attribution for the next opening. Record a supported improvement or the necessary boundary if none is safe.",
+  "acceptance": [
+    "Use an original ordinary Merger return to identify which steps are required by the returned claim fence, root generation, and opening provenance. Distinguish a valid matching root from a stale or different root and from the author's expected lack of authority while the Merger holds the claim.",
+    "Record a supported recovery or scoped recommendation for avoiding only redundant agent calls or turns, with explicit offer acceptance, validated current authority, and fresh opening evidence intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "handoff",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
