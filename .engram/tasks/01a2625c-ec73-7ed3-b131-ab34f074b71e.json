@@ -26,12 +26,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published and installed temporary TermAl/Engram conversation notices with a five-second continuous-presence delay and a four-second hold from first display. Short-lived statuses leave no row. Durable messages, action requests and explicit controls remain immediately available. Independent acceptance passed all three criteria on the published input.",
+    "completed_at": "2026-12-11T01:21:51.033253200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
