@@ -1,7 +1,7 @@
 // Owns redacted registry and capacity projection. Does not own credentials, transport or runtime execution.
 // Split from registry.rs while implementing the new domain foundation.
 
-use crate::federation_attestation_status::FederationAttestationObservation;
+use crate::federation_diagnostics::FederationAttestationObservation;
 use crate::federation_registry::identity::{FederationMembershipState, FederationRole};
 use crate::federation_registry::mutations::federation_bound_session_count;
 use crate::federation_registry::placement::FederationPlacementState;

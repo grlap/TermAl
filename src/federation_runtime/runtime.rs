@@ -3,6 +3,7 @@
 // New composition, started from run_server in src/main.rs; not an executor-proxy refactor.
 
 use crate::engram_remote_verification::CausalTestCompletionRecovery;
+use crate::federation_diagnostics::FederationWorkerReporter;
 use crate::federation_executor::{
     FederationExecutorActivationWorker, FederationExecutorRecovery,
     FederationExecutorSenderRecovery, FederationExecutorWakeDrain, FederationExecutorWakeSignal,
@@ -14,7 +15,6 @@ use crate::federation_runtime::peer::federation_serve_peer;
 use crate::federation_runtime::recovery::FederationDurabilityRecovery;
 use crate::federation_runtime::runtime_io::{FederationAttemptState, FederationRuntimeIo};
 use crate::federation_ssh::FederationOsAccount;
-use crate::federation_worker_observation::FederationWorkerReporter;
 use crate::mailbox_relay::MailboxRelayWakeWorker;
 use crate::state::AppState;
 use crate::test_run::RemoteTestRunWaitRecovery;

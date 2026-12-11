@@ -2,6 +2,7 @@
 // Does not select peers or grant authority. Split from peer.rs.
 
 use crate::federation_control::FederationControlClock;
+use crate::federation_diagnostics::FederationWorkerReporter;
 use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, FederationPeerSnapshot};
 use crate::federation_runtime::credentials::{
     FederationTransportCredentials, resolve_federation_credentials,
@@ -12,7 +13,6 @@ use crate::federation_security::{
 use crate::federation_ssh::{
     FederationOsAccount, FederationSshDiagnostics, FederationSshProcess, start_federation_ssh,
 };
-use crate::federation_worker_observation::FederationWorkerReporter;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;

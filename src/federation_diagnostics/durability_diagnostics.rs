@@ -1,7 +1,13 @@
-// Process-local metadata only. Observes the existing authority decisions;
-// never persists, retries, changes admission or reads request payloads.
+// Process-local metadata only: the durable flag's transitions and observed
+// refusals. Observes the existing authority decisions; never persists,
+// retries, decides admission or reads request payloads.
+// StateInner::set_federation_durable is here so that each change of the flag
+// is recorded: once the state is constructed, production code changes the
+// flag only through it, with the value its caller decided.
+// FederationDurabilityDiagnostics also holds the link event history that
+// link_diagnostics.rs fills.
 
-use crate::federation_link_diagnostics::{
+use crate::federation_diagnostics::link_diagnostics::{
     FEDERATION_LINK_HISTORY_LIMIT, FederationLinkDiagnosticHistory,
 };
 use crate::state::StateInner;

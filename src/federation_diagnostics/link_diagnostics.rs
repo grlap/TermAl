@@ -1,7 +1,7 @@
 // Bounded process-local copies of existing static link observations. Does not
 // change transport, authority, retry, or the latest attestation projection.
 
-use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
+use crate::federation_diagnostics::durability_diagnostics::FederationDurabilityDiagnostics;
 use crate::federation_link::FederationChannel;
 use crate::federation_registry::FederationPeerSnapshot;
 use crate::federation_security::FederationSecurityContext;

@@ -39,8 +39,9 @@ use crate::engram_source::EngramSourceCapture;
 use crate::engram_source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram_source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
 use crate::engram_verification_record::EngramVerificationRecordLook;
-use crate::federation_attestation_status::FederationAttestationObservation;
-use crate::federation_durability_diagnostics::FederationDurabilityDiagnostics;
+use crate::federation_diagnostics::{
+    FederationAttestationObservation, FederationDurabilityDiagnostics,
+};
 use crate::federation_mailbox::FederationCatalogChildren;
 use crate::federation_registry::FederationState;
 use crate::orchestrators::OrchestratorInstance;

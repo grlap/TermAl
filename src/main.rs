@@ -1001,9 +1001,9 @@ mod test_run;
 #[cfg(test)]
 use test_run::*;
 use test_run::{get_test_run_phase_traces, register_session_test_run};
-mod federation_durability_diagnostics;
-
-mod federation_link_diagnostics;
+mod federation_diagnostics;
+#[cfg(test)]
+use federation_diagnostics::FederationWorkerReporter;
 
 mod federation_delivery;
 #[cfg(test)]
@@ -1084,11 +1084,7 @@ use federation_link::*;
 mod federation_security;
 #[cfg(test)]
 use federation_security::*;
-mod federation_attestation_status;
 
-mod federation_worker_observation;
-#[cfg(test)]
-use federation_worker_observation::*;
 mod federation_control;
 #[cfg(test)]
 use federation_control::*;

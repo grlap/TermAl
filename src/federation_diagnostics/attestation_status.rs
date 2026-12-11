@@ -1,11 +1,21 @@
 // Owns redacted runtime attestation observations and owner-generation status.
+// Its terminal-event methods of FederationChannel run the fence passed with an
+// event on the link state, under that state's lock, on every call, and on a
+// poisoned lock do nothing more. Otherwise the first event of a security
+// context is also offered to the attestation observation under the same
+// lock; retain_terminal_observation decides what it keeps.
+// fence_terminal_event then, after the lock is released, offers that first
+// event to the link event history through link_diagnostics.rs and writes it
+// to stderr. Neither is guaranteed: the history takes the event only when an
+// AppState is attached and its inner lock is not poisoned, and a failed
+// stderr write is ignored.
 // Does not persist keys or change membership. New projection, shown by
 // src/federation_registry/views.rs.
 
+use crate::federation_diagnostics::worker_observation::FederationWorkerObservation;
 use crate::federation_link::{FederationChannel, FederationLinkState};
 use crate::federation_registry::{FederationPeerRecord, FederationPeerSnapshot, FederationRole};
 use crate::federation_security::FederationSecurityContext;
-use crate::federation_worker_observation::FederationWorkerObservation;
 use crate::state::AppState;
 use serde_json::{Value, json};
 use std::io::Write;
