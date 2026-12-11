@@ -1,0 +1,30 @@
+{
+  "id": "01a26365-c1d1-7373-a9e0-373851640ad1",
+  "external_ref": null,
+  "title": "A transient notice still flashes on Windows B after the conversation-status delay shipped",
+  "outcome": "Identify the transient notice Greg saw on Windows B after the five-second show delay and four-second hold shipped. If a transient Engram or TermAl notice bypasses those rules, bring its actual rendering path under the requested behavior. Preserve immediate display of durable and actionable messages. If the observed notice remains unidentified after bounded investigation, record the exact missing evidence.",
+  "acceptance": [
+    "Establish the notice category and rendering path using the reported observation or a bounded trace, or identify the exact evidence needed to distinguish them.",
+    "If a temporary notice bypass is confirmed, show it only after five seconds of continuous presence, retain it for at least four seconds after appearance, and leave no transcript row for a transient notice that clears before display. Cover the confirmed path with a controlled clock."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "conversation",
+    "greg-reported",
+    "ui",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

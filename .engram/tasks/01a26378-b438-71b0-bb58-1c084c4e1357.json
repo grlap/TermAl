@@ -1,0 +1,29 @@
+{
+  "id": "01a26378-b438-71b0-bb58-1c084c4e1357",
+  "external_ref": null,
+  "title": "Wait 15 minutes of output inactivity before emitting the focused launcher STALLED notice",
+  "outcome": "The focused launcher reports STALLED after 15 minutes without new log bytes. This is an observation and has no effect on command deadlines, ownership, or cancellation. Update docs/test.md to reflect the configured inactivity threshold.",
+  "acceptance": [
+    "With the default focused launcher setting, no STALLED notice is emitted before 15 minutes of continuous output inactivity. Output resumes the existing inactivity cycle and each quiet episode emits at most one notice, using the existing injected clock for verification.",
+    "The launcher documentation states the 15-minute inactivity notice and the existing lifecycle checks pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "diagnostics",
+    "greg-directed",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
