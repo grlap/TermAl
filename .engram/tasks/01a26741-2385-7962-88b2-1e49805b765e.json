@@ -1,0 +1,29 @@
+{
+  "id": "01a26741-2385-7962-88b2-1e49805b765e",
+  "external_ref": null,
+  "title": "Direct detached Codex launcher on Windows reports no association despite visible STARTED",
+  "outcome": "Resolve the apparent early association refusal for the original registered Engram focused run under Codex on Windows. Recover its actual terminal and verification disposition from original run and wait. If the captured unique STARTED locator is discarded, identify the first missing or rejected observation and correct the confirmed cause or report a truthful typed status, preserving exact-run attribution and existing guards.",
+  "acceptance": [
+    "Recover the original test-110955ec terminal verdict and host verification state independently of its early notice, then account for the provider output, printed STARTED locator, registration and observation using the original evidence.",
+    "For the confirmed path, the notice matches the actual association state. A unique validated launcher observation may attach only to the eligible exact invocation, and ambiguous or foreign output retains existing refusal behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "check-credit",
+    "codex",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
