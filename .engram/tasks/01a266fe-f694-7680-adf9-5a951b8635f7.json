@@ -1,0 +1,29 @@
+{
+  "id": "01a266fe-f694-7680-adf9-5a951b8635f7",
+  "external_ref": null,
+  "title": "Assistant Markdown splits a list around a nested fence or table on stream completion, restarting numbering",
+  "outcome": "Assistant Markdown splits a list around a nested fence or table on stream completion, restarting numbering",
+  "acceptance": [
+    "A streamed assistant reply with a fenced code block or GFM table inside its first ordered item settles with the same list structure, nesting and numbering as the same reply mounted from history.",
+    "A focused rendering regression exercises the streaming-to-settled transition and compares the two-item list and nested content against a fresh settled card, retaining existing unrelated stable-prefix behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "markdown",
+    "streaming",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

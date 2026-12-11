@@ -1,0 +1,29 @@
+{
+  "id": "01a266fe-f73e-7912-822e-c200934d5ddb",
+  "external_ref": null,
+  "title": "Work hierarchy in narrow panes squeezes titles to a column of letters and overflows horizontally",
+  "outcome": "Work hierarchy in narrow panes squeezes titles to a column of letters and overflows horizontally",
+  "acceptance": [
+    "Work tree titles remain readable in narrow panes with nested rows and normal-length identifiers, retaining the priority and item identifier and an understandable parent-child relationship.",
+    "Demonstrate narrow and wide behavior on a short hierarchy with production styles, including a title wrapping under an identifier when the leading row lacks room."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "responsive-layout",
+    "ui",
+    "work-ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

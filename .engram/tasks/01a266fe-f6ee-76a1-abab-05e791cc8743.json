@@ -1,0 +1,29 @@
+{
+  "id": "01a266fe-f6ee-76a1-abab-05e791cc8743",
+  "external_ref": null,
+  "title": "Session list keyboard navigation moves focus onto an invisible Kill button",
+  "outcome": "Session list keyboard navigation moves focus onto an invisible Kill button",
+  "acceptance": [
+    "Forward and reverse keyboard navigation across session rows reaches visible controls and skips hidden actions, including when windowing is enabled.",
+    "The revealed action remains reachable and focus is visible when the action is shown or dismissed."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "accessibility",
+    "session-list",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

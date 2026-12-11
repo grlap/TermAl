@@ -1,0 +1,28 @@
+{
+  "id": "01a26707-79f6-77f3-bafa-deeeb62e0167",
+  "external_ref": null,
+  "title": "Check transcript continuity when scrolling into history and receiving new messages",
+  "outcome": "Answer Greg’s question about the transcript join and scroll position on the current source, including overlaps or gaps and concurrent live updates. Read-only investigation.",
+  "acceptance": [
+    "Record how the current UI joins older and new messages and preserves or changes the reader's position, with reproducible observations, source locations, concrete limitations and recommendations."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [
+    "scroll",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

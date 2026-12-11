@@ -1,0 +1,32 @@
+{
+  "id": "01a26707-5c82-7863-92f2-31aa5582e5c8",
+  "external_ref": null,
+  "title": "Listy w TermAl — ujednolicić wygląd Markdown i zebrać poprawki czatu, sesji oraz Work",
+  "outcome": "Czytelne listy i checklisty w odpowiedziach oraz jeden opis powiązanych poprawek numeracji, obsługi klawiatury i układu wąskich paneli.",
+  "acceptance": [
+    "Zwykłe elementy list i elementy z akapitami mają spójną typografię tekstu wiadomości w obrębie wybranego stylu, również po dodaniu pustej linii.",
+    "W liście zadań pole wyboru zastępuje punktor, zachowuje stan, a kolejne wiersze są wyrównane do tekstu. Zwykłe i zagnieżdżone listy zachowują właściwe oznaczenia.",
+    "Potwierdzono czytelność listy mieszanej i zagnieżdżonej w wąskim i szerokim panelu, w jasnym i ciemnym motywie, z uwzględnieniem stylu kompaktowego.",
+    "Opis wskazuje powiązane zgłoszenia dotyczące numeracji, fokusu i układu paneli, z odrębnym zakresem i kryteriami dla każdej z tych poprawek."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "lists",
+    "markdown",
+    "ui",
+    "ux"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

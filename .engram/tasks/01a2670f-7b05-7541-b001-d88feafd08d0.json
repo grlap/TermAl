@@ -1,0 +1,30 @@
+{
+  "id": "01a2670f-7b05-7541-b001-d88feafd08d0",
+  "external_ref": null,
+  "title": "Transkrypt przeskakuje o całą stronę wstecz po doczytaniu historii, gdy użytkownik przestał przewijać",
+  "outcome": "Przy doczytywaniu starszej strony zachować czytaną wiadomość i jej pozycję w panelu także po ustaniu przewijania. Uzgodnić korektę położenia między wirtualizatorem a obsługą historii.",
+  "acceptance": [
+    "Po dostarczeniu starszej strony zarówno podczas przewijania, jak i po jego ustaniu, ten sam fragment wiadomości pozostaje widoczny bez skoku do wcześniejszej strony. Sprawdzono otwarcie pustego panelu i otwarcie z wczytaną końcówką rozmowy.",
+    "Późniejsze przeliczenia układu nie nadpisują przywróconego położenia. Nowy ruch użytkownika ma pierwszeństwo przed starą korektą.",
+    "Test zachowania odtwarza dostarczenie strony po zatrzymaniu przewijania z kontrolowanym zegarem i sprawdza identyfikator oraz przesunięcie widocznej wiadomości. Dopisanie odpowiedzi zachowuje miejsce przy czytaniu historii, a na końcu rozmowy utrzymuje śledzenie."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "scroll",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

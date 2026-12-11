@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed the requested read-only list review. Reported the numbered list split, hidden keyboard focus, narrow Work titles and narrow session overflow with reproducible Edge examples, priorities and UI improvements. Three new bug records and one existing report updated. No product changes. Temporary previews removed.",
+    "completed_at": "2026-12-11T21:28:02.362998300Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
