@@ -1,8 +1,8 @@
 // Owns federation-only SSH argv, not enrollment, process lifetimes or APIs.
-// New transport. Reuses the endpoint validation seam and SSH target of src/remote_ssh.rs.
+// New transport. Reuses the endpoint validation seam and SSH target of src/remote/ssh.rs.
 
 use crate::federation_registry::validate_federation_reference;
-use crate::remote_ssh::{remote_ssh_target, validate_remote_connection_config};
+use crate::remote::{remote_ssh_target, validate_remote_connection_config};
 use crate::turns::{RemoteConfig, RemoteTransport};
 use crate::wire::ApiError;
 use anyhow::Result;

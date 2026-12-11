@@ -1,6 +1,6 @@
 // Owns the pair capability and link-incarnation leases, not enrollment persistence.
 // Peer proofs and mutual key confirmation are in src/federation_security/attestation.rs.
-// New federation core, separate from src/remote.rs; does not reuse executor-proxy authority.
+// New federation core, separate from src/remote/; does not reuse executor-proxy authority.
 
 #[cfg(test)]
 use crate::engram_host_adapter::EngramBudgetClock;

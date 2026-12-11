@@ -21,19 +21,19 @@
 //
 // The forward-call plumbing (`remote_get_json`, `remote_post_json`,
 // `lookup_remote_config`, `ensure_remote_project_binding`) lives in
-// `remote_routes.rs` and is shared with the proxy files below.
+// `routes.rs` and is shared with the proxy files below.
 
 use crate::orchestrators::{
     CreateOrchestratorInstanceRequest, CreateOrchestratorInstanceResponse, OrchestratorTemplate,
     orchestrator_template_to_draft,
 };
-use crate::remote::{RemoteProjectBinding, RemoteRequestLease};
-use crate::remote_authority::{
+use crate::remote::{
     REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
     RemoteAuthorityResolution, RemoteProjectBindingResolution, remote_create_authority_error,
     resolve_remote_authority_locked, resolve_remote_project_binding_locked,
 };
-use crate::remote_sync::{
+use crate::remote::{RemoteProjectBinding, RemoteRequestLease};
+use crate::remote::{
     RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked,
     ensure_remote_orchestrator_instance, ensure_remote_proxy_session_record,
     note_remote_applied_state_snapshot_revision,
@@ -376,7 +376,7 @@ impl AppState {
         // `session` + `revision` already reflect the bridge-mirrored
         // state the caller needs; peer clients are already in sync via
         // the earlier SSE delta that advanced `inner.revision`. Shared
-        // with `remote_codex_proxies.rs::proxy_remote_fork_codex_thread`
+        // with `codex_proxies.rs::proxy_remote_fork_codex_thread`
         // via the helper below.
         self.announce_remote_session_created_if_changed(
             &inner,

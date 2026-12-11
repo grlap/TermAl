@@ -81,7 +81,7 @@ use crate::prompt_queue::{
     PromptDeliveryDisposition, PromptDeliveryOutcome, observe_provider_handoff,
 };
 use crate::prompt_queue::{explicit_human_request, human_prompt_handoff_allowed};
-use crate::remote_ssh::{
+use crate::remote::{
     remote_register_script, run_remote_ssh_script, upgrade_remote_ssh, validate_remote_id_value,
 };
 use crate::runtime::{

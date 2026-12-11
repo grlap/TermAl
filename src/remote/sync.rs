@@ -63,8 +63,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
-#[path = "remote_summary_compat.rs"]
-pub(crate) mod remote_summary_compat;
+pub(crate) mod summary_compat;
 
 /// Returns the originating remote revision for a delta event.
 pub(crate) fn delta_event_revision(event: &DeltaEvent) -> u64 {
@@ -229,8 +228,8 @@ impl RemoteSyncRollback {
 /// **Called from:** the SSE bridge (`process_remote_event_stream`),
 /// the periodic resync path (`resync_remote_state_snapshot_with_authority`), the
 /// remote-proxy session-creation helpers in
-/// `remote_create_proxies.rs`, and
-/// `sync_remote_state_for_target` in `remote_routes.rs`.
+/// `create_proxies.rs`, and
+/// `sync_remote_state_for_target` in `routes.rs`.
 ///
 /// Control flow with rollback:
 ///
@@ -1780,7 +1779,7 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                 return Ok(());
             }
             let payload = data_lines.join("\n");
-            let remote_payload = remote_summary_compat::decode_state_event(&payload)
+            let remote_payload = summary_compat::decode_state_event(&payload)
                 .with_context(|| format!("failed to decode remote state event `{remote_id}`"))?;
             if remote_payload.sse_fallback {
                 let should_skip = if let Some((remote, connection)) = bridge_authority {
@@ -1852,7 +1851,7 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                 return Ok(());
             }
             let payload = data_lines.join("\n");
-            let delta = remote_summary_compat::decode_delta_event(&payload)
+            let delta = summary_compat::decode_delta_event(&payload)
                 .with_context(|| format!("failed to decode remote delta event `{remote_id}`"))?;
             let apply_result = if let Some((remote, connection)) = bridge_authority {
                 state.apply_remote_delta_event_for_bridge(remote, connection, delta.clone())

@@ -14,7 +14,7 @@ CLI args
 Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
 pub mod exports. The behavior is split across
-src/api/, src/state/, src/runtime.rs, src/turns.rs, src/remote.rs,
+src/api/, src/state/, src/runtime.rs, src/turns.rs, src/remote/,
 src/orchestrators.rs, and the Telegram relay in src/telegram/.
 */
 
@@ -987,9 +987,6 @@ impl Mode {
 
 mod process_limits;
 
-mod remote_authority;
-#[cfg(test)]
-use remote_authority::*;
 mod mailbox_relay;
 use mailbox_relay::get_mailbox_relay_wake_diagnostics;
 #[cfg(test)]
@@ -1067,9 +1064,6 @@ use federation_journal::*;
 mod remote;
 #[cfg(test)]
 use remote::*;
-mod remote_ssh;
-#[cfg(test)]
-use remote_ssh::*;
 mod federation_ssh;
 #[cfg(test)]
 use federation_ssh::*;
@@ -1091,24 +1085,7 @@ mod federation_runtime;
 use federation_runtime::start_federation_runtime;
 #[cfg(test)]
 use federation_runtime::*;
-mod remote_terminal;
-#[cfg(test)]
-use remote_terminal::*;
-mod remote_routes;
-#[cfg(test)]
-use remote_routes::*;
-mod remote_delta_apply;
 
-mod remote_create_proxies;
-
-mod remote_codex_proxies;
-
-mod remote_session_proxies;
-#[cfg(test)]
-use remote_session_proxies::*;
-mod remote_sync;
-#[cfg(test)]
-use remote_sync::*;
 #[cfg(test)]
 mod test_temp_paths;
 #[cfg(test)]

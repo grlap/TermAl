@@ -8,9 +8,9 @@
 use crate::messages::global_message_index;
 use crate::paths::normalize_optional_identifier;
 use crate::persist::persisted_message_position;
+use crate::remote::encode_uri_component;
+use crate::remote::remote_authority_apply_error;
 use crate::remote::{RemoteRequestLease, RemoteSessionTarget};
-use crate::remote_authority::remote_authority_apply_error;
-use crate::remote_ssh::encode_uri_component;
 use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
 use crate::wire::{

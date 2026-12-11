@@ -3,13 +3,13 @@
 //
 // Every method here follows the same three-step shape (the
 // "uniform remote session proxy" pattern documented in
-// `remote_routes.rs`):
+// `routes.rs`):
 //
 // 1. Resolve the local proxy session id to a `RemoteSessionTarget`
 //    (`remote_id` + `remote_session_id`); bad_request if the
 //    session isn't remote-bound.
 // 2. Forward the call to the remote's matching endpoint via one of
-//    the `remote_get/post/put_json*` helpers in `remote_routes.rs`.
+//    the `remote_get/post/put_json*` helpers in `routes.rs`.
 // 3. Fold the returned `StateResponse` back into local state via
 //    `sync_remote_state_for_target`, then return `self.snapshot()`.
 //
@@ -45,9 +45,9 @@ use crate::engram_source::{
     source_observation_removal_blocker, source_observation_removal_set,
 };
 use crate::kimi::KIMI_MODEL_REFRESH_TIMEOUT;
+use crate::remote::encode_uri_component;
 use crate::remote::{REMOTE_REQUEST_TIMEOUT, REMOTE_SESSION_SETTINGS_TIMEOUT, RemoteRequestLease};
-use crate::remote_ssh::encode_uri_component;
-use crate::remote_sync::{RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked};
+use crate::remote::{RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked};
 use crate::state::AppState;
 use crate::wire::{
     Agent, AgentCommandsResponse, ApiError, ApprovalDecision, CodexMcpServersResponse,

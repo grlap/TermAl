@@ -973,7 +973,7 @@ impl StateInner {
 
     /// Locates a remote-proxy session by its `(remote_id,
     /// remote_session_id)` pair — used by the SSE bridge in
-    /// `remote_sync.rs` when replaying events arriving from a
+    /// `remote/sync.rs` when replaying events arriving from a
     /// remote.
     pub(crate) fn find_remote_session_index(
         &self,

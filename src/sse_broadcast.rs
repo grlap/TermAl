@@ -5,7 +5,7 @@
 // call bumps it by one, clients subscribe to the revision stream via
 // SSE, and clients that reconnect can resume from a known revision
 // and replay any deltas they missed. The counter is load-bearing for
-// the remote-proxy sync path too — see `remote_sync.rs` for how
+// the remote-proxy sync path too — see `remote/sync.rs` for how
 // remote followers compare their own applied revision against the
 // source's.
 //
@@ -929,7 +929,7 @@ impl AppState {
     /// session-upsert paths iff the upsert actually changed the
     /// local record.
     ///
-    /// `remote_create_proxies.rs` and `remote_codex_proxies.rs`
+    /// `remote/create_proxies.rs` and `remote/codex_proxies.rs`
     /// both run the same locked commit/enqueue flow: call
     /// `ensure_remote_proxy_session_record`, observe a `changed`
     /// boolean, and emit a `SessionCreated` delta only when that
@@ -948,7 +948,7 @@ impl AppState {
     /// clearing its messages.
     ///
     /// Deliberately NOT used by
-    /// `remote_routes.rs::apply_remote_delta_event`. That path
+    /// `remote/delta_apply.rs::apply_remote_delta_event`. That path
     /// forwards an inbound `SessionCreated` delta from a remote
     /// TermAl where the revision bump has already happened on
     /// the source. The inbound side's

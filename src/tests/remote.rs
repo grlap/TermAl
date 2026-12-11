@@ -21,7 +21,7 @@
 //! compromised, so error bodies are sanitized and size-capped before logging,
 //! terminal stream output is capped before forwarding, 429s are annotated to
 //! surface remote throttling, and SSE framing is preserved without retrying a
-//! streamed command through another endpoint. Central production helpers in `src/remote.rs`:
+//! streamed command through another endpoint. Central production helpers in `src/remote/`:
 //! `sync_remote_state_inner`, `apply_remote_state_snapshot`,
 //! `apply_remote_delta_event_locked`, `decode_remote_json`,
 //! `forward_remote_terminal_stream_reader`, `cap_terminal_response_output`.

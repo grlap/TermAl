@@ -12,7 +12,7 @@ use crate::delegation_mcp::projection::compact_mcp_spawn_result;
 use crate::delegation_mcp::timeouts::{
     DelegationLongCall, termal_delegation_outcome_is_unknown, termal_delegation_unknown_outcome,
 };
-use crate::remote_ssh::encode_uri_component;
+use crate::remote::encode_uri_component;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 

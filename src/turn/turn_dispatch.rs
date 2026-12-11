@@ -585,7 +585,7 @@ impl AppState {
     /// a new turn right now. Responsibilities:
     ///
     /// - Reject remote-proxy records (they have to go through the
-    ///   remote backend — see `remote_routes.rs`).
+    ///   remote backend — see `remote/routes.rs`).
     /// - Honor `record.runtime_reset_required` for Claude, Codex, and ACP:
     ///   kill or detach the existing handle, clear pending interactions,
     ///   and force a fresh session runtime on this turn.

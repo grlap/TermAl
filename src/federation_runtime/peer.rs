@@ -23,7 +23,7 @@ use crate::federation_runtime::monitor::{
 };
 use crate::federation_runtime::runtime::{FederationPeerHandle, FederationPeerHandles};
 use crate::federation_runtime::runtime_io::{FederationAttemptState, FederationRuntimeIo};
-use crate::remote_ssh::allocate_remote_forward_port;
+use crate::remote::allocate_remote_forward_port;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

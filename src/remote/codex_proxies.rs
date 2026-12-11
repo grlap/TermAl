@@ -22,9 +22,9 @@
 // when it receives these calls) are in `codex/thread_actions.rs`.
 
 use crate::remote::RemoteRequestLease;
-use crate::remote_authority::remote_create_authority_error;
-use crate::remote_ssh::encode_uri_component;
-use crate::remote_sync::ensure_remote_proxy_session_record;
+use crate::remote::encode_uri_component;
+use crate::remote::ensure_remote_proxy_session_record;
+use crate::remote::remote_create_authority_error;
 use crate::state::AppState;
 use crate::wire::{ApiError, CreateSessionResponse, StateResponse};
 use anyhow::Result;
@@ -84,7 +84,7 @@ impl AppState {
                 .filter(|project_id| inner.find_project(project_id).is_some());
             // Gate `update_existing` on the remote's applied-revision
             // tracking — see `create_remote_session_proxy` in
-            // `remote_create_proxies.rs` for the full rationale. A
+            // `create_proxies.rs` for the full rationale. A
             // fork race against active streaming can leave the SSE
             // bridge at a later revision than this response carries,
             // in which case refreshing from the POST payload would
@@ -138,7 +138,7 @@ impl AppState {
         // Skip the SSE announcement on the no-change branch — see
         // the shared rationale on
         // [`AppState::announce_remote_session_created_if_changed`]
-        // and its invocation from `remote_create_proxies.rs`.
+        // and its invocation from `create_proxies.rs`.
         self.announce_remote_session_created_if_changed(
             &inner,
             changed,

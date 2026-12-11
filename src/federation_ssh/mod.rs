@@ -17,7 +17,7 @@
 // diagnostics, ssh and stdio_control whole.
 //
 // Does not own: the validation of a remote connection's configuration,
-// which ssh.rs takes from src/remote_ssh.rs, or the spawn of the SSH
+// which ssh.rs takes from src/remote/ssh.rs, or the spawn of the SSH
 // command, which process.rs takes from there.
 //
 // The children were files in src/: federation_ssh.rs (ssh),

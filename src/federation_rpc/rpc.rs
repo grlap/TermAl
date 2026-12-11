@@ -1,5 +1,5 @@
 // Owns bounded machine-to-machine federation HTTP, not routing or mailbox state.
-// New async transport, separate from src/remote.rs; it never forwards through a browser.
+// New async transport, separate from src/remote/; it never forwards through a browser.
 
 use crate::federation_entrypoints::FederationBindingCommand;
 use crate::federation_executor::{FederationExecutorOutcomeRequest, FederationExecutorWakeRequest};

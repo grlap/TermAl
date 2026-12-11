@@ -10,21 +10,78 @@ This layer keeps the browser on one local origin while proxying REST calls,
 bridging SSE streams, and rewriting local/remote identifiers.
 */
 
+// The nine children below were top-level files of src/, named
+// remote_<child>.rs. summary_compat, the child of sync, was
+// src/remote_summary_compat.rs.
+mod authority;
+mod codex_proxies;
+mod create_proxies;
+mod delta_apply;
+mod routes;
+mod session_proxies;
+mod ssh;
+mod sync;
+mod terminal;
+
+pub(crate) use authority::{
+    REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, REMOTE_CONNECTION_CHANGED_DURING_CREATE,
+    REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE, RemoteAuthorityApplyError,
+    RemoteAuthorityResolution, RemoteProjectBindingResolution, ensure_remote_routing_config,
+    remote_authority_apply_error, remote_create_authority_error, resolve_remote_authority_locked,
+    resolve_remote_project_binding_locked, same_remote_routing_config,
+};
+pub(crate) use create_proxies::RemoteCreateMissingProjectStatus;
+#[cfg(test)]
+pub(crate) use routes::RemoteDeltaHydrationOutcome;
+#[cfg(test)]
+pub(crate) use session_proxies::remote_model_refresh_timeout;
+#[cfg(test)]
+pub(crate) use ssh::{
+    POSIX_METADATA_PLATFORM_SED, POSIX_METADATA_SOURCE_PATH_SED, RemoteActionScript,
+    RemoteInstallPlatform, TEST_REMOTE_SSH_START_ATTEMPTS, powershell_quote,
+    read_capped_remote_action_stream, remote_install_metadata_json, remote_posix_upgrade_script,
+    remote_ssh_one_shot_command_args, remote_ssh_powershell_one_shot_command_args,
+    remote_upgrade_should_try_windows_parts, remote_windows_upgrade_script,
+    sanitize_remote_action_output, shell_quote,
+};
+pub(crate) use ssh::{
+    allocate_remote_forward_port, apply_remote_scope_to_body, apply_remote_scope_to_query,
+    decode_remote_json, encode_uri_component, local_ssh_start_issue_message,
+    normalized_remote_ssh_host, normalized_remote_ssh_user, remote_connection_issue_message,
+    remote_healthcheck, remote_register_script, remote_ssh_command_args, remote_ssh_target,
+    run_remote_ssh_script, spawn_remote_ssh, upgrade_remote_ssh, validate_remote_connection_config,
+    validate_remote_id_value, wait_for_remote_health,
+};
+#[cfg(test)]
+pub(crate) use sync::{
+    RemoteEventStreamRecovery, RemoteSyncRollback, apply_remote_session_summary_to_record,
+    dispatch_remote_event, dispatch_remote_event_with_recovery,
+    dispatch_remote_event_with_recovery_and_authority, localize_remote_session,
+    localize_remote_session_summary, process_remote_event_stream_reader,
+    process_remote_event_stream_reader_with_authority, resync_remote_state_snapshot_with_authority,
+    upsert_remote_proxy_session_record,
+};
+pub(crate) use sync::{
+    RemoteOutputLimitTerminal, RemoteSnapshotApplyMode, RemoteSnapshotApplyOutcome,
+    apply_remote_session_to_record, apply_remote_state_if_newer_locked, delta_event_revision,
+    ensure_remote_orchestrator_instance, ensure_remote_proxy_session_record,
+    ensure_remote_proxy_session_summary_record, local_project_id_for_remote_project,
+    localize_remote_conversation_marker, note_remote_applied_state_snapshot_revision,
+    process_remote_event_stream, remote_delta_session_transcript_metadata, remote_project_id_map,
+    summary_compat, sync_remote_orchestrators_inner,
+};
+#[cfg(test)]
+pub(crate) use terminal::{
+    InterruptibleRemoteStreamReader, RemoteTerminalForwardState, cap_terminal_response_output,
+    find_sse_frame_delimiter, forward_remote_terminal_stream_reader,
+    forward_remote_terminal_stream_reader_capped,
+    forward_remote_terminal_stream_reader_with_authority, handle_remote_terminal_sse_frame,
+    parse_terminal_sse_frame, send_remote_terminal_stream_event,
+};
+pub(crate) use terminal::{forward_remote_terminal_stream_response, remote_authority_io_error};
+
 use crate::host_command::Command;
 use crate::orchestrators::CreateOrchestratorInstanceResponse;
-use crate::remote_authority::{
-    REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, ensure_remote_routing_config,
-    same_remote_routing_config,
-};
-use crate::remote_ssh::{
-    allocate_remote_forward_port, decode_remote_json, local_ssh_start_issue_message,
-    remote_connection_issue_message, remote_healthcheck, remote_ssh_command_args, spawn_remote_ssh,
-    validate_remote_connection_config, wait_for_remote_health,
-};
-use crate::remote_sync::{
-    RemoteOutputLimitTerminal, process_remote_event_stream, remote_summary_compat,
-};
-use crate::remote_terminal::remote_authority_io_error;
 use crate::state::AppState;
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig, RemoteTransport};
 use crate::wire::{ApiError, ApiErrorKind, CreateProjectResponse, StateResponse};
@@ -729,7 +786,7 @@ impl RemoteRegistry {
         timeout: Duration,
     ) -> Result<(StateResponse, RemoteRequestLease), ApiError> {
         let (response, lease) = self
-            .request_json_with_timeout_and_lease::<remote_summary_compat::RemoteStateResponse>(
+            .request_json_with_timeout_and_lease::<summary_compat::RemoteStateResponse>(
                 remote, method, path, query, body, timeout,
             )?;
         Ok((response.0, lease))
@@ -744,7 +801,7 @@ impl RemoteRegistry {
         body: Option<Value>,
     ) -> Result<(CreateProjectResponse, RemoteRequestLease), ApiError> {
         let (response, lease) = self
-            .request_json_with_lease::<remote_summary_compat::RemoteCreateProjectResponse>(
+            .request_json_with_lease::<summary_compat::RemoteCreateProjectResponse>(
                 remote, method, path, query, body,
             )?;
         Ok((response.0, lease))
@@ -758,7 +815,7 @@ impl RemoteRegistry {
         query: &[(String, String)],
         body: Option<Value>,
     ) -> Result<(CreateOrchestratorInstanceResponse, RemoteRequestLease), ApiError> {
-        use remote_summary_compat::RemoteCreateOrchestratorInstanceResponse;
+        use summary_compat::RemoteCreateOrchestratorInstanceResponse;
 
         let (response, lease) = self
             .request_json_with_lease::<RemoteCreateOrchestratorInstanceResponse>(

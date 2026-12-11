@@ -331,7 +331,7 @@ fn remote_session_created_delta_republishes_metadata_only_session_summary() {
     let legacy: DeltaEvent = serde_json::from_str(&payload)
         .expect("strict summary rows must decode without envelope support");
     assert_eq!(legacy.session_summaries()[0].id, local_session_id);
-    let delta = remote_sync::remote_summary_compat::decode_delta_event(&payload)
+    let delta = crate::remote::summary_compat::decode_delta_event(&payload)
         .expect("delta with mirror classification should decode");
     match delta {
         DeltaEvent::SessionCreated {

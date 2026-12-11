@@ -36,7 +36,7 @@
 // Remote proxying: if `session.remote_target` is set, each route short-circuits
 // to the remote backend (`proxy_remote_kill_session`,
 // `proxy_remote_cancel_queued_prompt`, `proxy_remote_stop_session` in
-// `src/remote.rs`) and never touches a local runtime.
+// `src/remote/`) and never touches a local runtime.
 
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
 use crate::codex::retain_followup_archive_compensation_locked;

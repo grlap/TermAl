@@ -2,8 +2,7 @@
 //
 // Extracted from remote_routes.rs so route resolution/proxying stays
 // separate from the high-volume state-delta apply machinery. This file is
-// a module of the crate root and reads the root's types through
-// `use super::*;`.
+// a child of remote and names what it uses by path.
 //
 // The event match intentionally keeps per-variant mutation, persistence, and
 // publish ordering explicit. Those variants differ in hydration, idempotency,
@@ -16,9 +15,9 @@ use crate::messages::{
     build_message_positions, global_message_index, insert_message_on_record,
     message_index_on_record, session_message_count,
 };
+use crate::remote::RemoteAuthorityApplyError;
 use crate::remote::{RemoteConnection, RemoteRequestLease};
-use crate::remote_authority::RemoteAuthorityApplyError;
-use crate::remote_sync::{
+use crate::remote::{
     delta_event_revision, ensure_remote_proxy_session_summary_record,
     local_project_id_for_remote_project, localize_remote_conversation_marker,
     remote_project_id_map, sync_remote_orchestrators_inner,
@@ -150,7 +149,7 @@ impl AppState {
     /// orchestrator ids. Remote ids in the payload (session_id,
     /// project_id, orchestrator_id) are remapped to their local proxy
     /// counterparts before publish. Errors here cause
-    /// `dispatch_remote_event` (src/remote_sync.rs) to fall back to
+    /// `dispatch_remote_event` (src/remote/sync.rs) to fall back to
     /// `resync_remote_state_snapshot_with_authority`.
     pub(crate) fn apply_remote_delta_event(
         &self,

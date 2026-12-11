@@ -9,7 +9,7 @@
 // response; otherwise it falls through to the local handler.
 //
 // Transport. Each active remote has a dedicated ssh `-L` forward onto a
-// local port (allocated in src/remote_ssh.rs). The
+// local port (allocated in src/remote/ssh.rs). The
 // `BlockingHttpClientHandle` on `RemoteRegistry` issues blocking requests
 // to `http://127.0.0.1:<forwarded_port>/api/...` and openssh tunnels them
 // to the remote termal's http server on REMOTE_SERVER_PORT — the remote
@@ -17,10 +17,10 @@
 //
 // Scoping. `RemoteScope { remote, remote_session_id?, remote_project_id? }`
 // travels with every proxied call; `apply_remote_scope_to_query` /
-// `apply_remote_scope_to_body` (src/remote_ssh.rs) splice it into a
+// `apply_remote_scope_to_body` (src/remote/ssh.rs) splice it into a
 // `sessionId` / `projectId` query parameter or JSON body field before
 // the request goes out. `RemoteSessionTarget`, `RemoteOrchestratorTarget`,
-// `RemoteProjectBinding` (src/remote.rs) are the narrower variants.
+// `RemoteProjectBinding` (src/remote/mod.rs) are the narrower variants.
 //
 // State sync. State-mutating routes return a `StateResponse`;
 // `sync_remote_state_for_target` / `apply_remote_state_snapshot` fold
@@ -28,10 +28,10 @@
 // persist + publish. Out-of-band, `restore_remote_event_bridges` (called
 // on boot) and `RemoteRegistry::start_event_bridge_by_id` spawn a long-running
 // thread per remote that opens `/api/events` and feeds it to
-// `process_remote_event_stream` in src/remote_sync.rs; that fan-out
+// `process_remote_event_stream` in src/remote/sync.rs; that fan-out
 // calls back into `apply_remote_state_snapshot` here and
-// `apply_remote_delta_event` in src/remote_delta_apply.rs;
-// `resync_remote_state_snapshot_with_authority` (src/remote_sync.rs) is the recovery path
+// `apply_remote_delta_event` in src/remote/delta_apply.rs;
+// `resync_remote_state_snapshot_with_authority` (src/remote/sync.rs) is the recovery path
 // when a delta fails or an SSE-fallback flag is set.
 //
 // Timeouts. Most calls use REMOTE_REQUEST_TIMEOUT (30s). Terminal streams
@@ -39,39 +39,39 @@
 // paths use REMOTE_TERMINAL_COMMAND_TIMEOUT; `remote_post_json_with_timeout`
 // lets a caller pick its own budget.
 //
-// Errors. `decode_remote_json` (src/remote_ssh.rs) caps response reads at
+// Errors. `decode_remote_json` (src/remote/ssh.rs) caps response reads at
 // MAX_REMOTE_ERROR_BODY_BYTES and runs bodies through
 // `sanitize_remote_error_body` before folding into `ApiError`, so hostile
 // or oversized remote responses cannot flood local logs or ui toasts.
 //
-// Cross-references: src/remote.rs (RemoteRegistry, RemoteConnection,
-// BlockingHttpClientHandle, scope + target/binding types); src/remote_ssh.rs
+// Cross-references: src/remote/mod.rs (RemoteRegistry, RemoteConnection,
+// BlockingHttpClientHandle, scope + target/binding types); src/remote/ssh.rs
 // (ssh argv, validators, decode_remote_json, apply_remote_scope_to_*);
-// src/remote_sync.rs (remote → local application + event stream);
-// src/remote_terminal.rs (terminal stream forwarding); src/tests/remote.rs
+// src/remote/sync.rs (remote → local application + event stream);
+// src/remote/terminal.rs (terminal stream forwarding); src/tests/remote.rs
 // (pin tests).
 
 use crate::ids::LocalProjectId;
 use crate::paths::normalize_optional_identifier;
+use crate::remote::RemoteCreateMissingProjectStatus;
+use crate::remote::{
+    REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
+    RemoteAuthorityApplyError, remote_create_authority_error, same_remote_routing_config,
+};
 use crate::remote::{
     REMOTE_REQUEST_TIMEOUT, REMOTE_STREAM_LIVE, REMOTE_STREAM_PENDING, RemoteConnection,
     RemoteOrchestratorTarget, RemoteProjectBinding, RemoteRequestLease, RemoteScope,
     RemoteSessionTarget, RemoteStreamingResponse,
 };
-use crate::remote_authority::{
-    REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
-    RemoteAuthorityApplyError, remote_create_authority_error, same_remote_routing_config,
-};
-use crate::remote_create_proxies::RemoteCreateMissingProjectStatus;
-use crate::remote_ssh::{
-    apply_remote_scope_to_body, apply_remote_scope_to_query, encode_uri_component,
-    validate_remote_connection_config,
-};
-use crate::remote_sync::{
+use crate::remote::{
     RemoteSnapshotApplyMode, RemoteSnapshotApplyOutcome, apply_remote_session_to_record,
     apply_remote_state_if_newer_locked, delta_event_revision, local_project_id_for_remote_project,
     note_remote_applied_state_snapshot_revision, remote_delta_session_transcript_metadata,
     remote_project_id_map,
+};
+use crate::remote::{
+    apply_remote_scope_to_body, apply_remote_scope_to_query, encode_uri_component,
+    validate_remote_connection_config,
 };
 use crate::session::normalize_body_sequence_pair;
 use crate::state::{
@@ -1590,7 +1590,7 @@ impl AppState {
     }
 
     // -- inbound remote event application --
-    // Called from the event-bridge thread in src/remote_sync.rs to fold
+    // Called from the event-bridge thread in src/remote/sync.rs to fold
     // inbound `state` snapshots and `delta` frames into local state. Each
     // applied frame also publishes a local `DeltaEvent` so connected
     // browsers see the update on their own SSE stream.

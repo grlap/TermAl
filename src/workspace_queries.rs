@@ -14,9 +14,9 @@
 // files shipped with the session's workdir; the latter does a phrase
 // search across instruction / system-prompt files so the UI can offer
 // slash-command autocomplete. Both short-circuit to the matching
-// `proxy_remote_*` helper in `remote_routes.rs` when the session is
-// remote-backed — on remotes the on-disk content is owned by the
-// remote host, so this backend forwards the query rather than
+// `proxy_remote_*` helper in `remote/session_proxies.rs` when the
+// session is remote-backed — on remotes the on-disk content is owned
+// by the remote host, so this backend forwards the query rather than
 // answering locally.
 
 use crate::api::{read_agent_command_resolver_metadata, read_claude_agent_commands};

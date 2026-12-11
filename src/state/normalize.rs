@@ -4,7 +4,7 @@
 // New file, split from state.rs.
 
 use crate::paths::normalize_user_facing_path;
-use crate::remote_ssh::{
+use crate::remote::{
     normalized_remote_ssh_host, normalized_remote_ssh_user, validate_remote_id_value,
 };
 use crate::turns::{

@@ -23,7 +23,7 @@
 //    off the state-mutex critical path — see `sse_broadcast.rs`).
 // 7. Persists any boot-time fixups so the first mutation after
 //    startup doesn't churn the whole file.
-// 8. Restores remote SSE event bridges (`remote_sync.rs`).
+// 8. Restores remote SSE event bridges (`remote/sync.rs`).
 // 9. (Non-test only) Spawns the workspace file watcher and
 //    orchestrator transition resumer.
 // 10. Performs the one-time broad recovery of durable unread mailbox wake-ups,

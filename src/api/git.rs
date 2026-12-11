@@ -7,7 +7,7 @@
 // Every route follows the same two-phase pattern:
 //
 // 1. Check if the session is remote-backed — if so, short-circuit to
-//    the matching `proxy_remote_git_*` helper in `remote_routes.rs`
+//    the matching `proxy_remote_git_*` helper in `remote/routes.rs`
 //    so the operation runs on the remote host where the checkout
 //    actually lives.
 // 2. Otherwise resolve the session's workdir and delegate to the

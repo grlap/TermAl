@@ -138,7 +138,7 @@ fn remote_snapshot_discards_retired_summary_fields_and_applies_sessions() {
 
 #[test]
 fn classified_proxy_does_not_break_strict_peer_snapshot_decoding() {
-    use crate::remote_sync::remote_summary_compat::{RemoteStateResponse, decode_state_event};
+    use crate::remote::summary_compat::{RemoteStateResponse, decode_state_event};
 
     let (state, remote, mut owner_snapshot) = fixture();
     let owner_session_count = owner_snapshot.sessions.len();
@@ -183,7 +183,7 @@ fn classified_proxy_does_not_break_strict_peer_snapshot_decoding() {
 
 #[test]
 fn remote_orchestrator_delta_classifies_an_existing_proxy_and_keeps_its_transcript() {
-    use crate::remote_sync::remote_summary_compat::decode_delta_event;
+    use crate::remote::summary_compat::decode_delta_event;
 
     let (state, remote, mut initial) = fixture();
     let mut owner_session = sample_remote_orchestrator_state(

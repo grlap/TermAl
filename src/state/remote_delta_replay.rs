@@ -2,7 +2,7 @@
 // (remote, authority generation, revision and payload identity), the
 // payload identity of each delta variant, and the cache bounded per
 // remote. Also the key of a remote session's in-flight hydration
-// (remote_routes.rs). New file, split from state.rs.
+// (remote/routes.rs). New file, split from state.rs.
 
 use std::collections::{HashSet, VecDeque};
 
