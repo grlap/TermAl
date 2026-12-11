@@ -82,12 +82,11 @@ impl AppState {
                 .connection
                 .same_observation_authority(&job.scope.connection)
         }) {
-            let mut error = runtime_observation_scope_changed(
+            return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::Connection,
                 "connection authority changed during the turn",
-            );
-            error.observation_scope_mismatch = Some(RuntimeScopeMismatch::Connection);
-            return Err(error);
+            ));
         }
         let target = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -103,6 +102,7 @@ impl AppState {
         let Some(target) = target else {
             return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::ScopeUnavailable,
                 "connection or binding absent",
             ));
         };
@@ -127,6 +127,7 @@ impl AppState {
                 if target.work_binding.is_some() {
                     return Err(runtime_observation_scope_changed(
                         &job.scope,
+                        RuntimeScopeMismatch::Claim,
                         "the original claim association is no longer current",
                     ));
                 }
@@ -155,16 +156,22 @@ impl AppState {
                 }
                 return Err(runtime_observation_scope_changed(
                     &job.scope,
+                    match &job.trace.opening_root {
+                        Some(opening) if opening.store != store => RuntimeScopeMismatch::Store,
+                        Some(opening) => RuntimeScopeMismatch::binding(&opening.binding, &binding),
+                        None => RuntimeScopeMismatch::Claim,
+                    },
                     "the closed turn retained no matching claim association",
                 ));
             }
-            if target
+            if let Some(expected) = target
                 .work_binding
                 .as_ref()
-                .is_some_and(|expected| expected != &binding)
+                .filter(|expected| *expected != &binding)
             {
                 return Err(runtime_observation_scope_changed(
                     &job.scope,
+                    RuntimeScopeMismatch::binding(expected, &binding),
                     "the original claim association is no longer current",
                 ));
             }
@@ -201,6 +208,7 @@ impl AppState {
         let Some(mut binding) = binding else {
             return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::Claim,
                 "connection or binding absent",
             ));
         };
@@ -212,7 +220,6 @@ impl AppState {
             self.note_closing_focus_moved(session_id, &job.trace.host_turn_ref);
         }
         let mut prospective_focus = None;
-        let mut left_held = false;
         if job.scope.binding.as_ref() != Some(&binding) && current.work_id != binding.work_id {
             let held = target.adapter.read_held_claims(connection, timeout()?)?;
             if select_engram_held_binding(
@@ -227,32 +234,26 @@ impl AppState {
             {
                 return Err(runtime_observation_scope_changed(
                     &job.scope,
+                    RuntimeScopeMismatch::Claim,
                     &format!(
                         "canonical claim {} / {}; held claims changed during the closing focus read",
                         binding.work_id, binding.claim_id
                     ),
                 ));
             }
-            // The claim may be listed although this turn's report is not
-            // admissible under it any more, for example after a revision of
-            // its item during the turn.
-            left_held = held.items.iter().any(|claim| {
-                claim.work_id == current.work_id
-                    && claim.claim_id == current.claim_id
-                    && claim.claim_fence == current.claim_fence
-            });
             if runtime_observation_keeps_opening_scope(job, &held) {
                 prospective_focus = Some(binding);
                 binding = current.clone();
-            }
-        }
-        if job.scope.binding.as_ref() != Some(&binding) {
-            if job
-                .scope
-                .binding
-                .as_ref()
-                .is_some_and(|previous| previous.work_id != binding.work_id)
-            {
+            } else {
+                // A changed revision can refuse the report while the original
+                // claim still permits the focus-return hint.
+                let left_held = held.items.iter().any(|claim| {
+                    claim.work_id == current.work_id
+                        && claim.claim_id == current.claim_id
+                        && claim.claim_fence == current.claim_fence
+                });
+                let mismatch = RuntimeScopeMismatch::held_claim(current, &held)
+                    .unwrap_or(RuntimeScopeMismatch::Work);
                 let refreshed = match self
                     .refresh_runtime_observation_focus(session_id, job, &target, &binding, deadline)
                 {
@@ -267,10 +268,13 @@ impl AppState {
                 };
                 return Ok(EngramRuntimeClosingOutcome::FocusChanged {
                     binding,
+                    mismatch,
                     refreshed,
                     left_held,
                 });
             }
+        }
+        if job.scope.binding.as_ref() != Some(&binding) {
             if job
                 .scope
                 .binding
@@ -290,13 +294,11 @@ impl AppState {
             }
             // Other changes to the same work keep their existing refusal
             // and recovery requirements, including a new fence or run.
-            let mut error = runtime_observation_scope_changed(
+            return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::binding(current, &binding),
                 &format!("canonical claim {} / {}", binding.work_id, binding.claim_id),
-            );
-            error.observation_scope_mismatch =
-                Some(RuntimeScopeMismatch::binding(current, &binding));
-            return Err(error);
+            ));
         }
         let prepared = self.prepare_runtime_observation_report(
             session_id, job, &target, binding, policy, deadline,
@@ -355,15 +357,11 @@ impl AppState {
         root.validate_authority(&store, &binding)
             .map_err(|error| EngramTransportError::protocol(error.message))?;
         if !runtime_observation_same_root(&root.named_root, &job.scope.root) {
-            let mut error = runtime_observation_scope_changed(
+            return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::root(&job.scope.root, &root.named_root),
                 &format!("canonical root {:?}", root.named_root),
-            );
-            error.observation_scope_mismatch = Some(RuntimeScopeMismatch::root(
-                &job.scope.root,
-                &root.named_root,
             ));
-            return Err(error);
         }
         let root_basis: EngramObservationRootBasis = serde_json::from_value(json!({
             "capture_run_cut": root.read_cut.position,
@@ -551,6 +549,7 @@ impl AppState {
 
 pub(crate) fn runtime_observation_scope_changed(
     scope: &EngramRuntimeClosingScope,
+    mismatch: RuntimeScopeMismatch,
     current: &str,
 ) -> EngramTransportError {
     let mut error = EngramTransportError::local_state(format!(
@@ -559,6 +558,7 @@ pub(crate) fn runtime_observation_scope_changed(
         current
     ));
     error.code = Some("runtime_observation_scope_changed".to_owned());
+    error.observation_scope_mismatch = Some(mismatch);
     error
 }
 

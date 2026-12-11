@@ -12,7 +12,7 @@ use crate::engram::check::{
 use crate::engram::declared_tests::EngramDeclaredBinding;
 use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig, EngramControlRequest,
-    EngramControlWorkBinding, EngramExecutionOutcome, EngramExecutionSourceBasis,
+    EngramControlWorkBinding, EngramExecutionOutcome, EngramExecutionSourceBasis, EngramHeldClaims,
     EngramTransportError, describe_engram_work_binding,
 };
 use crate::engram::named_root::{EngramNamedRootState, EngramRootCapture, EngramSourceRootState};
@@ -473,6 +473,8 @@ pub(crate) struct EngramRuntimeClosingJob {
     pub(crate) last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scope_mismatch: Option<RuntimeScopeMismatch>,
 }
 
 impl EngramRuntimeClosingJob {
@@ -491,6 +493,7 @@ impl EngramRuntimeClosingJob {
             retry_at: unadmitted_observation_timestamp(),
             last_error: None,
             terminal_failure: None,
+            scope_mismatch: None,
         }
     }
 
@@ -503,6 +506,7 @@ impl EngramRuntimeClosingJob {
             + runtime_observation_retry_delay(session_id, next.attempts))
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         next.last_error = Some(error.message.clone());
+        next.scope_mismatch = error.observation_scope_mismatch;
         next
     }
 }
@@ -523,7 +527,8 @@ pub(crate) struct EngramRuntimeClosingScope {
     pub(crate) workdir: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", content = "generation", rename_all = "snake_case")]
 pub(crate) enum ObservationRootSummary {
     Unnamed,
     Bound(i64),
@@ -555,20 +560,49 @@ impl std::fmt::Display for ObservationRootSummary {
     }
 }
 
-/// Only host-defined categories and numeric facts are shown in the transcript.
-#[derive(Clone, Debug)]
+/// Public refusal details. Only host-defined categories and numeric facts can be retained here.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "category", rename_all = "snake_case")]
 pub(crate) enum RuntimeScopeMismatch {
     Work,
-    ClaimFence(i64, i64),
+    ClaimFence {
+        pinned: i64,
+        current: i64,
+    },
     Claim,
-    Revision(i64, i64),
-    Root(ObservationRootSummary, ObservationRootSummary),
+    WorkRevision {
+        pinned: i64,
+        current: i64,
+    },
+    Root {
+        pinned: ObservationRootSummary,
+        current: ObservationRootSummary,
+    },
     Workdir,
     Store,
     Connection,
+    PredecessorCustody,
+    ScopeUnavailable,
 }
 
 impl RuntimeScopeMismatch {
+    pub(super) fn held_claim(
+        pinned: &EngramControlWorkBinding,
+        held: &EngramHeldClaims,
+    ) -> Option<Self> {
+        // Only a complete binding for the opening claim can explain its refusal.
+        let claim = held
+            .items
+            .iter()
+            .find(|claim| claim.work_id == pinned.work_id && claim.claim_id == pinned.claim_id)?;
+        let current = claim.control_binding.as_ref()?;
+        (current != pinned
+            && current.work_id == claim.work_id
+            && current.claim_id == claim.claim_id
+            && current.claim_fence == claim.claim_fence)
+            .then(|| Self::binding(pinned, current))
+    }
+
     pub(crate) fn binding(
         pinned: &EngramControlWorkBinding,
         current: &EngramControlWorkBinding,
@@ -576,19 +610,28 @@ impl RuntimeScopeMismatch {
         if pinned.work_id != current.work_id {
             Self::Work
         } else if pinned.claim_fence != current.claim_fence {
-            Self::ClaimFence(pinned.claim_fence, current.claim_fence)
+            Self::ClaimFence {
+                pinned: pinned.claim_fence,
+                current: current.claim_fence,
+            }
         } else if pinned.claim_id != current.claim_id
             || pinned.run_id != current.run_id
             || pinned.root_execution_id != current.root_execution_id
         {
             Self::Claim
         } else {
-            Self::Revision(pinned.work_revision, current.work_revision)
+            Self::WorkRevision {
+                pinned: pinned.work_revision,
+                current: current.work_revision,
+            }
         }
     }
 
     pub(crate) fn root(pinned: &EngramNamedRootState, current: &EngramNamedRootState) -> Self {
-        Self::Root(pinned.into(), current.into())
+        Self::Root {
+            pinned: pinned.into(),
+            current: current.into(),
+        }
     }
 }
 
@@ -596,19 +639,27 @@ impl std::fmt::Display for RuntimeScopeMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Work => f.write_str("work item changed"),
-            Self::ClaimFence(old, new) => write!(f, "claim fence changed from {old} to {new}"),
+            Self::ClaimFence { pinned, current } => {
+                write!(f, "claim fence changed from {pinned} to {current}")
+            }
             Self::Claim => f.write_str("claim or execution changed"),
-            Self::Revision(old, new) => write!(f, "work revision changed from {old} to {new}"),
-            Self::Root(old, new) if old == new => {
+            Self::WorkRevision { pinned, current } => {
+                write!(f, "work revision changed from {pinned} to {current}")
+            }
+            Self::Root { pinned, current } if pinned == current => {
                 write!(
                     f,
-                    "named root details changed within the same state ({old})"
+                    "named root details changed within the same state ({pinned})"
                 )
             }
-            Self::Root(old, new) => write!(f, "named root changed (pinned {old}, current {new})"),
+            Self::Root { pinned, current } => {
+                write!(f, "named root changed (pinned {pinned}, current {current})")
+            }
             Self::Workdir => f.write_str("working directory changed"),
             Self::Store => f.write_str("authority store changed"),
             Self::Connection => f.write_str("connection authority changed"),
+            Self::PredecessorCustody => f.write_str("predecessor report custody changed"),
+            Self::ScopeUnavailable => f.write_str("current scope unavailable"),
         }
     }
 }
@@ -718,10 +769,10 @@ impl EngramRuntimeClosingScope {
             });
         let mismatch = match &current {
             Ok(current) => match self.mismatch(current) {
+                Some(mismatch) => mismatch,
                 None => return Ok(()),
-                mismatch => mismatch,
             },
-            Err(_) => None,
+            Err(_) => RuntimeScopeMismatch::ScopeUnavailable,
         };
         let current = current
             .map(|scope| scope.label())
@@ -731,7 +782,7 @@ impl EngramRuntimeClosingScope {
             self.label(),
             current
         ));
-        error.observation_scope_mismatch = mismatch;
+        error.observation_scope_mismatch = Some(mismatch);
         error.code = Some("runtime_observation_scope_changed".to_owned());
         Err(error)
     }
@@ -744,6 +795,7 @@ pub(crate) enum EngramRuntimeClosingOutcome {
     Policy(EngramObservationPolicyBasis),
     FocusChanged {
         binding: EngramControlWorkBinding,
+        mismatch: RuntimeScopeMismatch,
         refreshed: bool,
         /// The held claims read of this pass still lists the claim the
         /// closed turn opened with: the refusal may name the write that

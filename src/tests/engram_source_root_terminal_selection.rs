@@ -65,6 +65,7 @@ fn scope_refusal_releases_a_named_successor_without_an_old_report() {
     assert_eq!(
         inspect(),
         json!({"observation":"terminal_no_report", "predecessorPending":null,
+            "scopeMismatch":{"category":"claim_fence","pinned":fixture.first.claim_fence,"current":fixture.first.claim_fence + 1},
             "reportReadback":null, "reportDelivery":null})
     );
     fixture.turn.record(|record| {

@@ -1636,6 +1636,29 @@ fn a_canonical_revision_change_reports_both_revisions_without_reattribution() {
     );
     assert!(!notices.contains(&original.claim_id));
     assert!(!notices.contains("canonical claim"));
+    let turn = fixture.turn.record(|record| {
+        let job = record.engram.unadmitted_closing_jobs.last().unwrap();
+        assert_eq!(
+            job.trace.commands[0].check.observed_result,
+            EngramObservedCheckResult::Passed
+        );
+        job.trace.host_turn_ref.clone()
+    });
+    let diagnostic = runtime_predecessor_diagnostic(
+        &fixture.turn.state,
+        &fixture.turn.session_id,
+        &turn,
+        || panic!("a refused observation has no report to read back"),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(diagnostic).unwrap(),
+        json!({
+            "observation":"terminal_no_report", "predecessorPending":null,
+            "reportReadback":null, "reportDelivery":null,
+            "scopeMismatch":{"category":"work_revision","pinned":original.work_revision,"current":changed.work_revision}
+        })
+    );
 }
 
 #[test]

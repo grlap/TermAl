@@ -124,8 +124,14 @@ async fn closing_jobs_http_distinguishes_terminal_reasons_and_retrying_errors() 
             None,
         );
         let mut scope = job("2026-11-02T00:00:00Z", true);
-        scope.terminal_failure =
-            Some(runtime_observation_scope_changed(&scope.scope, "private-current").message);
+        scope.terminal_failure = Some(
+            runtime_observation_scope_changed(
+                &scope.scope,
+                RuntimeScopeMismatch::ScopeUnavailable,
+                "private-current",
+            )
+            .message,
+        );
         let mut source = job("2026-11-02T00:00:00Z", true);
         source.terminal_failure = Some(SourceBasisRefusal::ConfiguredGitFilters.to_string());
         let exhausted = job("2026-11-02T00:00:00Z", true);

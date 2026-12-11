@@ -449,9 +449,7 @@ fn uncertain_predecessor_is_recorded_unadmitted_before_the_queued_successor() {
     assert_stop_capture_barrier(true, true, "stop-uncertain-capture-barrier");
 }
 
-#[test]
-fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
-    let fixture = TwoClaims::new("adopted-before-predecessor-capture");
+fn adopt_before_predecessor_capture(fixture: &TwoClaims) -> EngramRuntimeClosingJob {
     fixture.turn.begin("A runs before the unsolicited turn.");
     fixture.check_first("A-before-adopted");
     fixture.turn.record_mut(|record| {
@@ -483,7 +481,7 @@ fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
         )
         .unwrap()
         .unwrap();
-    let job = fixture.turn.record(|record| {
+    fixture.turn.record(|record| {
         assert_eq!(record.engram.work_binding.as_ref(), Some(&fixture.second));
         assert_eq!(
             record
@@ -500,6 +498,7 @@ fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
         let job = record.engram.unadmitted_closing_jobs.last().unwrap();
         assert_eq!(job.trace.host_turn_ref, original.trace.host_turn_ref);
         assert_eq!(job.scope.binding, original.scope.binding);
+        assert_eq!(job.trace.commands, original.trace.commands);
         assert!(job.trace.source_attribution_uncertain);
         assert_eq!(
             job.scope
@@ -509,7 +508,13 @@ fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
             Some(ENGRAM_ADOPTED_PREDECESSOR_REASON)
         );
         job.clone()
-    });
+    })
+}
+
+#[test]
+fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
+    let fixture = TwoClaims::new("adopted-before-predecessor-capture");
+    let job = adopt_before_predecessor_capture(&fixture);
     fixture.check_in("B-after-adopted", &fixture.second_root);
     let successor = fixture
         .turn
@@ -520,7 +525,7 @@ fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
     assert!(request["occurrence"]["source_change"].is_null());
     assert_eq!(
         request["occurrence"]["observed_checks"][0]["host_check_id"],
-        json!(original.trace.commands[0].check.host_check_id)
+        json!(job.trace.commands[0].check.host_check_id)
     );
     assert_ordinary_observation_has_no_native_credit(&fixture.turn, &request);
     fixture.wait_for_recorded_while_active(&job, &successor);
@@ -541,6 +546,99 @@ fn adopted_successor_opens_on_b_and_retains_a_uncertain_without_modifying_b() {
         request["occurrence"]["observed_checks"][0]["host_check_id"],
         json!(successor.commands[0].check.host_check_id)
     );
+}
+
+fn assert_refused_adopted_predecessor(
+    fixture: &TwoClaims,
+    job: &EngramRuntimeClosingJob,
+    expected_mismatch: Value,
+) {
+    let state = &fixture.turn.state;
+    let session = &fixture.turn.session_id;
+    let result = state.capture_runtime_observation_report(session, job);
+    assert!(
+        state
+            .install_runtime_closing_result(session, job, result)
+            .unwrap()
+    );
+    let diagnostic =
+        runtime_predecessor_diagnostic(state, session, &job.trace.host_turn_ref, || {
+            panic!("the refused predecessor did not create a report")
+        })
+        .unwrap();
+    let diagnostic = serde_json::to_value(diagnostic).unwrap();
+    assert_eq!(diagnostic["observation"], "terminal_no_report");
+    assert_eq!(diagnostic["scopeMismatch"], expected_mismatch);
+    fixture.turn.record(|record| {
+        assert_eq!(record.engram.work_binding.as_ref(), Some(&fixture.second));
+        assert!(
+            record
+                .engram
+                .unadmitted_reports
+                .iter()
+                .all(|report| report.host_turn_ref != job.trace.host_turn_ref)
+        );
+    });
+}
+
+#[test]
+fn refused_adopted_predecessor_reports_only_the_changed_root_generations() {
+    let fixture = TwoClaims::new("adopted-predecessor-root-change");
+    let job = adopt_before_predecessor_capture(&fixture);
+    let pinned = {
+        let mut roots = fixture.turn.transport.named_roots.lock().unwrap();
+        let latest = roots
+            .as_mut()
+            .unwrap()
+            .latest
+            .get_mut(&fixture.first.claim_id)
+            .unwrap();
+        let generation = latest["generation"].as_i64().unwrap();
+        latest["generation"] = json!(generation + 1);
+        generation
+    };
+    assert_refused_adopted_predecessor(
+        &fixture,
+        &job,
+        json!({
+            "category":"root", "pinned":{"state":"bound","generation":pinned},
+            "current":{"state":"bound","generation":pinned + 1}
+        }),
+    );
+}
+
+#[test]
+fn refused_adopted_predecessor_reports_the_original_claims_changed_fence() {
+    let label = "adopted-predecessor-fence-change";
+    let fixture = TwoClaims::new(label);
+    let job = adopt_before_predecessor_capture(&fixture);
+    let mut held = naming_claim(label);
+    let claim = &mut held.items[0];
+    let pinned = fixture.first.claim_fence;
+    claim.claim_fence = pinned + 1;
+    claim.control_binding.as_mut().unwrap().claim_fence = claim.claim_fence;
+    fixture.turn.transport.replace_held_claims([Ok(held)]);
+    assert_refused_adopted_predecessor(
+        &fixture,
+        &job,
+        json!({
+            "category":"claim_fence", "pinned":pinned, "current":pinned + 1
+        }),
+    );
+}
+
+#[test]
+fn refused_adopted_predecessor_with_a_missing_claim_reports_only_the_category() {
+    let fixture = TwoClaims::new("adopted-predecessor-missing-claim");
+    let job = adopt_before_predecessor_capture(&fixture);
+    fixture
+        .turn
+        .transport
+        .replace_held_claims([Ok(EngramHeldClaims {
+            items: vec![],
+            omitted: 0,
+        })]);
+    assert_refused_adopted_predecessor(&fixture, &job, json!({"category":"claim"}));
 }
 
 #[test]

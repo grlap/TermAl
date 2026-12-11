@@ -131,6 +131,7 @@ fn exact_predecessor_readback_does_not_join_stale_or_unavailable_report_custody(
         moved,
         RuntimePredecessorDiagnostic {
             observation: PredecessorObservation::ChangedDuringReadback,
+            scope_mismatch: None,
             predecessor_pending: None,
             report_readback: None,
             report_delivery: None,

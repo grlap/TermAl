@@ -851,11 +851,13 @@ impl AppState {
             }
             Ok(EngramRuntimeClosingOutcome::FocusChanged {
                 binding,
+                mismatch,
                 refreshed,
                 left_held,
             }) => {
                 let error = runtime_observation_scope_changed(
                     &expected.scope,
+                    mismatch,
                     &format!("canonical claim {} / {}", binding.work_id, binding.claim_id),
                 );
                 let mut failed = expected.failed(session_id, &error);

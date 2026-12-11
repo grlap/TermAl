@@ -10,7 +10,7 @@ use crate::engram::named_root::EngramNamedRootReadResponse;
 use crate::engram::named_root::engram_authority_work_unresolved;
 use crate::engram::unadmitted::capture::{
     EngramRuntimeClosingCapture, EngramRuntimeClosingJob, EngramRuntimeClosingOutcome,
-    EngramRuntimeClosingSource, unadmitted_observation_timestamp,
+    EngramRuntimeClosingSource, RuntimeScopeMismatch, unadmitted_observation_timestamp,
 };
 use crate::engram::unadmitted::delivery::EngramRuntimeObservationReport;
 use crate::prompt_queue::session_resource_reset_in_progress;
@@ -61,6 +61,7 @@ impl AppState {
             if !current(&inner) {
                 return Err(runtime_observation_scope_changed(
                     &job.scope,
+                    RuntimeScopeMismatch::PredecessorCustody,
                     "predecessor report custody changed",
                 ));
             }
@@ -80,6 +81,8 @@ impl AppState {
         }) {
             return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::held_claim(binding, &held)
+                    .unwrap_or(RuntimeScopeMismatch::Claim),
                 "original opening is no longer held",
             ));
         }
@@ -99,6 +102,7 @@ impl AppState {
         if !runtime_observation_same_root(&root.named_root, &job.scope.root) {
             return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::root(&job.scope.root, &root.named_root),
                 "original root changed",
             ));
         }
@@ -123,6 +127,7 @@ impl AppState {
         if !current(&self.inner.lock().expect("state mutex poisoned")) {
             return Err(runtime_observation_scope_changed(
                 &job.scope,
+                RuntimeScopeMismatch::PredecessorCustody,
                 "predecessor report custody changed during read",
             ));
         }

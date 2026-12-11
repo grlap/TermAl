@@ -6,6 +6,7 @@ use crate::api::run_blocking_api;
 use crate::engram::host_adapter::{EngramControlWorkBinding, EngramTransportError};
 use crate::engram::named_root::EngramNamedRootState;
 use crate::engram::source::engram_named_predecessor_status;
+use crate::engram::unadmitted::capture::RuntimeScopeMismatch;
 use crate::engram::unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
     runtime_observation_row_contains, runtime_observation_session_row,
@@ -262,6 +263,8 @@ enum PredecessorReportReadback {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RuntimePredecessorDiagnostic {
     observation: PredecessorObservation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope_mismatch: Option<RuntimeScopeMismatch>,
     predecessor_pending: Option<bool>,
     report_readback: Option<PredecessorReportReadback>,
     report_delivery: Option<PredecessorReportDelivery>,
@@ -275,6 +278,7 @@ impl RuntimePredecessorDiagnostic {
         let predecessor = engram_named_predecessor_status(record, turn);
         let mut observed = Self {
             observation: PredecessorObservation::Unknown,
+            scope_mismatch: None,
             predecessor_pending: predecessor.as_ref().map(|status| status.pending),
             report_readback: None,
             report_delivery: None,
@@ -293,6 +297,7 @@ impl RuntimePredecessorDiagnostic {
             .find(|job| job.trace.host_turn_ref == turn)
         {
             observed.observation = if job.terminal_failure.is_some() {
+                observed.scope_mismatch = job.scope_mismatch;
                 PredecessorObservation::TerminalNoReport
             } else {
                 PredecessorObservation::ClosingJob
@@ -384,6 +389,7 @@ pub(crate) fn runtime_predecessor_diagnostic(
     if !unchanged {
         return Ok(RuntimePredecessorDiagnostic {
             observation: PredecessorObservation::ChangedDuringReadback,
+            scope_mismatch: None,
             predecessor_pending: None,
             report_readback: None,
             report_delivery: None,

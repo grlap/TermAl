@@ -60,6 +60,19 @@ that member. The `observation` field describes the exact retained custody.
 | `unknown` | No exact lifecycle evidence is retained |
 | `changed_during_readback` | Custody moved while the stored row was read |
 
+For a retained closing job refused because its scope changed, `scopeMismatch`
+gives the host's category. For example, a turn opened at work revision 4 and
+closed at revision 5 reports `{"category":"work_revision","pinned":4,"current":5}`.
+`claim_fence` also carries two numbers. For `root`, each side gives the root
+state and, when known, its generation. The remaining categories identify a
+change of work item (`work`), claim or execution (`claim`), working directory
+(`workdir`), authority store (`store`), connection authority (`connection`),
+or custody of the predecessor report (`predecessor_custody`). The host reports
+`scope_unavailable` when it cannot establish the current scope.
+Older jobs and terminal outcomes without a recorded scope reason omit the
+field. The refusal concerns recording the observation. A command that passed
+in that turn keeps its original result.
+
 For a report, `reportReadback` is `confirmed` only when the persisted session
 row contains the exact resident report. A missing row, a different report or
 a failed read returns `unknown`. `reportDelivery` separately gives `pending`,

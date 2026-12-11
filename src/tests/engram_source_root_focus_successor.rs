@@ -327,6 +327,18 @@ fn a_turn_refused_after_its_item_was_revised_tells_the_next_prompt_how_to_return
         "{prompt}"
     );
     assert_eq!(successor_opening(&f.turn, &previous_ref).binding, f.first);
+    let diagnostic =
+        runtime_predecessor_diagnostic(&f.turn.state, &f.turn.session_id, &previous_ref, || {
+            panic!("a refused turn has no report to read")
+        })
+        .unwrap();
+    let diagnostic = serde_json::to_value(diagnostic).unwrap();
+    assert_eq!(diagnostic["observation"], "terminal_no_report");
+    assert_eq!(
+        diagnostic["scopeMismatch"],
+        json!({"category": "work_revision", "pinned": f.second.work_revision,
+            "current": f.second.work_revision + 1})
+    );
 }
 
 // A note or an add on an item the session holds no claim on moves the
