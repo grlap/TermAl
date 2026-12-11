@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-autonomous-team-execution",
+    "revision_id": "e5c5dd24ade6493abfaedc90d41465c8",
+    "previous": null,
+    "body_sha256": "ad8200c53f75cd77bf1c383f701a5c44e81e5741c1e4c86b318a428ea22c7eb9",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-11T16:34:42.194116200Z"
+    }
+  },
+  "body": "Wszystkie role w TermAl i Engramie pracują autonomicznie w istniejącym zakresie i w ramach swoich uprawnień. Właściciel samodzielnie wykonuje następny krok, doprowadza go do wyniku i przekazuje wynik następnemu właścicielowi. Koordynator odpowiada za postęp aż do domknięcia pracy. Przy blokadzie ustal przyczynę, skorzystaj ze wspieranej ścieżki odzyskania w ramach uprawnień i równolegle prowadź niezależną pracę. Do Grega kieruj wyłącznie konkretną decyzję lub czynność operatora, która jest potrzebna do dalszej pracy."
+}

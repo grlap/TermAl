@@ -1,0 +1,11 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "rules-greg-autonomous-team-execution",
+  "head": {
+    "state": "active",
+    "chain": [
+      "e5c5dd24ade6493abfaedc90d41465c8"
+    ]
+  }
+}

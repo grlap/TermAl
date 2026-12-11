@@ -1,0 +1,29 @@
+{
+  "id": "01a265f3-1a4e-70f0-9380-7d6a4e7c53cf",
+  "external_ref": null,
+  "title": "Verify the published TermAl and Engram Windows releases on an isolated Central fixture",
+  "outcome": "Retain one exact Windows WorkSessionRead compatibility result from the existing TermAl df4858d9 and Engram df172218 release binaries on Central, while WinB deployment provenance is handled separately.",
+  "acceptance": [
+    "A single isolated WorkSessionRead using the pinned existing Windows releases TermAl df4858d9 and Engram df172218 returns its actual result, including host_work_v1 support if present, with the exact build evidence and private fixture locator. The running Central instance, WinB and live stores remain untouched."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "central",
+    "engram",
+    "operational-readiness",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a265c9-18ed-77c3-86a3-1a871429d6d8",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
