@@ -44,7 +44,7 @@ use crate::claude::turn_processing::{
     handle_claude_event, handle_claude_tool_result, register_claude_tool_use,
     reset_claude_turn_state,
 };
-use crate::recorders::TurnRecorder;
+use crate::turn::recorders::TurnRecorder;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::HashSet;

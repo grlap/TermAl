@@ -1,4 +1,4 @@
-// One turn of a session, from its start to its end. Two children:
+// One turn of a session, from its start to its end. Three children:
 // - turn_dispatch: turn kickoff and the queued-turn dispatcher: the entry
 //   path that takes a prompt for a session and either starts a turn on its
 //   runtime or queues the prompt, and the drain that starts the next queued
@@ -6,12 +6,17 @@
 // - turn_lifecycle: the turn state machine, guarded by the runtime token,
 //   and the registers of pending approvals and other interaction requests;
 //   it also holds the revocation of runtimes whose Engram MCP descriptor a
-//   settings change made stale (EngramMcpRuntimeRevocation*).
+//   settings change made stale (EngramMcpRuntimeRevocation*);
+// - recorders: the turn recorders, the vocabulary every agent-runtime
+//   handler uses to deposit events as `Message` entries in a session
+//   transcript.
 //
-// Both are private. This module re-exports by name what production code in
-// the rest of termal takes from them, and under cfg(test) re-exports every
-// crate-visible item of both, as the crate root globbed them for the test
-// build.
+// turn_dispatch and turn_lifecycle are private. This module re-exports by
+// name what production code in the rest of termal takes from them, and
+// under cfg(test) re-exports every crate-visible item of both, as the crate
+// root globbed them for the test build. recorders is declared pub(crate)
+// and nothing of it is re-exported here: its items are named by path, as
+// turn::recorders::item, or through the import in main.rs.
 //
 // Does not own: the queue (src/session/interaction.rs) or what surrounds it
 // (src/prompt_queue/), the runtime handles (src/session/runtime.rs), a
@@ -24,6 +29,9 @@
 
 mod turn_dispatch;
 mod turn_lifecycle;
+
+// Named by path from outside; see the header.
+pub(crate) mod recorders;
 
 pub(crate) use self::turn_dispatch::{
     CodexServiceTierPreparation, QueuedDrainOwner, QueuedResumeIntent, StartedQueuedTurn,

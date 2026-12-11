@@ -1217,6 +1217,7 @@ use codex::*;
 use codex::{codex_account_action, get_codex_token_usage_diagnostics};
 
 mod turn;
+use turn::recorders::*;
 #[cfg(test)]
 use turn::*;
 
@@ -1261,8 +1262,6 @@ use kimi::*;
 
 mod turns;
 use turns::*;
-mod recorders;
-use recorders::*;
 mod claude;
 #[cfg(test)]
 use claude::*;

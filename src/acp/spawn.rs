@@ -24,7 +24,6 @@ use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process
 use crate::engram::mcp_config::apply_agent_process_env;
 use crate::gemini::agy_auth_method;
 use crate::project_environment::AppliedProjectEnvironment;
-use crate::recorders::{SessionRecorder, TurnRecorder};
 #[cfg(windows)]
 use crate::runtime::process_tree::root_exit_provider_error;
 use crate::runtime::process_tree::{
@@ -41,6 +40,7 @@ use crate::runtime::{
 };
 use crate::session::{AcpAgent, AcpRuntimeHandle, RuntimeToken};
 use crate::state::{AppState, normalize_local_user_facing_path};
+use crate::turn::recorders::{SessionRecorder, TurnRecorder};
 use crate::wire::GeminiApprovalMode;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};

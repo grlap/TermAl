@@ -62,7 +62,6 @@ use crate::engram::mcp_config::apply_agent_process_env;
 use crate::host::command::Command;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::PromptDeliveryOutcome;
-use crate::recorders::{SessionRecorder, TurnRecorder};
 #[cfg(all(windows, test))]
 use crate::runtime::process_tree::DedicatedWaiterTestCompletion;
 #[cfg(all(windows, test))]
@@ -77,6 +76,7 @@ use crate::runtime::{
 };
 use crate::session::{ClaudeRuntimeHandle, RuntimeToken, kill_child_process};
 use crate::state::{AppState, normalize_local_user_facing_path};
+use crate::turn::recorders::{SessionRecorder, TurnRecorder};
 use crate::wire::{ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};

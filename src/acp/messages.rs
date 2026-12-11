@@ -21,13 +21,13 @@ use crate::acp::requests::{
 };
 use crate::delegations::read_only_session_delegation_block_locked;
 use crate::gemini::GeminiObservedModels;
-use crate::recorders::SessionRecorder;
 use crate::runtime::{
     AcpPendingRequestMap, AcpResponseError, AcpRuntimeCommand, AcpRuntimeState, AcpTurnState,
     GeminiConfigReply, json_rpc_result_response_message,
 };
 use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::AppState;
+use crate::turn::recorders::SessionRecorder;
 use crate::turns::default_cursor_mode;
 use crate::wire::{CursorMode, GeminiApprovalMode, SessionStatus};
 use anyhow::{Result, anyhow};

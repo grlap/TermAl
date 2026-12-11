@@ -33,7 +33,7 @@
 // code in the rest of termal takes from them and, under cfg(test), ten of
 // them whole; tests take nothing more from read_only_git.
 //
-// Does not own: the TurnRecorder abstraction (src/recorders.rs), the
+// Does not own: the TurnRecorder abstraction (src/turn/recorders.rs), the
 // helpers shared across agents (src/turns.rs), the dispatch of a prompt's
 // turn (src/turn/turn_dispatch.rs), the ordinary finish and error paths
 // runtime_turns calls (src/turn/turn_lifecycle.rs), or the handlers that

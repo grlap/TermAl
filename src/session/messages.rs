@@ -8,7 +8,7 @@
 // Three of the five participate in streaming-text reconciliation.
 // `append_text_delta` and `replace_text_message` are driven by the
 // `TurnRecorder` trait via `recorder_text_delta` and
-// `recorder_replace_streaming_text` (see `src/recorders.rs`);
+// `recorder_replace_streaming_text` (see `src/turn/recorders.rs`);
 // `finish_streaming_text` is recorder-local and just clears the open
 // message id so the next event starts a fresh one. `append_text_delta`
 // lazily creates a placeholder `Message::Text` when the message_id is
@@ -61,7 +61,7 @@ impl AppState {
     /// only when the new message is a pending interaction request, and
     /// publishes a `DeltaEvent::MessageCreated`. Already-resolved audit
     /// cards remain visible without parking the session. Called by every
-    /// recorder `push_*` path (see `src/recorders.rs`) for whole-block
+    /// recorder `push_*` path (see `src/turn/recorders.rs`) for whole-block
     /// events (text, thinking, diff, approval, subagent result, etc.).
     pub(crate) fn push_message(&self, session_id: &str, message: Message) -> Result<()> {
         // The broader predicate is deliberate here: parent delegation
@@ -262,7 +262,7 @@ impl AppState {
     /// by `message_id` and publishes a `DeltaEvent::TextDelta`. The target
     /// message must already exist and be a `Text` variant — the lazy
     /// placeholder creation happens one layer up in
-    /// `recorder_text_delta` (see `src/recorders.rs`), which pushes an
+    /// `recorder_text_delta` (see `src/turn/recorders.rs`), which pushes an
     /// empty `Message::Text` on the first delta of a turn and reuses
     /// that id for every subsequent delta. Each event carries the UTF-8
     /// byte length of the pre-append text so clients can reject a later
@@ -389,7 +389,7 @@ impl AppState {
     /// `DeltaEvent::TextReplace`. Used when the agent emits a completed
     /// `message_stop` payload whose text diverges from what the deltas
     /// streamed — the recorder reconciliation in
-    /// `recorder_replace_streaming_text` (see `src/recorders.rs`)
+    /// `recorder_replace_streaming_text` (see `src/turn/recorders.rs`)
     /// forwards that authoritative text here. Errors if the message is
     /// not a `Text` variant. Refreshes `session.preview` from the
     /// replacement when non-empty. Called from the same runtime paths as
@@ -550,7 +550,7 @@ impl AppState {
     /// inferred from the command string. Updates `session.preview`
     /// based on status (`Running` / `Success` / `Error`). Called from
     /// `recorder_command_started` and `recorder_command_completed`
-    /// (see `src/recorders.rs`), which drive it from the Claude `bash`
+    /// (see `src/turn/recorders.rs`), which drive it from the Claude `bash`
     /// tool, Codex exec events, and ACP tool-call updates.
     pub(crate) fn upsert_command_message(
         &self,
@@ -818,7 +818,7 @@ impl AppState {
     /// transitions never append duplicate messages. Refreshes
     /// `session.preview` from the subagent roster
     /// (`parallel_agents_preview_text`). Called from
-    /// `recorder_upsert_parallel_agents` (see `src/recorders.rs`) which
+    /// `recorder_upsert_parallel_agents` (see `src/turn/recorders.rs`) which
     /// currently only fires from Claude's `task` tool subagent
     /// progress tracking.
     pub(crate) fn upsert_parallel_agents_message(

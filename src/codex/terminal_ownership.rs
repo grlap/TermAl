@@ -7,10 +7,10 @@ use crate::codex::events::{
 use crate::codex::terminal_effects::{SharedCodexTerminalEffect, SharedCodexTerminalIdentity};
 use crate::prompt_queue::{QueuePauseCause, QueuePauseReason};
 use crate::prompt_queue::{clear_provider_capacity_retry, is_typed_provider_capacity};
-use crate::recorders::BorrowedSessionRecorder;
 use crate::runtime::{SharedCodexSessionState, SharedCodexThreadMap};
 use crate::session::RuntimeToken;
 use crate::state::AppState;
+use crate::turn::recorders::BorrowedSessionRecorder;
 use crate::turns::{codex_error_will_retry, is_retryable_connectivity_error};
 use crate::wire::SessionStatus;
 use anyhow::Result;

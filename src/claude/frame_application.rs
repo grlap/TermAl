@@ -51,10 +51,10 @@ use crate::claude::turn_processing::{
 };
 use crate::prompt_queue::TurnFailureKind;
 use crate::prompt_queue::claude_lifecycle_receipt_uuid;
-use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{ClaudeControlRequestAction, ClaudePermissionDecision, ClaudeRuntimeCommand};
 use crate::session::RuntimeToken;
 use crate::state::AppState;
+use crate::turn::recorders::{SessionRecorder, TurnRecorder};
 use crate::turns::summarize_error;
 use crate::wire::SessionModelOption;
 use anyhow::{Result, anyhow};

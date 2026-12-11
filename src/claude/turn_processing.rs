@@ -18,7 +18,7 @@
 // Extracted from turns.rs, which keeps the helpers shared across agents
 // (error summarization, preview text, command language inference,
 // prompt-image parsing, etc.). The TurnRecorder abstraction is in
-// recorders.rs.
+// turn/recorders.rs.
 
 use crate::claude::read_only_git::{
     claude_git_cat_file_is_inspection, claude_git_for_each_ref_is_query,
@@ -34,12 +34,12 @@ use crate::engram::mcp_config::{
     read_only_child_tracker_reads_allowed_locked,
 };
 use crate::engram::turn_checks::EngramHost;
-use crate::recorders::TurnRecorder;
 use crate::runtime::{
     ClaudeControlRequestAction, ClaudePendingApproval, ClaudePendingUserInput,
     ClaudePermissionDecision,
 };
 use crate::state::{AppState, normalize_local_user_facing_path};
+use crate::turn::recorders::TurnRecorder;
 use crate::turns::{
     fallback_file_diff, flatten_structured_patch, make_preview, short_file_name, summarize_error,
 };

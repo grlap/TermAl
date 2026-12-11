@@ -29,9 +29,9 @@
 // anchor the visible assistant message for the turn so the UI can
 // scroll to it when it first appears.
 
-use crate::recorders::TurnRecorder;
 use crate::runtime::{CodexTurnState, PendingSubagentResult};
 use crate::state::AppState;
+use crate::turn::recorders::TurnRecorder;
 use anyhow::Result;
 
 /// Queues a subagent result for later flushing. Subagent results must

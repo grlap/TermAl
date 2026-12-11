@@ -91,7 +91,6 @@ use crate::engram::turn_checks::ENGRAM_TURN_CHECK_LIMIT;
 use crate::engram::turn_checks::EngramHost;
 use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::prompt_queue::is_typed_provider_capacity;
-use crate::recorders::{BorrowedSessionRecorder, TurnRecorder};
 use crate::runtime::{
     CodexJsonRpcResponseCommand, CodexJsonRpcResponsePayload, CodexPendingRequestMap,
     CodexResponseError, CodexRuntimeCommand, CodexTurnState, SharedCodexSessionMap,
@@ -100,6 +99,7 @@ use crate::runtime::{
 };
 use crate::session::{RuntimeToken, SessionRuntime, set_record_codex_thread_state};
 use crate::state::{AppState, SessionRecord};
+use crate::turn::recorders::{BorrowedSessionRecorder, TurnRecorder};
 use crate::turns::{codex_error_will_retry, log_unhandled_codex_event, stamp_now, summarize_error};
 use crate::wire::{
     ApprovalDecision, Author, CodexApprovalPolicy, CodexRateLimits, CodexThreadState,

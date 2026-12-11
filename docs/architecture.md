@@ -1643,10 +1643,10 @@ termal/
 |   |
 |   |-- # Turn engine
 |   |-- turns.rs             # canonical turn runner + blocking REPL turn
-|   |-- turn/                # one turn of a session; mod.rs declares its private children and re-exports their items
+|   |-- turn/                # one turn of a session; mod.rs declares its children and re-exports the items of the two private ones
 |   |   |-- turn_dispatch.rs # turn kickoff + dispatch_* queue draining
 |   |   |-- turn_lifecycle.rs # turn state machine + RuntimeToken guards
-|   |-- recorders.rs         # TurnRecorder / CodexTurnRecorder ecosystem
+|   |   |-- recorders.rs     # TurnRecorder / CodexTurnRecorder ecosystem
 |   |
 |   |-- # Agents
 |   |-- agent_readiness.rs   # CLI availability probing cache
