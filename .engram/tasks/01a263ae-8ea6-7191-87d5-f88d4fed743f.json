@@ -1,0 +1,28 @@
+{
+  "id": "01a263ae-8ea6-7191-87d5-f88d4fed743f",
+  "external_ref": null,
+  "title": "A settled notice can switch places with an older accepted row once its reading interval ends",
+  "outcome": "A notice that stays in the delivery list after becoming accepted retains its position among surviving notices when its reading interval elapses.",
+  "acceptance": [
+    "With an older queued accepted row and a presented ambiguous row, accepting the latter while it stays queued preserves its relative position through expiry of the controlled reading interval."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "delivery",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

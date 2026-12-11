@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The focused launcher's default inactivity threshold for the STALLED notice is 15 minutes (FOCUSED_STALL_AFTER_MS = 900000 in scripts/test-command-progress.mjs); docs/test.md states it; a controlled-clock test covers no notice before 15 minutes, one notice per quiet episode and a new interval after output. Landed as 73fdb079bfe61bade3d021ca18986bc530c6b684 on origin/master (FULL test-574dd5c7-4772-4cd1-9408-2e90c06faaee PASS; no install). Check in the named root on the landed commit: test-fecf7aa3-c60f-458a-a138-754e311660a3 PASS 244/0/0, record 789ef5333f8041f0aca43b1b03ebc81d. Independent acceptance evaluation delegation-97014981-cb8b-46b3-b1e0-9d9e7ae753e3: both criteria passed.",
+    "completed_at": "2026-12-11T06:14:04.147303800Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
