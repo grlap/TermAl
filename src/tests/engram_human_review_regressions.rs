@@ -2188,7 +2188,7 @@ enum HumanSendResetCase {
 
 #[cfg(windows)]
 fn human_send_resets_after_stop(case: HumanSendResetCase) {
-    use crate::runtime_process_tree::TEST_DEDICATED_EXIT_GATE;
+    use crate::runtime::process_tree::TEST_DEDICATED_EXIT_GATE;
     use crate::tests::delegation_process_cleanup::ProductionWorkerTree;
 
     let temp = TestTempRoot::create("human-reset-refused-after-stop");

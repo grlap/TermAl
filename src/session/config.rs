@@ -36,7 +36,7 @@
 //
 // Codex reasoning-effort normalization: changing the model can
 // invalidate the current effort. `normalized_codex_reasoning_effort` in
-// `src/runtime.rs` inspects the new model's
+// `src/runtime/mod.rs` inspects the new model's
 // `supported_reasoning_efforts` and either preserves, reduces, or (when
 // the request set effort directly) returns a "model does not support
 // ... reasoning effort; choose ..." error.

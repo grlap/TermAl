@@ -30,13 +30,13 @@ use crate::prompt_queue::ProviderCapacityRetry;
 use crate::prompt_queue::QueuedPromptDurabilityHold;
 use crate::prompt_queue::{PromptDelivery, ProviderHandoffObservations};
 use crate::prompt_queue::{QueuePauseCause, QueuePauseReason, TurnFailureKind};
+#[cfg(windows)]
+use crate::runtime::process_tree::RetainedDedicatedOwner;
 use crate::runtime::{
     AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
     CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput,
     MailboxNotificationDelivery,
 };
-#[cfg(windows)]
-use crate::runtime_process_tree::RetainedDedicatedOwner;
 use crate::session::{
     DeferredStopCallback, QueuedPromptRecord, RuntimeToken, SessionBodySequence,
     SessionRestartRecovery, SessionRuntime, sync_pending_prompts,

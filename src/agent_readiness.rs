@@ -9,8 +9,8 @@
 // are reconciled. Session creation also force-refreshes a session's
 // corresponding agent's readiness via `agent_readiness_for`.
 //
-// Extracted from runtime.rs into its own module so runtime.rs
-// stays focused on actual runtime processes.
+// Extracted from runtime.rs (now runtime/mod.rs) into its own module so
+// that file stays focused on actual runtime processes.
 
 use crate::claude::resolve_claude_executable;
 use crate::codex::{display_path_for_user, find_command_on_path, resolve_codex_executable};

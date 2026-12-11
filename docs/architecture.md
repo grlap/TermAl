@@ -1688,7 +1688,9 @@ termal/
 |   |   |-- git.rs           # git workflow routes (status/diff/file/commit/push/sync)
 |   |   |-- files.rs         # file read/write + directory list + agent command discovery
 |   |   |-- sse.rs           # state SSE stream + initial-snapshot + fallback payloads
-|   |-- runtime.rs           # shared runtime types + Claude/Codex/ACP command enums
+|   |-- runtime/             # agent runtime types and dedicated runtime processes
+|   |   |-- mod.rs           # shared runtime types + Claude/Codex/ACP command enums
+|   |   |-- process_tree.rs  # dedicated provider runtime process tree: launch + cleanup
 |   |
 |   |-- # Wire (DTOs)
 |   |-- wire/                # shared wire vocabulary: ApiError, Agent, enums, core types

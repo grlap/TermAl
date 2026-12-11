@@ -6,7 +6,7 @@
 // `json_rpc_notification_message` builds method-only frames with no id, and
 // `codex_json_rpc_response_message` dispatches a `CodexJsonRpcResponseCommand`
 // to either a result body or an error body. The helpers live in the Codex
-// runtime alongside production code; see `src/runtime.rs` for definitions.
+// runtime alongside production code; see `src/runtime/mod.rs` for definitions.
 
 use super::*;
 

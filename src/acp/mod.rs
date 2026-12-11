@@ -7,7 +7,7 @@
 // boundary files) or the ACP protocol types (`AcpRuntimeCommand`,
 // `AcpPromptCommand`, `AcpPendingApproval`, `AcpRuntimeState`,
 // `AcpTurnState`, `AcpJsonRpcError`, `AcpResponseError`,
-// `PendingAcpJsonRpcRequest`), which stay in runtime.rs next to the Codex
+// `PendingAcpJsonRpcRequest`), which stay in runtime/mod.rs next to the Codex
 // and Claude types.
 //
 // This file is the module's parent: it declares the child modules, one per

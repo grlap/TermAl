@@ -11,7 +11,7 @@
 //! notification carries a `session_id` (or a `turn_id`/`conversation_id`
 //! from which it can be derived) and the runtime must fan each event out to
 //! the right per-session transcript — `SharedCodexSessionState` in
-//! `src/runtime.rs` tracks the active `turn_id`, a grace-period
+//! `src/runtime/mod.rs` tracks the active `turn_id`, a grace-period
 //! `completed_turn_id`, pending thread-setup / turn-start request ids, and
 //! the recorder bookkeeping that ties typed item/completed and text deltas
 //! messages back to a single on-screen assistant message.
@@ -27,7 +27,7 @@
 //! order is preserved; a stop-in-progress flag defers runtime events while
 //! stop machinery finalizes state (dedicated replay tests live in
 //! `tests/session_stop.rs`). Production entry points are the
-//! `handle_shared_codex_*` helpers in `src/runtime.rs` plus the
+//! `handle_shared_codex_*` helpers in `src/runtime/mod.rs` plus the
 //! `*_if_runtime_matches_*` state helpers in `src/state.rs`.
 
 use super::shared_codex_thread_setup::test_pending_codex_thread_setup;

@@ -14,7 +14,7 @@ CLI args
 Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
 pub mod exports. The behavior is split across
-src/api/, src/state/, src/runtime.rs, src/turns.rs, src/remote/,
+src/api/, src/state/, src/runtime/, src/turns.rs, src/remote/,
 src/orchestrators/, and the Telegram relay in src/telegram/.
 */
 
@@ -1197,9 +1197,6 @@ use engram_remote_verification::CausalTestCompletionRecovery;
 mod session;
 #[cfg(test)]
 use session::*;
-mod runtime_process_tree;
-#[cfg(test)]
-use runtime_process_tree::*;
 mod handoffs;
 use handoffs::*;
 
@@ -1242,6 +1239,8 @@ use coordination::board_routes::*;
 mod response_board;
 use response_board::*;
 mod runtime;
+#[cfg(test)]
+use runtime::process_tree::*;
 use runtime::*;
 mod acp;
 #[cfg(test)]

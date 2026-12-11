@@ -6,7 +6,7 @@
 // concurrent sessions over one socket; the REPL mode spawns one `codex repl`
 // subprocess per TermAl session and talks to it as a one-shot conversation.
 // The two protocol dialects overlap but are not identical, so the translation
-// layer in `src/state.rs` (shared) and `src/runtime.rs` / `src/turns.rs`
+// layer in `src/state.rs` (shared) and `src/runtime/mod.rs` / `src/turns.rs`
 // (REPL) is the seam where regressions hide.
 //
 // The `codex_app_server_*` tests exercise `handle_codex_app_server_request`

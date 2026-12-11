@@ -16,7 +16,7 @@
 // rejected by a 400 guard in the API. production surfaces:
 // `fork_codex_thread`, `archive_codex_thread`,
 // `refresh_codex_model_options`, `shared_codex_model_list_paginated`,
-// handlers in `src/state.rs` + `src/runtime.rs`.
+// handlers in `src/state.rs` + `src/runtime/mod.rs`.
 
 use super::*;
 

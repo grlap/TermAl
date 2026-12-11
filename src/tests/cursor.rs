@@ -14,7 +14,7 @@
 //
 // Production surfaces: `handle_acp_session_permission_request` /
 // `handle_cursor_permission_request`, `sync_cursor_mode_from_acp_config`,
-// `update_live_cursor_mode_on_active_sessions` (src/runtime.rs, src/state.rs).
+// `update_live_cursor_mode_on_active_sessions` (src/runtime/mod.rs, src/state.rs).
 
 use super::*;
 

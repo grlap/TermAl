@@ -1,7 +1,7 @@
 // Claude Code CLI recorder and turn-state tests.
 //
 // The anthropic/claude-code CLI emits an NDJSON stream on stdout that TermAl
-// parses via `handle_claude_stdout_message` in `src/runtime.rs`. Each line is
+// parses via `handle_claude_stdout_message` in `src/runtime/mod.rs`. Each line is
 // an `assistant`, `user`, `stream_event`, or `result` envelope.
 // `ClaudeTurnState` accumulates per-turn bookkeeping — pending tool uses
 // keyed by `tool_use_id`, parallel sub-agents spawned via the `task` tool,
@@ -19,7 +19,7 @@
 // subagent results. Transcript boundary: a `tool_use` arriving after
 // streamed text ends must start a follow-up `Message`, not append to the
 // closed text bubble. Production surfaces under test live in
-// `src/runtime.rs`: `handle_claude_stdout_message`, `handle_claude_tool_use`,
+// `src/runtime/mod.rs`: `handle_claude_stdout_message`, `handle_claude_tool_use`,
 // `handle_claude_tool_result`, the `handle_claude_task_tool_*` family,
 // `handle_claude_streamed_text`, and `handle_claude_result`.
 

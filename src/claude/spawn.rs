@@ -63,18 +63,18 @@ use crate::host::command::Command;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::recorders::{SessionRecorder, TurnRecorder};
-use crate::runtime::{
-    ClaudePermissionDecision, ClaudePromptCommand, ClaudeRuntimeCommand, session_stable_retry_delay,
-};
 #[cfg(all(windows, test))]
-use crate::runtime_process_tree::DedicatedWaiterTestCompletion;
+use crate::runtime::process_tree::DedicatedWaiterTestCompletion;
 #[cfg(all(windows, test))]
-use crate::runtime_process_tree::TEST_DEDICATED_READER_FRAMES;
-use crate::runtime_process_tree::{
+use crate::runtime::process_tree::TEST_DEDICATED_READER_FRAMES;
+use crate::runtime::process_tree::{
     DedicatedRuntimeChild, dedicated_provider_command, spawn_dedicated_runtime,
 };
 #[cfg(windows)]
-use crate::runtime_process_tree::{RuntimeProcessTree, root_exit_provider_error};
+use crate::runtime::process_tree::{RuntimeProcessTree, root_exit_provider_error};
+use crate::runtime::{
+    ClaudePermissionDecision, ClaudePromptCommand, ClaudeRuntimeCommand, session_stable_retry_delay,
+};
 use crate::session::{ClaudeRuntimeHandle, RuntimeToken, kill_child_process};
 use crate::state::{AppState, normalize_local_user_facing_path};
 use crate::wire::{ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption};

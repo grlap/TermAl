@@ -25,19 +25,19 @@ use crate::engram_mcp_config::apply_agent_process_env;
 use crate::gemini::agy_auth_method;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::recorders::{SessionRecorder, TurnRecorder};
-use crate::runtime::{
-    AcpCapabilities, AcpLaunchOptions, AcpPendingRequestMap, AcpRuntimeCommand, AcpRuntimeState,
-    AcpTurnLifecycle, AcpTurnState,
-};
 #[cfg(windows)]
-use crate::runtime_process_tree::root_exit_provider_error;
-use crate::runtime_process_tree::{
+use crate::runtime::process_tree::root_exit_provider_error;
+use crate::runtime::process_tree::{
     DedicatedRuntimeChild, dedicated_provider_command, spawn_dedicated_runtime,
 };
 #[cfg(all(windows, test))]
-use crate::runtime_process_tree::{
+use crate::runtime::process_tree::{
     DedicatedWaiterTestCompletion, TEST_DEDICATED_ACP_INITIALIZE_UNTIMED,
     TEST_DEDICATED_ACP_PENDING,
+};
+use crate::runtime::{
+    AcpCapabilities, AcpLaunchOptions, AcpPendingRequestMap, AcpRuntimeCommand, AcpRuntimeState,
+    AcpTurnLifecycle, AcpTurnState,
 };
 use crate::session::{AcpAgent, AcpRuntimeHandle, RuntimeToken};
 use crate::state::{AppState, normalize_local_user_facing_path};

@@ -15,6 +15,8 @@ Each adapter translates agent-native protocol events into recorder callbacks so
 the rest of the backend can work with one message model.
 */
 
+pub(crate) mod process_tree;
+
 use crate::acp::AcpConfigRefreshReply;
 use crate::claude::{ClaudeHookResponse, ClaudeRetryTicket, EngramObservationProvenance};
 use crate::codex::{

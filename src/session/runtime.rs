@@ -24,12 +24,12 @@ use crate::kimi::{kimi_acp_command, resolve_kimi_executable};
 use crate::opencode::{opencode_command, resolve_opencode_executable};
 use crate::owned_codex_server::OwnedCodexServer;
 use crate::prompt_queue::DeferredTurnHandoff;
+#[cfg(windows)]
+use crate::runtime::process_tree::RuntimeProcessTree;
 use crate::runtime::{
     AcpLaunchOptions, AcpRuntimeCommand, AcpTurnLifecycle, ClaudeRuntimeCommand,
     CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexSessionState, SharedCodexThreadMap,
 };
-#[cfg(windows)]
-use crate::runtime_process_tree::RuntimeProcessTree;
 #[cfg(test)]
 use crate::session::lifecycle::TEST_PHASE_DEADLOCK_GUARD;
 use crate::shared_codex_profile::SharedCodexProfile;
