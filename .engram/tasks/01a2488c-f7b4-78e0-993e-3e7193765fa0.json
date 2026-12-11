@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The flat modules of src/ are grouped into folders named for what each family does. 45 stages landed on origin/master, one family per separately reviewed candidate, the last being 07dc1c908031e7d6399f07ed6dc1fde0c6754894 (tree 1538c696ea0557ccd0dba2eff9bd06da3d2d8917): 39 folders and 18 top-level files remain in src/. Stages 1-24 (through 8a48b40f) each passed a FULL gate; stages 25-45 each landed on a compile of the exact candidate plus a clean two-reviewer round, by the owner's rule. No behaviour change. Per-stage evidence: index notes 848f2695becb4d01b91fe1557d89c2e4 (stages 1-24) and 9a4ddce073914bc085018620b3e39b19 (stages 25-45). The 18 files left at the top level, each with its reason: note 29d581d6d8754d77813dcfb45de5969e. Acceptance evaluation b2d9265ea05f48a79aa8ceab6609d42b (independent session): all three criteria pass. Landing of the last stage: commit 07dc1c908031e7d6399f07ed6dc1fde0c6754894, remote origin, branch master; the Merger's note 4efb8e59b94548228ec0318ab1236a66 records the push as succeeded and the remote as confirmed at 2026-12-11T22:40:10Z and gives no push time, so pushed_at is unknown and no structured landing time is asserted. Release build installed in target/release/termal.exe (Merger note d80d50cd329248ffb87d62dc16d0fb98); the host was not restarted, so the binaries of stages 40-45 go live at the owner's next restart.",
+    "completed_at": "2026-12-11T23:21:35.476970800Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

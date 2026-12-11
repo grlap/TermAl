@@ -1,0 +1,27 @@
+{
+  "id": "01a2676d-1782-71c1-a967-41b2007bf126",
+  "external_ref": null,
+  "title": "Acceptance preparation permits more evidence locators than the evaluator can submit",
+  "outcome": "Align the public acceptance request, evaluator brief and verdict submission around the supported per-criterion citation limit, so the requester and evaluator learn the limit before evaluation work begins.",
+  "acceptance": [
+    "Boundary coverage exercises the advertised citation limit through preparation and submission. Oversized requests or verdicts give the exact limit and affected criterion before the evaluator would do work on an unsubmitable brief."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acceptance",
+    "engram-host-adapter"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

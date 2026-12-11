@@ -1,0 +1,28 @@
+{
+  "id": "01a2676d-19fb-7f30-9057-913852299919",
+  "external_ref": null,
+  "title": "An acceptance brief can omit existing stage evidence when an item's note history exceeds the newest page",
+  "outcome": "Give the evaluator a bounded route to the relevant retained evidence outside the newest notes page, while preserving evidence attribution and the evaluation cut.",
+  "acceptance": [
+    "A deterministic paged example shows how an evaluator can receive or request relevant eligible evidence that lies outside the initial window. An unread record remains distinguishable from absent or ineligible evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acceptance",
+    "engram-host-adapter",
+    "evidence"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

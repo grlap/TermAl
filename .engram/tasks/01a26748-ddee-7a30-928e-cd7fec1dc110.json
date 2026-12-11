@@ -1,0 +1,29 @@
+{
+  "id": "01a26748-ddee-7a30-928e-cd7fec1dc110",
+  "external_ref": null,
+  "title": "Duży pojedynczy skok w górę może pozostawić panel rozmowy bez widocznych wiadomości",
+  "outcome": "Zapewnić widoczny fragment transkryptu po dużym skoku w stronę początku wczytanej historii, także przed odpowiedzią serwera. Zweryfikować zachowanie wirtualizowanej listy przy zmianie zakresu i pomiarze wysokości.",
+  "acceptance": [
+    "Po pojedynczym dużym ruchu do początku wczytanej części długiej rozmowy z dostępnymi wiadomościami panel pokazuje treść w obszarze czytania także przed odpowiedzią na żądanie starszej historii.",
+    "Test z kontrolowaną geometrią sprawdza widoczne wiersze po skoku oraz stabilną pozycję po doczytaniu historii i nadejściu odpowiedzi."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "scroll",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

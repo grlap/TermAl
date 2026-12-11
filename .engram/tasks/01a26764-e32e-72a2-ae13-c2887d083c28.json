@@ -1,0 +1,28 @@
+{
+  "id": "01a26764-e32e-72a2-ae13-c2887d083c28",
+  "external_ref": null,
+  "title": "Explain a changed opening root when observation focus also moves",
+  "outcome": "For a focus-change refusal, report the safe reason supported by the opening and closing evidence when the original claim's binding still agrees.",
+  "acceptance": [
+    "A deterministic per-turn read distinguishes a proven change in named-root generation from the focus move when the original binding remains held.",
+    "When uncertain source attribution is the only additional evidence, the same read avoids presenting an unproven root change or disclosing private details; refusal and successor behavior are preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "engram-host-adapter"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
