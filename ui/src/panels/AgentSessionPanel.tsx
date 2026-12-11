@@ -66,6 +66,7 @@ import {
   diffMessagesForPaneViewMode,
 } from "../SessionPaneView.messages";
 import { useSessionRecordSnapshot } from "../session-store";
+import { useTemporaryConversationNotices } from "../use-temporary-conversation-notices";
 import { publishMessageStackUnloadedHistory } from "./message-stack-loaded-history";
 import { useStableEvent } from "./use-stable-event";
 import {
@@ -82,6 +83,7 @@ import {
 } from "../session-hydration-performance";
 import type {
   PendingPrompt,
+  PromptDeliveryView,
   ConversationMarker,
   CreateConversationMarkerOptions,
 } from "../types";
@@ -100,48 +102,34 @@ const NOOP_DELETE_CONVERSATION_MARKER = () => {};
 const NOOP_PIN_RESPONSE_BOARD_MESSAGE = () => {};
 const NOOP_OPEN_MAILBOX = () => {};
 const NOOP_RESUME_SESSION_QUEUE = () => {};
-const AMBIGUOUS_DELIVERY_NOTICE_DELAY_MS = 3000;
+function temporaryDeliveryKey(delivery: PromptDeliveryView | undefined) {
+  return delivery?.disposition === "ambiguous" || delivery?.disposition === "handingOff"
+    ? JSON.stringify([delivery.promptId, delivery.attempt, delivery.disposition])
+    : null;
+}
 
-function useVisibleAmbiguousDeliveries(deliveryKeys: ReadonlyMap<string, string>) {
-  const timersRef = useRef(new Map<string, number | null>());
-  const [visibleKeys, setVisibleKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+function deliveryNoticeLabel(disposition: PromptDeliveryView["disposition"] | undefined) {
+  if (disposition === "ambiguous") return "Delivery outcome unknown";
+  if (disposition === "accepted") return "Prompt accepted by provider";
+  return "Prompt handoff in progress";
+}
 
-  useLayoutEffect(() => {
-    const timers = timersRef.current;
-    return () => {
-      for (const timer of timers.values()) {
-        if (timer !== null) window.clearTimeout(timer);
-      }
-      timers.clear();
-    };
-  }, []);
+const DEFAULT_DELIVERY_REASON = "This delivery record does not authorize sending the prompt again.";
 
-  useLayoutEffect(() => {
-    const timers = timersRef.current;
-    const activeKeys = new Set(deliveryKeys.values());
-    for (const [key, timer] of timers) {
-      if (!activeKeys.has(key)) {
-        if (timer !== null) window.clearTimeout(timer);
-        timers.delete(key);
-        setVisibleKeys(previous => previous.has(key)
-          ? new Set([...previous].filter(visibleKey => visibleKey !== key))
-          : previous);
-      }
-    }
-    // Preserve timers for deliveries that remain ambiguous across snapshots.
-    for (const key of activeKeys) {
-      if (!timers.has(key)) {
-        timers.set(key, window.setTimeout(() => {
-          timers.set(key, null);
-          setVisibleKeys(previous => new Set(previous).add(key));
-        }, AMBIGUOUS_DELIVERY_NOTICE_DELAY_MS));
-      }
-    }
-  }, [deliveryKeys]);
-
-  return visibleKeys;
+function clearedDeliveryNotice(previous: PromptDeliveryView, current?: PromptDeliveryView) {
+  switch (current?.disposition) {
+    case "pending":
+      return { label: "Prompt queued", reason: current.reason ?? "The prompt is queued for delivery." };
+    case "rejected":
+      return { label: "Prompt delivery rejected", reason: current.reason ?? "The handoff was rejected." };
+    case "accepted":
+      return { label: "Prompt accepted by provider", reason: current.reason ?? DEFAULT_DELIVERY_REASON };
+    default:
+      return {
+        label: previous.disposition === "handingOff" ? "Prompt handoff ended" : "Delivery notice cleared",
+        reason: "This delivery notice is no longer active.",
+      };
+  }
 }
 
 // Preserve the transcript's existing virtualization threshold independently
@@ -427,30 +415,9 @@ const SessionBody = memo(
     }
 
     if (viewMode === "session") {
-      const activePendingPrompts =
-        activeSession.pendingPrompts ?? EMPTY_PENDING_PROMPTS;
-      if (
-        activeSession.messages.length === 0 &&
-        activePendingPrompts.length === 0 &&
-        !activeSession.sourceTrackingRecovery
-      ) {
-        return (
-          <PanelEmptyState
-            title={
-              isLoading ? "Connecting to backend" : "Live session is ready"
-            }
-            body={
-              isLoading
-                ? "Fetching session state from the Rust backend."
-                : `Send a prompt to ${activeSession.agent} and this tile will fill with live cards.`
-            }
-          />
-        );
-      }
-
       return (
         <>
-          <SessionConversationPage
+          <SessionConversation
             key={activeSession.id}
             renderMessageCard={renderMessageCard}
             session={activeSession}
@@ -584,6 +551,49 @@ const SessionBody = memo(
   // visible message list before rendering heavy message content.
 );
 
+type DeliveryNotices = {
+  deliveries: ReadonlyMap<string, PromptDeliveryView>;
+  active: ReadonlyMap<string, PromptDeliveryView>;
+  displayed: ReadonlyMap<string, PromptDeliveryView>;
+  releaseHold: (key: string) => void;
+};
+
+function SessionConversation(props: SessionConversationPageProps) {
+  const { session, isLoading } = props;
+  const pendingPrompts = session.pendingPrompts ?? EMPTY_PENDING_PROMPTS;
+  const deliveries = useMemo(() => new Map(
+    (session.promptDeliveries ?? []).map(delivery => [delivery.promptId, delivery]),
+  ), [session.promptDeliveries]);
+  const hasNewerHistory = session.hasNewerHistory ?? false;
+  // Keep timing at the session boundary so the last notice can finish its
+  // hold before the transcript goes back to the ordinary empty-state view.
+  const active = useMemo(() => {
+    const entries = new Map<string, PromptDeliveryView>();
+    for (const { id } of pendingPrompts) {
+      const delivery = deliveries.get(id);
+      const key = temporaryDeliveryKey(delivery);
+      if (key !== null && delivery) entries.set(key, delivery);
+    }
+    return entries;
+  }, [deliveries, pendingPrompts]);
+  const { displayed, releaseHold } = useTemporaryConversationNotices(active, { canDisplay: !hasNewerHistory });
+  const deliveryNotices = useMemo(() => ({ deliveries, active, displayed, releaseHold }),
+    [deliveries, active, displayed, releaseHold]);
+
+  if (session.messages.length === 0 && pendingPrompts.length === 0 &&
+      (hasNewerHistory || displayed.size === 0) && !session.sourceTrackingRecovery) {
+    return (
+      <PanelEmptyState
+        title={isLoading ? "Connecting to backend" : "Live session is ready"}
+        body={isLoading
+          ? "Fetching session state from the Rust backend."
+          : `Send a prompt to ${session.agent} and this tile will fill with live cards.`}
+      />
+    );
+  }
+  return <SessionConversationPage {...props} deliveryNotices={deliveryNotices} />;
+}
+
 const SessionConversationPage = memo(
   function SessionConversationPage({
     renderMessageCard,
@@ -610,34 +620,14 @@ const SessionConversationPage = memo(
     conversationSearchMatchedItemKeys,
     conversationSearchActiveItemKey,
     onConversationSearchItemMount,
-  }: SessionConversationPageProps) {
+    deliveryNotices,
+  }: SessionConversationPageProps & { deliveryNotices: DeliveryNotices }) {
     const stableOnPinResponseBoardMessage = useStableEvent(
       onPinResponseBoardMessage,
     );
     const pendingPrompts = session.pendingPrompts ?? EMPTY_PENDING_PROMPTS;
-    const deliveries = useMemo(() => new Map(
-      (session.promptDeliveries ?? []).map(delivery => [delivery.promptId, delivery]),
-    ), [session.promptDeliveries]);
-    // The page is keyed by session ID. Within it, each prompt attempt has its
-    // own delay, and a delivery without a queue row has no notice to show.
-    const ambiguousDeliveryKeys = useMemo(() => {
-      const keys = new Map<string, string>();
-      for (const { id } of pendingPrompts) {
-        const delivery = deliveries.get(id);
-        if (delivery?.disposition === "ambiguous") {
-          keys.set(id, JSON.stringify([id, delivery.attempt]));
-        }
-      }
-      return keys;
-    }, [deliveries, pendingPrompts]);
-    const visibleAmbiguousDeliveryKeys = useVisibleAmbiguousDeliveries(ambiguousDeliveryKeys);
-    const renderablePendingPrompts = useMemo(() => {
-      if (ambiguousDeliveryKeys.size === 0) return pendingPrompts;
-      return pendingPrompts.filter(({ id }) => {
-        const key = ambiguousDeliveryKeys.get(id);
-        return key === undefined || visibleAmbiguousDeliveryKeys.has(key);
-      });
-    }, [pendingPrompts, ambiguousDeliveryKeys, visibleAmbiguousDeliveryKeys]);
+    const { deliveries, active: temporaryDeliveries, displayed: displayedDeliveries,
+      releaseHold: releaseDeliveryHold } = deliveryNotices;
     const deferredMessages = useDeferredValue(session.messages);
     const visibleMarkers = session.markers ?? EMPTY_CONVERSATION_MARKERS;
     const baseVisibleMessages = isActive
@@ -659,6 +649,13 @@ const SessionConversationPage = memo(
       historyEstimatePxRef,
       sessionId: session.id,
     });
+    const renderablePendingPrompts = useMemo(() => {
+      if (temporaryDeliveries.size === 0) return pendingPrompts;
+      return pendingPrompts.filter(({ id }) => {
+        const key = temporaryDeliveryKey(deliveries.get(id));
+        return key === null || displayedDeliveries.has(key);
+      });
+    }, [deliveries, displayedDeliveries, pendingPrompts, temporaryDeliveries]);
     const transcriptCommitToken = sessionTranscriptCommitToken(session);
     useLayoutEffect(() => {
       if (
@@ -1252,6 +1249,7 @@ const SessionConversationPage = memo(
     if (
       visibleMessages.length === 0 &&
       (hasNewerHistory || pendingPrompts.length === 0) &&
+      (hasNewerHistory || displayedDeliveries.size === 0) &&
       !session.sourceTrackingRecovery
     ) {
       return (
@@ -1334,18 +1332,20 @@ const SessionConversationPage = memo(
         const delivery = deliveries.get(prompt.id);
         const historical = deliveryIsHistorical(prompt.id);
         const bodyVisible = visibleMessageIds.has(prompt.id);
-        const deliveryLabel = delivery?.disposition === "ambiguous"
-          ? "Delivery outcome unknown"
-          : delivery?.disposition === "accepted" ? "Prompt accepted by provider" : "Prompt handoff in progress";
         // A settled history row (accepted or unknown delivery) never runs
         // again; Dismiss only removes it from the queue. An in-flight
         // hand-off has no Dismiss: its outcome is not settled yet.
         const dismissible = historical && delivery?.disposition !== "handingOff";
         const card = historical ? (
           <PromptDeliveryRow
-            label={deliveryLabel}
-            reason={delivery?.reason ?? "This delivery record does not authorize sending the prompt again."}
-            onDismiss={dismissible ? () => onCancelQueuedPrompt(session.id, prompt.id) : undefined}
+            label={deliveryNoticeLabel(delivery?.disposition)}
+            reason={delivery?.reason ?? DEFAULT_DELIVERY_REASON}
+            onDismiss={dismissible ? () => {
+              for (const [key, notice] of displayedDeliveries) {
+                if (notice.promptId === prompt.id) releaseDeliveryHold(key);
+              }
+              onCancelQueuedPrompt(session.id, prompt.id);
+            } : undefined}
             searchRevealQuery={conversationSearchActiveItemKey === `pendingPrompt:${prompt.id}` ? conversationSearchQuery : null}
             promptContent={!bodyVisible ? <PendingPromptCard prompt={prompt} sessionId={session.id}
               onOpenMailbox={onOpenMailbox} searchQuery={conversationSearchQuery}
@@ -1364,11 +1364,23 @@ const SessionConversationPage = memo(
             onSearchItemMount={onConversationSearchItemMount}>{card}</MessageSlot>
         );
       });
+    // Retained visual space describes the current outcome, without stale
+    // controls. An available accepted row already occupies the delivery slot.
+    const heldDeliveryCards = hasNewerHistory ? [] : [...displayedDeliveries]
+      .filter(([key]) => !temporaryDeliveries.has(key))
+      .map(([key, delivery]) => {
+        const current = deliveries.get(delivery.promptId);
+        if (current?.disposition === "accepted" &&
+            pendingPrompts.some(prompt => prompt.id === delivery.promptId)) return null;
+        return <PromptDeliveryRow key={key} {...clearedDeliveryNotice(delivery, current)} searchRevealQuery={null} />;
+      })
+      .filter(card => card !== null);
     const pendingPromptQueue =
-      pendingPromptCards.length > 0 ? (
+      pendingPromptCards.length > 0 || heldDeliveryCards.length > 0 ? (
         <div className="conversation-pending-prompts">
           {/* Only the active mounted page exposes find anchors so cached hidden pages cannot hijack scroll targets. */}
           {pendingPromptCards}
+          {heldDeliveryCards}
         </div>
       ) : null;
     const queuedTail = pendingPromptQueue || sourceTrackingRecoveryCard ? (
@@ -1421,6 +1433,7 @@ const SessionConversationPage = memo(
   (previous, next) =>
     previous.renderMessageCard === next.renderMessageCard &&
     previous.session === next.session &&
+    previous.deliveryNotices === next.deliveryNotices &&
     previous.liveTailPinned === next.liveTailPinned &&
     previous.onOverviewNavigateStart === next.onOverviewNavigateStart &&
     previous.scrollStateKey === next.scrollStateKey &&

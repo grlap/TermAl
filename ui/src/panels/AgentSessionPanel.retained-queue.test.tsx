@@ -10,10 +10,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import {
   StrictMode,
+  startTransition,
   useLayoutEffect,
   type ClipboardEvent as ReactClipboardEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as slashPalette from "./session-slash-palette";
@@ -328,7 +330,7 @@ function renderSessionPanelWithDefaults(
   return render(createAgentSessionPanelHarness(props)());
 }
 
-function advanceDeliveryNotice(ms = 3000) {
+function advanceDeliveryNotice(ms = 5000) {
   act(() => vi.advanceTimersByTime(ms));
 }
 
@@ -442,7 +444,7 @@ describe("AgentSessionPanel conversation caching", () => {
       renderMessageCard: message => <article>{message.type === "text" ? message.text : message.id}</article>,
     });
 
-    advanceDeliveryNotice(2999);
+    advanceDeliveryNotice(4999);
     expect(screen.getByText("Sent prompt")).toBeVisible();
     expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
     expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
@@ -454,6 +456,162 @@ describe("AgentSessionPanel conversation caching", () => {
     expect(screen.getByText("Prompt accepted by provider")).toBeVisible();
     advanceDeliveryNotice();
     expect(screen.queryByText("Delivery outcome unknown")).not.toBeInTheDocument();
+  });
+
+  it("holds a shown delivery notice after clearing and keeps a still-active notice visible", () => {
+    vi.useFakeTimers();
+    const activeSession = makeSession("session-handoff", {
+      status: "idle",
+      messages: [{ id: "durable", type: "text", author: "assistant", timestamp: "10:00", text: "Durable answer" }],
+      pendingPrompts: [{ id: "handoff", timestamp: "10:01", text: "Prompt" }],
+      promptDeliveries: [{ promptId: "handoff", disposition: "handingOff", attempt: 1 }],
+    });
+    const { container } = renderSessionPanelWithDefaults({
+      activeSession,
+      renderMessageCard: message => <article>{message.type === "text" ? message.text : message.id}</article>,
+    });
+    const durable = screen.getByText("Durable answer");
+    advanceDeliveryNotice(4999);
+    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+    advanceDeliveryNotice(1);
+    expect(screen.getByText("Prompt handoff in progress")).toBeVisible();
+
+    const cleared = { ...activeSession, pendingPrompts: [], promptDeliveries: [] };
+    advanceDeliveryNotice(500);
+    publishSessions([cleared]);
+    advanceDeliveryNotice(3499);
+    expect(screen.getByText("Prompt handoff ended")).toBeVisible();
+    expect(screen.getByText("Durable answer")).toBe(durable);
+    advanceDeliveryNotice(1);
+    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+
+    publishSessions([activeSession]);
+    advanceDeliveryNotice();
+    advanceDeliveryNotice(4000);
+    expect(screen.getByText("Prompt handoff in progress")).toBeVisible();
+    publishSessions([cleared]);
+    expect(container.querySelector(".conversation-queued-tail")).not.toBeInTheDocument();
+  });
+
+  it("keeps durable Engram history and approval actions available while a notice is delayed", () => {
+    vi.useFakeTimers();
+    const onApprovalDecision = vi.fn();
+    const activeSession = makeSession("session-approval", {
+      status: "approval",
+      messages: [
+        { id: "engram-history", type: "engramControl", author: "assistant", timestamp: "10:00",
+          schemaVersion: 1, stage: "checkpoint", assurance: "recorded", decision: "grant",
+          dispatch: "sent_on_grant", latencyMs: { total: 0 }, failMode: "shadow" },
+        { id: "approval", type: "approval", author: "assistant", timestamp: "10:01",
+          title: "Approval needed", command: "Get-Location", detail: "Check location", decision: "pending" },
+      ],
+      pendingPrompts: [{ id: "handoff", timestamp: "10:02", text: "Prompt" }],
+      promptDeliveries: [{ promptId: "handoff", disposition: "handingOff", attempt: 1 }],
+    });
+    renderSessionPanelWithDefaults({
+      activeSession,
+      onApprovalDecision,
+      renderMessageCard: message => <MessageCard message={message} onApprovalDecision={onApprovalDecision}
+        onUserInputSubmit={async () => {}} />,
+    });
+    expect(screen.getByText("Turn checkpointed")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onApprovalDecision).toHaveBeenCalledWith("approval", "accepted");
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+  });
+
+  it("keeps the held row accurate when a handoff returns its prompt to the queue", () => {
+    vi.useFakeTimers();
+    const activeSession = makeSession("session-rejected-handoff", {
+      status: "idle",
+      pendingPrompts: [{ id: "handoff", timestamp: "10:01", text: "Retryable prompt" }],
+      promptDeliveries: [{ promptId: "handoff", disposition: "handingOff", attempt: 1 }],
+    });
+    renderSessionPanelWithDefaults({ activeSession });
+    advanceDeliveryNotice();
+    expect(screen.getByText("Prompt handoff in progress")).toBeVisible();
+    publishSessions([{
+      ...activeSession,
+      promptDeliveries: [{ promptId: "handoff", disposition: "pending", attempt: 1, reason: "Provider rejected handoff before write" }],
+    }]);
+
+    expect(screen.getByText("Retryable prompt")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel queued prompt" })).toBeEnabled();
+    expect(screen.queryByText("Prompt handoff in progress")).not.toBeInTheDocument();
+    const row = screen.getByLabelText("Prompt delivery status");
+    expect(row).toHaveTextContent("Prompt queued");
+    expect(row).toHaveTextContent("Provider rejected handoff before write");
+    expect(within(row).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    advanceDeliveryNotice(3999);
+    expect(row).toBeVisible();
+    advanceDeliveryNotice(1);
+    expect(row).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel queued prompt" })).toBeEnabled();
+  });
+
+  it.each(["ambiguous", "handingOff"] as const)(
+    "removes the %s notice immediately when the user dismisses the settled row during the hold",
+    disposition => {
+      vi.useFakeTimers();
+      const activeSession = makeSession("session-dismiss-hold", {
+        pendingPrompts: [{ id: "delivery", timestamp: "10:00", text: "Prompt" }],
+        promptDeliveries: [{ promptId: "delivery", disposition, attempt: 1 }],
+      });
+      renderSessionPanelWithDefaults({
+        activeSession,
+        onCancelQueuedPrompt: () => publishSessions([{ ...activeSession, pendingPrompts: [] }]),
+      });
+      advanceDeliveryNotice();
+      if (disposition === "handingOff") {
+        publishSessions([{
+          ...activeSession,
+          promptDeliveries: [{ promptId: "delivery", disposition: "accepted", attempt: 1 }],
+        }]);
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not reopen a completed hold when the reason updates as the timer expires", () => {
+    vi.useFakeTimers();
+    const delivery = { promptId: "delivery", disposition: "ambiguous" as const, attempt: 1 };
+    const activeSession = makeSession("session-hold-race", {
+      pendingPrompts: [{ id: "delivery", timestamp: "10:00", text: "Prompt" }],
+      promptDeliveries: [{ ...delivery, reason: "Initial reason" }],
+    });
+    renderSessionPanelWithDefaults({ activeSession });
+    advanceDeliveryNotice();
+    expect(screen.getByText("Initial reason")).toBeVisible();
+
+    act(() => {
+      startTransition(() => { vi.advanceTimersByTime(4000); });
+      flushSync(() => syncComposerSessionsStore({
+        sessions: [{ ...activeSession, promptDeliveries: [{ ...delivery, reason: "Updated reason" }] }],
+        draftsBySessionId: {},
+        draftAttachmentsBySessionId: {},
+      }));
+    });
+    expect(screen.getByText("Updated reason")).toBeVisible();
+    publishSessions([{ ...activeSession, pendingPrompts: [] }]);
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+  });
+
+  it("keeps observing a delivery while showing an older transcript window", () => {
+    vi.useFakeTimers();
+    const activeSession = makeSession("session-history-window", {
+      messages: [{ id: "historical", type: "text", author: "you", timestamp: "10:00", text: "Earlier prompt" }],
+      pendingPrompts: [{ id: "delivery", timestamp: "10:01", text: "Prompt" }],
+      promptDeliveries: [{ promptId: "delivery", disposition: "ambiguous", attempt: 1 }],
+    });
+    renderSessionPanelWithDefaults({ activeSession });
+    advanceDeliveryNotice(2000);
+    publishSessions([{ ...activeSession, hasNewerHistory: true }]);
+    advanceDeliveryNotice(3000);
+    expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
+    publishSessions([activeSession]);
+    expect(screen.getByText("Delivery outcome unknown")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
   });
 
   it("shows each continuously ambiguous prompt on its own timer across session updates", () => {
@@ -473,7 +631,7 @@ describe("AgentSessionPanel conversation caching", () => {
       pendingPrompts: [firstPrompt, secondPrompt],
       promptDeliveries: [{ ...firstDelivery }, secondDelivery],
     }]);
-    advanceDeliveryNotice(1999);
+    advanceDeliveryNotice(3999);
     expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
     advanceDeliveryNotice(1);
     expect(screen.getByLabelText("Prompt delivery status")).toHaveTextContent("First reason");
@@ -507,14 +665,14 @@ describe("AgentSessionPanel conversation caching", () => {
     rerender(panel({ activeSessionId: sessionB.id }));
     advanceDeliveryNotice(1000);
     expect(screen.queryByLabelText("Prompt delivery status")).not.toBeInTheDocument();
-    advanceDeliveryNotice(2000);
+    advanceDeliveryNotice(4000);
     expect(screen.getByText("Delivery outcome unknown")).toBeVisible();
   });
 
   it.each(["ambiguous", "accepted", "handingOff"] as const)(
     "shows canonical %s delivery without a replay or cancellation action",
     disposition => {
-      if (disposition === "ambiguous") vi.useFakeTimers();
+      if (disposition !== "accepted") vi.useFakeTimers();
       const activeSession = makeSession("session-history", {
         status: "idle", queuePaused: true,
         messages: [{ id: "history", type: "text", author: "you", timestamp: "10:00", text: "Original exact prompt" }],
@@ -525,7 +683,7 @@ describe("AgentSessionPanel conversation caching", () => {
         renderMessageCard: message => <article>{message.type === "text" ? message.text : message.id}</article>,
         onResumeSessionQueue: vi.fn(), onCancelQueuedPrompt: vi.fn(),
       });
-      if (disposition === "ambiguous") advanceDeliveryNotice();
+      if (disposition !== "accepted") advanceDeliveryNotice();
       expect(screen.getAllByText("Original exact prompt")).toHaveLength(1);
       const row = screen.getByLabelText("Prompt delivery status");
       expect(row).toHaveTextContent("Retained delivery evidence");
@@ -661,6 +819,7 @@ describe("AgentSessionPanel conversation caching", () => {
   });
 
   it("offers no Dismiss on an in-flight handingOff row", () => {
+    vi.useFakeTimers();
     renderSessionPanelWithDefaults({
       activeSession: makeSession("session-handoff", {
         status: "idle", queuePaused: false, messages: [],
@@ -669,6 +828,7 @@ describe("AgentSessionPanel conversation caching", () => {
       }),
       onResumeSessionQueue: vi.fn(), onCancelQueuedPrompt: vi.fn(),
     });
+    advanceDeliveryNotice();
     const row = within(screen.getByLabelText("Prompt delivery status"));
     expect(row.getByText("Prompt handoff in progress")).toBeInTheDocument();
     expect(row.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();

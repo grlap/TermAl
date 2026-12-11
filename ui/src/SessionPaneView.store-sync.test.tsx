@@ -246,24 +246,31 @@ describe("SessionPaneView session-store synchronization", () => {
   });
 
   it("passes local sending, stopping and delegation waits to the trailing slot", () => {
+    vi.useFakeTimers();
     const session = makeSession({ status: "idle" });
     const props = makeSessionPaneViewProps(session);
     const view = render(<SessionPaneView {...props} isSending />);
     const slot = view.container.querySelector(".transcript-activity-slot")!;
+    expect(slot).toBeEmptyDOMElement();
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is working");
     view.rerender(<SessionPaneView {...props} isStopping />);
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is stopping");
     view.rerender(<SessionPaneView {...props} delegationWaits={[{
       id: "wait-1", parentSessionId: session.id, delegationIds: ["child-1"],
       mode: "all", createdAt: "2026-09-11T23:00:00Z", title: "Review",
     }]} />);
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is working");
     view.rerender(<SessionPaneView {...props} />);
     expect(view.container.querySelector(".transcript-activity-slot")).toBe(slot);
+    act(() => vi.advanceTimersByTime(4000));
     expect(slot).toBeEmptyDOMElement();
   });
 
   it("keeps one trailing activity slot across working, stopping and queued store updates", () => {
+    vi.useFakeTimers();
     const session = makeSession();
     const active = { ...session, messages: [...session.messages, {
       id: "finished-command", author: "assistant", type: "command", timestamp: "10:01",
@@ -273,6 +280,7 @@ describe("SessionPaneView session-store synchronization", () => {
     expect(view.container.querySelectorAll(".transcript-activity-slot").length,
       "reserved trailing slot count after successful command").toBe(1);
     const slot = view.container.querySelector(".transcript-activity-slot")!;
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveAttribute("data-waiting", "true");
     expect(slot.parentElement?.lastElementChild).toBe(slot);
     expect(slot.closest(".streaming-markdown-height-content")).toBeNull();
@@ -281,19 +289,23 @@ describe("SessionPaneView session-store synchronization", () => {
       session: { ...active, ...patch }, committedDraft: "", draftAttachments: [],
     }));
     publish({ status: "stopping" });
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is stopping");
     const pendingPrompts = [{ id: "queued-next", timestamp: "10:02", text: "Next task" }];
     publish({ status: "idle", pendingPrompts });
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is working");
     publish({ status: "idle", pendingPrompts, queuePaused: true });
+    act(() => vi.advanceTimersByTime(4000));
     expect(slot).toBeEmptyDOMElement();
-    publish({ status: "active", messages: [...active.messages, {
+    const finishedMessages: Session["messages"] = [...active.messages, {
       id: "streaming-answer", author: "assistant", type: "text", timestamp: "10:03", text: "Streaming...",
-    }] });
+    }];
+    publish({ status: "active", messages: finishedMessages });
+    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is working");
-    act(() => upsertSessionStoreSession({
-      session: { ...active, status: "idle" }, committedDraft: "", draftAttachments: [],
-    }));
+    publish({ status: "idle", messages: finishedMessages });
+    act(() => vi.advanceTimersByTime(4000));
     expect(view.container.querySelector(".transcript-activity-slot")).toBe(slot);
     expect(slot).toHaveAttribute("data-waiting", "false");
     view.unmount();
@@ -303,6 +315,7 @@ describe("SessionPaneView session-store synchronization", () => {
     resetSessionStoreForTesting();
     scrollMockState.params = [];
     vi.clearAllMocks();
+    vi.useRealTimers();
   });
 
   it("uses the store-backed session for scroll signatures before broad session props update", async () => {

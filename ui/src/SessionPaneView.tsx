@@ -1957,6 +1957,7 @@ export function SessionPaneView({
             session={activeSession}
             isSending={isSending}
             isStopping={isStopping}
+            delegationWaitIds={showDelegationWaitIndicator ? activeDelegationWaits.map(wait => wait.id) : undefined}
             delegationWaitPrompt={
               showDelegationWaitIndicator
                 ? delegationWaitIndicatorPrompt(activeDelegationWaits)

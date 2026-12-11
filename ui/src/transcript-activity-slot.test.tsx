@@ -1,6 +1,6 @@
 // Owns whole-turn labels, live-tail boundaries, accessibility and stable slot
 // reservation tests. Browser activity checks own geometry and motion coverage.
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TranscriptActivitySlot, transcriptActivityLabel } from "./transcript-activity-slot";
 import { isSessionAtLiveTail } from "./session-live-tail";
@@ -18,24 +18,39 @@ function session(messages: Message[], overrides: Partial<Session> = {}): Session
   return { id: "session", name: "Session", emoji: "", agent: "Codex", workdir: "/repo", model: "test",
     status: "active", preview: "", messages, ...overrides };
 }
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
-it("matches the strip during send, stop and delegation-wait handoffs", () => {
+function advanceActivity(ms = 5000) {
+  act(() => vi.advanceTimersByTime(ms));
+}
+
+it("suppresses brief send and stop states and shows a persistent delegation wait", () => {
+  vi.useFakeTimers();
   const idle = session([], { status: "idle" });
   const view = render(<TranscriptActivitySlot session={idle} isSending />);
   const slot = view.container.firstElementChild;
-  expect(slot).toHaveTextContent("Agent is working");
+  advanceActivity(3000);
+  expect(slot).toBeEmptyDOMElement();
   view.rerender(<TranscriptActivitySlot session={idle} isStopping />);
-  expect(slot).toHaveTextContent("Agent is stopping");
+  advanceActivity(3000);
+  expect(slot).toBeEmptyDOMElement();
   view.rerender(<TranscriptActivitySlot session={idle} delegationWaitPrompt="Review pending" />);
+  advanceActivity();
   expect(slot).toHaveTextContent("Agent is working");
   view.rerender(<TranscriptActivitySlot session={idle} />);
   expect(view.container.firstElementChild).toBe(slot);
+  advanceActivity(3999);
+  expect(slot).toHaveTextContent("Agent is working");
+  advanceActivity(1);
   expect(slot).toBeEmptyDOMElement();
 });
 
-it("shows a registered test-run wait as the strip does, only for its own idle session", () => {
-  const wait = makeTestRunWait();
+it("delays the registered wait for Engram verification and holds its displayed label after settlement", () => {
+  vi.useFakeTimers();
+  const wait = makeTestRunWait({ title: "Wait for Engram verification settlement" });
   const view = (waits: TestRunWaitRecord[], status: Session["status"] = "idle") => (
     <TestRunsProvider snapshotReady runs={[]} waits={waits} open={vi.fn()}>
       <TranscriptActivitySlot session={session([], { id: wait.sessionId, status })} />
@@ -43,10 +58,28 @@ it("shows a registered test-run wait as the strip does, only for its own idle se
   );
   const rendered = render(view([wait]));
   const slot = rendered.container.firstElementChild;
+  advanceActivity(4999);
+  expect(slot).toBeEmptyDOMElement();
+  rendered.rerender(view([]));
+  advanceActivity();
+  expect(slot).toBeEmptyDOMElement();
+  rendered.rerender(view([wait]));
+  advanceActivity(3000);
+  rendered.rerender(view([
+    { ...wait, title: "Engram receipt received, settling" },
+    makeTestRunWait({ id: "unrelated-wait", sessionId: wait.sessionId }),
+  ]));
+  advanceActivity(1999);
+  expect(slot).toBeEmptyDOMElement();
+  advanceActivity(1);
   expect(slot).toHaveTextContent("Agent is working");
   rendered.rerender(view([makeTestRunWait({ sessionId: "other" })]));
+  advanceActivity(3999);
+  expect(slot).toHaveTextContent("Agent is working");
+  advanceActivity(1);
   expect(slot).toBeEmptyDOMElement();
   rendered.rerender(view([wait], "approval"));
+  advanceActivity();
   expect(slot).toBeEmptyDOMElement();
   rendered.rerender(view([]));
   expect(rendered.container.firstElementChild).toBe(slot);
@@ -54,8 +87,33 @@ it("shows a registered test-run wait as the strip does, only for its own idle se
 });
 
 it("keeps Agent is working visible during a running command", () => {
+  vi.useFakeTimers();
   const view = render(<TranscriptActivitySlot session={session([prompt, command])} />);
+  advanceActivity();
+  advanceActivity(4000);
   expect(view.container).toHaveTextContent("Agent is working");
+});
+
+it("does not hold an overlapping wait that never occupied the visible slot", () => {
+  vi.useFakeTimers();
+  const first = makeTestRunWait({ id: "first" });
+  const second = makeTestRunWait({ id: "second", sessionId: first.sessionId });
+  const view = (waits: TestRunWaitRecord[]) => (
+    <TestRunsProvider snapshotReady runs={[]} waits={waits} open={vi.fn()}>
+      <TranscriptActivitySlot session={session([], { id: first.sessionId, status: "idle" })} />
+    </TestRunsProvider>
+  );
+  const rendered = render(view([first]));
+  advanceActivity();
+  expect(rendered.container).toHaveTextContent("Agent is working");
+  advanceActivity(1000);
+  rendered.rerender(view([first, second]));
+  advanceActivity();
+  advanceActivity(3000);
+  rendered.rerender(view([first]));
+  advanceActivity(900);
+  rendered.rerender(view([]));
+  expect(rendered.container.firstElementChild).toBeEmptyDOMElement();
 });
 
 it("shows activity throughout the turn regardless of streaming or resident turn evidence", () => {
@@ -112,7 +170,9 @@ it("keeps historical active, stopping and queued windows empty", () => {
 });
 
 it("leaves session announcements to the activity strip", () => {
+  vi.useFakeTimers();
   const view = render(<TranscriptActivitySlot session={session([prompt])} />);
+  advanceActivity();
   const slot = view.container.firstElementChild!;
   expect(slot).toHaveTextContent("Agent is working");
   expect(slot).toHaveAttribute("aria-hidden", "true");
@@ -122,7 +182,9 @@ it("leaves session announcements to the activity strip", () => {
 });
 
 it("keeps the same reserved DOM node through every activity state", () => {
+  vi.useFakeTimers();
   const view = render(<TranscriptActivitySlot session={session([prompt])} />);
+  advanceActivity();
   const slot = view.container.firstElementChild as HTMLElement;
   const squares = slot.querySelector(".message-activity-squares")!;
   expect(squares.children).toHaveLength(3);
@@ -130,9 +192,10 @@ it("keeps the same reserved DOM node through every activity state", () => {
     session([], { status: "stopping" }), session([], { status: "idle", pendingPrompts }),
     session([], { status: "idle", pendingPrompts, queuePaused: true }),
     session([], { status: "approval" }), session([], { status: "error" }),
-    session([prompt], { hasNewerHistory: true }), session([], { status: "idle" }), null]) {
+    session([prompt], { hasNewerHistory: true }), session([], { status: "idle" })]) {
     view.rerender(<TranscriptActivitySlot session={value} />);
     expect(view.container.firstElementChild).toBe(slot);
   }
+  advanceActivity(4000);
   expect(slot).toBeEmptyDOMElement();
 });

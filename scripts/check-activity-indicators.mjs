@@ -24,7 +24,7 @@ await build({
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { flushSync } from 'react-dom';
-      import { TranscriptActivitySlot } from './src/transcript-activity-slot';
+      import { TranscriptActivityLine, transcriptActivityLabel } from './src/transcript-activity-slot';
       import { SessionActivityStrip } from './src/panels/session-activity-cards';
       import { RuntimeActionButton } from './src/runtime-action-button';
       import { startActivityAnimationVisibility } from './src/activity-animation-visibility';
@@ -50,7 +50,8 @@ await build({
           return <section key={i}>
             <span className="status-agent-badge pane-tab-agent-badge" data-status={sessionStatus}
               data-work={status === 'background' ? 'background' : undefined}>C</span>
-            <TranscriptActivitySlot session={session}/><SessionActivityStrip session={session}/>
+            <TranscriptActivityLine label={transcriptActivityLabel(session)}/>
+            <SessionActivityStrip session={session}/>
             <RuntimeActionButton action="stop" ariaLabel="Stop agent" title="Stop agent"
               classNamePrefix="fixture-action" isPending onClick={() => {}}/>
             <span className="composer-slash-status-spinner" aria-hidden="true"/>
