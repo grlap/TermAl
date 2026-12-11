@@ -21,7 +21,7 @@ use crate::engram_unadmitted::{
     ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_refuses_explicit_start,
     engram_opening_waits_for_predecessor,
 };
-use crate::orchestrator_transitions::{
+use crate::orchestrators::transitions::{
     build_orchestrator_destination_prompt, orchestrator_template_session_for_runtime_session,
 };
 use crate::persist::{

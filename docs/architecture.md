@@ -1708,9 +1708,10 @@ termal/
 |   |   |-- terminal.rs      # remote terminal stream proxy
 |   |
 |   |-- # Orchestrators
-|   |-- orchestrators.rs     # template CRUD + instance creation + draft normalizers
-|   |-- orchestrator_lifecycle.rs    # running-instance state machine (pause/resume/stop)
-|   |-- orchestrator_transitions.rs  # per-transition engine (prompt injection, branching)
+|   |-- orchestrators/       # orchestrator templates and running instances
+|   |   |-- mod.rs           # template CRUD + instance creation + draft normalizers
+|   |   |-- lifecycle.rs     # running-instance state machine (pause/resume/stop)
+|   |   |-- transitions.rs   # per-transition engine (prompt injection, branching)
 |   |
 |   |-- # Misc subsystems
 |   |-- instructions.rs      # instruction search graph traversal + document classification

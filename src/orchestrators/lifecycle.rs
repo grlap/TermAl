@@ -1,6 +1,6 @@
 // Running orchestrator instance lifecycle handling.
 //
-// Once an orchestrator instance is created (see `orchestrators.rs`
+// Once an orchestrator instance is created (see `mod.rs`
 // for `create_orchestrator_instance`), it enters a state machine
 // that this file owns the transitions for:
 //
@@ -32,13 +32,13 @@
 //
 // The per-template transition machinery that decides *what* happens
 // on each transition (model switches, prompt injection, branching)
-// lives in `src/orchestrator_transitions.rs`. This file owns the
+// lives in `src/orchestrators/transitions.rs`. This file owns the
 // instance-level state machine that routes transitions into that
 // machinery.
 
 use crate::api::deliver_turn_dispatch;
 use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
-use crate::orchestrator_transitions::{
+use crate::orchestrators::transitions::{
     acknowledge_pending_orchestrator_transition, build_orchestrator_destination_prompt,
     mark_deadlocked_orchestrator_instances, next_pending_transition_action,
 };

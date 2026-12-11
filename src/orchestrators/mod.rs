@@ -25,7 +25,7 @@ Lifecycle per instance:
     -> publish_orchestrators_updated (SSE fan-out)
     [session completion arrives]
     -> accept_next_pending_orchestrator_transition
-    -> orchestrator_transitions::evaluate_*_transition
+    -> transitions::evaluate_*_transition
        -> dispatch downstream prompts on a new / existing session
     [user pause]
     -> pause_orchestrator_instance freezes auto-dispatch but keeps
@@ -39,12 +39,12 @@ Lifecycle per instance:
 
 Boundary between files:
 
-- `orchestrators.rs` — template CRUD, instance creation, and the
+- `mod.rs` (this file) — template CRUD, instance creation, and the
   normalizers that validate drafts.
-- `orchestrator_lifecycle.rs` — the running-instance state machine
+- `lifecycle.rs` — the running-instance state machine
   (pause/resume/stop + pending-transition drain + stopping-session
   snapshot helpers).
-- `orchestrator_transitions.rs` — the per-transition engine that
+- `transitions.rs` — the per-transition engine that
   decides what a transition does (prompt injection, model switch,
   branching) based on the template's declaration.
 
@@ -55,10 +55,13 @@ mutations flow through `session_mut_by_index`-adjacent calls on
 affected sessions.
 */
 
+pub(crate) mod lifecycle;
+pub(crate) mod transitions;
+
 use crate::api::run_blocking_api;
 use crate::codex::resolve_termal_data_dir;
 use crate::opencode::normalize_opencode_model;
-use crate::orchestrator_transitions::{
+use crate::orchestrators::transitions::{
     apply_orchestrator_template_session_settings, referenced_sessions_for_orchestrators,
     update_orchestrator_delivery_cursor,
 };

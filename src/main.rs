@@ -15,7 +15,7 @@ Most files are modules, and main.rs imports what they share with `use x::*;`, so
 shared backend types stay reachable by their bare names without a dense web of
 pub mod exports. The behavior is split across
 src/api/, src/state/, src/runtime.rs, src/turns.rs, src/remote/,
-src/orchestrators.rs, and the Telegram relay in src/telegram/.
+src/orchestrators/, and the Telegram relay in src/telegram/.
 */
 
 #[global_allocator]
@@ -1343,12 +1343,9 @@ mod paths;
 use paths::*;
 
 mod orchestrators;
-use orchestrators::*;
-mod orchestrator_lifecycle;
-
-mod orchestrator_transitions;
 #[cfg(test)]
-use orchestrator_transitions::*;
+use orchestrators::transitions::*;
+use orchestrators::*;
 
 /// Marks the listening socket as non-inheritable so child processes (agent
 /// runtimes) do not keep the server port locked after the parent exits.

@@ -32,7 +32,7 @@
 // `stop_orchestrator_instance`, `begin_orchestrator_stop`,
 // `schedule_orchestrator_transitions_for_completed_session`,
 // `orchestrator_template_from_draft`, and the `load_state` recovery paths
-// live in `src/orchestrators.rs` and `src/state.rs`.
+// live in `src/orchestrators/` and `src/state.rs`.
 
 use super::*;
 

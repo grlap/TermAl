@@ -60,7 +60,7 @@ use crate::messages::{
     message_updated_delta_parts_for_indices, push_active_turn_file_changes_on_record,
     push_message_on_record,
 };
-use crate::orchestrator_transitions::schedule_orchestrator_transitions_for_completed_session;
+use crate::orchestrators::transitions::schedule_orchestrator_transitions_for_completed_session;
 use crate::prompt_queue::{
     PromptDeliveryOutcome, apply_prompt_delivery_outcome, discard_deferred_stop_callbacks,
     settle_retired_runtime_attempt,

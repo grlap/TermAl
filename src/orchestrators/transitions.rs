@@ -34,8 +34,8 @@
 //   `latest_transition_message_summary`, `transition_message_summary`,
 //   `latest_transition_message_text`, `transition_message_text`
 //
-// Extracted from orchestrators.rs so that file can stay focused on
-// template CRUD + instance lifecycle (create/pause/resume/stop).
+// Extracted from orchestrators.rs (now `mod.rs`) so that file can stay
+// focused on template CRUD + instance creation.
 
 use crate::MessageSequence;
 use crate::messages::session_message_count;
