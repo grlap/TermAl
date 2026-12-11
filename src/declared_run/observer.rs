@@ -6,10 +6,10 @@
 // R never moves, and END freezes artifact judgment before later tool events.
 
 use crate::api::file_content_hash;
-use crate::claude_outstanding_work::{
+use crate::claude::{
     ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance,
+    unmediated_claude_turn_hides_observations,
 };
-use crate::claude_runtime_turns::unmediated_claude_turn_hides_observations;
 use crate::declared_run::source::{
     DeclaredRunFirstTool, DeclaredRunSnapshot, DeclaredRunSource, declared_run_snapshot_with_owner,
     declared_run_source,

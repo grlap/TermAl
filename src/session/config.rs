@@ -48,7 +48,7 @@
 // model options on first session creation via
 // `AcpRuntimeCommand::RefreshSessionConfig`; Claude CLI re-spawns and
 // parses the initialize NDJSON response through `claude_model_options`
-// in `src/runtime.rs`.
+// in `src/claude/args.rs`, called from `src/claude/frame_application.rs`.
 //
 // Cross-refs: `src/turn/turn_lifecycle.rs` clears `runtime_reset_required`
 // in its runtime-exit, failed-turn and revocation paths, and
@@ -58,8 +58,7 @@
 // `src/tests/codex_threads.rs` cover the behaviour.
 
 use crate::acp::{AcpConfigRefreshReply, GEMINI_MODEL_REFRESH_TIMEOUT, GeminiRefreshBudget};
-use crate::claude_args::claude_cli_model_arg;
-use crate::claude_spawn::spawn_claude_runtime_with_environment;
+use crate::claude::{claude_cli_model_arg, spawn_claude_runtime_with_environment};
 use crate::codex::spawn_codex_runtime_owned_by;
 use crate::engram_host_adapter::{engram_actor_context, engram_seat_id};
 use crate::engram_mcp_config::{

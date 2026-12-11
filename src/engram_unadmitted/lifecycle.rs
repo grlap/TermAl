@@ -1,5 +1,5 @@
 use crate::acceptance::evaluation_closing_checkpoint;
-use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
+use crate::claude::{ClaudeWorkOrigin, EngramObservationProvenance};
 use crate::engram_check::EngramCheckCommand;
 use crate::engram_declared_tests::EngramDeclaredBinding;
 use crate::engram_host_adapter::engram_source_root_base_is_enabled_locked;

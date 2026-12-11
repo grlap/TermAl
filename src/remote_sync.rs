@@ -21,7 +21,7 @@
 
 use crate::MessageSequence;
 use crate::SessionSequence;
-use crate::claude_outstanding_work::ClaudeOutstandingWork;
+use crate::claude::ClaudeOutstandingWork;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::engram_host_adapter::EngramSessionState;
 use crate::federation_mailbox::new_federation_native_creation_id;

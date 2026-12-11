@@ -1293,30 +1293,6 @@ mod response_board;
 use response_board::*;
 mod runtime;
 use runtime::*;
-mod claude_spawn;
-#[cfg(test)]
-use claude_spawn::*;
-mod claude_turn_ownership;
-#[cfg(test)]
-use claude_turn_ownership::*;
-mod claude_frame_router;
-#[cfg(test)]
-use claude_frame_router::*;
-mod claude_frame_application;
-#[cfg(test)]
-use claude_frame_application::*;
-mod claude_compact_hook;
-#[cfg(test)]
-use claude_compact_hook::*;
-mod claude_runtime_turns;
-#[cfg(test)]
-use claude_runtime_turns::*;
-mod claude_outstanding_work;
-#[cfg(test)]
-use claude_outstanding_work::*;
-mod claude_args;
-#[cfg(test)]
-use claude_args::*;
 mod acp;
 #[cfg(test)]
 use acp::*;
@@ -1389,12 +1365,6 @@ use recorders::*;
 mod claude;
 #[cfg(test)]
 use claude::*;
-mod claude_read_only_git;
-#[cfg(test)]
-use claude_read_only_git::*;
-mod claude_read_only_refusal;
-#[cfg(test)]
-use claude_read_only_refusal::*;
 mod repl_codex;
 #[cfg(test)]
 use repl_codex::*;

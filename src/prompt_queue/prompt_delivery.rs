@@ -27,8 +27,8 @@
 // view. Those rows never create receipts or authorize delivery/retry.
 // Does not own the queue or its hold
 // (session/interaction.rs, queued_prompt_durability.rs), promotion and
-// hand-off (turn_dispatch.rs, api.rs) or the runtimes' events (claude_*.rs,
-// codex/, codex_*.rs, acp/), which report here. New module beside
+// hand-off (turn_dispatch.rs, api.rs) or the runtimes' events (claude/,
+// codex/, acp/), which report here. New module beside
 // queued_prompt_durability.rs.
 
 use crate::acceptance::{
@@ -38,7 +38,7 @@ use crate::acceptance::{
 use crate::api::{
     HandoffPreparedTurnDispatchOutcome, TurnDispatchDeliveryOutcome, deliver_turn_dispatch,
 };
-use crate::claude_turn_ownership::claude_frame_is_top_level;
+use crate::claude::claude_frame_is_top_level;
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_executor::{
     FederationExecutorHandoffIdentity, FederationExecutorOperation,

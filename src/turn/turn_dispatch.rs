@@ -4,11 +4,12 @@
 // hands it to the correct agent driver (Claude, Codex, or ACP). The
 // sibling `turn_lifecycle.rs` owns what happens *after* dispatch — the
 // `Idle -> Active -> Approval -> Idle` state transitions + the
-// `RuntimeToken` staleness guards. The agent-specific turn runners
-// themselves live in `turns.rs` (Claude via `claude.rs`, ACP via
-// `acp/`) and `codex/` / `codex/rpc.rs` for Codex. This file is the
-// switchboard that picks the right runner and performs the spawn-if-
-// needed bookkeeping.
+// `RuntimeToken` staleness guards. The persistent runtimes a prompt is
+// handed to are started in `claude/spawn.rs`, `codex/spawn.rs` and
+// `acp/spawn.rs`; `turns.rs` holds the REPL's blocking turn runner
+// (`run_turn_blocking`), which runs Codex alone, and helpers this file
+// uses. This file is the switchboard that picks the right runtime and
+// performs the spawn-if-needed bookkeeping.
 //
 // Queue semantics. Each session has a FIFO of `QueuedPromptRecord`
 // entries (see `session/interaction.rs`). When the session is idle
@@ -49,8 +50,7 @@ use crate::acceptance::{
 };
 use crate::acp::spawn_acp_runtime_with_environment;
 use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
-use crate::claude_compact_hook::ClaudeRoleHookDelivery;
-use crate::claude_spawn::spawn_claude_runtime_with_environment;
+use crate::claude::{ClaudeRoleHookDelivery, spawn_claude_runtime_with_environment};
 use crate::codex::{CODEX_MODEL_DISCOVERY_TIMEOUT, spawn_codex_runtime_owned_by};
 use crate::coordination_instructions::{
     InFlightSessionRoleNotice, PendingClaudeRoleHookTurn, format_session_role_notice,
@@ -590,8 +590,11 @@ impl AppState {
     ///   kill or detach the existing handle, clear pending interactions,
     ///   and force a fresh session runtime on this turn.
     /// - Route to the right spawn helper based on `record.session.agent`:
-    ///   `spawn_claude_runtime`, the shared Codex runtime (see
-    ///   [`Self::shared_codex_runtime_for`]), or `spawn_acp_runtime`.
+    ///   `spawn_claude_runtime_with_environment`,
+    ///   `spawn_codex_runtime_owned_by` (a delegation child's own
+    ///   app-server, otherwise the profile's shared one, see
+    ///   [`Self::shared_codex_runtime_for`]), or
+    ///   `spawn_acp_runtime_with_environment`.
     /// - Stamp `active_turn_start_message_count` so SSE deltas can later
     ///   attribute subsequent messages to this turn.
     /// - Route expanded prompts (slash-command expansions) separately

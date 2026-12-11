@@ -6,17 +6,28 @@
 // formatting each outbound NDJSON message that goes down the
 // subprocess's stdin.
 //
-// `spawn_claude_runtime` is the entry point. Called from
-// `session/crud.rs` on first-prompt dispatch for a Claude session.
-// It builds the argv (via `claude_cli_*_args` in `claude_args.rs`),
-// spawns the child, wraps stdout in the NDJSON reader, and returns
-// a `ClaudeRuntimeHandle` the caller parks on `SessionRuntime::Claude`.
+// `spawn_claude_runtime_with_environment` is the entry point, called from
+// `turn/turn_dispatch.rs` and `session/config.rs`; `spawn_claude_runtime`
+// in `project_environment.rs` is its test-only form with the default
+// project environment. It builds the argv (via `claude_cli_*_args` in
+// `args.rs`), spawns the child, starts the writer thread
+// (`run_claude_writer`) and the stdout reader loop, which parses a line
+// and calls `apply_claude_frame` (`frame_application.rs`), and returns a
+// `ClaudeRuntimeHandle` the caller parks on `SessionRuntime::Claude`.
+// The file also holds the dispatch of an automatic retry
+// (`dispatch_claude_retry_if_current`: it checks that the retry is still
+// current and queues it for the writer thread) and a runtime's private
+// MCP configuration file. The delay before that dispatch is not here:
+// `spawn_delayed_claude_retry` in `frame_application.rs` starts the
+// thread that waits and then calls it.
 //
 // The `write_claude_*` helpers format specific outbound messages —
 // each follows the CLI's JSON-over-stdio contract (one JSON object
 // per line):
 //
-// - `write_claude_initialize` — opening handshake
+// - `write_claude_initialize_with_hooks` — opening handshake
+//   (`write_claude_initialize` is its test-only form without the
+//   session-role hook)
 // - `write_claude_prompt_message` — user prompt + attachments
 // - `write_claude_permission_response` — user's answer to a pending
 //   tool-approval request
@@ -26,24 +37,24 @@
 // - `write_claude_message` — inner helper, all the above call it
 //
 // Protocol-level parsing of the messages coming *back* from Claude
-// lives in `claude.rs` (`handle_claude_message` and friends).
+// lives in `turn_processing.rs` (`handle_claude_event` and friends).
 
-use crate::claude::ClaudeBashToolShell;
-use crate::claude_args::{claude_cli_mcp_config_args, claude_cli_persistent_args};
-use crate::claude_compact_hook::{
+use crate::claude::args::{claude_cli_mcp_config_args, claude_cli_persistent_args};
+use crate::claude::compact_hook::{
     ClaudeCompactHook, ClaudeRoleHook, claude_compact_hook_for_runtime,
     claude_hook_response_message, claude_hook_response_to_write, claude_initialize_hooks_with_role,
     claude_role_hook_for_runtime, finish_claude_hook_write,
 };
-use crate::claude_frame_application::{
+use crate::claude::frame_application::{
     ClaudeFrameApplied, ClaudeReaderFrames, ClaudeRuntimeContext, apply_claude_frame,
 };
-use crate::claude_read_only_git::apply_read_only_git_environment;
-use crate::claude_turn_ownership::{
+use crate::claude::read_only_git::apply_read_only_git_environment;
+use crate::claude::turn_ownership::{
     ClaudeRetryTicket, ClaudeTurnOwnership, claude_host_prompt_attempt_owner,
     claude_host_prompt_owner, claude_prompt_content, lock_claude_turn_ownership,
     new_claude_turn_ownership,
 };
+use crate::claude::turn_processing::ClaudeBashToolShell;
 use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::coordination_instructions::termal_root_mailbox_guidance;
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
@@ -382,7 +393,7 @@ pub(crate) fn apply_claude_writer_command(
     // not written, and stale context is not either. Compact-hook context is
     // acknowledged after the write completes; role-hook context commits
     // atomically before the write and rolls back on cancellation or write
-    // failure (`claude_compact_hook.rs`).
+    // failure (`compact_hook.rs`).
     let command = match command {
         ClaudeRuntimeCommand::Prompt(mut prompt) => {
             // Claude interprets native commands only when the original user
@@ -785,7 +796,7 @@ pub(crate) fn spawn_claude_runtime_with_environment(
     // configuration the caller resolved under its state lock (this function
     // runs under that lock and takes none): the reader answers the hook the
     // writer registers, and a later settings change does not add or remove it
-    // for this runtime (`claude_compact_hook.rs`).
+    // for this runtime (`compact_hook.rs`).
     let compact_hook = claude_compact_hook_for_runtime(engram_mcp, &runtime_id).map(Arc::new);
     let role_hook =
         claude_role_hook_for_runtime(root_session_role.is_some(), approval_mode, &runtime_id)
@@ -926,7 +937,7 @@ pub(crate) fn spawn_claude_runtime_with_environment(
                 release_private_claude_mcp_config(&mut reader_mcp_config_file);
 
                 // Every effect of the frame is applied by the one shared
-                // function (`claude_frame_application.rs`); only stopping the
+                // function (`frame_application.rs`); only stopping the
                 // process, on its explicit outcome, happens here.
                 let applied =
                     apply_claude_frame(&context, &mut frames, &mut recorder, &message).next;
@@ -1113,7 +1124,7 @@ fn write_claude_prompt_message(
     // The attempt's own identity: the replay generation for a prompt's first
     // attempt, a fresh uuid for each retry. A runtime that reports message
     // lifecycles names it back in `command_lifecycle` frames and in the
-    // `result` of the attempt's turn (`claude_turn_ownership.rs`).
+    // `result` of the attempt's turn (`turn_ownership.rs`).
     write_claude_message(
         writer,
         &json!({

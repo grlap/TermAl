@@ -1,5 +1,5 @@
 // Owns the tests of turns Claude Code starts by itself
-// (src/claude_runtime_turns.rs, src/claude_turn_ownership.rs) at the host's
+// (src/claude/runtime_turns.rs, src/claude/turn_ownership.rs) at the host's
 // real choke points: an idle session adopts such a turn (Active, a new turn
 // generation, prompts queued behind it, an immediate notice); a turn the
 // runtime starts beside an ordinary turn neither ends that turn nor borrows

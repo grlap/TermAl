@@ -2,7 +2,7 @@
 // the original tool's explicit artifact association; never verification authority.
 // All native path, artifact and process reads precede the terminal state lock.
 
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::engram_host_adapter::sha256_hex;
 use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram_turn_checks::EngramHost;

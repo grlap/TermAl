@@ -15,7 +15,7 @@
 //! `engram_check/one_call.rs`, which only the
 //! component and this facade name. Source roots, ordinary dispatch and
 //! project settings keep their own entry points.
-use crate::claude_outstanding_work::{ClaudeHazardCause, EngramObservationProvenance};
+use crate::claude::{ClaudeHazardCause, EngramObservationProvenance};
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_acp_command_exit, engram_check_command,
     engram_check_fingerprint, engram_claude_command_exit, engram_codex_command_exit,
@@ -110,7 +110,7 @@ impl EngramHost<'_> {
     /// checks. Each handler validates runtime and turn provenance under the
     /// state lock before attributing facts to an ordinary observation.
     /// Foreign or unowned work makes source attribution uncertain
-    /// (`claude_outstanding_work.rs`).
+    /// (`claude/outstanding_work.rs`).
     pub(crate) fn observe(
         &self,
         session_id: &str,
@@ -242,7 +242,7 @@ impl EngramHost<'_> {
     /// Where the session in `record` may write now: its workdir's worktree,
     /// as last resolved (`None` when never resolved, so any), and its observed
     /// turn's named source root. For outstanding Claude work
-    /// registered now (`claude_outstanding_work.rs`).
+    /// registered now (`claude/outstanding_work.rs`).
     pub(crate) fn session_write_locations(record: &SessionRecord) -> Vec<Option<String>> {
         let mut locations = vec![engram_session_worktree(record)];
         if let Some(root) = engram_turn_named_root_key(record) {

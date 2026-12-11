@@ -7,12 +7,13 @@
 // with prompts queuing behind it. Every such turn gets an immediate
 // transcript notice that TermAl did not mediate it. What the recorder sees in
 // it is kept locally as unassigned, away from every Engram grant and never
-// credited. This file also routes each `result` to the turn its frames
-// opened, so a result never finishes, errors, checkpoints, replay-clears or
-// queue-drains another turn.
+// credited. This file also finalizes the turn each `result` ended, as the
+// router resolved it (`frame_router.rs`), and only that turn, so a result
+// never finishes, errors, checkpoints, replay-clears or queue-drains another
+// turn.
 //
 // Does not own: deciding which turn a frame belongs to
-// (`claude_turn_ownership.rs`), the stdout reader loop (`claude_spawn.rs`),
+// (`turn_ownership.rs`), the stdout reader loop (`spawn.rs`),
 // the ordinary finish/error paths it calls (`turn_lifecycle.rs`), or Engram
 // observation reporting (`engram_unadmitted/`), which retains adopted
 // traces independently of this diagnostic ring. No retroactive turn
@@ -20,8 +21,8 @@
 //
 // New file; nothing was split out of another.
 
-use crate::claude_outstanding_work::claude_mark_observation_mixed;
-use crate::claude_turn_ownership::{
+use crate::claude::outstanding_work::claude_mark_observation_mixed;
+use crate::claude::turn_ownership::{
     ClaudeFrameOwnership, ClaudeResultOwner, ClaudeTurnOwnership, ClaudeUnownedCause,
     lock_claude_turn_ownership,
 };

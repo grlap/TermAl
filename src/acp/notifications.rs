@@ -13,7 +13,7 @@
 use crate::acp::messages::log_unhandled_acp_event;
 use crate::acp::opencode_config::record_opencode_config_notification;
 use crate::acp::session_update::handle_acp_session_update;
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::kimi::{kimi_mode_gate_armed, kimi_mode_keeps_permission_gate, kimi_reported_mode};
 use crate::recorders::SessionRecorder;
 use crate::runtime::{AcpRuntimeCommand, AcpRuntimeState, AcpTurnState};

@@ -3,7 +3,7 @@
 // artifact validation, verification credit and tracker lifecycle stay with
 // their existing adapters. A native exit never constitutes verification.
 
-use crate::claude_outstanding_work::{
+use crate::claude::{
     ClaudeObservationDisposition, ClaudeWorkOrigin, EngramObservationProvenance,
     claude_observation_disposition,
 };

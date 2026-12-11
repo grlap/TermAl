@@ -2,7 +2,7 @@
 // stdout frame's plan, called by the reader loop and by the tests alike.
 //
 // Owns: applying each frame of one Claude runtime in a fixed order, from the
-// router's plan (`claude_frame_router.rs`): the session effects of what the
+// router's plan (`frame_router.rs`): the session effects of what the
 // frame did to the runtime's turns; the replay barrier; session metadata it
 // carries (native agent commands, model options); its control request or
 // cancellation, by the origin the router resolved (root, a subagent, or
@@ -14,40 +14,40 @@
 // what the reader must do next: go on, stop, or stop the runtime.
 //
 // Does not own: reading or parsing stdout, or stopping the process
-// (`claude_spawn.rs` does both, the latter on this file's explicit outcome),
-// the routing decisions (`claude_frame_router.rs`), turn ownership
-// (`claude_turn_ownership.rs`), the session paths it calls
-// (`claude_runtime_turns.rs`, `turn_lifecycle.rs`), or how frames and
-// permission requests are parsed and classified (`claude.rs`).
+// (`spawn.rs` does both, the latter on this file's explicit outcome),
+// the routing decisions (`frame_router.rs`), turn ownership
+// (`turn_ownership.rs`), the session paths it calls
+// (`runtime_turns.rs`, `turn_lifecycle.rs`), or how frames and
+// permission requests are parsed and classified (`turn_processing.rs`).
 //
 // New file: the per-frame body of the stdout reader loop in
-// `claude_spawn.rs` moved here, so that loop parses a line and calls one
+// `spawn.rs` moved here, so that loop parses a line and calls one
 // function, and no second decision tree for control traffic runs beside the
 // plan.
 
-use crate::claude::{
-    ClaudeBashToolShell, ClaudeHostAdmission, ClaudeTurnState, classify_claude_control_request,
-    finish_claude_assistant_text_stream,
-};
-use crate::claude_args::{claude_agent_commands, claude_model_options};
-use crate::claude_compact_hook::{
+use crate::claude::args::{claude_agent_commands, claude_model_options};
+use crate::claude::compact_hook::{
     ClaudeCompactHook, ClaudeHookCallbackApplied, ClaudeRoleHook, answer_claude_hook_callback,
     cancel_claude_hook_callback,
 };
-use crate::claude_frame_router::{
+use crate::claude::frame_router::{
     ClaudeControlOrigin, ClaudeControlStep, ClaudeFramePlan, ClaudeFrameRouter, ClaudeFrameScope,
     ClaudeParserStep, ClaudeReplayStep, ClaudeRetryPlan, apply_claude_parser_step,
 };
-use crate::claude_outstanding_work::{
+use crate::claude::outstanding_work::{
     ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance, claude_frame_work,
 };
-use crate::claude_spawn::{
+use crate::claude::spawn::{
     CLAUDE_TRANSIENT_API_RETRY_ATTEMPTS, ClaudeReplayPrompt,
     claude_event_marks_engram_context_nudge, claude_event_starts_compaction,
     clear_claude_replay_prompt_if_matches, dispatch_claude_retry_if_current,
 };
-use crate::claude_turn_ownership::{
+use crate::claude::turn_ownership::{
     ClaudeResultOwner, ClaudeTurnOwnership, lock_claude_turn_ownership,
+};
+use crate::claude::turn_processing::{
+    ClaudeBashToolShell, ClaudeHostAdmission, ClaudeTurnState, classify_claude_control_request,
+    finish_claude_assistant_text_stream,
 };
 use crate::prompt_queue::TurnFailureKind;
 use crate::prompt_queue::claude_lifecycle_receipt_uuid;
@@ -83,10 +83,10 @@ pub(crate) struct ClaudeRuntimeContext {
     /// read-only permission checker.
     pub(crate) cwd: String,
     /// The SessionStart compact hook this runtime registered at initialize,
-    /// if any (`claude_compact_hook.rs`).
+    /// if any (`compact_hook.rs`).
     pub(crate) compact_hook: Option<Arc<ClaudeCompactHook>>,
     /// The UserPromptSubmit role-notice hook this runtime registered at
-    /// initialize for local root sessions, if any (`claude_compact_hook.rs`).
+    /// initialize for local root sessions, if any (`compact_hook.rs`).
     pub(crate) role_hook: Option<Arc<ClaudeRoleHook>>,
     /// What runs this runtime's Bash tool, decided once at spawn
     /// (`claude_bash_tool_shell`): unproven, and so strict, unless set.
@@ -411,7 +411,7 @@ fn apply_claude_frame_plan_with_retry_scheduler(
 
     // Who produced what this frame records, fixed before any of its effects:
     // this runtime and the turn the router found for it. The sink checks it
-    // again where each observation is applied (`claude_outstanding_work.rs`).
+    // again where each observation is applied (`outstanding_work.rs`).
     let observed_runtime_generation = match &plan.terminal {
         Some(ClaudeResultOwner::Runtime(owner)) => owner.adopted_generation,
         Some(_) => None,
@@ -557,7 +557,7 @@ fn apply_claude_frame_plan_with_retry_scheduler(
     // The cards of the subagents' calls still pending survive the root
     // turn's next reset, so their late results update them.
     recorder.keep_command_messages(frames.nested.pending_tools.keys());
-    // What the session owes about its evidence, once (`claude_outstanding_work.rs`).
+    // What the session owes about its evidence, once (`outstanding_work.rs`).
     context
         .state
         .give_claude_evidence_notices(&context.session_id, &context.token);

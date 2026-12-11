@@ -9,7 +9,7 @@
 // (`toolchain.rs`). Split out of `engram_turn_checks/lifecycle.rs`.
 
 use crate::acp::acp_kimi_tool_output_text;
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::engram_check::build::engram_is_build_command;
 use crate::engram_check::focused_node::{engram_focused_node_words, engram_is_direct_vitest_run};
 #[cfg(test)]

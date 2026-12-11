@@ -1175,7 +1175,7 @@ fn run_own_command(turn: &EOCheckedTurn, worktree: &FsPath, key: &str, command: 
 fn a_command_of_a_turn_no_prompt_owns_still_fences_the_carried_gate() {
     // A turn Claude Code starts by itself has no host prompt owner, but what
     // it runs in the worktree may write there all the same
-    // (`claude_runtime_turns.rs`).
+    // (`claude/runtime_turns.rs`).
     let (turn, worktree) = ordinary_carried_turn("carried-unowned-turn");
     ordinary_launch_gate(&turn, &worktree, false);
     let token = turn.record(|record| {
@@ -3528,7 +3528,7 @@ fn claude_turn_provenance(turn: &EOCheckedTurn) -> ClaudeObservationProvenance {
 /// Claude's background launch of the full gate in `worktree` as call `key`,
 /// in the one-call form, as its stdout reader applies it: the call admitted
 /// first, as outstanding background work, then started and ended at the
-/// sink with the reader's provenance (`claude_outstanding_work.rs`).
+/// sink with the reader's provenance (`claude/outstanding_work.rs`).
 fn launch_claude_background_gate(turn: &EOCheckedTurn, worktree: &FsPath, key: &str) {
     let root = engram_source_root_display(
         &fs::canonicalize(worktree)

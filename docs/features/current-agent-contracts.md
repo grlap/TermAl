@@ -29,7 +29,7 @@ probe an older protocol or guess a request value.
 | Cursor ACP | `2026.03.11-6dfa30c` | Local version check and initialize-only stdio probe on 2026-09-05: protocol version 1 and `agentCapabilities.loadSession: true`; exact capability response below. |
 | Gemini ACP | `0.40.1` | Local `gemini --version` and installed CLI bundle inspection on 2026-09-05: `initialize` advertises `loadSession: true`; permission options carry typed kinds. |
 | OpenCode ACP | `1.18.8` | Repository-recorded live wire probe in [OpenCode integration](opencode-acp-integration.md#acp-lifecycle), including its continuity-error limits. |
-| Claude CLI | Numeric result-status contract documented since `2.1.220`; current inspected CLI `2.1.261` | `src/claude_spawn.rs` and the transient-result fixtures in `src/tests/claude.rs`; local `claude --version` on 2026-09-05. The number is not a substitute for the required fields below. |
+| Claude CLI | Numeric result-status contract documented since `2.1.220`; current inspected CLI `2.1.261` | `src/claude/spawn.rs` and the transient-result fixtures in `src/tests/claude.rs`; local `claude --version` on 2026-09-05. The number is not a substitute for the required fields below. |
 | Codex app-server | `0.153.4`, v2 method/schema contract | Local `codex --version` and `codex app-server generate-json-schema --experimental --out <scratch-directory>` on 2026-09-05. The generated `v2/ModelListResponse.json`, `ThreadStartParams.json`, `ThreadResumeParams.json`, and `TurnStartParams.json` define the fields below. [Official app-server documentation](https://learn.chatgpt.com/docs/app-server) describes initialization, model discovery, and typed item events. |
 
 Generated schemas are reproducible diagnostic artifacts, not a second checked-in

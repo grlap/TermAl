@@ -1751,7 +1751,7 @@ impl AppState {
     /// `fail_turn_if_runtime_matches`, this keeps the turn in a retryable
     /// state — the user can submit again without starting over.
     // Production Claude results finalize by turn generation
-    // (`claude_runtime_turns.rs`); this token-only form remains for tests.
+    // (`claude/runtime_turns.rs`); this token-only form remains for tests.
     #[cfg(test)]
     pub(crate) fn mark_turn_error_if_runtime_matches(
         &self,

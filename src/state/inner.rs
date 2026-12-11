@@ -11,7 +11,7 @@ use crate::SessionSequence;
 use crate::acceptance::{
     AcceptanceEvidenceRecovery, AcceptanceRetiredCheckReceipt, EngramNamingInFlightEntry,
 };
-use crate::claude_outstanding_work::ClaudeOrphanedWork;
+use crate::claude::ClaudeOrphanedWork;
 use crate::cold_transcript::ColdTranscriptState;
 #[cfg(test)]
 use crate::declared_run::{DeclaredRunSnapshot, DeclaredRunSource};
@@ -491,7 +491,7 @@ pub(crate) struct StateInner {
     /// delta persistence.
     pub(crate) removed_session_ids: Vec<String>,
     /// Process-local: outstanding Claude work removed sessions left, kept so
-    /// its interference outlives their records (`claude_outstanding_work.rs`).
+    /// its interference outlives their records (`claude/outstanding_work.rs`).
     pub(crate) claude_orphaned_work: Vec<ClaudeOrphanedWork>,
 }
 

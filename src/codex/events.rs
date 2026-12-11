@@ -51,7 +51,7 @@
 // `src/session/interaction.rs` define the record-mutation pattern the
 // recorders use.
 
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::codex::app_requests::{
     codex_command_status, codex_mcp_tool_approval_result, handle_codex_app_server_item_completed,
     handle_codex_app_server_request, observe_codex_native_item_start, parse_codex_approval_request,

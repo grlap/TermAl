@@ -115,7 +115,8 @@ pub(crate) fn engram_one_call_reads(root: &str) -> bool {
 /// own, which the form cannot be; an ACP runtime may report one or not, call
 /// by call. Those are offered the form only once a test of theirs went
 /// without credit in a shape the form carries (`engram_one_call_template`).
-/// TermAl records a Claude command only from its `Bash` tool (claude.rs),
+/// TermAl records a Claude command only from its `Bash` tool
+/// (claude/turn_processing.rs),
 /// which runs the line in bash (Git Bash on Windows), so the form offered up
 /// front never meets Windows PowerShell 5.1, which cannot read `&&`; were it
 /// to, each such test would end unknown, never failed

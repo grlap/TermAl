@@ -12,7 +12,7 @@
 // Extracted from runtime.rs into its own module so runtime.rs
 // stays focused on actual runtime processes.
 
-use crate::claude_spawn::resolve_claude_executable;
+use crate::claude::resolve_claude_executable;
 use crate::codex::{display_path_for_user, find_command_on_path, resolve_codex_executable};
 use crate::gemini::resolve_gemini_executable;
 use crate::kimi::{kimi_agent_readiness_with, resolve_kimi_executable};

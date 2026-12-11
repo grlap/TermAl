@@ -8,8 +8,7 @@
 
 use crate::acceptance::{EngramNamedRootContinuation, EngramNamedRootSettledKey};
 use crate::api_sse::WorkspaceFileChangeKind;
-use crate::claude_outstanding_work::ClaudeOutstandingWork;
-use crate::claude_runtime_turns::{UnassignedClaudeObservation, UnmediatedClaudeTurn};
+use crate::claude::{ClaudeOutstandingWork, UnassignedClaudeObservation, UnmediatedClaudeTurn};
 use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::engram_host_adapter::{
@@ -127,7 +126,7 @@ pub(crate) struct SessionRecord {
     pub(crate) active_turn_file_changes: BTreeMap<String, WorkspaceFileChangeKind>,
     pub(crate) active_turn_file_change_grace_deadline: Option<std::time::Instant>,
     /// Process-local: a Claude segment no prompt owns is open
-    /// (`claude_runtime_turns.rs`). While it is, nothing the recorder sees is
+    /// (`claude/runtime_turns.rs`). While it is, nothing the recorder sees is
     /// reported to Engram. It closes with its segment's result or runtime.
     pub(crate) unmediated_claude_turn: Option<UnmediatedClaudeTurn>,
     /// Process-local: the turn generation the host adopted for a turn Claude
@@ -135,7 +134,7 @@ pub(crate) struct SessionRecord {
     /// host prompt and goes inert when a successor generation begins.
     pub(crate) adopted_claude_turn_generation: Option<u64>,
     /// Process-local: the Claude work that may still run and write without
-    /// a later frame saying so (`claude_outstanding_work.rs`): subagent tool
+    /// a later frame saying so (`claude/outstanding_work.rs`): subagent tool
     /// calls and background launches, by the runtime and turn that started
     /// them. It prevents checks from claiming an isolated execution while
     /// unrelated work may still write the same sources.

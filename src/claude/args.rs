@@ -3,30 +3,35 @@
 // Two concerns share this file because they both sit at the Claude
 // protocol boundary but are too small to deserve separate modules:
 //
-// **Outbound argv construction** (called from `claude_spawn.rs`):
+// **Outbound argv construction** (called from `spawn.rs`;
+// `session/config.rs` also calls `claude_cli_model_arg`):
 //
 // - `claude_cli_model_arg` — picks the `--model <slug>` or passes
 //   through None to let Claude choose
 // - `push_claude_cli_common_args` — shared argv for the long-lived stdio
 //   runtime
 // - `push_claude_cli_permission_args` — maps our
-//   `ClaudeApprovalMode` enum to the right `--permission-mode` flag
+//   `ClaudeApprovalMode` enum to the right `--permission-mode` flag,
+//   adds the settings overlay of a read-only session and the `--effort`
+//   flag
 // - `claude_cli_persistent_args` — argv for a long-lived stdio session,
 //   matching the Claude Code VS Code extension process contract
 // - `claude_cli_mcp_config_args` — the host-written MCP configuration,
 //   alone when the session may use no other MCP server
 //
-// **Inbound message parsing** (called from `claude.rs` when a
-// handshake / system message arrives):
+// **Inbound message parsing** (called from `frame_application.rs` when a
+// frame carries the session metadata):
 //
 // - `claude_model_options` — parses the list of models Claude
 //   reports it can switch between; feeds the UI's model picker
 // - `claude_agent_commands` — parses the slash-command catalog
 //   Claude exposes; feeds the UI's command palette
-// - `normalize_claude_agent_command_description` — splits
-//   multi-line descriptions into summary + details for the UI
-// - `claude_model_badges` — extracts pricing/availability badges
-//   from a model entry
+// - `normalize_claude_agent_command_description` — strips the origin
+//   suffix of a description (`(bundled)`, `(project)`, `(user)`) and
+//   returns the description with the source that suffix names, or with
+//   the source of a native command when it has no such suffix
+// - `claude_model_badges` — the Recommended, Effort, Adaptive and Fast
+//   badges of a model entry
 // - `parse_claude_effort_level` — string → `ClaudeEffortLevel`
 //   enum mapping
 //
@@ -35,7 +40,7 @@
 // CLI's message shape changes with CLI version and we want to
 // degrade gracefully when new / unknown fields appear.
 
-use crate::claude_read_only_git::read_only_git_environment;
+use crate::claude::read_only_git::read_only_git_environment;
 use crate::session::dedupe_agent_commands;
 use crate::wire::{
     AgentCommand, AgentCommandKind, ClaudeApprovalMode, ClaudeEffortLevel, SessionModelOption,

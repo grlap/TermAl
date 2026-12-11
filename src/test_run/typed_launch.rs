@@ -2,7 +2,7 @@
 // proof, but cannot supply it. Only the registration and its linked
 // observation survive the current turn.
 use crate::api::run_blocking_api;
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::codex::CodexLauncherLocator;
 use crate::engram_check::{
     EngramCheckCommand, engram_focused_launcher_words, engram_network_path, engram_program_name,

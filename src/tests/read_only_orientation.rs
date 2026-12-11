@@ -3,8 +3,9 @@
 // With a generation the tracker tells the reader to list memories under it,
 // a call a read-only child's gate refuses. Does not own the orientation's
 // delivery and compaction lifecycle (tests/engram_compaction.rs) nor the
-// read-only gate itself (read_only_claude_permission_decision in claude.rs,
-// tested in tests/claude_permission_boundary.rs). New file.
+// read-only gate itself (read_only_claude_permission_decision in
+// claude/turn_processing.rs, tested in tests/claude_permission_boundary.rs).
+// New file.
 use super::engram_host_adapter::real_engram_control_fixture_path;
 use super::*;
 use std::path::Path;

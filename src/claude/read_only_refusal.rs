@@ -2,13 +2,13 @@
 // read-only gate denies a request: the rule the request broke and the form
 // that is allowed instead, for Bash commands, the PowerShell tool, file edits,
 // the tracker and any other tool. Does not own the decision itself: which
-// requests are allowed is decided in claude.rs
+// requests are allowed is decided in turn_processing.rs
 // (`read_only_claude_permission_decision`, `claude_bash_command_is_read_only`
 // and the git checks), and this file only explains a denial already made.
 // New file: the denial text it replaces was one generic sentence inline in
-// claude.rs, so this is new logic, not a code move.
+// turn_processing.rs, so this is new logic, not a code move.
 
-use crate::claude::{
+use crate::claude::turn_processing::{
     CLAUDE_OPTION_CHECKED_BASH_COMMANDS, CLAUDE_READ_ONLY_BASH_COMMANDS,
     ClaudeToolPermissionRequest, claude_bash_command_has_background_separator,
     claude_bash_segment_tokens, claude_bash_tokens_are_read_only, claude_cd_segment_targets_cwd,

@@ -6,7 +6,7 @@
 // read-only coordination tools without approval. Does not own the
 // per-command shapes (agent_config.rs). New file, split from delegation_mcp.rs.
 
-use crate::claude_read_only_git::merge_read_only_git_environment;
+use crate::claude::merge_read_only_git_environment;
 use crate::delegation_mcp::agent_config::{
     TERMAL_AGENT_PROCESS_ENV_NAMES, TERMAL_DELEGATION_MCP_SERVER_NAME,
     TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES, TermalDelegationMcpStdioConfig,

@@ -2393,7 +2393,7 @@ impl AppState {
                     acceptance_brief_cut_notice(&task.work_ref, &cuts),
                     acceptance_obligation_assessment_notice(&obligation_assessments),
                     // And why tests it ran under an evidence restriction
-                    // earned no credit (`claude_outstanding_work.rs`); the
+                    // earned no credit (`claude/outstanding_work.rs`); the
                     // judge's brief never carries the requester's state.
                     self.claude_evidence_restriction_notice(parent_session_id, &place),
                 ]);

@@ -18,7 +18,7 @@ use crate::acp::opencode_config::{
 };
 use crate::acp::prompt::{handle_acp_cancel_command, handle_acp_prompt_command};
 use crate::acp::session_update::finish_acp_turn_state;
-use crate::claude_read_only_git::apply_read_only_git_environment;
+use crate::claude::apply_read_only_git_environment;
 use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
 use crate::engram_mcp_config::apply_agent_process_env;

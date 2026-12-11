@@ -3,7 +3,7 @@
 // registration owns verification evidence and its producer receipts.
 
 use crate::capture_lifetime::CaptureLifetime;
-use crate::claude_outstanding_work::{
+use crate::claude::{
     ClaudeHazardCause, ClaudeObservationDisposition, EngramObservationProvenance,
     claude_exclude_observation, claude_observation_disposition,
 };
@@ -389,7 +389,7 @@ pub(crate) struct EngramTurnCheck {
     /// there. `None` when nothing named it.
     pub(crate) overlap_cause: Option<String>,
     /// Why Claude work with no verified completion fenced it, stored when it
-    /// was fenced (`claude_outstanding_work.rs`): the reason a successful run
+    /// was fenced (`claude/outstanding_work.rs`): the reason a successful run
     /// of it earns no credit is told as that cause, not as an overlap to run
     /// again, and a later end of that work does not erase it.
     pub(crate) fenced_by_outstanding: Option<ClaudeHazardCause>,
@@ -890,7 +890,7 @@ fn engram_note_command_worktrees(
 
 /// The session at `index` starts a turn: the commands of its earlier turn are
 /// over (a background one it launched then is no longer followed), except
-/// Claude work still outstanding (`claude_outstanding_work.rs`), which may go
+/// Claude work still outstanding (`claude/outstanding_work.rs`), which may go
 /// on writing where it was placed; and it may now write under a check another
 /// session of its worktree has open.
 pub(crate) fn engram_note_turn_started(inner: &mut StateInner, index: usize) {
@@ -1452,7 +1452,7 @@ impl AppState {
             let engram = &record.engram;
             // Work of another turn, of a turn no prompt owns or of a replaced
             // runtime is attributed to no grant, though the session may hold
-            // one (`claude_outstanding_work.rs`). Read here to resolve the
+            // one (`claude/outstanding_work.rs`). Read here to resolve the
             // target off the lock; decided again under it below.
             let mediated = engram.work_binding.is_some()
                 && runtime_observation_check_owner(record).is_some()
@@ -1798,7 +1798,7 @@ impl AppState {
         // A foreign or unattributed command may write under the session's
         // open checks, so it still marks overlap. It cannot start a check or
         // claim a running key for the current ordinary observation owner
-        // (`claude_outstanding_work.rs`).
+        // (`claude/outstanding_work.rs`).
         // Recognition belongs to this existing start owner for every harness.
         // An ordinary trace records the same facts without requiring a grant.
         // A built-in recognition wins; otherwise the declaration bound at
@@ -2919,7 +2919,7 @@ impl AppState {
             }
             // An end of another turn's or a replaced runtime's command ends none
             // of the grant's checks: it is kept for no grant and the live grant
-            // is excluded from it (`claude_outstanding_work.rs`). One a turn no
+            // is excluded from it (`claude/outstanding_work.rs`). One a turn no
             // prompt owns hides is kept as unassigned, and still ends a check its
             // own key started.
             if let Some((turn, check_id, outcome)) = &observed_completion {

@@ -654,7 +654,7 @@ per call in the workspace, or several joined with `&&` or `|`); the PowerShell
 tool, file edits, the tracker and other tools each get a rule of their own.
 The denial says "delegation", not "reviewer", because acceptance evaluators
 share the gate. It only explains a decision; the explanation
-(`src/claude_read_only_refusal.rs`) never decides one, and it names the rule
+(`src/claude/read_only_refusal.rs`) never decides one, and it names the rule
 in the checker's own order, including the line-wide `cd` guard on a line that
 runs git. A Claude acceptance evaluator's brief states the same command form;
 a Codex evaluator's brief does not, since it runs in its own read-only

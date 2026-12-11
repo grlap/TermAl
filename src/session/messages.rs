@@ -34,7 +34,8 @@
 // `src/session/interaction.rs` to override the preview when an approval
 // / user-input / elicitation is outstanding.
 //
-// Runtime dispatch paths: Claude NDJSON in `src/claude.rs`, Codex
+// Runtime dispatch paths: Claude NDJSON in
+// `src/claude/turn_processing.rs`, Codex
 // app-server events in `src/codex/events.rs`, ACP session updates in
 // `src/acp/` — all reach these through the trait-backed recorders.
 
@@ -268,7 +269,8 @@ impl AppState {
     /// chunk when an earlier SSE delta was missed instead of corrupting
     /// the draft. Refreshes `session.preview` from the growing text when
     /// non-empty. Called from every runtime's
-    /// streaming-text path (Claude NDJSON in `src/claude.rs`, Codex
+    /// streaming-text path (Claude NDJSON in
+    /// `src/claude/turn_processing.rs`, Codex
     /// reasoning/assistant deltas in `src/codex/events.rs`, ACP
     /// `text_delta` in `src/acp/session_update.rs`).
     pub(crate) fn append_text_delta(

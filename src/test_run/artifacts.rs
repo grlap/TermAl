@@ -5,7 +5,7 @@
 // guess by PID/time/command similarity, scan processes, mint verification or
 // final host proof, or manufacture a launcher registration ACK.
 
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::engram_check::{
     engram_dart_worktree_matches, engram_focused_launcher, engram_network_path,
     engram_observed_focused_launch,

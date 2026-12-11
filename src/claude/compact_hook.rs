@@ -1,26 +1,44 @@
-// The SessionStart compact hook of one Claude runtime.
+// The hooks of one Claude runtime: the SessionStart compact hook and the
+// UserPromptSubmit role-notice hook.
 //
-// Owns: deciding at initialize whether this runtime registers the hook (a
-// session Engram-enabled at that moment; the registration is a snapshot and is
-// not hot-added later), the hook entry written into the initialize request,
+// Owns: deciding at initialize whether this runtime registers the compact hook
+// (a session Engram-enabled at that moment; the registration is a snapshot and
+// is not hot-added later), the hook entry written into the initialize request,
 // and the answer to Claude Code's `hook_callback` control request: a callback
 // for this runtime's registered id, SessionStart and source compact is
 // answered once, from a worker, with the session's Engram work context as
-// `additionalContext`; any other well-formed callback gets an empty answer; a
-// callback missing its callback id or input gets an error answer. Each
-// registered request has one lifecycle, from its context read through the
-// queue to the writer: a cancellation revokes it at any point before the
-// write, the writer takes it exactly once, and a settled request id is not
-// reopened by a duplicate. Its answer is correlated with the ticket taken as
-// the callback arrives (the compaction's generation and the settings
-// identity) and bounded by a deadline counted from that arrival to the write.
-// The writer acknowledges the delivery only after the answer was written in
-// time (`claude_spawn.rs`).
+// `additionalContext`; a well-formed callback for neither hook gets an empty
+// answer; a callback missing its callback id or input gets an error answer.
+// Each registered request has one lifecycle, from its context read through the
+// queue to the writer: a cancellation before the writer takes the request
+// means no answer is written for it, and one that arrives while its answer is
+// being written leaves the write to finish with its context counted as not
+// delivered; the writer takes it exactly once; and a settled request id is not
+// reopened by a duplicate while it is among the settled ids kept (the newest
+// 64). Its answer is correlated with the ticket taken as the callback arrives
+// (the compaction's generation and the settings identity) and bounded by a
+// deadline counted from that arrival to the write. The writer acknowledges the
+// delivery only after the answer was written in time (`spawn.rs`).
+//
+// Also owns the `UserPromptSubmit` role-notice hook: whether a runtime
+// registers it at initialize (a local root session that is not hidden, as the
+// callers of `spawn_claude_runtime_with_environment` decide, and whose
+// approval mode is not `ReadOnlyAutoApprove`, which disables all hooks), its
+// entry in the initialize request, and the answer to its callback. A callback
+// for the role hook's registered id and UserPromptSubmit is matched before the
+// compact one, and a request id is not answered again while it is pending or
+// among the settled ids kept (the same limit). The answer carries the delivery
+// `coordination_instructions.rs` prepares
+// (`prepare_claude_role_hook_delivery`) and is empty when it prepares none.
+// The request has its own lifecycle (`ClaudeRoleHook`): as the writer takes
+// the request it tries to commit the delivery and writes an empty answer when
+// the commit is refused. The methods of `ClaudeRoleHook` state when a
+// committed delivery is rolled back.
 //
 // Does not own: preparing the context page or its generation
 // (`engram_mcp_config.rs`), the routing and replay barrier of the callback
-// frame (`claude_frame_router.rs`), the compaction's refresh request
-// (`claude_frame_application.rs`), or writing the answer (`claude_spawn.rs`).
+// frame (`frame_router.rs`), the compaction's refresh request
+// (`frame_application.rs`), or writing the answer (`spawn.rs`).
 //
 // New file.
 //
@@ -30,7 +48,7 @@
 // answers within a budget well under that timeout: a slow context read ends in
 // an empty answer, and the next prompt carries the context instead.
 
-use crate::claude_frame_application::ClaudeRuntimeContext;
+use crate::claude::frame_application::ClaudeRuntimeContext;
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::engram_host_adapter::ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
 use crate::engram_mcp_config::{EngramCompactHookTicket, engram_context_fence};

@@ -9,7 +9,8 @@
 //
 // Does not own: the reader's dispatch that asks this gate first
 // (acp/messages.rs, `handle_acp_message`), the read-only bash grammar
-// (claude.rs, `claude_bash_command_is_read_only`, reused unchanged),
+// (claude/turn_processing.rs, `claude_bash_command_is_read_only`, reused
+// unchanged),
 // control-plane authority (delegations/read_only_gate.rs), tracker read
 // policy (engram_mcp_config.rs), or Kimi's effective-mode ACK (mod.rs),
 // always `default` for a read-only child.

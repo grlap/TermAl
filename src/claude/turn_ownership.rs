@@ -8,9 +8,9 @@
 // `result` ends.
 //
 // Does not own: session status, turn generations, Engram grants and
-// checkpoints (`turn_lifecycle.rs`, `claude_runtime_turns.rs`,
-// `engram_host_adapter.rs`), or how frames are rendered (`claude.rs`). The
-// writer and reader wiring lives in `claude_spawn.rs`.
+// checkpoints (`turn_lifecycle.rs`, `runtime_turns.rs`,
+// `engram_host_adapter.rs`), or how frames are rendered
+// (`turn_processing.rs`). The writer and reader wiring lives in `spawn.rs`.
 //
 // New file; nothing was split out of another.
 //
@@ -196,7 +196,7 @@ pub(crate) enum ClaudeResultOwner {
 
 /// An automatic retry the reader scheduled for one attempt of a prompt. The
 /// writer may write it only while it is still the one pending
-/// (`claude_frame_router.rs`).
+/// (`frame_router.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaudeRetryTicket {
     pub(crate) replay_generation: String,
@@ -624,7 +624,7 @@ impl ClaudeTurnOwnershipState {
             return ClaudeFrameOwnership::Unchanged;
         }
         // Late output of an attempt that has ended belongs to no turn open
-        // now; the router feeds it nowhere (`claude_frame_router.rs`).
+        // now; the router feeds it nowhere (`frame_router.rs`).
         if self.names_only_retired(message) {
             return ClaudeFrameOwnership::Unchanged;
         }

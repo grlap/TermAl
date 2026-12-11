@@ -1650,15 +1650,19 @@ termal/
 |   |
 |   |-- # Agents
 |   |-- agent_readiness.rs   # CLI availability probing cache
-|   |-- claude.rs            # Claude NDJSON message handling
-|   |-- claude_spawn.rs      # Claude CLI subprocess spawn + wire writers
-|   |-- claude_turn_ownership.rs # Which turn/attempt a Claude stdout frame belongs to
-|   |-- claude_frame_router.rs # One per-frame plan: parser, replay, retry, terminal, control origin
-|   |-- claude_frame_application.rs # The one function that applies each frame's plan
-|   |-- claude_runtime_turns.rs # Turns Claude Code starts itself; result finalization
-|   |-- claude_outstanding_work.rs # Claude work still running that may write, and where
-|   |-- engram_turn_checks/claude_interference.rs # The one rule for when that work reaches a check or carried gate
-|   |-- claude_args.rs       # Claude CLI argv construction + message parsing
+|   |-- claude/              # the Claude Code integration; mod.rs declares its private children and re-exports their items
+|   |   |-- turn_processing.rs # Claude NDJSON message handling
+|   |   |-- spawn.rs         # Claude CLI subprocess spawn + wire writers
+|   |   |-- turn_ownership.rs # Which turn/attempt a Claude stdout frame belongs to
+|   |   |-- frame_router.rs  # One per-frame plan: parser, replay, retry, terminal, control origin
+|   |   |-- frame_application.rs # The one function that applies each frame's plan
+|   |   |-- runtime_turns.rs # Turns Claude Code starts itself; result finalization
+|   |   |-- outstanding_work.rs # Claude work still running that may write, and where
+|   |   |-- compact_hook.rs  # A runtime's SessionStart compact hook and UserPromptSubmit role-notice hook
+|   |   |-- args.rs          # Claude CLI argv construction + message parsing
+|   |   |-- read_only_git.rs # Bounded Git queries the read-only gate allows, and its Git environment
+|   |   |-- read_only_refusal.rs # The text of the refusal a read-only Claude child gets
+|   |-- engram_turn_checks/claude_interference.rs # The one rule for when Claude's outstanding work reaches a check or carried gate
 |   |-- codex/               # Codex runtime: spawn, writer thread, thread setup, turn start;
 |   |                        # new-thread instruction composition + async config/read;
 |   |                        # Codex home directory setup + stderr formatters;

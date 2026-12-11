@@ -5,7 +5,7 @@
 // association settlement (src/test_run/evidence.rs). New file, split from
 // engram_verification_record.rs.
 
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::engram_host_adapter::{EngramExecutionObservationInput, EngramTransportErrorKind};
 use crate::engram_unadmitted::ReceivedCheckNotice;
 use crate::engram_verification_record::body::{

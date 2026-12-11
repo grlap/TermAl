@@ -7,7 +7,7 @@
 use crate::acp::spawn_acp_runtime_with_environment;
 use crate::api::run_blocking_api;
 #[cfg(test)]
-use crate::claude_spawn::spawn_claude_runtime_with_environment;
+use crate::claude::spawn_claude_runtime_with_environment;
 #[cfg(test)]
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::engram_check::engram_worktree_root_path;

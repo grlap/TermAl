@@ -1,5 +1,5 @@
 // Owns the tests of Claude work that outlives its frame
-// (src/claude_outstanding_work.rs), driven through the production frame
+// (src/claude/outstanding_work.rs), driven through the production frame
 // application and ordinary closing path: a command crossing the prompt
 // boundary makes the next trace's sources uncertain without another frame;
 // an admitted foreign frame fences attribution before its handler finishes;

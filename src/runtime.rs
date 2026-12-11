@@ -16,9 +16,7 @@ the rest of the backend can work with one message model.
 */
 
 use crate::acp::AcpConfigRefreshReply;
-use crate::claude_compact_hook::ClaudeHookResponse;
-use crate::claude_outstanding_work::EngramObservationProvenance;
-use crate::claude_turn_ownership::ClaudeRetryTicket;
+use crate::claude::{ClaudeHookResponse, ClaudeRetryTicket, EngramObservationProvenance};
 use crate::codex::{
     CodexLaunchCalls, CodexLauncherOutput, CodexLauncherTurn, CodexReviewerMcpScope,
     DeferredCodexTerminal, SharedCodexTerminalIdentity, SharedCodexTurnStartedWatchdogConfig,
@@ -300,7 +298,7 @@ pub(crate) struct ClaudePromptCommand {
     pub(crate) text: String,
     /// The session turn generation this prompt was dispatched under: a
     /// `result` of the turn this prompt opens finalizes that generation only
-    /// (`claude_turn_ownership.rs`).
+    /// (`claude/turn_ownership.rs`).
     pub(crate) turn_generation: u64,
 }
 
@@ -313,13 +311,13 @@ pub(crate) enum ClaudeRuntimeCommand {
     /// from the exact text and attachments originally dispatched. `ticket`
     /// names the prompt, its turn generation and the attempt the retry
     /// writes; the writer writes it only while it is still the retry pending
-    /// (`claude_frame_router.rs`).
+    /// (`claude/frame_router.rs`).
     RetryLastPrompt {
         ticket: ClaudeRetryTicket,
         retry_detail: String,
     },
     PermissionResponse(ClaudePermissionDecision),
-    /// The answer to a hook callback (`claude_compact_hook.rs`).
+    /// The answer to a hook callback (`claude/compact_hook.rs`).
     HookResponse(ClaudeHookResponse),
     SetModel(String),
     SetPermissionMode(String),

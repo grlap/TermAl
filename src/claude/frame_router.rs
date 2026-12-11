@@ -4,7 +4,7 @@
 //
 // Owns: the frame's scope (the runtime's own frames, the top-level
 // conversation, or a subagent's); which turn and which attempt of a prompt
-// it belongs to (asked of `claude_turn_ownership.rs` once per frame); and the
+// it belongs to (asked of `turn_ownership.rs` once per frame); and the
 // plan the stdout reader applies: whether the root parser opens for a new
 // host attempt, is fed, or is left alone; whether the replay prompt is kept,
 // barred from replay or released; whether a transient error result is
@@ -15,33 +15,34 @@
 // release the replay prompt nor bar it; tool, control and unknown frames bar
 // it for good.
 //
-// Does not own: carrying the plan out (`claude_frame_application.rs`), the
-// turn ownership rules (`claude_turn_ownership.rs`), the parser
-// (`claude.rs`), what an adopted or unowned turn does on its session
-// (`claude_runtime_turns.rs`), or the reader loop, the writer and the delayed
-// retry dispatch (`claude_spawn.rs`).
+// Does not own: carrying the plan out (`frame_application.rs`), the
+// turn ownership rules (`turn_ownership.rs`), the parser
+// (`turn_processing.rs`), what an adopted or unowned turn does on its session
+// (`runtime_turns.rs`), the reader loop, the writer and the dispatch of
+// an automatic retry (`spawn.rs`), or the delay before that dispatch
+// (`frame_application.rs`).
 //
 // New file. The per-frame decisions it makes (the parser reset on a new
 // replay generation, transient retry classification, the replay clear and
 // the result's finalization) were inline in the stdout reader loop of
-// `claude_spawn.rs`.
+// `spawn.rs`.
 
-use crate::claude::{
-    ClaudeTurnState, claude_system_event_is_effect_free, clear_claude_subagent_turn_state,
-    handle_claude_event, handle_claude_tool_result, register_claude_tool_use,
-    reset_claude_turn_state,
-};
-use crate::claude_compact_hook::claude_message_is_hook_callback;
-use crate::claude_frame_application::CLAUDE_CONTROL_ORIGIN_LIMIT;
-use crate::claude_outstanding_work::ClaudeWorkOrigin;
-use crate::claude_spawn::{
+use crate::claude::compact_hook::claude_message_is_hook_callback;
+use crate::claude::frame_application::CLAUDE_CONTROL_ORIGIN_LIMIT;
+use crate::claude::outstanding_work::ClaudeWorkOrigin;
+use crate::claude::spawn::{
     ClaudeReplayPrompt, ClaudeTransientApiResult, classify_claude_transient_api_result,
     claude_replay_generation,
 };
-use crate::claude_turn_ownership::{
+use crate::claude::turn_ownership::{
     ClaudeFrameOwnership, ClaudeResultOwner, ClaudeRetryTicket, ClaudeTurnOwnership,
     ClaudeTurnOwnershipState, claude_frame_is_top_level, claude_frame_is_turn_output,
     lock_claude_turn_ownership,
+};
+use crate::claude::turn_processing::{
+    ClaudeTurnState, claude_system_event_is_effect_free, clear_claude_subagent_turn_state,
+    handle_claude_event, handle_claude_tool_result, register_claude_tool_use,
+    reset_claude_turn_state,
 };
 use crate::recorders::TurnRecorder;
 use anyhow::Result;
@@ -87,7 +88,7 @@ pub(crate) enum ClaudeParserStep {
 
 /// Where a control request or cancellation comes from, resolved once by the
 /// router. The control transport is the runtime's, but each request's effects
-/// belong to the context it came from (`claude_frame_application.rs`).
+/// belong to the context it came from (`frame_application.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ClaudeControlOrigin {
     /// The top-level conversation: the turn open now, or the turn no prompt
@@ -108,7 +109,7 @@ pub(crate) enum ClaudeControlStep {
     /// A cancellation of an earlier request.
     Cancel(ClaudeControlOrigin),
     /// A hook callback, answered by the runtime's hook responder
-    /// (`claude_compact_hook.rs`). It belongs to the process, not a turn.
+    /// (`compact_hook.rs`). It belongs to the process, not a turn.
     HookCallback,
     /// A cancellation of a hook callback this router routed.
     HookCallbackCancel,
@@ -152,7 +153,7 @@ pub(crate) struct ClaudeFramePlan {
     /// A control frame's request or cancellation, with its origin.
     pub(crate) control: Option<ClaudeControlStep>,
     /// The turn the frame's work belongs to, which its observations carry
-    /// to the Engram sink (`claude_outstanding_work.rs`): the prompt attempt
+    /// to the Engram sink (`outstanding_work.rs`): the prompt attempt
     /// whose turn is open, for a top-level frame of it; nobody's otherwise (a
     /// turn no prompt owns, an unresolved turn, no turn, or any subagent's
     /// frame, whose work is credited to no grant). It is a candidate only:
@@ -369,7 +370,7 @@ impl ClaudeFrameRouter {
             let mut plan =
                 ClaudeFramePlan::new(scope, ClaudeFrameOwnership::Unchanged, parser, replay);
             // A subagent's work is credited to no grant
-            // (`claude_outstanding_work.rs`).
+            // (`outstanding_work.rs`).
             plan.origin = ClaudeWorkOrigin::Unattributed;
             return plan;
         }
@@ -548,7 +549,7 @@ impl ClaudeFrameRouter {
                 } else {
                     // A request outside every turn opens a turn no prompt
                     // owns: an unassigned or runtime-started segment whose
-                    // effects are nobody's grant (`claude_turn_ownership.rs`).
+                    // effects are nobody's grant (`turn_ownership.rs`).
                     // It never proves that a waiting prompt owns execution.
                     observed = ownership.observe(message);
                     root_origin = claude_open_turn_origin(&ownership);

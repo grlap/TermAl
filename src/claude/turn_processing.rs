@@ -1,24 +1,31 @@
 // Claude Code CLI turn processing.
 //
 // Covers the Claude Code stdio protocol parser used by the long-lived
-// `spawn_claude_runtime` process, the per-turn state machine
+// process that `spawn_claude_runtime_with_environment` starts (`spawn.rs`),
+// the per-turn state machine
 // (`ClaudeTurnState`, `ClaudeToolUse`, `ClaudeToolPermissionRequest`), event
 // dispatch from the NDJSON protocol, tool-use bookkeeping, tool-result routing
 // (bash vs file + task), approval handling, streamed assistant text
 // reconciliation (delta + completed), thinking-line splitting, and the
 // description/summary helpers used to render tool requests in the transcript.
 //
-// Extracted from turns.rs into its own module so turns.rs
-// stays focused on the TurnRecorder abstraction + shared helpers used
-// across agents (error summarization, preview text, command language
-// inference, prompt-image parsing, etc.).
+// Also holds the read-only gate's decision, which requests it allows
+// (`read_only_claude_permission_decision`,
+// `claude_bash_command_is_read_only` and the Git checks).
+// `read_only_git.rs` holds the bounded Git queries among them and
+// `read_only_refusal.rs` the text of a denial.
+//
+// Extracted from turns.rs, which keeps the helpers shared across agents
+// (error summarization, preview text, command language inference,
+// prompt-image parsing, etc.). The TurnRecorder abstraction is in
+// recorders.rs.
 
-use crate::claude_read_only_git::{
+use crate::claude::read_only_git::{
     claude_git_cat_file_is_inspection, claude_git_for_each_ref_is_query,
     claude_git_merge_base_is_query, claude_git_peel_revision_position,
     claude_git_rev_list_formats_are_data,
 };
-use crate::claude_read_only_refusal::read_only_claude_denial;
+use crate::claude::read_only_refusal::read_only_claude_denial;
 use crate::codex::{CompletedTextUpdate, next_completed_codex_text_update};
 use crate::delegation_mcp::delegation_control_plane_capability_for_claude_tool_name;
 use crate::delegations::truncate_chars;
@@ -1357,7 +1364,8 @@ fn claude_expand_bash_loop_variable(command: &str, variable: &str, value: &str) 
 /// return false so the caller fails closed. Only a same-folder `cd` runs git against
 /// the exact repo and `.git/config` a plain `git ...` would, so it adds no exec-sink
 /// surface over what is already allowed. `cwd` is expected pre-normalized by the
-/// caller (see `spawn_claude_runtime`), and the target is normalized here the same way.
+/// caller (see `spawn_claude_runtime_with_environment` in `spawn.rs`), and the target is
+/// normalized here the same way.
 pub(crate) fn claude_cd_segment_targets_cwd(segment: &str, cwd: &str) -> bool {
     let Some(tokens) = claude_bash_segment_tokens(segment) else {
         return false;
@@ -2157,7 +2165,7 @@ pub(crate) fn clear_claude_turn_state(state: &mut ClaudeTurnState) {
 /// At most this many subagent tool calls are kept pending across root turn
 /// resets; past that, their correlation is dropped (their late results then
 /// update no card). What may still run is held apart from the parser, by the
-/// session (`claude_outstanding_work.rs`), and is not released by this.
+/// session (`outstanding_work.rs`), and is not released by this.
 const CLAUDE_SUBAGENT_PENDING_TOOL_LIMIT: usize = 256;
 
 /// Clears the subagents' turn-local parser state when the root turn resets,

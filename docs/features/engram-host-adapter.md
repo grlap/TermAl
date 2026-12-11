@@ -363,7 +363,7 @@ and attaches a hook's `additionalContext` to the first continuation after the
 compaction. TermAl registers one such hook as a control-channel callback in the
 initialize request of a Claude runtime whose session is Engram-configured at
 spawn, exactly when the runtime also gets the Engram MCP server: base-enabled,
-local, declared, with a binary and a home (`src/claude_compact_hook.rs`). Before this, initialize sent `hooks: {}`
+local, declared, with a binary and a home (`src/claude/compact_hook.rs`). Before this, initialize sent `hooks: {}`
 and the host left any `hook_callback` control request unanswered; the earlier
 note that the host already handled hook control events was wrong for callbacks.
 
@@ -497,9 +497,9 @@ its staged delivery page.
 
 Claude Code can start a turn TermAl never prompted, for example when a
 background Bash task finishes and its notice wakes the agent. TermAl did not
-send that turn's prompt, so the host attributes it truthfully (`claude_turn_ownership.rs`,
-`claude_frame_router.rs`, `claude_frame_application.rs`,
-`claude_runtime_turns.rs`).
+send that turn's prompt, so the host attributes it truthfully (`claude/turn_ownership.rs`,
+`claude/frame_router.rs`, `claude/frame_application.rs`,
+`claude/runtime_turns.rs`).
 
 The ownership rules come from live stream-json captures (Claude Code
 2.1.285):
@@ -585,7 +585,7 @@ The ownership rules come from live stream-json captures (Claude Code
   root boundary (root tool use, thinking, a new turn) still closes it.
 - **Who produced an observation.** Every Claude frame, root or subagent,
   carries its runtime and the turn the router found for it to the Engram
-  sink (`src/claude_outstanding_work.rs`); a subagent's frame names no turn.
+  sink (`src/claude/outstanding_work.rs`); a subagent's frame names no turn.
   The router's verdict is only a candidate. Each handler decides under the
   state lock, in the section that applies the observation, whether the
   session's current turn may take it: only top-level work of the session's
@@ -741,8 +741,8 @@ What the host does with a runtime-started turn:
   behind the turn then run.
 - **One decision per frame, one application.** The stdout reader parses a
   line and calls one function, `apply_claude_frame`
-  (`claude_frame_application.rs`), which the tests call as well. It asks the
-  frame router (`claude_frame_router.rs`) once for the frame's plan, then
+  (`claude/frame_application.rs`), which the tests call as well. It asks the
+  frame router (`claude/frame_router.rs`) once for the frame's plan, then
   applies it in a fixed order. The plan names:
   - the frame's scope (the runtime's own, the top-level conversation, or a
     subagent's) and the turn and attempt it belongs to;
@@ -3698,7 +3698,7 @@ delivery settles as `LocalFailure` with code
 The Claude per-turn gate write guard (`claude_gate_write_guard.rs`) was
 deliberately removed with turn gating. Ordinary Claude control requests now
 follow the normal permission and delegation-child checks in
-`src/claude_frame_application.rs`; there is no Engram grant-based write
+`src/claude/frame_application.rs`; there is no Engram grant-based write
 guard to reactivate.
 
 An inactive original checkpoint may outlive explicit local session or project

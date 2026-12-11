@@ -21,16 +21,16 @@
 // agent's next prompt, the cause on each refused check, and the requester's
 // evaluation notice.
 //
-// Does not own: which turn a frame belongs to (`claude_turn_ownership.rs`)
-// or which root tool use launched a subagent (`claude_frame_router.rs`), the
+// Does not own: which turn a frame belongs to (`turn_ownership.rs`)
+// or which root tool use launched a subagent (`frame_router.rs`), the
 // handlers that act on an observation (`engram_turn_checks/lifecycle.rs`), the grant's
 // begin and its report (`engram_host_adapter.rs`), or turns no prompt owns
-// (`claude_runtime_turns.rs`).
+// (`runtime_turns.rs`).
 //
 // New file; nothing was split out of another. It replaces the per-frame
-// foreign scope that `claude_runtime_turns.rs` held.
+// foreign scope that `runtime_turns.rs` held.
 
-use crate::claude_runtime_turns::{
+use crate::claude::runtime_turns::{
     push_unassigned_claude_observation, unassigned_claude_observation_text,
     unmediated_claude_turn_hides_observations,
 };
@@ -98,7 +98,7 @@ pub(crate) enum ClaudeObservationDisposition {
     /// The session's own turn: attributed to its grant as ever.
     Current,
     /// A turn no prompt owns is open on the session and hides what the
-    /// recorder sees (`claude_runtime_turns.rs`): kept as unassigned and
+    /// recorder sees (`runtime_turns.rs`): kept as unassigned and
     /// attributed to no grant. That turn's own transitions mark the grant it
     /// overlaps.
     Unowned,

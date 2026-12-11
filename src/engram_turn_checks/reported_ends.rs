@@ -24,7 +24,7 @@
 // unchanged; the rest is new.
 
 use crate::capture_lifetime::CaptureLifetime;
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 #[cfg(test)]
 use crate::engram_check::engram_focused_stage_line_missing;
 #[cfg(test)]

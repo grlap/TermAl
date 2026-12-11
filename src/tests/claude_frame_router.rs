@@ -1,5 +1,5 @@
 // Schedules of Claude stdout frames through the production frame
-// application (`claude_frame_application.rs`), the one function the stdout
+// application (`claude/frame_application.rs`), the one function the stdout
 // reader calls, on a real session: which turn and attempt each frame belongs
 // to, what is retried (through the real delayed dispatch and the writer's own
 // command function), how control requests are answered by their origin, and
@@ -2262,7 +2262,7 @@ fn a_subagents_control_request_never_prepares_the_root_attempt() {
 fn a_subagent_frame_is_nobodys_and_a_root_frame_is_its_open_attempts() {
     // A subagent's work is credited to no grant, even under the prompt
     // attempt that launched its task; a top-level frame of the open attempt
-    // is that attempt's (`claude_outstanding_work.rs`).
+    // is that attempt's (`claude/outstanding_work.rs`).
     let nested_bash = |id: &str, parent: &str| {
         nested(
             json!({"type": "assistant", "message": {"content": [{"type": "tool_use",

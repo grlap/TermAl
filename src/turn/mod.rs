@@ -16,7 +16,7 @@
 // Does not own: the queue (src/session/interaction.rs) or what surrounds it
 // (src/prompt_queue/), the runtime handles (src/session/runtime.rs), a
 // session's kill and stop (src/session/lifecycle.rs), the agent drivers
-// (src/claude.rs, src/codex/, src/acp/), or src/turns.rs, which holds the
+// (src/claude/, src/codex/, src/acp/), or src/turns.rs, which holds the
 // blocking turn runner of the REPL, application preferences and shared
 // helpers.
 //

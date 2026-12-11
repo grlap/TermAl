@@ -4,7 +4,7 @@
 // All artifact/path validation stays in test_run/artifacts.rs.
 
 use crate::api::run_blocking_api;
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::codex::events::shared_codex_event_turn_id;
 use crate::codex::shared_codex_session_thread_id;
 use crate::codex::terminal_ownership::{

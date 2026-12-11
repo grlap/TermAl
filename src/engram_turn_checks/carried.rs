@@ -3,8 +3,7 @@
 // transfers credit into a successor trace. Registered native verification has
 // its own exact registration, producer receipt and source checks.
 
-use crate::claude::claude_bash_command_preserves_carried_checks;
-use crate::claude_outstanding_work::ClaudeHazardCause;
+use crate::claude::{ClaudeHazardCause, claude_bash_command_preserves_carried_checks};
 use crate::engram_check::engram_one_call_prefix;
 use crate::engram_check::{
     EngramCheckCommand, EngramCommandExit, engram_check_fingerprint, engram_network_path,
@@ -1425,7 +1424,7 @@ pub(crate) fn engram_fence_carried_checks(
 /// Whether `command` is a recognised, simple full-gate launch of the
 /// launcher (`node scripts/test-launcher.mjs full …`, one call, nothing
 /// joined to it): the only launch whose own outstanding Claude work does not
-/// fence the check and the carried run it starts (`claude_outstanding_work.rs`).
+/// fence the check and the carried run it starts (`claude/outstanding_work.rs`).
 pub(crate) fn engram_is_simple_full_launcher(command: &EngramCheckCommand) -> bool {
     command.simple
         && engram_launcher_words(command)

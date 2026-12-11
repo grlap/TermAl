@@ -3,7 +3,7 @@
 // owns no native reservation, registration or verification authority.
 
 use super::test_run_runtime_identity;
-use crate::claude_outstanding_work::{ClaudeWorkOrigin, EngramObservationProvenance};
+use crate::claude::{ClaudeWorkOrigin, EngramObservationProvenance};
 use crate::engram_check::EngramCommandExit;
 use crate::engram_declared_tests::{
     EngramTrxVerdict, engram_declared_outcome, engram_declared_result,

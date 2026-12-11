@@ -43,7 +43,7 @@
 // `run_turn_blocking` / `run_codex_turn` / `run_acp_turn` dispatch and
 // shared helpers.
 
-use crate::claude_outstanding_work::EngramObservationProvenance;
+use crate::claude::EngramObservationProvenance;
 use crate::diff_change_set_id;
 use crate::engram_check::EngramCommandExit;
 use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
@@ -364,7 +364,7 @@ impl SessionRecorder {
     }
 
     /// Sets who produced what this recorder observes from now on: the
-    /// Claude frame it is about to apply (`claude_outstanding_work.rs`).
+    /// Claude frame it is about to apply (`claude/outstanding_work.rs`).
     pub(crate) fn set_observation_provenance(&mut self, provenance: EngramObservationProvenance) {
         self.recorder_state.observation_provenance = provenance;
     }

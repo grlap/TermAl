@@ -2,9 +2,7 @@
 // Reuses the original observation's start binding and the existing artifact
 // reader. Owns no verification reservation, source capture or tracker credit.
 
-use crate::claude_outstanding_work::{
-    ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance,
-};
+use crate::claude::{ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance};
 use crate::engram_declared_tests::{EngramTrxVerdict, engram_declared_artifact_result};
 use crate::engram_host_adapter::sha256_hex;
 use crate::session::RuntimeToken;

@@ -35,7 +35,7 @@
 // gate here lets the shared helper stay one definition.
 
 use crate::MessageSequence;
-use crate::claude_outstanding_work::ClaudeOutstandingWork;
+use crate::claude::ClaudeOutstandingWork;
 use crate::codex::codex_discovery_scope_contains;
 use crate::coordination_instructions::SessionRoleNoticeState;
 use crate::delegations::DELEGATED_CHILD_SESSION_MARKER;
