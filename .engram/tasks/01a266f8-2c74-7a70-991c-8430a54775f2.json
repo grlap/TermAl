@@ -1,0 +1,27 @@
+{
+  "id": "01a266f8-2c74-7a70-991c-8430a54775f2",
+  "external_ref": null,
+  "title": "Review how TermAl presents lists and identify concrete readability and behavior improvements",
+  "outcome": "Read-only review of the list views in the user's request, with concrete examples, priorities and proposed improvements.",
+  "acceptance": [
+    "Record the reviewed list surfaces, observable defects or limitations, and prioritized suggestions with source locations or reproducible examples."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [
+    "review",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
