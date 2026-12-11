@@ -1,0 +1,27 @@
+{
+  "id": "01a26284-9a8d-71b3-85e6-a3ea3a26a005",
+  "external_ref": null,
+  "title": "Preserve activity notice timing when returning to a running session",
+  "outcome": "When a still-running logical activity was already observed on a session, returning to that session reuses its timing without transferring timing across unrelated activity or sessions.",
+  "acceptance": [
+    "Preserve activity notice timing when returning to a running session is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

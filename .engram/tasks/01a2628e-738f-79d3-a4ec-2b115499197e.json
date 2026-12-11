@@ -1,0 +1,35 @@
+{
+  "id": "01a2628e-738f-79d3-a4ec-2b115499197e",
+  "external_ref": null,
+  "title": "Use a controlled clock in the federation durability diagnostics test",
+  "outcome": "The durability-window test proves that repeated false assignments and refusals retain the original observation window using controlled time inputs and observable records.",
+  "acceptance": [
+    "The test advances or supplies a controlled clock and verifies that the original window survives repeated false assignments and refusals and emits the intended reported duration. The test outcome is independent of wall-clock or runtime scheduling.",
+    "Existing federation durability diagnostics coverage passes for the exact candidate, preserving record structure and the production clock behavior."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 2,
+  "labels": [
+    "federation",
+    "test-robustness"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

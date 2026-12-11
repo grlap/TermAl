@@ -1,0 +1,27 @@
+{
+  "id": "01a26284-9a60-7982-9ba5-628b673ea646",
+  "external_ref": null,
+  "title": "Document the delay and hold on the trailing activity line",
+  "outcome": "Describe the five-second display delay, four-second minimum display and fixed line geometry accurately in the feature brief and related references.",
+  "acceptance": [
+    "Document the delay and hold on the trailing activity line is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a26284-9a10-7e41-938a-90290df54b00",
+  "external_ref": null,
+  "title": "Keep the activity line continuous across a send-to-active handoff",
+  "outcome": "When the same prompt changes from local sending to active work, preserve an already visible activity label through that handoff while retaining delay for fresh unrelated activity.",
+  "acceptance": [
+    "Keep the activity line continuous across a send-to-active handoff is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,37 @@
+{
+  "id": "01a2628e-47bd-7792-a1c6-3832374b492a",
+  "external_ref": null,
+  "title": "The named-claim focus test can queue its second ordinary turn before the previous turn settles",
+  "outcome": "Establish which pending predecessor causes the second ordinary dispatch in focusing_another_named_claim_selects_its_next_ordinary_opening_and_check_facts to return Queued. Make verification of the intended A-to-B opening and check facts deterministic on the ordinary host path, preserving the real predecessor and source attribution safeguards.",
+  "acceptance": [
+    "Evidence distinguishes whether the pending named-root selection receipt or prior closing task is still outstanding when the second ordinary turn is queued, and states whether the queue is expected for that state.",
+    "A deterministic regression uses explicit synchronization or a controlled completion seam. It exercises the ordinary A-to-B claim selection and verifies the next opening plus correlated check facts under the intended claim/root, preserving existing assertions on source attribution and any permitted queue behavior.",
+    "The focused host test coverage passes on the exact candidate with the recorded failure retained as evidence."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 3,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "engram-host-adapter",
+    "greg-directed",
+    "test-robustness"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

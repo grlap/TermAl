@@ -1,0 +1,27 @@
+{
+  "id": "01a26284-9abd-7023-ac17-5a4170b34f3f",
+  "external_ref": null,
+  "title": "Keep a still-pending prompt body available during a delayed handoff notice",
+  "outcome": "Investigate the observable queue-to-handoff transition without a resident transcript message and retain its prompt body where appropriate while delaying only the temporary status and preserving real control eligibility.",
+  "acceptance": [
+    "Keep a still-pending prompt body available during a delayed handoff notice is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
