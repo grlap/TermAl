@@ -20,9 +20,11 @@
 // (src/engram_host_adapter/test_child_temp.rs), the launcher's temp guard (unchanged), and
 // when a child is terminated (the callers' timeouts and job teardown).
 //
-// New file, not split from another; declared in main.rs under cfg(test).
+// New file, not split from another. It was first a file at the top of
+// src/, terminal_test_child_temp.rs; its parent (mod.rs) declares it under
+// cfg(test).
 
-use super::*;
+use crate::*;
 
 /// The environment a test's terminal shell gets so that its temporary files
 /// stay inside its test root. Empty for a workdir outside the test temp

@@ -1130,10 +1130,6 @@ use engram_declared_tests::*;
 
 mod engram_readiness;
 use engram_readiness::*;
-#[cfg(test)]
-mod terminal_test_child_temp;
-#[cfg(test)]
-use terminal_test_child_temp::*;
 mod engram_session_obligations;
 #[cfg(test)]
 use engram_session_obligations::*;
@@ -1331,6 +1327,8 @@ mod git;
 #[cfg(test)]
 use git::*;
 mod terminal;
+#[cfg(test)]
+use terminal::test_child_temp::*;
 use terminal::*;
 mod paths;
 #[cfg(test)]

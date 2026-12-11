@@ -5,6 +5,12 @@
 //
 // Extracted from api.rs into its own module so the terminal
 // subsystem lives in one place.
+//
+// Child: test_child_temp, compiled under cfg(test) only: the TEMP and TMP
+// given to a terminal shell whose workdir lies inside a test's own temp root.
+
+#[cfg(test)]
+pub(crate) mod test_child_temp;
 
 use crate::api::run_blocking_api;
 #[cfg(not(windows))]
@@ -23,7 +29,7 @@ use crate::state::{
     AppState, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT, TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT,
 };
 #[cfg(test)]
-use crate::terminal_test_child_temp::terminal_test_child_temp_env;
+use crate::terminal::test_child_temp::terminal_test_child_temp_env;
 #[cfg(windows)]
 use crate::windows_native;
 use crate::wire::{
@@ -551,7 +557,7 @@ fn run_terminal_shell_command_with_timeout_and_stream(
 ) -> Result<TerminalCommandResponse, ApiError> {
     let (shell_label, mut child_command) = build_terminal_shell_command(command);
     // Test-only: the shell's temporary files stay in its test root
-    // (src/terminal_test_child_temp.rs).
+    // (test_child_temp.rs).
     #[cfg(test)]
     for (name, value) in terminal_test_child_temp_env(workdir) {
         child_command.env(name, value);

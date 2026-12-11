@@ -19,7 +19,7 @@
 //!
 //! Local and remote concurrency semaphores cap how many shells can run
 //! at once so a prompt injection cannot fan out unbounded jobs. The
-//! production code for both layers lives in `src/terminal.rs`
+//! production code for both layers lives in `src/terminal/mod.rs`
 //! (extracted from `api.rs` earlier this session).
 
 use super::*;
