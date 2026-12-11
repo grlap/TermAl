@@ -14,9 +14,9 @@ use crate::federation_registry::placement::FederationPlacementState;
 use crate::federation_registry::registry::{
     FederationQuarantineReason, FederationState, federation_next_generation,
 };
-use crate::persist_federation_image::federation_persist_image;
-use crate::persist_fence::{PersistFence, PersistFenceTarget};
-use crate::persisted_state::PersistedState;
+use crate::persist::PersistedState;
+use crate::persist::federation_persist_image;
+use crate::persist::{PersistFence, PersistFenceTarget};
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner, normalize_local_user_facing_path};
 use crate::wire::{ApiError, ApiErrorKind};

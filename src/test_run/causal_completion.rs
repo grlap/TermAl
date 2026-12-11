@@ -12,11 +12,11 @@ use crate::mailbox_test_request::{
 };
 use crate::mailboxes::mailbox_api_error;
 use crate::native_test_completion;
+use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{
     SQLITE_SCHEMA_VERSION, open_sqlite_state_read_connection, persisted_metadata_storage_version,
     read_metadata_for_fence,
 };
-use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::state::AppState;
 use crate::test_run::causal_request::{test_run_causal_request, test_run_retained_registration};
 use crate::test_run::compaction::TestRunCompacted;

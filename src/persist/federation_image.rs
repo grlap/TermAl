@@ -4,9 +4,9 @@
 
 use crate::engram_host_adapter::sha256_hex;
 use crate::federation_registry::{FederationSettings, FederationState};
+use crate::persist::PersistedState;
+use crate::persist::read_federation_host_identity;
 use crate::persist::read_persisted_metadata_fields;
-use crate::persist_federation::read_federation_host_identity;
-use crate::persisted_state::PersistedState;
 use anyhow::{Result, anyhow};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};

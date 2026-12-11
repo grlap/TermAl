@@ -11,7 +11,7 @@
 //   Nothing in production calls it yet.
 //
 // Does not own: the persistence and the activation of the journal, with
-// its lazy successor reader floor (src/persist_import_reconciliation.rs);
+// its lazy successor reader floor (src/persist/import_reconciliation.rs);
 // any lock, any dispatch or handoff path, any hold installation or
 // release; any endpoint, enrollment, challenge or Ready path.
 //

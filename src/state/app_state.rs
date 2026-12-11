@@ -16,7 +16,7 @@ use crate::federation_runtime::FederationPeerHandles;
 use crate::host_utilization;
 use crate::mailboxes::MailboxStore;
 use crate::owned_codex_server::OwnedCodexServerRegistry;
-use crate::persist_observer::PersistObserver;
+use crate::persist::PersistObserver;
 use crate::prompt_queue::RuntimeRetrySlots;
 use crate::remote::RemoteRegistry;
 use crate::session::SharedCodexRuntime;

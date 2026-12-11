@@ -25,7 +25,7 @@
 
 use crate::api::FileChangeSummaryEntry;
 use crate::engram_host_adapter::EngramControlCard;
-use crate::persisted_state::session_flag_is_false;
+use crate::persist::session_flag_is_false;
 use crate::test_run::{TestRunCardSnapshot, test_run_card_preview_text};
 use crate::turns::{make_preview, prompt_preview_text};
 use crate::wire::{ApprovalDecision, Author, ChangeType, CommandStatus};

@@ -42,7 +42,7 @@ use crate::engram_verification_record::{
     engram_verification_record_declared_check, engram_verification_record_planned_argv,
     engram_verification_record_write,
 };
-use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::persist::{PersistFence, PersistFenceTarget};
 use crate::pinned_git_read::{SOURCE_READ_TIMEOUT, SourceReadTimings};
 use crate::session::RuntimeToken;
 use crate::source_capture::bounded_source_capture;

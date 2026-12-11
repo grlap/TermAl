@@ -23,7 +23,7 @@ use crate::engram_verification_record::receipt::engram_verification_record_recei
 use crate::engram_verification_record::settle::engram_verification_record_unassociable_locked;
 use crate::engram_verification_record::view::test_run_registration_live_or_retained;
 use crate::persist::open_sqlite_history_snapshot_with_busy_timeout;
-use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::persist::{PersistFence, PersistFenceTarget};
 use crate::state::{AppState, PersistRequest};
 use crate::test_run::TestRunRegistration;
 use std::fs;

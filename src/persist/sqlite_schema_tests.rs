@@ -10,6 +10,8 @@ use super::{
     open_sqlite_state_connection_unconfigured,
 };
 #[cfg(test)]
+use crate::persist::PersistedState;
+#[cfg(test)]
 use crate::persist::{
     ensure_sqlite_state_schema, ensure_sqlite_state_schema_for_load,
     first_normalized_state_authority_table_with_rows, legacy_embedded_session_scan_count,
@@ -18,8 +20,6 @@ use crate::persist::{
     seed_current_state_core_tables, seed_current_state_metadata,
     seed_primary2_state_schema_for_test, sqlite_state_table_columns, sqlite_state_user_table_names,
 };
-#[cfg(test)]
-use crate::persisted_state::PersistedState;
 #[cfg(test)]
 use crate::response_board::RESPONSE_BOARD_DEFAULT_TAB_ID;
 #[cfg(test)]

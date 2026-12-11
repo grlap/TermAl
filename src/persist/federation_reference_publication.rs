@@ -8,16 +8,14 @@ use crate::federation_mailbox::{
     FederationMailboxReference, FederationReferenceContext, federation_mailbox_root_locked,
     federation_reference_settled_locked,
 };
+use crate::persist::read_federation_host_identity;
 use crate::persist::{
     ensure_sqlite_state_schema, finish_sqlite_state_file_setup, lock_sqlite_state_writer_for,
     open_sqlite_state_connection_unconfigured, open_sqlite_state_read_connection,
     reject_existing_sqlite_state_path_redirection, sqlite_state_write_lock,
     verify_persist_commit_integrity,
 };
-use crate::persist_federation::read_federation_host_identity;
-use crate::persist_federation_image::{
-    read_federation_persist_image, verify_federation_image_marker,
-};
+use crate::persist::{read_federation_persist_image, verify_federation_image_marker};
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;

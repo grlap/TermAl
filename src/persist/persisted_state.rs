@@ -63,15 +63,15 @@ use crate::opencode::{
     normalize_opencode_effort, normalize_opencode_mode, normalize_opencode_model,
 };
 use crate::orchestrators::OrchestratorInstance;
+use crate::persist::PersistSessionWriteStamp;
+use crate::persist::deserialize_engram_import_reconciliation;
+#[cfg(test)]
+use crate::persist::persist_observe;
 use crate::persist::{
     BootStateLoadPhase, BootStateLoadTimings, PersistMetadataCapture,
     PersistMetadataCollectionCapture, PersistMetadataStamp, PersistMetadataWatermarks,
     PersistTracked,
 };
-use crate::persist_fence::PersistSessionWriteStamp;
-use crate::persist_import_reconciliation::deserialize_engram_import_reconciliation;
-#[cfg(test)]
-use crate::persist_observer::persist_observe;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::QueuePauseReason;
 use crate::prompt_queue::QueuedPromptDurabilityHold;

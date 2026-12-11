@@ -9,11 +9,11 @@ as workflow state.
 
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::output_encoding::Json;
+use crate::persist::PersistedSessionRecord;
 use crate::persist::{
     lock_sqlite_state_writer, open_sqlite_state_connection, open_sqlite_state_read_connection,
     sqlite_state_write_lock,
 };
-use crate::persisted_state::PersistedSessionRecord;
 use crate::state::AppState;
 use crate::wire::{Agent, ApiError, Message};
 use anyhow::Result;

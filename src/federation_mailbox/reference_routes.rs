@@ -15,8 +15,8 @@ use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, federation_next_generation, validate_federation_reference,
 };
 use crate::output_encoding::Json;
-use crate::persist_federation_image::federation_persist_image;
-use crate::persisted_state::PersistedState;
+use crate::persist::PersistedState;
+use crate::persist::federation_persist_image;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

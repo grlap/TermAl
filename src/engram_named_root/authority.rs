@@ -42,13 +42,13 @@ use crate::engram_source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
 };
+use crate::persist::PersistedState;
+use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 #[cfg(test)]
 use crate::persist::{
     PersistMetadataSnapshotStale, SqlitePersistConnectionCache,
     open_sqlite_state_connection_unconfigured, persist_delta_via_cache,
 };
-use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
-use crate::persisted_state::PersistedState;
 use crate::session::RuntimeToken;
 #[cfg(test)]
 use crate::state::collect_persist_delta_from_shared_state;

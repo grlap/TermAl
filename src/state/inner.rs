@@ -181,7 +181,7 @@ pub(crate) struct StateInner {
         PersistTracked<Vec<EngramRetiredWorkAuthorityGrant>>,
     pub(crate) engram_session_obligations: EngramSessionObligationLedger,
     // Lazily activated import-reconciliation journal: NotActivated until the
-    // first enrollment or hold intent (persist_import_reconciliation.rs).
+    // first enrollment or hold intent (persist/import_reconciliation.rs).
     // Tracked so an unchanged journal is omitted from delta captures.
     pub(crate) engram_import_reconciliation: PersistTracked<EngramImportReconciliationState>,
     /// The source roots agents named for claimed Engram work

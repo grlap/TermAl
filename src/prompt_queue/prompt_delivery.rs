@@ -44,9 +44,7 @@ use crate::federation_executor::{
     FederationExecutorHandoffIdentity, FederationExecutorOperation,
     federation_executor_target_locked,
 };
-use crate::persist_fence::{
-    PersistFence, PersistFenceError, PersistFenceResult, PersistFenceTarget,
-};
+use crate::persist::{PersistFence, PersistFenceError, PersistFenceResult, PersistFenceTarget};
 use crate::prompt_queue::provider_capacity_retry::provider_capacity_resume_owned;
 use crate::prompt_queue::queued_prompt_durability::{
     RESUME_QUEUE_CHANGED_REFUSAL, queue_durable_orchestrator_prompt_on_record,

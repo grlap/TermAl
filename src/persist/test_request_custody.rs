@@ -5,13 +5,13 @@ use super::{
     SQLITE_METADATA_KEY, SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
     SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
 };
+use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{
     advance_sqlite_reader_floor, metadata_unit_generation, read_metadata_units,
     reject_unsupported_state_schema, required_state_meta_value,
     validate_current_sqlite_state_schema, validate_no_legacy_embedded_state,
     validate_sqlite_state_schema_for_version,
 };
-use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use anyhow::{Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde_json::Value;

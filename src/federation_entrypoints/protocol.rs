@@ -9,8 +9,8 @@ use crate::federation_registry::{
     FederationState, validate_federation_reference,
 };
 use crate::federation_runtime::FederationPeerHandle;
-use crate::persist_federation_image::federation_committed_image_matches;
-use crate::persisted_state::PersistedSessionRecord;
+use crate::persist::PersistedSessionRecord;
+use crate::persist::federation_committed_image_matches;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest};
 use crate::wire::ApiError;

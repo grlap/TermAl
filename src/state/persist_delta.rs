@@ -4,8 +4,8 @@
 // them is in inner_methods.rs and writing in persist/mod.rs.
 // New file, split from state.rs.
 
-use crate::persist_fence::PersistFence;
-use crate::persisted_state::{PersistedSessionRecord, PersistedState};
+use crate::persist::PersistFence;
+use crate::persist::{PersistedSessionRecord, PersistedState};
 use crate::wire::DelegationRecord;
 use std::collections::BTreeMap;
 

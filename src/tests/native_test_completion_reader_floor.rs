@@ -8,14 +8,14 @@ use crate::engram_import::{
     EngramImportReconciliationState,
 };
 use crate::persist::{
+    EngramImportActivationCapability, activate_engram_import_reconciliation_sqlite,
+    engram_import_reconciliation_units, read_engram_import_reconciliation_state,
+};
+use crate::persist::{
     PersistMetadataSnapshotStale, SQLITE_BUSY_TIMEOUT, SQLITE_CHECKPOINT_RESULT_PREDECESSOR,
     SQLITE_METADATA_UNITS_VERSION, SQLITE_OBSERVATION_PREDECESSOR,
     SQLITE_OBSERVATION_SCHEMA_VERSION, ensure_sqlite_state_schema,
     prepare_existing_sqlite_state_reader_floor, project_metadata_units, write_metadata_units,
-};
-use crate::persist_import_reconciliation::{
-    EngramImportActivationCapability, activate_engram_import_reconciliation_sqlite,
-    engram_import_reconciliation_units, read_engram_import_reconciliation_state,
 };
 use crate::state::StateInner;
 use crate::test_run::TestRunRegistration;

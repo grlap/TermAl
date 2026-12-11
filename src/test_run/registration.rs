@@ -25,7 +25,7 @@ use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::{TestRunCausalRequest, mailbox_test_message_selector_valid};
 use crate::output_encoding::Json;
 use crate::persist::open_sqlite_state_read_connection;
-use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{
     AppState, PersistRequest, StateInner, StateLockBlock, StateLockObserver, StateLockSpan,

@@ -8,15 +8,15 @@
 // acknowledgement, its settlement off the writer thread, and how a Resume of a
 // paused queue that a held head stops is refused. Does not own the
 // queue itself (session/interaction.rs), promotion (turn_dispatch.rs), the
-// fence's read-back (persist_fence.rs) or any producer's own record. Prompts
+// fence's read-back (persist/fence.rs) or any producer's own record. Prompts
 // enqueued without a hold behave exactly as before.
 
 use crate::acceptance::retire_unsaved_named_root_continuation_on_record;
 use crate::api::TurnDispatchDeliveryOutcome;
 #[cfg(test)]
 use crate::engram_host_adapter::EngramBudgetClock;
-use crate::persist_fence::{PersistFence, PersistFenceResult, PersistFenceTarget};
-use crate::persisted_state::{PersistedSessionRecord, session_flag_is_false};
+use crate::persist::{PersistFence, PersistFenceResult, PersistFenceTarget};
+use crate::persist::{PersistedSessionRecord, session_flag_is_false};
 use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
 use crate::prompt_queue::selection::ordinary_queue_position;
 use crate::runtime::PromptImageAttachment;

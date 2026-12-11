@@ -18,15 +18,15 @@ use crate::engram_source::{EngramSourceSightingOwner, source_observation_removal
 use crate::federation_entrypoints::FederationBindingsFence;
 use crate::federation_executor::FederationExecutorOperation;
 use crate::gemini::GeminiConversationState;
+use crate::persist::PersistTickTimings;
+use crate::persist::federation_committed_image_matches;
 use crate::persist::{
     PersistCheckpointMirrorLedgerMismatch, PersistTranscriptBaseline,
     PersistTranscriptPredecessorChanged, SqlitePersistConnectionCache,
     persist_delta_via_cache_timed, read_metadata_for_fence, read_persisted_metadata_object_entry,
 };
-use crate::persist_federation_image::federation_committed_image_matches;
-use crate::persist_observer::{persist_observe_phase, persist_observed_us};
-use crate::persist_tick_timings::PersistTickTimings;
-use crate::persisted_state::{PersistedSessionRecord, PersistedState};
+use crate::persist::{PersistedSessionRecord, PersistedState};
+use crate::persist::{persist_observe_phase, persist_observed_us};
 use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::prompt_queue::queued_prompt_durability_persisted_content;
 use crate::remote_prompt::RemotePromptPrimaryAssociation;

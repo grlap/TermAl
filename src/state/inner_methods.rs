@@ -54,8 +54,8 @@ use crate::paths::{
     dedupe_project_name, default_project_name, normalize_optional_identifier,
     normalize_user_facing_path,
 };
-use crate::persist_observer::persist_collect_locked;
-use crate::persisted_state::{PersistedSessionRecord, PersistedState};
+use crate::persist::persist_collect_locked;
+use crate::persist::{PersistedSessionRecord, PersistedState};
 use crate::project_environment::{AppliedProjectEnvironment, ProjectEnvironment};
 use crate::prompt_queue::ProviderHandoffObservations;
 use crate::session::{SessionBodySequence, SessionRuntime};

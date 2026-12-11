@@ -18,9 +18,7 @@ use crate::federation_rpc::{
     federation_transport_unavailable,
 };
 use crate::federation_runtime::FederationPeerHandle;
-use crate::persist_federation_reference_publication::{
-    FederationReferencePublication, federation_reference_publication_busy,
-};
+use crate::persist::{FederationReferencePublication, federation_reference_publication_busy};
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
 use anyhow::Result;

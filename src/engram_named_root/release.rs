@@ -31,8 +31,8 @@ use crate::engram_named_root::reclamation::{
 };
 use crate::engram_source::EngramWorkSourceRoot;
 use crate::output_encoding::Json;
-use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
-use crate::persisted_state::PersistedState;
+use crate::persist::PersistedState;
+use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::wire::{ApiError, DurabilityPendingOperation, SessionStatus};
 #[cfg(test)]

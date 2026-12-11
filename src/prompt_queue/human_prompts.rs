@@ -24,7 +24,7 @@ use crate::engram_unadmitted::{
 use crate::orchestrator_transitions::{
     build_orchestrator_destination_prompt, orchestrator_template_session_for_runtime_session,
 };
-use crate::persist_fence::{
+use crate::persist::{
     PersistFence, PersistFenceError, PersistFenceTarget, PersistSessionWriteStamp,
 };
 use crate::project_environment::project_environment_for_session_locked;

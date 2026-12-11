@@ -11,6 +11,7 @@ use crate::engram_import::{
     EngramImportReconciliationJournal, EngramImportReconciliationRecord,
     EngramImportReconciliationState,
 };
+use crate::persist::persist_observe_metadata_commit;
 use crate::persist::{
     PersistMetadataUnits, PersistTracked, SQLITE_CHECKPOINT_RESULT_PREDECESSOR,
     SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR,
@@ -22,7 +23,6 @@ use crate::persist::{
     validate_current_sqlite_state_schema, validate_metadata_unit_inventory,
     validate_metadata_unit_inventory_for_floor, validate_native_test_predecessor_inventory,
 };
-use crate::persist_observer::persist_observe_metadata_commit;
 use crate::state::StateInner;
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;

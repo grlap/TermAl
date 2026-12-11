@@ -34,7 +34,7 @@ use crate::messages::{
     build_message_positions, normalize_prompt_history, prompt_history_from_messages,
 };
 use crate::orchestrators::{OrchestratorInstance, OrchestratorSessionInstance, PendingTransition};
-use crate::persisted_state::PersistedSessionRecord;
+use crate::persist::PersistedSessionRecord;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::ProviderHandoffObservations;
 use crate::remote::{

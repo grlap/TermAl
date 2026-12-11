@@ -2,16 +2,16 @@
 // session transaction writes its counters and changed entries, never app_state.
 // The old metadata image is retained only as migration/rollback provenance.
 
+use crate::persist::PersistMetadataUnitObservation;
+use crate::persist::PersistedState;
 #[cfg(test)]
 use crate::persist::prepare_sqlite_obligation_reader_floor;
 use crate::persist::{
     PersistCheckpointMirrorIndex, SerializedPersistedSession, checkpoint_write_cut_index,
 };
-use crate::persist_import_reconciliation::{
+use crate::persist::{
     engram_import_reconciliation_writer_floor, validate_metadata_unit_inventory_for_store,
 };
-use crate::persist_observer::PersistMetadataUnitObservation;
-use crate::persisted_state::PersistedState;
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

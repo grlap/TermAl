@@ -18,8 +18,8 @@ use crate::federation_registry::{
     federation_next_generation,
 };
 use crate::mailboxes::mailbox_api_error;
-use crate::persist_federation_image::federation_persist_image;
-use crate::persisted_state::PersistedState;
+use crate::persist::PersistedState;
+use crate::persist::federation_persist_image;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;

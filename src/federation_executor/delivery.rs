@@ -18,7 +18,7 @@ use crate::federation_executor::protocol::FederationExecutorWake;
 use crate::federation_registry::FEDERATION_STALE_AUTHORITY;
 use crate::federation_rpc::federation_transport_unavailable;
 use crate::mailboxes::{mailbox_api_error, mailbox_notification_text};
-use crate::persist_fence::{PersistFence, PersistFenceTarget};
+use crate::persist::{PersistFence, PersistFenceTarget};
 use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::{
     PromptDeliveryDisposition, queue_receipted_orchestrator_prompt_on_record,

@@ -1,5 +1,5 @@
 // Owns the lazy-activation witnesses of the import-reconciliation journal on
-// disposable SQLite stores (persist_import_reconciliation.rs): predecessor
+// disposable SQLite stores (persist/import_reconciliation.rs): predecessor
 // saves stay predecessor, the one-transaction activation with its read-back
 // acknowledgement before any effect, crash points, saves after activation and
 // old-reader refusal. Does not cover the record rules (engram_import_

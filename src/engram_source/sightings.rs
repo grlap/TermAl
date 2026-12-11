@@ -2,7 +2,7 @@
 // requests and unknown outcomes, survives without a grant, continuation,
 // admission, replay, settlement or accounting implementation.
 
-use crate::persisted_state::PersistedState;
+use crate::persist::PersistedState;
 #[cfg(test)]
 use crate::state::StateInner;
 use serde::{Deserialize, Serialize};

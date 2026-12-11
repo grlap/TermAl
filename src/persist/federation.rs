@@ -6,18 +6,18 @@ use crate::engram_host_adapter::sha256_hex;
 use crate::federation_registry::{
     FederationHostIdentity, FederationQuarantineReason, federation_next_generation,
 };
+use crate::persist::PersistedState;
+use crate::persist::restore_federation_reference_publications;
 use crate::persist::{
     create_local_state_directory, ensure_sqlite_state_schema_for_path, lock_sqlite_state_writer,
     metadata_value_to_units, open_sqlite_state_connection_unconfigured,
     read_persisted_metadata_json, reject_existing_sqlite_state_path_redirection,
     sqlite_state_write_lock, verify_persist_commit_integrity, write_metadata_units,
 };
-use crate::persist_federation_image::{
+use crate::persist::{
     federation_meta_version, federation_persist_image, normalize_federation_persist_image,
     read_federation_persist_image, verify_federation_image_marker, verify_federation_write,
 };
-use crate::persist_federation_reference_publication::restore_federation_reference_publications;
-use crate::persisted_state::PersistedState;
 use crate::state::{StateInner, normalize_local_user_facing_path};
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;

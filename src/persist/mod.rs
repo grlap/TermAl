@@ -25,6 +25,77 @@ in separate files. The crate still compiles as one `include!()`-assembled
 module, so no visibility changes are required.
 */
 
+// The eight children below were top-level files of src/: persisted_state.rs
+// under its own name and the others as persist_<child>.rs.
+mod federation;
+mod federation_image;
+mod federation_reference_publication;
+mod fence;
+mod import_reconciliation;
+mod observer;
+mod persisted_state;
+mod tick_timings;
+
+pub(crate) use federation::{
+    bind_loaded_federation, ensure_federation_host_identity, prepare_federation_boot,
+    read_federation_host_identity, seed_federation_host_identity,
+    validate_optional_federation_host_identity, write_federation_host_generation,
+};
+pub(crate) use federation_image::{
+    federation_committed_image_matches, federation_meta_version, federation_persist_image,
+    normalize_federation_persist_image, read_federation_persist_image,
+    verify_federation_image_marker, verify_federation_write,
+};
+pub(crate) use federation_reference_publication::{
+    FederationReferencePublication, federation_reference_publication_busy,
+    restore_federation_reference_publications,
+};
+#[cfg(test)]
+pub(crate) use federation_reference_publication::{
+    committed_federation_reference_publication, federation_reference_publication_key,
+    read_federation_reference_publication,
+};
+pub(crate) use fence::{
+    PersistFence, PersistFenceBatch, PersistFenceError, PersistFenceResult, PersistFenceTarget,
+    PersistFenceWaiter, PersistSessionWriteStamp, persist_delta_with_fences_timed,
+};
+#[cfg(test)]
+pub(crate) use fence::{
+    PersistFencePhase, engram_observation_persisted_content,
+    ordinary_session_row_persisted_content, persist_delta_with_fences,
+    persist_delta_with_fences_using,
+};
+pub(crate) use import_reconciliation::{
+    ENGRAM_IMPORT_RECONCILIATION_FIELD, SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION,
+    deserialize_engram_import_reconciliation, engram_import_reconciliation_units,
+    engram_import_reconciliation_writer_floor, validate_metadata_unit_inventory_for_store,
+};
+#[cfg(test)]
+pub(crate) use import_reconciliation::{
+    EngramImportActivationCapability, TEST_ENGRAM_IMPORT_ACTIVATION_FAULT,
+    activate_engram_import_reconciliation_sqlite, adopt_engram_import_activation_locked,
+    engram_import_reconciliation_floor_is_successor, read_engram_import_reconciliation_state,
+    validate_engram_import_successor_inventory,
+};
+#[cfg(test)]
+pub(crate) use observer::{
+    PERSIST_OBSERVATION, PersistObservedCounts, PersistObservedTick, persist_observe,
+};
+pub(crate) use observer::{
+    PersistMetadataUnitObservation, PersistObserver, get_persistence_diagnostics,
+    persist_collect_locked, persist_commit_transaction_observed, persist_observe_delta,
+    persist_observe_metadata_commit, persist_observe_payload, persist_observe_phase,
+    persist_observe_session_rejections, persist_observed_us,
+};
+pub(crate) use persisted_state::{
+    PersistedSessionRecord, PersistedState, normalize_persisted_session_prompt_history,
+    same_codex_notice_identity, session_flag_is_false, validate_persisted_session_fields,
+    validate_remote_proxy_identity,
+};
+#[cfg(test)]
+pub(crate) use tick_timings::PERSIST_SLOW_TICK_LOG_THRESHOLD;
+pub(crate) use tick_timings::PersistTickTimings;
+
 use crate::codex::resolve_termal_data_dir;
 use crate::cold_transcript::{DelegationLinkCut, sessions_with_live_test_run_cards};
 use crate::delegations::{
@@ -32,18 +103,6 @@ use crate::delegations::{
     delegation_inventory_hash_row, verify_delegation_inventory_source,
 };
 use crate::federation_image_identity::FederationImageFileIdentity;
-use crate::persist_federation::{bind_loaded_federation, write_federation_host_generation};
-use crate::persist_federation_image::verify_federation_write;
-use crate::persist_fence::PersistSessionWriteStamp;
-use crate::persist_import_reconciliation::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
-use crate::persist_observer::{
-    persist_commit_transaction_observed, persist_observe_metadata_commit, persist_observe_payload,
-    persist_observe_phase, persist_observe_session_rejections,
-};
-#[cfg(test)]
-use crate::persist_observer::{persist_observe, persist_observed_us};
-use crate::persist_tick_timings::PersistTickTimings;
-use crate::persisted_state::{PersistedSessionRecord, PersistedState};
 use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
 #[cfg(all(not(windows), test))]
 use crate::test_temp_paths::{remove_test_directory, test_temp_dir};
@@ -2060,7 +2119,7 @@ impl std::error::Error for PersistTranscriptPredecessorChanged {}
 /// ledger entry: nothing is committed, the watermark stays where it was, and a
 /// later collection is coherent, so, like a changed transcript predecessor,
 /// the write is retried without resolving its content fences
-/// (`persist_fence.rs`). The full-snapshot writer shares the validator and so
+/// (`persist/fence.rs`). The full-snapshot writer shares the validator and so
 /// reports the same type, but it holds no fences and treats it as any other
 /// refusal. Malformed, noncanonical or misowned mirrors, and every other
 /// validation failure, stay ordinary errors.

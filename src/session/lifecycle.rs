@@ -67,7 +67,7 @@ use crate::messages::{
     message_created_delta_parts_for_indices, message_updated_delta_parts_for_indices,
     push_active_turn_file_changes_on_record, push_message_on_record,
 };
-use crate::persist_fence::PersistSessionWriteStamp;
+use crate::persist::PersistSessionWriteStamp;
 use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::selected_ordinary_resume_matches;
 use crate::prompt_queue::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptPersistenceImage};

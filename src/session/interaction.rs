@@ -37,7 +37,7 @@
 
 use crate::mailboxes::note_mailbox_continuation_boundary;
 use crate::messages::message_index_on_record;
-use crate::persisted_state::session_flag_is_false;
+use crate::persist::session_flag_is_false;
 use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::ordinary_queue_entry_is_runnable;
 use crate::prompt_queue::{

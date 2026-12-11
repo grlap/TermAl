@@ -1,14 +1,14 @@
-// Bounded in-memory persistence telemetry beside persist_tick_timings.rs.
+// Bounded in-memory persistence telemetry beside tick_timings.rs.
 // Owns numeric observations and a read-only HTTP projection, not scheduling,
 // deadlines, acknowledgements, durable data or retry decisions. No paths,
 // transcript payloads enter this observer. Session-local write rejections have
 // one bounded diagnostic (session id and concrete error), never a history store.
 
 use crate::output_encoding::Json;
+use crate::persist::PersistTickTimings;
 use crate::persist::{
     METADATA_UNIT_FIELDS, PersistMetadataUnits, PersistSessionRejection, SerializedPersistedSession,
 };
-use crate::persist_tick_timings::PersistTickTimings;
 use crate::state::{AppState, PersistDelta, StateInner, StateMutex};
 use axum::extract::State;
 use serde::Serialize;

@@ -1,4 +1,5 @@
-// Host lifecycle journal beside persist_observer.rs. New file.
+// Host lifecycle journal. Its heartbeat takes the persistence counters of
+// persist/observer.rs.
 // Owns one bounded JSON-lines file in the TermAl state directory: a boot
 // record per start, a flushed heartbeat each minute with numeric counters
 // only, coalesced numeric output-size observations, a panic record from the process panic hook and a shutdown record on a

@@ -3,7 +3,7 @@
 
 use crate::api::TurnDispatchDeliveryOutcome;
 use crate::engram_host_adapter::sha256_hex;
-use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
+use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::prompt_queue::prompt_delivery::PromptDeliveryDisposition;
 use crate::prompt_queue::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
 use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;

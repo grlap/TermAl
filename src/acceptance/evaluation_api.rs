@@ -95,7 +95,7 @@ use crate::engram_source::{
 use crate::messages::session_message_count;
 use crate::orchestrators::is_false;
 use crate::output_encoding::Json;
-use crate::persist_fence::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::session::SessionRuntime;
 #[cfg(test)]

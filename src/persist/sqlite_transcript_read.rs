@@ -10,7 +10,7 @@ use crate::cold_transcript::{
 };
 use crate::messages::normalize_prompt_history;
 use crate::persist::{BootStateLoadPhase, BootStateLoadTimings};
-use crate::persisted_state::{
+use crate::persist::{
     PersistedSessionRecord, normalize_persisted_session_prompt_history,
     validate_persisted_session_fields, validate_remote_proxy_identity,
 };

@@ -14,6 +14,8 @@ use crate::engram_session_obligations::{
     EngramSessionObligationLedger, EngramSessionObligationPhase, EngramUnsettledControlImage,
 };
 #[cfg(test)]
+use crate::persist::PersistedState;
+#[cfg(test)]
 use crate::persist::{
     PersistMetadataCapture, TEST_BEFORE_OBLIGATION_MIGRATION_BEGIN, ensure_sqlite_state_schema,
     ensure_sqlite_state_schema_for_load, metadata_unit_generation, metadata_units_to_value,
@@ -21,8 +23,6 @@ use crate::persist::{
     read_persisted_metadata_json, required_state_meta_value, sqlite_state_user_table_names,
     validate_sqlite_state_schema_for_version, write_metadata_units,
 };
-#[cfg(test)]
-use crate::persisted_state::PersistedState;
 #[cfg(test)]
 use crate::state::StateInner;
 #[cfg(test)]

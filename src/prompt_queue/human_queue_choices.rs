@@ -4,7 +4,7 @@
 
 use crate::api::deliver_turn_dispatch;
 use crate::engram_unadmitted::ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL;
-use crate::persist_fence::PersistSessionWriteStamp;
+use crate::persist::PersistSessionWriteStamp;
 use crate::prompt_queue::human_prompts::{HumanPromptDrain, HumanPromptOwnerChanged};
 use crate::prompt_queue::prompt_delivery::receipted_prompt_intent;
 use crate::prompt_queue::provider_capacity_retry::clear_provider_capacity_retry;

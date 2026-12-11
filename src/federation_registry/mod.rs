@@ -46,7 +46,7 @@
 // Does not own: pair authentication, link leases and the transport between
 // hosts (src/federation_link/ and others of the federation_* folders in
 // src/), or the stored image of the state and this host's stored identity
-// (src/persist_federation_image.rs, src/persist_federation.rs).
+// (src/persist/federation_image.rs, src/persist/federation.rs).
 //
 // The state also holds prompt permissions, binding install intents,
 // mailbox references, the mailbox directory and onboarding data, whose

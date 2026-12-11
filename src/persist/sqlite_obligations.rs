@@ -16,6 +16,9 @@ use crate::engram_session_obligations::{
     ENGRAM_SESSION_OBLIGATION_MAX_BYTES, EngramCheckpointAttemptResult, EngramCheckpointOperation,
     EngramSessionObligationLedger, EngramUnsettledControlImage,
 };
+use crate::persist::PersistedState;
+use crate::persist::persist_observe_metadata_commit;
+use crate::persist::validate_optional_federation_host_identity;
 use crate::persist::{
     CURRENT_SQLITE_STATE_TABLE_COLUMNS, METADATA_UNIT_PREDECESSOR_FIELDS, PersistMetadataUnitCache,
     PersistMetadataUnits, SQLITE_METADATA_UNITS_SCHEMA, SerializedPersistedSession,
@@ -29,9 +32,6 @@ use crate::persist::{
     validate_no_legacy_embedded_state, validate_sqlite_state_schema_for_version,
     validate_sqlite_state_table_columns, write_metadata_units,
 };
-use crate::persist_federation::validate_optional_federation_host_identity;
-use crate::persist_observer::persist_observe_metadata_commit;
-use crate::persisted_state::PersistedState;
 use crate::state::StateInner;
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;

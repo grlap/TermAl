@@ -22,7 +22,7 @@ use crate::engram_turn_checks::EngramHost;
 use crate::engram_turn_checks::{
     EngramVerificationKind, collect_unassociated_launch_notices_locked,
 };
-use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
+use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};

@@ -1060,15 +1060,6 @@ use federation_image_identity::*;
 
 mod federation_journal;
 use federation_journal::*;
-mod persist_federation;
-#[cfg(test)]
-use persist_federation::*;
-mod persist_federation_image;
-#[cfg(test)]
-use persist_federation_image::*;
-mod persist_federation_reference_publication;
-#[cfg(test)]
-use persist_federation_reference_publication::*;
 mod remote;
 #[cfg(test)]
 use remote::*;
@@ -1170,9 +1161,6 @@ use engram_session_obligations::*;
 mod engram_import;
 #[cfg(test)]
 use engram_import::*;
-mod persist_import_reconciliation;
-#[cfg(test)]
-use persist_import_reconciliation::*;
 mod prompt_queue;
 #[cfg(test)]
 use prompt_queue::*;
@@ -1262,20 +1250,10 @@ mod file_event_attribution;
 #[cfg(test)]
 use file_event_attribution::*;
 
-mod persisted_state;
-#[cfg(test)]
-use persisted_state::*;
 mod persist;
+use persist::get_persistence_diagnostics;
 #[cfg(test)]
 use persist::*;
-mod persist_fence;
-#[cfg(test)]
-use persist_fence::*;
-mod persist_tick_timings;
-#[cfg(test)]
-use persist_tick_timings::*;
-mod persist_observer;
-use persist_observer::*;
 mod host_lifecycle;
 use host_lifecycle::*;
 mod coordination_persist;

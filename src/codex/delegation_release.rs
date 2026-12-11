@@ -5,7 +5,7 @@
 // state; only its post-commit ticket may enqueue the external side effect.
 
 use crate::delegations::{DetachedDelegationChildRuntime, delegation_is_terminal};
-use crate::persist_fence::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
+use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::runtime::{CodexResponseError, CodexRuntimeCommand};
 use crate::session::{
     SessionRuntime, SharedCodexRuntime, SharedCodexSessionHandle, record_has_archived_codex_thread,

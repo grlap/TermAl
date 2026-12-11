@@ -22,7 +22,7 @@ use crate::opencode::{
     OPENCODE_CONFIG_AUTO, normalize_opencode_effort, normalize_opencode_mode,
     normalize_opencode_model,
 };
-use crate::persisted_state::same_codex_notice_identity;
+use crate::persist::same_codex_notice_identity;
 use crate::runtime::{
     AcpPromptCommand, OpenCodeConfigOptionUpdate, OpenCodeConfigSnapshot, OpenCodeConfigUpdate,
     codex_model_option, codex_model_supports_fast, normalized_codex_reasoning_effort,

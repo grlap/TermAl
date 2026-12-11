@@ -7,7 +7,7 @@
 use super::PersistTranscriptBaseline;
 use crate::MessageSequence;
 use crate::persist::{PersistTranscriptIdentityConflict, write_serialized_persisted_messages};
-use crate::persisted_state::{PersistedSessionRecord, validate_remote_proxy_identity};
+use crate::persist::{PersistedSessionRecord, validate_remote_proxy_identity};
 use crate::wire::Message;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;

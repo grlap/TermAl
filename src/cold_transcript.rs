@@ -12,7 +12,7 @@ use crate::messages::{
     SESSION_IN_MEMORY_MESSAGE_LIMIT, build_message_positions, detach_retained_session_messages,
     session_message_count, session_needs_interruption_recovery,
 };
-use crate::persisted_state::PersistedSessionRecord;
+use crate::persist::PersistedSessionRecord;
 use crate::session::{LocalSessionTailWindow, SessionRuntime};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::test_run::TestRunCardRef;

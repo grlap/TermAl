@@ -28,7 +28,7 @@ use crate::engram_verification_record::{
     engram_verification_record_digest_answers, engram_verification_record_parse,
     engram_verification_record_receipt_check, engram_verification_rejected_by_producer,
 };
-use crate::persist_fence::PersistFenceTarget;
+use crate::persist::PersistFenceTarget;
 use crate::state::{AppState, StateInner, StateMutex};
 use crate::test_run::{TestRunRegistration, test_run_compact_is_installed, test_run_indexed_ids};
 use crate::test_runs_disk::{TestRunJson, test_run_read_json};
