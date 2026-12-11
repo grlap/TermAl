@@ -1,0 +1,28 @@
+{
+  "id": "01a263cb-9b26-7822-a5b2-a27a8154e0a7",
+  "external_ref": null,
+  "title": "Browsing older transcript history can consume a hidden delivery notice's remaining reading time",
+  "outcome": "Allow a reader to finish reading a delivery notice after navigating into bounded older history, preserving explicit navigation and queue control eligibility.",
+  "acceptance": [
+    "Drive the reading interval with a controlled clock, enter older transcript history after first presentation, then verify the notice stays available or retains the unread interval when the user returns."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "delivery",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

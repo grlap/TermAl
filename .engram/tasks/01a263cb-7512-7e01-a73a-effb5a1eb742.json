@@ -1,0 +1,28 @@
+{
+  "id": "01a263cb-7512-7e01-a73a-effb5a1eb742",
+  "external_ref": null,
+  "title": "A session tab switch can discard the rest of a retired delivery notice's reading window",
+  "outcome": "Preserve the unread portion of an already presented live delivery when its conversation unmounts temporarily, without replaying historical receipts on first visit.",
+  "acceptance": [
+    "A live retired receipt that has just appeared can still be read after leaving its tab and returning; verify session isolation and first-load historical suppression with a controlled clock."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "delivery",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
