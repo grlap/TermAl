@@ -849,13 +849,13 @@ pipe before creation and again before resuming a created command; it does not
 depend on scheduling a background reader task.
 
 While an owned command runs, stdout and stderr still go directly to its log.
-The launcher checks the log's byte count once per second. Five minutes without
-new bytes produces a `STALLED` notice naming the run, stage, command PID,
-inactivity duration and log path, and saves the observation on that stage of
-`results.json`. This is output inactivity, not a diagnosis of the command.
+The launcher checks the log's byte count once per second. Fifteen minutes
+without new bytes produces a `STALLED` notice naming the run, stage, command
+PID, inactivity duration and log path, and saves the observation on that stage
+of `results.json`. This is output inactivity, not a diagnosis of the command.
 It applies to a quiet build as well as a quiet test. New output records
 `resumed` and starts a new inactivity interval; one notice is emitted per
-quiet episode. Tests control the clock rather than waiting five minutes.
+quiet episode. Tests control the clock rather than waiting fifteen minutes.
 
 Use `--notify COORDINATOR_SESSION_ID` on an invocation to send each
 stall notice to that coordinator too. Without a notification target, the
@@ -878,10 +878,11 @@ Treat the key as authority to cancel that run. Keep it out of the run directory,
 shared logs, and command arguments. A command's children receive no key, and
 the run directory holds only the key digest and the signed cancellation request.
 
-The second form requires a recorded five-minute inactivity episode. Before
-acting, the owning launcher checks the episode and that its log has gained no
-bytes. A resumed command or a different stage invalidates that request. The
-first form is an explicit operator stop independent of output activity.
+The second form requires a recorded `STALLED` episode that is still current.
+Before acting, the owning launcher checks the episode and that its log has
+gained no bytes. A resumed command or a different stage invalidates that
+request. The first form is an explicit operator stop independent of output
+activity.
 Both forms ask the existing launcher to close its owned command tree without
 PID lookup. Registration and source observation have their own bounded
 timeouts. A request posted during the pre-execution source observation is

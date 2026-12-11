@@ -1622,6 +1622,34 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       } finally { stop(); t.mock.timers.reset(); }
     });
   });
+  test("focused lifecycle: the default inactivity threshold is fifteen minutes, with one notice per quiet episode", async (t) => {
+    await lifecycleRepository(t, async (root) => {
+      const log = join(root, ".git", "default-threshold.log"); writeFileSync(log, "");
+      let clock = 0;
+      const observations = [];
+      const seen = () => observations.map(({ state, episode, inactiveMs }) => ({ state, episode, inactiveMs }));
+      t.mock.timers.enable({ apis: ["setInterval"] });
+      // No stallAfterMs here: this is the threshold the launcher itself uses.
+      const stop = watchCommandProgress({ log, pid: 1, runId: "fixture", stage: "focused",
+        observe: (event) => { observations.push(event); },
+      }, { now: () => clock });
+      try {
+        clock = 899999; t.mock.timers.tick(1000);
+        assert.deepEqual(seen(), [], "no notice before fifteen minutes without new bytes");
+        clock = 900000; t.mock.timers.tick(1000);
+        assert.deepEqual(seen(), [{ state: "stalled", episode: 1, inactiveMs: 900000 }]);
+        clock = 2700000; t.mock.timers.tick(3000);
+        assert.equal(observations.length, 1, "one notice for the whole quiet episode");
+        writeFileSync(log, "new output"); clock = 2701000; t.mock.timers.tick(1000);
+        assert.deepEqual(seen()[1], { state: "resumed", episode: 1, inactiveMs: 0 });
+        clock = 2701000 + 899999; t.mock.timers.tick(1000);
+        assert.equal(observations.length, 2, "new output starts a new fifteen-minute interval");
+        clock = 2701000 + 900000; t.mock.timers.tick(1000);
+        assert.deepEqual(seen()[2], { state: "stalled", episode: 2, inactiveMs: 900000 });
+        assert.equal(observations.length, 3);
+      } finally { stop(); t.mock.timers.reset(); }
+    });
+  });
   test("focused lifecycle: a concurrent stop and command exit preserve the first outcome and reap the grandchild", async (t) => {
     await lifecycleRepository(t, async (root, sourceEnv) => {
       const env = { ...sourceEnv };

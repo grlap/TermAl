@@ -1,6 +1,6 @@
 // Inactivity is information, never permission to kill, retry or declare PASS.
 import { statSync } from "node:fs";
-export const FOCUSED_STALL_AFTER_MS = 300000;
+export const FOCUSED_STALL_AFTER_MS = 900000;
 export function watchCommandProgress({ log, pid, runId, stage, observe }, {
   now = () => performance.now(), stallAfterMs = FOCUSED_STALL_AFTER_MS, pollMs = 1000,
   onObserverError = (error) => console.error(`progress observation unavailable: ${error.message}`),
