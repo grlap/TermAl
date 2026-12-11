@@ -1,0 +1,28 @@
+{
+  "id": "01a263e9-3c64-7972-8bd7-3b96d0a58132",
+  "external_ref": null,
+  "title": "A background browser tab can consume a retired delivery notice's reading interval",
+  "outcome": "Keep a qualified delivery notice available until it can be read in the visible document. A minimized or background browser tab can currently satisfy the geometric check and expire the row.",
+  "acceptance": [
+    "A newly eligible retired delivery whose label mounts in a hidden document remains readable on return to the foreground. Verify using a controlled visibility change and clock."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delivery",
+    "ui",
+    "visibility"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
