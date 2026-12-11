@@ -3,7 +3,7 @@
 // evidence. Only prompt_delivery.rs can establish and fence an unsent attempt.
 
 use crate::api::deliver_turn_dispatch;
-use crate::engram_unadmitted::ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL;
+use crate::engram::unadmitted::ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL;
 use crate::persist::PersistSessionWriteStamp;
 use crate::prompt_queue::human_prompts::{HumanPromptDrain, HumanPromptOwnerChanged};
 use crate::prompt_queue::prompt_delivery::receipted_prompt_intent;

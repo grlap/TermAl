@@ -17,7 +17,7 @@
 //
 // What it does not own: production launches (this file is cfg(test) only and
 // production shells keep the inherited TEMP), Engram fixture children
-// (src/engram_host_adapter/test_child_temp.rs), the launcher's temp guard (unchanged), and
+// (src/engram/host_adapter/test_child_temp.rs), the launcher's temp guard (unchanged), and
 // when a child is terminated (the callers' timeouts and job teardown).
 //
 // New file, not split from another. It was first a file at the top of

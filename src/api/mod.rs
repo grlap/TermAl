@@ -52,15 +52,15 @@ pub(crate) use sse::{
 };
 
 use crate::acp::set_acp_turn_active;
-use crate::engram_named_root::{
+use crate::engram::named_root::{
     acknowledge_engram_root_retirements_locked, engram_turn_root_capture_explained_locked,
 };
-use crate::engram_readiness::{EngramReadinessLimiter, acquire_engram_readiness};
-use crate::engram_source::{
+use crate::engram::readiness::{EngramReadinessLimiter, acquire_engram_readiness};
+use crate::engram::source::{
     acknowledge_engram_source_root_notices_locked, refresh_engram_source_root_notices_locked,
     refresh_engram_source_root_prompt_locked,
 };
-use crate::engram_unadmitted::mark_runtime_observation_source_uncertain;
+use crate::engram::unadmitted::mark_runtime_observation_source_uncertain;
 use crate::federation_executor::{
     FederationExecutorHandoffIdentity, federation_executor_target_locked,
 };

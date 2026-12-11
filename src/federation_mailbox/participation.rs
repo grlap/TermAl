@@ -2,8 +2,8 @@
 // Does not activate peers, reserve executor capacity, or move mailbox history.
 
 use crate::api::run_blocking_api;
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_entrypoints::FederationBindingInstallIntent;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_mailbox::alias::{FederationMailboxAlias, FederationMailboxAliasBasis};

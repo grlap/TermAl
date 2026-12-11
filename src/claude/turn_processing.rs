@@ -29,11 +29,11 @@ use crate::claude::read_only_refusal::read_only_claude_denial;
 use crate::codex::{CompletedTextUpdate, next_completed_codex_text_update};
 use crate::delegation_mcp::delegation_control_plane_capability_for_claude_tool_name;
 use crate::delegations::truncate_chars;
-use crate::engram_mcp_config::{
+use crate::engram::mcp_config::{
     engram_mcp_tool_call_only_reads, engram_mcp_tool_word,
     read_only_child_tracker_reads_allowed_locked,
 };
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::turn_checks::EngramHost;
 use crate::recorders::TurnRecorder;
 use crate::runtime::{
     ClaudeControlRequestAction, ClaudePendingApproval, ClaudePendingUserInput,

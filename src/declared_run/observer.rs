@@ -14,30 +14,30 @@ use crate::declared_run::source::{
     DeclaredRunFirstTool, DeclaredRunSnapshot, DeclaredRunSource, declared_run_snapshot_with_owner,
     declared_run_source,
 };
-use crate::engram_check::{EngramCheckCommand, EngramCommandExit, engram_exact_path_key};
-use crate::engram_declared_tests::{
+use crate::engram::check::{EngramCheckCommand, EngramCommandExit, engram_exact_path_key};
+use crate::engram::declared_tests::{
     ENGRAM_DECLARATION_FILE, EngramDeclaredBinding, engram_declared_candidate,
     engram_declared_words,
 };
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex,
 };
-use crate::engram_host_adapter::{engram_host_workdir, resolve_engram_source_program};
-use crate::engram_named_root::{EngramRootCapture, engram_turn_root_capture_locked};
-use crate::engram_named_root::{
+use crate::engram::host_adapter::{engram_host_workdir, resolve_engram_source_program};
+use crate::engram::named_root::{EngramRootCapture, engram_turn_root_capture_locked};
+use crate::engram::named_root::{
     engram_authority_work_unresolved, engram_journal_names_work, engram_same_recovery_run,
 };
-use crate::engram_source::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
-use crate::engram_source::{
+use crate::engram::source::ENGRAM_TURN_BASIS_CAPTURE_LIMIT;
+use crate::engram::source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourceOwnerAuthority,
     EngramSourceOwnerPin, EngramSourcePhasePlan, engram_source_before_deadline,
     engram_source_id_change_detail, engram_source_id_differences,
     engram_source_owner_authority_locked, engram_source_owner_observe_with,
     engram_source_owner_run, engram_work_source_root_for_work,
 };
-use crate::engram_turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_verification_record::{
+use crate::engram::turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::verification_record::{
     EngramVerificationRecordCheck, EngramVerificationRecordCheckOutcome,
     engram_verification_record_declared_check, engram_verification_record_planned_argv,
     engram_verification_record_write,

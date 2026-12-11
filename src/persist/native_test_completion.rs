@@ -8,7 +8,7 @@ use super::{
     SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
     SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
 };
-use crate::engram_import::EngramImportReconciliationJournal;
+use crate::engram::import::EngramImportReconciliationJournal;
 use crate::persist::PersistedState;
 use crate::persist::persist_observe_metadata_commit;
 use crate::persist::{

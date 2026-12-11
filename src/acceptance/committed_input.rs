@@ -35,7 +35,7 @@
 // its pinned binding (src/test_run/registration.rs,
 // src/test_run/named_root.rs); the committed-input record
 // (src/test_run/committed_input.rs); or the verification record's sender and
-// its files (src/engram_verification_record/), which it only reads. It
+// its files (src/engram/verification_record/), which it only reads. It
 // grants no verdict. New module, declared beside
 // src/acceptance/named_root_sighting.rs.
 
@@ -49,17 +49,17 @@ use crate::acceptance::retired_checks::{
     AcceptanceRetiredCheckDisposition, AcceptanceRetiredCheckSnapshot,
     acceptance_effective_retired_check_receipt,
 };
-use crate::engram_host_adapter::EngramHeldClaim;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::EngramHeldClaim;
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramControlWorkBinding,
 };
-use crate::engram_named_root::engram_same_recovery_run;
-use crate::engram_source::{
+use crate::engram::named_root::engram_same_recovery_run;
+use crate::engram::source::{
     AcceptanceEvaluationSourceRoot, EngramSourceId, EngramSourcePhasePlan, EngramSourceStatus,
     EngramWorkSourceRoot, engram_source_observation_with, engram_source_owner_authority_locked,
     engram_source_owner_run, engram_work_source_root_for_claim,
 };
-use crate::engram_verification_record::{
+use crate::engram::verification_record::{
     EngramVerificationRecordBody, EngramVerificationRecordInput, EngramVerificationRecordProgress,
     EngramVerificationRecordRunOutcome, TestRunVerificationAck,
     engram_verification_record_digest_answers, engram_verification_record_frozen,

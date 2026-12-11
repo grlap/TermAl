@@ -1,7 +1,7 @@
 // Operator-run conformance against the pinned real consumer in a disposable
 // store. Host facts here are fixture assertions, not a real remote execution.
 use super::*;
-use crate::engram_remote_verification::{Association, IntendedUse, Purpose, Request};
+use crate::engram::remote_verification::{Association, IntendedUse, Purpose, Request};
 
 fn source(root: &FsPath) -> EngramSourceId {
     let git = |arg: &str| {
@@ -146,7 +146,7 @@ fn real_consumer_replays_original_receipt_before_new_association_currency_and_ke
     let refused = conflicted.receipt(send(conflicted.clone())).unwrap();
     assert_eq!(
         refused.qualification.reason,
-        Some(engram_remote_verification::Reason::ResultConflict)
+        Some(crate::engram::remote_verification::Reason::ResultConflict)
     );
     assert!(refused.verifications.is_empty());
     // New root generation displaces the captured destination. It cannot change
@@ -170,7 +170,7 @@ fn real_consumer_replays_original_receipt_before_new_association_currency_and_ke
     let refused = stale.receipt(send(stale.clone())).unwrap();
     assert_eq!(
         refused.qualification.reason,
-        Some(engram_remote_verification::Reason::AssociationStale)
+        Some(crate::engram::remote_verification::Reason::AssociationStale)
     );
     assert!(refused.verifications.is_empty());
     assert_eq!(refused.origin, original.receipt(accepted).unwrap().origin);

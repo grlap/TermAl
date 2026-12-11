@@ -2,7 +2,7 @@
 // Driven after delegation inventory publication by the ordinary runtime tick.
 
 use crate::api::TurnDispatchDeliveryOutcome;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::prompt_queue::prompt_delivery::PromptDeliveryDisposition;
 use crate::prompt_queue::queue_pause_reason::{QueuePauseCause, QueuePauseReason};

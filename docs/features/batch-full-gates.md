@@ -35,7 +35,7 @@ thread of its own, one idempotency key per gate and member
 (`termal-verification-bind:{original}:{work_id}`). That sender, the owed-bind
 executor and the checkpoint it waited for have been removed with turn gating.
 The request shape and its receipt handling remain in
-`src/engram_turn_checks/verification_bind.rs`, but alone they send nothing and grant no
+`src/engram/turn_checks/verification_bind.rs`, but alone they send nothing and grant no
 credit.
 
 ## Related

@@ -3,19 +3,19 @@
 // inventory or measures local policy metadata separately from source_id.
 // Measurements run off StateInner locks within the caller's deadline.
 
-use crate::engram_check::{EngramCheckCommand, engram_canonical_path, engram_exact_path_key};
-use crate::engram_declared_tests::engram_artifact_start_image;
-use crate::engram_declared_tests::{
+use crate::engram::check::{EngramCheckCommand, engram_canonical_path, engram_exact_path_key};
+use crate::engram::declared_tests::engram_artifact_start_image;
+use crate::engram::declared_tests::{
     ENGRAM_DECLARATION_FILE, EngramDeclaration, EngramDeclaredBinding,
     engram_declaration_unchanged, engram_declared_candidate, engram_declared_words,
     engram_load_declaration,
 };
-use crate::engram_host_adapter::sha256_hex;
-use crate::engram_source::{
+use crate::engram::host_adapter::sha256_hex;
+use crate::engram::source::{
     EngramSourceId, EngramSourceOwnerPin, EngramSourcePhasePlan, SourceOwnerMetadataWire,
     engram_source_id_until,
 };
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::turn_checks::EngramHost;
 use crate::pinned_git_read::{PinnedGitRead, SourceReadTimings};
 use crate::test_run::test_run_timestamp;
 use anyhow::{Context, Result, anyhow};

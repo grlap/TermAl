@@ -2,7 +2,7 @@
 // A pending page grants no acknowledgement authority and survives no restart.
 
 use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_executor::{
     FederationExecutorReservationCache, federation_executor_reservation_domain_locked,
 };

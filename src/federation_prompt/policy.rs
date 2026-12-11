@@ -5,7 +5,7 @@
 // create no host, session, participant, placement, runnable work or runtime.
 // Mutation/persistence and currentness belong to the existing federation owner.
 
-use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramBudgetClock;
 use crate::federation_link::federation_stale_link;
 use crate::federation_mailbox::federation_mailbox_root_locked;
 use crate::federation_prompt::policy_current::{

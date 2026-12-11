@@ -11,8 +11,8 @@ use super::{
     SQLITE_PROMPT_HISTORY_STORAGE_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
     SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
 };
-use crate::engram_host_adapter::sha256_hex;
-use crate::engram_session_obligations::{
+use crate::engram::host_adapter::sha256_hex;
+use crate::engram::session_obligations::{
     ENGRAM_SESSION_OBLIGATION_MAX_BYTES, EngramCheckpointAttemptResult, EngramCheckpointOperation,
     EngramSessionObligationLedger, EngramUnsettledControlImage,
 };

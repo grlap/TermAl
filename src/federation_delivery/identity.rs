@@ -2,7 +2,7 @@
 // Does not resolve aliases, grant authority, or read mailbox content.
 // Fixed typed serialization distinguishes absent metadata from empty strings.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_mailbox::FederationMailboxBinding;
 use crate::federation_registry::{FEDERATION_STALE_AUTHORITY, federation_placement_authority};
 use crate::mailboxes::{

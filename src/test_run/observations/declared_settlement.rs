@@ -4,13 +4,13 @@
 
 use super::{TestRunCommandObservation, test_run_runtime_identity};
 use crate::claude::EngramObservationProvenance;
-use crate::engram_check::EngramCommandExit;
-use crate::engram_declared_tests::{
+use crate::engram::check::EngramCommandExit;
+use crate::engram::declared_tests::{
     EngramDeclaredBinding, engram_declared_candidate, engram_declared_words,
 };
-use crate::engram_declared_tests::{engram_declared_outcome, engram_declared_result};
-use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::declared_tests::{engram_declared_outcome, engram_declared_result};
+use crate::engram::host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram::turn_checks::EngramHost;
 use crate::state::{AppState, SessionRecord};
 use crate::test_run::{test_run_display_path, test_run_path_key};
 

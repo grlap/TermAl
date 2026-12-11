@@ -86,9 +86,9 @@ use crate::delegation_mcp::{
     TERMAL_DELEGATION_MCP_SERVER_NAME, delegation_control_plane_capability_for_codex_elicitation,
 };
 use crate::delegations::read_only_session_delegation_block_locked;
-use crate::engram_check::{EngramCommandExit, engram_observed_focused_launch};
-use crate::engram_turn_checks::ENGRAM_TURN_CHECK_LIMIT;
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::check::{EngramCommandExit, engram_observed_focused_launch};
+use crate::engram::turn_checks::ENGRAM_TURN_CHECK_LIMIT;
+use crate::engram::turn_checks::EngramHost;
 use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::prompt_queue::is_typed_provider_capacity;
 use crate::recorders::{BorrowedSessionRecorder, TurnRecorder};

@@ -8,9 +8,9 @@ use crate::acceptance::{
     AcceptanceSourcePayload, acceptance_evaluation_receipt_extract,
     deserialize_acceptance_optional_source_id,
 };
-use crate::engram_host_adapter::EngramAuthorityStoreKey;
-use crate::engram_named_root::EngramWorkNamingToken;
-use crate::engram_source::{
+use crate::engram::host_adapter::EngramAuthorityStoreKey;
+use crate::engram::named_root::EngramWorkNamingToken;
+use crate::engram::source::{
     AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, EngramSourceId,
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ pub(crate) struct DelegationAcceptanceEvaluation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source_id: Option<EngramSourceId>,
     /// The work's named source root the evaluation was requested on, when
-    /// its claim had one (`engram_source/roots.rs`): the evaluator runs there
+    /// its claim had one (`engram/source/roots.rs`): the evaluator runs there
     /// and its fingerprint is taken there. The first submission is refused
     /// when the work's root has changed since. Absent when the evaluation
     /// measured the requesting session's workdir. Like `source_claim`, it is
@@ -84,7 +84,7 @@ pub(crate) struct DelegationAcceptanceEvaluation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source_root: Option<AcceptanceEvaluationSourceRoot>,
     /// The claim the requesting session was bound to when no root was named
-    /// (`engram_source/roots.rs`): the first submission is refused if a root
+    /// (`engram/source/roots.rs`): the first submission is refused if a root
     /// is named for it on this work since, whatever that session is bound to
     /// by then. Absent with a root, or with no binding at the request.
     #[serde(default, skip_serializing_if = "Option::is_none")]

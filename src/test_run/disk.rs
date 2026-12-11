@@ -11,7 +11,7 @@ use crate::api::file_content_hash;
 use crate::bounded_file_read::{
     file_metadata_is_link, read_bounded_file_versioned, same_file_entry,
 };
-use crate::engram_source::{
+use crate::engram::source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_JSON_LIMIT, EngramSourceId,
 };
 use crate::native_test_completion;

@@ -6,14 +6,14 @@
 use crate::bounded_read::bounded_read_command;
 use crate::bounded_read::{BoundedReadCommand, run_engram_bounded_read_command};
 #[cfg(not(windows))]
-use crate::engram_host_adapter::apply_engram_connection_environment;
+use crate::engram::host_adapter::apply_engram_connection_environment;
 #[cfg(all(windows, test))]
-use crate::engram_host_adapter::engram_test_child_temp_env;
-use crate::engram_host_adapter::{ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramConnectionConfig};
+use crate::engram::host_adapter::engram_test_child_temp_env;
+use crate::engram::host_adapter::{ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramConnectionConfig};
 #[cfg(windows)]
-use crate::engram_host_adapter::{resolve_engram_host_program, validate_engram_host_launch_paths};
+use crate::engram::host_adapter::{resolve_engram_host_program, validate_engram_host_launch_paths};
 #[cfg(windows)]
-use crate::engram_mcp_config::{
+use crate::engram::mcp_config::{
     ENGRAM_ACTOR_CONTEXT_ENV, ENGRAM_ACTOR_ID_ENV, ENGRAM_HOME_ENV, ENGRAM_SESSION_ID_ENV,
 };
 use crate::wire::ApiError;
@@ -172,7 +172,7 @@ pub(crate) fn work_read_launch_command(
             command.env_remove(ENGRAM_ACTOR_CONTEXT_ENV);
         }
         // Test-only: the child's temporary files stay in its Engram home
-        // (src/engram_host_adapter/test_child_temp.rs). The non-Windows branch gets this
+        // (src/engram/host_adapter/test_child_temp.rs). The non-Windows branch gets this
         // from apply_engram_connection_environment.
         #[cfg(test)]
         for (name, value) in engram_test_child_temp_env(&connection.home) {

@@ -37,7 +37,7 @@
 // machinery.
 
 use crate::api::deliver_turn_dispatch;
-use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
+use crate::engram::unadmitted::engram_opening_waits_for_predecessor;
 use crate::orchestrators::transitions::{
     acknowledge_pending_orchestrator_transition, build_orchestrator_destination_prompt,
     mark_deadlocked_orchestrator_instances, next_pending_transition_action,

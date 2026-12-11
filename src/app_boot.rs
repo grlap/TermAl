@@ -53,14 +53,14 @@ use crate::coordination::persist::{
     bootstrap_coordination_database, resolve_coordination_persistence_path,
 };
 #[cfg(test)]
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::EngramHostAdapter;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramHostAdapter;
 #[cfg(test)]
-use crate::engram_host_adapter::TEST_ENGRAM_BOOT_BUDGET_CLOCK;
+use crate::engram::host_adapter::TEST_ENGRAM_BOOT_BUDGET_CLOCK;
 #[cfg(test)]
-use crate::engram_host_adapter::TEST_ENGRAM_BOOT_TRANSPORT;
-use crate::engram_host_adapter::engram_host_workdir;
-use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
+use crate::engram::host_adapter::TEST_ENGRAM_BOOT_TRANSPORT;
+use crate::engram::host_adapter::engram_host_workdir;
+use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
 use crate::host;

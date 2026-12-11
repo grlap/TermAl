@@ -3,7 +3,7 @@
 // fence notifies the clock (`PersistFence::finish`), and that notification
 // must not become a second panic that aborts the whole test process and hides
 // every later result. Does not own the scripted waits themselves
-// (src/engram_host_adapter/budget.rs) or the fence contracts (src/tests/persist_fence.rs).
+// (src/engram/host_adapter/budget.rs) or the fence contracts (src/tests/persist_fence.rs).
 // New file, not split from another.
 use super::*;
 

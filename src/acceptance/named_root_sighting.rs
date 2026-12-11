@@ -5,7 +5,7 @@
 // at a cut under a named root that has no sighting there, so an evaluator
 // started then would only have its verdict refused. Does not own the rest of
 // the request (`acceptance/evaluation_api.rs`), the selection of the
-// evaluation's root (`engram_source/roots.rs`), or the final admission, which
+// evaluation's root (`engram/source/roots.rs`), or the final admission, which
 // Engram still decides when the evaluation is recorded. The read is a
 // prerequisite check only: a present sighting is not a verdict.
 
@@ -13,13 +13,13 @@ use crate::acceptance::evaluation::AcceptanceEvaluationTask;
 use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR, acceptance_evaluation_host_target_locked,
 };
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     ENGRAM_DEFAULT_CALL_TIMEOUT_MS, EngramAuthorityStoreKey, EngramConnectionConfig,
     EngramControlRequest, EngramProjectSettings, EngramSessionState,
     engram_project_for_session_locked,
 };
-use crate::engram_named_root::{EngramNamedRootEvent, EngramNamedRootKind};
-use crate::engram_source::{
+use crate::engram::named_root::{EngramNamedRootEvent, EngramNamedRootKind};
+use crate::engram::source::{
     AcceptanceEvaluationSourceRoot, ENGRAM_NAMED_ROOT_SIGHTING_PRECONDITION,
     EngramSourceRootEvaluationNotice, engram_source_id_oid, engram_source_root_display,
     engram_source_root_evaluation_notice_locked, engram_work_source_root_for_claim,
@@ -345,7 +345,7 @@ pub(crate) fn acceptance_sighting_decision(
 }
 
 /// A name its session gave during a turn: the name, and the grant of the turn
-/// it was given in (`engram_source/roots.rs`). In memory only.
+/// it was given in (`engram/source/roots.rs`). In memory only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EngramRootNamedInTurn {
     pub(crate) store: EngramAuthorityStoreKey,
@@ -388,7 +388,7 @@ pub(crate) fn record_engram_root_named_in_turn(
 /// Whether no turn has opened in `root` since it was named: it was named
 /// during its naming session's turn that is still that session's turn, and
 /// that turn did not open in it. A named root takes effect at the session's
-/// next turn (`engram_source/roots/named_root_selection.rs`), and Engram's
+/// next turn (`engram/source/roots/named_root_selection.rs`), and Engram's
 /// sighting of it is the capture taken when such a turn opens. The observed
 /// host-turn identity recorded when naming committed decides this, never
 /// clock order. A turn whose opening capture took the new root is left to

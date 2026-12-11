@@ -16,7 +16,7 @@ use crate::delegation_mcp::agent_config::{
     termal_delegation_mcp_claude_config_json_with_command,
     termal_delegation_mcp_codex_config_with_command, termal_delegation_mcp_current_exe,
 };
-use crate::engram_mcp_config::{
+use crate::engram::mcp_config::{
     ENGRAM_AGENT_PROCESS_ENV_NAMES, ENGRAM_MCP_READ_TOOLS, ENGRAM_MCP_SERVER_NAME,
     ENGRAM_REQUIRED_AGENT_PROCESS_ENV_NAMES, session_is_acceptance_evaluator_child_locked,
     session_is_read_only_delegation_child_locked,

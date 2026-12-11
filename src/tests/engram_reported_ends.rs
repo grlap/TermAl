@@ -1,6 +1,6 @@
 // A Codex test still running when its turn closed: carried until Codex reports
 // its end, which comes when its process exits, tagged with the turn that
-// started it (src/engram_turn_checks/reported_ends.rs).
+// started it (src/engram/turn_checks/reported_ends.rs).
 //
 // Owns: the end-to-end tests of that carry. The late end arrives through the
 // shared Codex app-server path (`handle_shared_codex_app_server_message`) as

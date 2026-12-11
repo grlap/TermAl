@@ -5,7 +5,7 @@
 // wire.rs.
 
 use crate::acceptance::AcceptanceEvaluatorDefaults;
-use crate::engram_host_adapter::{EngramProjectSettings, default_engram_execution_observability};
+use crate::engram::host_adapter::{EngramProjectSettings, default_engram_execution_observability};
 use crate::turns::RemoteConfig;
 use crate::wire::agents::{
     ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy, CodexReasoningEffort,

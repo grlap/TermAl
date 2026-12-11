@@ -6,7 +6,7 @@
 // pass, never a retirement. Does
 // not own reclamation's selection, retirement or recovery behaviour (the
 // sibling reclamation modules) or the target builders themselves
-// (engram_host_adapter/work_session.rs). New module beside the reclamation tests.
+// (engram/host_adapter/work_session.rs). New module beside the reclamation tests.
 use super::*;
 
 #[test]

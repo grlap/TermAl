@@ -2,7 +2,7 @@
 // request. Stable catalog pages skip already-current participants in batches.
 
 use crate::api::run_blocking_api;
-use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::federation_entrypoint_peer;
 use crate::federation_link::federation_stale_link;
 use crate::federation_mailbox::catalog::{

@@ -3,8 +3,8 @@
 // reader. Owns no verification reservation, source capture or tracker credit.
 
 use crate::claude::{ClaudeObservationProvenance, ClaudeWorkOrigin, EngramObservationProvenance};
-use crate::engram_declared_tests::{EngramTrxVerdict, engram_declared_artifact_result};
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::declared_tests::{EngramTrxVerdict, engram_declared_artifact_result};
+use crate::engram::host_adapter::sha256_hex;
 use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::test_run::TestRunState;

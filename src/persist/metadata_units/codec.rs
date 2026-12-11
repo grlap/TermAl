@@ -7,8 +7,8 @@
 // include!() before.
 
 use super::{PersistMetadataUnits, legacy_metadata_units_to_value};
-use crate::engram_import::EngramImportReconciliationState;
-use crate::engram_session_obligations::EngramSessionObligationLedger;
+use crate::engram::import::EngramImportReconciliationState;
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistedState;
 use crate::persist::{
     ENGRAM_IMPORT_RECONCILIATION_FIELD, SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION,

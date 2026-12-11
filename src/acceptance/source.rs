@@ -9,17 +9,17 @@ use crate::acceptance::evaluation::{
 use crate::acceptance::evaluation_api::{
     ACCEPTANCE_SOURCE_CAPTURE_LIMIT, validate_acceptance_evaluation_command_size,
 };
-use crate::engram_check::{engram_exact_path_key, engram_worktree_root_path};
-use crate::engram_host_adapter::{
+use crate::engram::check::{engram_exact_path_key, engram_worktree_root_path};
+use crate::engram::host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramCliOutput,
     EngramConnectionConfig, EngramControlRequest, EngramTransportError,
 };
-use crate::engram_named_root::EngramSourceRootState;
-use crate::engram_source::{
+use crate::engram::named_root::EngramSourceRootState;
+use crate::engram::source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, EngramBasisPlace, EngramSourceId, EngramSourcePhasePlan,
     engram_source_now, engram_source_root_common_dir,
 };
-use crate::engram_unadmitted::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
+use crate::engram::unadmitted::ENGRAM_OBSERVATION_MAX_REQUEST_BYTES;
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::source_capture::bounded_source_capture;
 use crate::state::AppState;

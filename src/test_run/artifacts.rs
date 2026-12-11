@@ -6,13 +6,13 @@
 // final host proof, or manufacture a launcher registration ACK.
 
 use crate::claude::EngramObservationProvenance;
-use crate::engram_check::{
+use crate::engram::check::{
     engram_dart_worktree_matches, engram_focused_launcher, engram_network_path,
     engram_observed_focused_launch,
 };
-use crate::engram_host_adapter::sha256_hex;
-use crate::engram_turn_checks::ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS;
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::host_adapter::sha256_hex;
+use crate::engram::turn_checks::ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS;
+use crate::engram::turn_checks::EngramHost;
 use crate::state::{AppState, StateInner};
 use crate::test_run::native_completion::{
     TestRunNativeCompletionFact, TestRunNativeCompletionPhase, TestRunNativeCompletionRefusal,

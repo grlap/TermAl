@@ -20,12 +20,12 @@ use crate::acceptance::evidence_selection::{
     validate_acceptance_selected_record,
 };
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
     EngramTransportErrorKind,
 };
-use crate::engram_named_root::engram_work_naming_change;
-use crate::engram_source::{
+use crate::engram::named_root::engram_work_naming_change;
+use crate::engram::source::{
     AcceptanceEvaluationSourceClaim, acceptance_evaluation_claim_named_since,
     acceptance_evaluation_other_claim_named_since,
 };

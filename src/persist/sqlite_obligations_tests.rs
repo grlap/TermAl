@@ -7,9 +7,9 @@ use super::{
     SQLITE_OBSERVATION_SCHEMA_VERSION, SQLITE_SCHEMA_VERSION, load_state, persist_state,
 };
 #[cfg(test)]
-use crate::engram_host_adapter::{EngramAuthorityStoreKey, EngramConnectionConfig};
+use crate::engram::host_adapter::{EngramAuthorityStoreKey, EngramConnectionConfig};
 #[cfg(test)]
-use crate::engram_session_obligations::{
+use crate::engram::session_obligations::{
     EngramSessionObligation, EngramSessionObligationBasis, EngramSessionObligationKind,
     EngramSessionObligationLedger, EngramSessionObligationPhase, EngramUnsettledControlImage,
 };

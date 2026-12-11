@@ -1094,44 +1094,46 @@ use test_support::temp_root::*;
 mod state;
 use state::*;
 
-mod engram_host_adapter;
+mod engram;
 #[cfg(test)]
-use engram_host_adapter::*;
-mod engram_control;
+use engram::check::*;
 #[cfg(test)]
-use engram_control::*;
-mod engram_source;
+use engram::control::*;
 #[cfg(test)]
-use engram_source::*;
-use engram_source::{get_session_source_owner, name_engram_source_root};
-mod engram_unadmitted;
+use engram::declared_tests::*;
 #[cfg(test)]
-use engram_unadmitted::*;
-use engram_unadmitted::{
+use engram::host_adapter::*;
+#[cfg(test)]
+use engram::import::*;
+#[cfg(test)]
+use engram::mcp_config::*;
+#[cfg(test)]
+use engram::named_root::*;
+use engram::named_root::{
+    get_engram_root_journal_diagnostics, list_engram_named_roots, release_engram_named_root,
+    release_own_engram_named_root_route,
+};
+use engram::readiness::*;
+#[cfg(test)]
+use engram::remote_verification::CausalTestCompletionRecovery;
+#[cfg(test)]
+use engram::session_obligations::*;
+#[cfg(test)]
+use engram::source::*;
+use engram::source::{get_session_source_owner, name_engram_source_root};
+#[cfg(test)]
+use engram::turn_checks::*;
+#[cfg(test)]
+use engram::unadmitted::*;
+use engram::unadmitted::{
     get_closing_job_counts, get_runtime_observation_counts, get_runtime_observation_predecessor,
 };
+#[cfg(test)]
+use engram::verification_record::*;
 #[cfg(test)]
 #[path = "tests/engram_closing_job_counts.rs"]
 mod closing_job_counts_tests;
 
-mod engram_turn_checks;
-#[cfg(test)]
-use engram_turn_checks::*;
-mod engram_check;
-#[cfg(test)]
-use engram_check::*;
-mod engram_declared_tests;
-#[cfg(test)]
-use engram_declared_tests::*;
-
-mod engram_readiness;
-use engram_readiness::*;
-mod engram_session_obligations;
-#[cfg(test)]
-use engram_session_obligations::*;
-mod engram_import;
-#[cfg(test)]
-use engram_import::*;
 mod prompt_queue;
 #[cfg(test)]
 use prompt_queue::*;
@@ -1154,22 +1156,12 @@ mod source_capture;
 #[cfg(test)]
 use source_capture::*;
 
-mod engram_named_root;
-#[cfg(test)]
-use engram_named_root::*;
-use engram_named_root::{
-    get_engram_root_journal_diagnostics, list_engram_named_roots, release_engram_named_root,
-    release_own_engram_named_root_route,
-};
 mod bounded_read;
 #[cfg(test)]
 use bounded_read::*;
 mod acceptance;
 use acceptance::*;
 use coordination::cli::*;
-mod engram_mcp_config;
-#[cfg(test)]
-use engram_mcp_config::*;
 mod work_visualizer;
 use work_visualizer::*;
 mod work_memories;
@@ -1178,13 +1170,6 @@ mod declared_run;
 #[cfg(test)]
 use declared_run::*;
 mod native_test_completion;
-
-mod engram_verification_record;
-#[cfg(test)]
-use engram_verification_record::*;
-mod engram_remote_verification;
-#[cfg(test)]
-use engram_remote_verification::CausalTestCompletionRecovery;
 
 mod session;
 #[cfg(test)]

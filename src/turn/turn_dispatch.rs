@@ -63,16 +63,16 @@ use crate::delegations::{
     reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
     worker_queued_followup_expanded_text,
 };
-use crate::engram_host_adapter::EngramControlWorkBinding;
-use crate::engram_mcp_config::{
+use crate::engram::host_adapter::EngramControlWorkBinding;
+use crate::engram::mcp_config::{
     EngramMcpRuntimeConfig, claude_runtime_needs_launch, engram_context_fence,
     engram_mcp_runtime_config_for_session_locked, is_local_root_claude_locked,
     session_is_acceptance_evaluator_child_locked, session_is_read_only_delegation_child_locked,
 };
-use crate::engram_named_root::mark_stale_other_claim_holders_unheld_locked;
-use crate::engram_source::finish_engram_named_root_selection_locked;
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_unadmitted::engram_opening_waits_for_predecessor;
+use crate::engram::named_root::mark_stale_other_claim_holders_unheld_locked;
+use crate::engram::source::finish_engram_named_root_selection_locked;
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::unadmitted::engram_opening_waits_for_predecessor;
 use crate::federation_executor::FederationExecutorLiveOwner;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 #[cfg(test)]
@@ -775,7 +775,7 @@ impl AppState {
             runtime_prompt
         };
         // A one-time host line about where the agent's turns on claimed work
-        // are measured (`engram_source/roots.rs`): after the context fence
+        // are measured (`engram/source/roots.rs`): after the context fence
         // when one is delivered, before the prompt. It is cleared only once the
         // runtime accepts this prompt, and only if it is still the line this
         // prompt carried (`acknowledge_engram_source_root_line_delivery`), so a

@@ -9,8 +9,8 @@
 // cancels or settles a run.
 
 use crate::declared_run::DeclaredRunExecution;
-use crate::engram_source::EngramSourceId;
-use crate::engram_verification_record::TestRunVerificationRecordView;
+use crate::engram::source::EngramSourceId;
+use crate::engram::verification_record::TestRunVerificationRecordView;
 use crate::federation_mailbox::mailbox_reference_handle;
 use crate::paths::normalize_user_facing_path;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
@@ -216,7 +216,7 @@ pub(crate) struct TestRunDetail {
     /// Only what results.json's `input` records (src/test_run/committed_input.rs).
     pub(crate) committed_input: Option<TestRunCommittedInput>,
     /// The run's Engram verification record as the host itself holds it
-    /// (src/engram_verification_record/view.rs), not the state file beside the run.
+    /// (src/engram/verification_record/view.rs), not the state file beside the run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) verification_record: Option<TestRunVerificationRecordView>,
 }
@@ -2486,7 +2486,7 @@ impl AppState {
                     }
                     // A carried gate's terminal record is read as soon as the
                     // tick finds it, so its digest is the first terminal read
-                    // (`engram_turn_checks/carried.rs`).
+                    // (`engram/turn_checks/carried.rs`).
                     state.engram_host().test_run_tick();
                     std::thread::sleep(TEST_RUN_TICK);
                 }

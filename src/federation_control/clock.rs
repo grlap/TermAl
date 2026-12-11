@@ -1,7 +1,7 @@
 // Owns monotonic control deadlines and an explicit fixture clock.
 // Does not change persistence, RPC limits or global Tokio time. New federation timing boundary.
 
-use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramBudgetClock;
 use anyhow::Result;
 #[cfg(test)]
 use std::sync::Arc;

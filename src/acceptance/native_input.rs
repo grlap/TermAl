@@ -8,8 +8,8 @@ use crate::acceptance::committed_input::{
     AcceptanceRegisteredInputOutcome, acceptance_committed_input_read_results,
     acceptance_committed_input_run_outcome, acceptance_committed_input_run_start,
 };
-use crate::engram_source::EngramSourceId;
-use crate::engram_verification_record::{
+use crate::engram::source::EngramSourceId;
+use crate::engram::verification_record::{
     EngramVerificationRecordRunOutcome, engram_verification_record_body,
     engram_verification_record_results_are_terminal,
 };

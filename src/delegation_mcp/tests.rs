@@ -22,9 +22,9 @@ use crate::delegation_mcp::{
     termal_delegation_mcp_codex_tool_timeout,
 };
 use crate::delegations::delegation_state_summary_from_record;
-use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
-use crate::engram_source::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
-use crate::engram_source::{ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET};
+use crate::engram::host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
+use crate::engram::source::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
+use crate::engram::source::{ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET};
 use crate::federation_registry::FederationHostIdentity;
 use crate::mailbox_relay::{MailboxRelayHome, MailboxRelayLocator};
 use crate::mailboxes::mailbox_sqlite_write_error;

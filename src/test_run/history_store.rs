@@ -7,7 +7,7 @@
 // buckets yield candidates in the maps' own key order. Does not own matching
 // predicates, persistence, publication or compaction policy. New file, not split
 // from another.
-use crate::engram_host_adapter::EngramAuthorityStoreKey;
+use crate::engram::host_adapter::EngramAuthorityStoreKey;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
 use crate::test_run::causal_completion::{TestRunCausalKey, test_run_causal_key};
 use crate::test_run::compaction::TestRunCompacted;

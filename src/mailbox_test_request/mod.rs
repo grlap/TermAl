@@ -8,8 +8,8 @@
 // - settlement: the host-private settlement on the original send row.
 // The wire and durable-record tests of the shapes are in tests.rs.
 
-use crate::engram_host_adapter::EngramControlWorkBinding;
-use crate::engram_verification_record::{
+use crate::engram::host_adapter::EngramControlWorkBinding;
+use crate::engram::verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordRootState,
 };
 use crate::mailbox_relay::{MailboxRelayPrincipal, mailbox_relay_uuid};

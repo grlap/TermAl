@@ -2,7 +2,7 @@
 // and where, its output and its status — and finishing the call's
 // command card from a terminal update. New file, split from acp.rs.
 
-use crate::engram_check::EngramCommandExit;
+use crate::engram::check::EngramCommandExit;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::session::AcpAgent;
 use crate::wire::CommandStatus;

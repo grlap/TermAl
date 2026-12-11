@@ -2,7 +2,7 @@
 // Does not mutate enrollment, start satellite hosts or expose local APIs.
 // New composition, started from run_server in src/main.rs; not an executor-proxy refactor.
 
-use crate::engram_remote_verification::CausalTestCompletionRecovery;
+use crate::engram::remote_verification::CausalTestCompletionRecovery;
 use crate::federation_diagnostics::FederationWorkerReporter;
 use crate::federation_executor::{
     FederationExecutorActivationWorker, FederationExecutorRecovery,

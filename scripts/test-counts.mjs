@@ -10,7 +10,7 @@
 // its summary line. A direct `cargo test` skips scripts/test-rust.sh, so on a
 // many-core host it runs far more threads than a gate (docs/test.md).
 // Does not own: running the stage, the run records, or the host's credit rule
-// (src/engram_check/launcher_stages.rs). Recognises libtest and complete
+// (src/engram/check/launcher_stages.rs). Recognises libtest and complete
 // native Node TAP/spec totals only; incomplete or ambiguous Node totals earn
 // no counts.
 

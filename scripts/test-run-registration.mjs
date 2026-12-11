@@ -15,7 +15,7 @@ const contract = "termal-durable-test-run-registration";
 const version = 1;
 const errorPrefix = "registration error:";
 // The host's typed 503 for a project Engram store in repair
-// (src/engram_host_adapter/store_transient.rs). Nothing was recorded, so the unchanged
+// (src/engram/host_adapter/store_transient.rs). Nothing was recorded, so the unchanged
 // request is sent again after a printed wait, within this overall bound.
 const storeTransientCode = "engram_store_transient";
 export const storeTransientWaitMs = 15 * 60_000;

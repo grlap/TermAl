@@ -1521,7 +1521,7 @@ fn kill_session_reaps_a_live_control_child_without_project_configuration() {
 
 /// Every spawn or respawn of a session's control child starts a new
 /// connection generation, and no live child reads as none: capabilities read
-/// under one child never stand for another (src/engram_host_adapter/capabilities.rs).
+/// under one child never stand for another (src/engram/host_adapter/capabilities.rs).
 #[test]
 fn real_process_respawn_starts_a_new_connection_generation() {
     let temp_root = TestTempRoot::create("engram-control-generation");

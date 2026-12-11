@@ -1,5 +1,5 @@
 // Owns the operator-run checks of carried background gates
-// (src/engram_turn_checks/carried.rs) against a real Engram binary and a
+// (src/engram/turn_checks/carried.rs) against a real Engram binary and a
 // disposable store: a background full gate launched in one turn and
 // retained as exact launch/artifact custody without automatic verification;
 // a holder's write preserves its refusal cause and likewise earns no credit. Does not own the

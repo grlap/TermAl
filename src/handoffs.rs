@@ -14,7 +14,7 @@
 // queued_prompt_durability.rs.
 
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::engram_host_adapter::{EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex};
+use crate::engram::host_adapter::{EngramControlWorkBinding, EngramExecutionOutcome, sha256_hex};
 use crate::messages::cached_message_index_on_record;
 use crate::output::encoding::Json;
 use crate::persist::{

@@ -3,7 +3,7 @@
 // exercise the consumer, not a live Engram admission or verification credit.
 // Native facts come through the real registration/provider settlement owner.
 use super::*;
-use crate::engram_remote_verification::{Association, IntendedUse, Purpose, Reason, Request};
+use crate::engram::remote_verification::{Association, IntendedUse, Purpose, Reason, Request};
 
 #[test]
 fn sealed_producer_bounds_refuse_original_facts_without_truncation_or_coercion() {

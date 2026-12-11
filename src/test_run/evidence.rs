@@ -3,11 +3,11 @@
 // Does not mint verification, infer credit from process exits or artifacts,
 // poll tracker work, or authorize restarting TermAl.
 
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramExecutionObservationInput,
     EngramExecutionOutcome, EngramExecutionSourceBasis,
 };
-use crate::engram_named_root::EngramNamedRootReadResponse;
+use crate::engram::named_root::EngramNamedRootReadResponse;
 use crate::state::{AppState, StateInner};
 use crate::test_run::history_store::TestRunLifecycleKey;
 #[cfg(test)]

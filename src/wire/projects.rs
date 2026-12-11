@@ -3,7 +3,7 @@
 // and pick-root payloads. Does not own a project's Engram settings request
 // (settings.rs). New file, split from wire.rs.
 
-use crate::engram_host_adapter::EngramProjectSettings;
+use crate::engram::host_adapter::EngramProjectSettings;
 use crate::project_environment::ProjectEnvironment;
 use crate::turns::{LOCAL_REMOTE_ID, default_local_remote_id};
 use crate::wire::state::StateResponse;

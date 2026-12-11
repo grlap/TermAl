@@ -10,8 +10,8 @@
 // which `decode_response` calls with the ordinary timeout) and the
 // safe-replay POST within a budget (`post_json_with_safe_replay_within`).
 // Does not own the server budgets these cover (`pinned_git_read.rs`,
-// `engram_source/roots.rs`, `acceptance/evaluation_api.rs`,
-// `engram_host_adapter/work_session.rs`, the Codex child lifecycle constants), the tools
+// `engram/source/roots.rs`, `acceptance/evaluation_api.rs`,
+// `engram/host_adapter/work_session.rs`, the Codex child lifecycle constants), the tools
 // that make these calls (the module's tool handlers and `source_root.rs`),
 // the bridge's ordinary request wrappers
 // and its replay classification and backoff, or the Codex config the tool
@@ -36,12 +36,12 @@ use crate::delegation_mcp::{
     TermalDelegationApiError, TermalDelegationMcpBridge, TermalDelegationResponseError,
     TermalDelegationTransportError,
 };
-use crate::engram_host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
-use crate::engram_named_root::{
+use crate::engram::host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
+use crate::engram::named_root::{
     ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_FLIGHT_WAIT,
     ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET,
 };
-use crate::engram_source::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
+use crate::engram::source::ENGRAM_SOURCE_ROOT_NAMING_BUDGET;
 use crate::federation_mailbox::FEDERATION_MAILBOX_UNKNOWN_OUTCOME;
 use crate::output::encoding::output_limit_details;
 use crate::pinned_git_read::SOURCE_READ_TIMEOUT;

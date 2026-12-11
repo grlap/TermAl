@@ -7,7 +7,7 @@ use crate::acceptance::evaluation_api::{
     ACCEPTANCE_EVALUATION_POLICY_READ_TIMEOUT, run_acceptance_evaluation_read,
 };
 use crate::api::{api_json_rejection, run_blocking_api};
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramCliOutput, EngramConnectionConfig, EngramTransportError, engram_cli_command_never_ran,
     is_engram_record_id, run_engram_cli_command,
 };

@@ -10,8 +10,8 @@ use crate::codex::owned_server::OwnedCodexServerRegistry;
 use crate::codex::{CodexAccountControl, CodexTokenUsageDiagnostics};
 use crate::coordination::board::CoordinationBoardStore;
 #[cfg(test)]
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::federation_runtime::FederationPeerHandles;
 use crate::host;

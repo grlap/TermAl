@@ -2,7 +2,7 @@
 // Does not own transport, credentials, onboarding probes or scheduling policy.
 // New foundation; durable writes reuse the existing state persist worker.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_entrypoints::FederationBindingInstallIntent;
 use crate::federation_mailbox::{FederationMailboxParticipant, FederationMailboxReference};
 use crate::federation_onboarding::FederationOnboardingData;

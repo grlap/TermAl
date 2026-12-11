@@ -40,7 +40,7 @@
 
 use crate::acp::GEMINI_MODEL_REFRESH_TIMEOUT;
 use crate::delegations::{DelegationWaitRefresh, refresh_delegation_waits_locked};
-use crate::engram_source::{
+use crate::engram::source::{
     SOURCE_OBSERVATION_DELETE_RETAINED, retain_source_observation_removal_locked,
     source_observation_removal_blocker, source_observation_removal_set,
 };

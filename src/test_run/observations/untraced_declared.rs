@@ -4,12 +4,12 @@
 
 use super::test_run_runtime_identity;
 use crate::claude::{ClaudeWorkOrigin, EngramObservationProvenance};
-use crate::engram_check::EngramCommandExit;
-use crate::engram_declared_tests::{
+use crate::engram::check::EngramCommandExit;
+use crate::engram::declared_tests::{
     EngramTrxVerdict, engram_declared_outcome, engram_declared_result,
 };
-use crate::engram_declared_tests::{engram_declared_candidate, engram_declared_words};
-use crate::engram_host_adapter::{EngramExecutionOutcome, sha256_hex};
+use crate::engram::declared_tests::{engram_declared_candidate, engram_declared_words};
+use crate::engram::host_adapter::{EngramExecutionOutcome, sha256_hex};
 use crate::state::AppState;
 use crate::test_run::test_run_path_key;
 

@@ -36,7 +36,7 @@
 // committed delivery is rolled back.
 //
 // Does not own: preparing the context page or its generation
-// (`engram_mcp_config.rs`), the routing and replay barrier of the callback
+// (`engram/mcp_config.rs`), the routing and replay barrier of the callback
 // frame (`frame_router.rs`), the compaction's refresh request
 // (`frame_application.rs`), or writing the answer (`spawn.rs`).
 //
@@ -50,8 +50,8 @@
 
 use crate::claude::frame_application::ClaudeRuntimeContext;
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
-use crate::engram_host_adapter::ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
-use crate::engram_mcp_config::{EngramCompactHookTicket, engram_context_fence};
+use crate::engram::host_adapter::ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
+use crate::engram::mcp_config::{EngramCompactHookTicket, engram_context_fence};
 use crate::runtime::ClaudeRuntimeCommand;
 use crate::session::RuntimeToken;
 use crate::state::AppState;

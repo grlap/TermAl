@@ -311,7 +311,7 @@ returns, and `allow_always` is never chosen.
   acceptance-evaluation tool.
 - **Engram reads.** When the host admits tracker reads for this child, exact
   `mcp__engram__<word>` calls use the same read-only list and argument rules as
-  Claude (`engram_mcp_config.rs`): `next` with `peek: true`, `ls`, `search`,
+  Claude (`engram/mcp_config.rs`): `next` with `peek: true`, `ls`, `search`,
   `show` and `memories` without a context generation. The summary must name
   the exact tool, and the complete streamed arguments must pass the checks
   above. Unknown arguments and all writing words stay refused. The host must

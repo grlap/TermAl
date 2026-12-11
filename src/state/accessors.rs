@@ -37,7 +37,7 @@ use crate::delegation_mcp::delegation_child_requires_structured_review_result;
 use crate::delegations::delegation_state_summary_from_record;
 #[cfg(test)]
 use crate::delegations::delegation_summary_from_record;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 #[cfg(test)]
 use crate::gemini::GeminiReasoning;
 use crate::messages::session_message_count;

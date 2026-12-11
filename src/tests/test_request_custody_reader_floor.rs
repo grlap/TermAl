@@ -7,7 +7,7 @@ use crate::coordination::persist::{
     ensure_sqlite_coordination_schema, validate_coordination_schema_version,
     validate_current_coordination_schema,
 };
-use crate::engram_import::EngramImportReconciliationJournal;
+use crate::engram::import::EngramImportReconciliationJournal;
 use crate::federation_delivery::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
 use crate::federation_executor::FEDERATION_EXECUTOR_OUTCOMES_SCHEMA_SQL;
 use crate::federation_executor::FEDERATION_EXECUTOR_SCHEMA_SQL;

@@ -1,7 +1,7 @@
 // Bounded, stateless locators for operator journal pages. A cursor never grants
 // authority or retains a database snapshot between requests.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_registry::FederationRole;
 use crate::output::encoding::Json;
 use axum::http::StatusCode;

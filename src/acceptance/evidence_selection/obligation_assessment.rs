@@ -29,7 +29,7 @@ use crate::acceptance::evaluation::{
     render_acceptance_evaluator_brief_with_index_detail,
     render_same_session_acceptance_brief_with_index_detail,
 };
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramConnectionConfig, EngramTransportError, EngramTransportErrorKind,
 };
 use anyhow::Result;

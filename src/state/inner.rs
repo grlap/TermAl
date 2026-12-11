@@ -19,26 +19,26 @@ use crate::delegations::{
     DelegationInventoryState, FollowupAdmissionReservation, ReviewPacketRetentionFailure,
 };
 #[cfg(test)]
-use crate::engram_declared_tests::EngramDeclaredBinding;
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::{
+use crate::engram::declared_tests::EngramDeclaredBinding;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramHostAdapter, EngramRetiredWorkAuthorityGrant,
 };
-use crate::engram_import::EngramImportReconciliationState;
-use crate::engram_named_root::EngramRetainedRunReads;
-use crate::engram_named_root::{
+use crate::engram::import::EngramImportReconciliationState;
+use crate::engram::named_root::EngramRetainedRunReads;
+use crate::engram::named_root::{
     EngramNamedRootJournal, EngramNamedRootReleaseAudit, EngramRootReclamationSchedule,
     EngramWorkNamingHistory,
 };
-use crate::engram_session_obligations::EngramSessionObligationLedger;
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 #[cfg(test)]
-use crate::engram_source::EngramBasisPlace;
+use crate::engram::source::EngramBasisPlace;
 #[cfg(test)]
-use crate::engram_source::EngramSourceCapture;
+use crate::engram::source::EngramSourceCapture;
 #[cfg(test)]
-use crate::engram_source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
-use crate::engram_source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
-use crate::engram_verification_record::EngramVerificationRecordLook;
+use crate::engram::source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
+use crate::engram::source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
+use crate::engram::verification_record::EngramVerificationRecordLook;
 use crate::federation_diagnostics::{
     FederationAttestationObservation, FederationDurabilityDiagnostics,
 };
@@ -129,7 +129,7 @@ pub(crate) struct StateInner {
     /// Read only through `StateInner::engram_budget_clock_snapshot`.
     pub(crate) engram_budget_clock: EngramBudgetClock,
     /// Whether a fixture chose this state's clock (a scripted clock, or Real
-    /// on purpose); a later choice keeps it (`engram_host_adapter/budget.rs`).
+    /// on purpose); a later choice keeps it (`engram/host_adapter/budget.rs`).
     #[cfg(test)]
     pub(crate) engram_budget_clock_selected: bool,
     /// Snapshots taken of the clock, so a fixture that chooses one after a
@@ -185,7 +185,7 @@ pub(crate) struct StateInner {
     // Tracked so an unchanged journal is omitted from delta captures.
     pub(crate) engram_import_reconciliation: PersistTracked<EngramImportReconciliationState>,
     /// The source roots agents named for claimed Engram work
-    /// (`engram_source/roots.rs`), persisted so a restart keeps them.
+    /// (`engram/source/roots.rs`), persisted so a restart keeps them.
     pub(crate) engram_work_source_roots: PersistTracked<Vec<EngramWorkSourceRoot>>,
     pub(crate) engram_named_root_journal: PersistTracked<Vec<EngramNamedRootJournal>>,
     /// Per-fixture capacity for bounded lifecycle witnesses; never persisted.
@@ -193,13 +193,13 @@ pub(crate) struct StateInner {
     pub(crate) test_engram_named_root_journal_limit: Option<usize>,
     pub(crate) engram_work_naming_history: PersistTracked<Vec<EngramWorkNamingHistory>>,
     /// The operator releases of retained named roots, newest last
-    /// (`engram_named_root/release.rs`), persisted as their audit.
+    /// (`engram/named_root/release.rs`), persisted as their audit.
     pub(crate) engram_named_root_release_audit: PersistTracked<Vec<EngramNamedRootReleaseAudit>>,
     pub(crate) engram_source_sightings: PersistTracked<Vec<EngramSourceSightingOwner>>,
     pub(crate) engram_root_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     pub(crate) engram_authority_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     /// Bounded background reads of retained runs at startup and turn
-    /// opening (`engram_named_root/retained_runs.rs`). Not persisted.
+    /// opening (`engram/named_root/retained_runs.rs`). Not persisted.
     pub(crate) engram_retained_run_reads: EngramRetainedRunReads,
     pub(crate) engram_root_reclamation: EngramRootReclamationSchedule,
     /// The generation the last new source-root name got; the next is one

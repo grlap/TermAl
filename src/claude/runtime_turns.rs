@@ -15,7 +15,7 @@
 // Does not own: deciding which turn a frame belongs to
 // (`turn_ownership.rs`), the stdout reader loop (`spawn.rs`),
 // the ordinary finish/error paths it calls (`turn_lifecycle.rs`), or Engram
-// observation reporting (`engram_unadmitted/`), which retains adopted
+// observation reporting (`engram/unadmitted/`), which retains adopted
 // traces independently of this diagnostic ring. No retroactive turn
 // evaluation or begin is made here.
 //
@@ -26,12 +26,12 @@ use crate::claude::turn_ownership::{
     ClaudeFrameOwnership, ClaudeResultOwner, ClaudeTurnOwnership, ClaudeUnownedCause,
     lock_claude_turn_ownership,
 };
-use crate::engram_source::{
+use crate::engram::source::{
     EngramObservedTurnOutcome, apply_engram_named_root_selection_locked,
     finish_engram_named_root_selection_locked,
 };
-use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
-use crate::engram_unadmitted::{
+use crate::engram::turn_checks::{EngramHost, EngramRecorderObservation};
+use crate::engram::unadmitted::{
     EngramRuntimeClosingScope, adopt_runtime_observation, ordinary_runtime_observation_enabled,
     runtime_observation_opening_root,
 };

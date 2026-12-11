@@ -3,7 +3,7 @@
 // existing uncertainty and require separate positive settlement evidence.
 
 use crate::api::run_blocking_api;
-use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramBudgetClock;
 use crate::federation_delivery::retry_retained_federation_intent;
 use crate::federation_registry::FederationRole;
 use crate::federation_rpc::federation_transport_unavailable;

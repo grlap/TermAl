@@ -36,7 +36,7 @@ use crate::codex::bin::{
 };
 use crate::codex::events::record_completed_codex_agent_message;
 use crate::codex::validation::validate_codex_mcp_elicitation_form_content;
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::turn_checks::EngramHost;
 use crate::recorders::{CodexTurnRecorder, TurnRecorder};
 use crate::runtime::{
     CodexApprovalKind, CodexPendingAppRequest, CodexPendingApproval, CodexPendingMcpElicitation,

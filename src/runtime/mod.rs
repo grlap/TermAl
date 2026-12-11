@@ -24,7 +24,7 @@ use crate::codex::{
     DeferredCodexTerminal, SharedCodexTerminalIdentity, SharedCodexTurnStartedWatchdogConfig,
     spawn_shared_codex_completed_turn_cleanup_worker,
 };
-use crate::engram_source::EngramOpeningPrompt;
+use crate::engram::source::EngramOpeningPrompt;
 use crate::federation_executor::FederationExecutorHandoffIdentity;
 use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
 use crate::kimi::KimiReadOnlyObservations;

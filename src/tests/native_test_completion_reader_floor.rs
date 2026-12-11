@@ -1,8 +1,8 @@
 // Disposable MAIN-store migrations through the actual admission/writer owners.
 // No live store, provider execution, verification credit or older binary runs.
 use super::*;
-use crate::engram_host_adapter::sha256_hex;
-use crate::engram_import::{
+use crate::engram::host_adapter::sha256_hex;
+use crate::engram::import::{
     ENGRAM_IMPORT_RECONCILIATION_RECORD_VERSION, EngramImportFencePhase, EngramImportLocalFence,
     EngramImportReconciliationRecord, EngramImportReconciliationScope,
     EngramImportReconciliationState,

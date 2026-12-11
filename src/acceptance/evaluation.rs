@@ -24,12 +24,12 @@ use crate::acceptance::evidence_selection::{
 };
 use crate::acceptance::source::AcceptanceSourceBasis;
 use crate::delegations::{MAX_DELEGATION_CWD_CHARS, MAX_DELEGATION_PROMPT_BYTES, truncate_chars};
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramCliOutput, EngramConnectionConfig, EngramTransportError,
     is_lowercase_hex, is_lowercase_sha256,
 };
-use crate::engram_named_root::EngramWorkNamingToken;
-use crate::engram_source::{
+use crate::engram::named_root::EngramWorkNamingToken;
+use crate::engram::source::{
     ACCEPTANCE_EVALUATION_AUTHORITY_IN_FLIGHT, ACCEPTANCE_EVALUATION_IN_FLIGHT_RETRIES,
     AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, EngramSourceId,
 };

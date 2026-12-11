@@ -70,7 +70,7 @@ use crate::api::{
     WorkspaceFileChangeEvent, WorkspaceFilesChangedEvent, workspace_files_covering_invalidation,
 };
 use crate::capture_lifetime::CaptureLifetime;
-use crate::engram_unadmitted::EngramRuntimeObservationLifetime;
+use crate::engram::unadmitted::EngramRuntimeObservationLifetime;
 use crate::federation_executor::FederationExecutorWakeSignal;
 use crate::output::encoding::{encode_sse_json, observe_output_limit};
 use crate::persist::{

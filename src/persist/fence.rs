@@ -8,13 +8,13 @@ delegation admission, provider delivery, SQL schema, or HTTP response policy.
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::app_boot::PersistWorkerWaitOutcome;
 use crate::declared_run::DeclaredRunReservation;
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_named_root::EngramAuthorityImage;
-use crate::engram_named_root::{
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::named_root::EngramAuthorityImage;
+use crate::engram::named_root::{
     EngramNamedRootReleaseAudit, engram_named_root_release_audit_recorded,
     engram_named_root_release_in_metadata, engram_named_root_release_selection_cleared,
 };
-use crate::engram_source::{EngramSourceSightingOwner, source_observation_removal_content};
+use crate::engram::source::{EngramSourceSightingOwner, source_observation_removal_content};
 use crate::federation_entrypoints::FederationBindingsFence;
 use crate::federation_executor::FederationExecutorOperation;
 use crate::gemini::GeminiConversationState;
@@ -109,7 +109,7 @@ pub(crate) enum PersistFenceTarget {
     EngramWorkAuthority(Box<EngramAuthorityImage>),
     /// An operator release of a retained named root: its audit record and
     /// the removal of its selection, both in the committed metadata
-    /// (`engram_named_root/release.rs`).
+    /// (`engram/named_root/release.rs`).
     EngramNamedRootRelease(Box<EngramNamedRootReleaseAudit>),
     EngramObservation {
         session_id: String,

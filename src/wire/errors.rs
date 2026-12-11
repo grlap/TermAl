@@ -4,7 +4,7 @@
 // payload. New file, split from wire.rs.
 
 use crate::delegations::truncate_chars;
-use crate::engram_host_adapter::ENGRAM_STORE_TRANSIENT_API_CODE;
+use crate::engram::host_adapter::ENGRAM_STORE_TRANSIENT_API_CODE;
 use crate::mailbox_relay::{
     NATIVE_MAILBOX_HOME_ASSOCIATION_MISSING_CODE, UNKNOWN_NATIVE_MAILBOX_LOCATOR_CODE,
 };

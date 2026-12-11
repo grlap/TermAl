@@ -2,7 +2,7 @@
 // agent sees and the handler that forwards a call to
 // `POST /api/sessions/{id}/engram-source-root`. Owns only the tool's text and
 // argument shaping. Does not own naming itself, its validation or its budget
-// (`engram_source/roots.rs`), the allowance the bridge waits the request out
+// (`engram/source/roots.rs`), the allowance the bridge waits the request out
 // for (`timeouts.rs`), or the bridge's dispatch, caller
 // classification and tool list (the module's other files, which call both
 // functions here). Split out of `delegation_mcp.rs`, which was already past
@@ -15,7 +15,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 impl TermalDelegationMcpBridge {
-    /// `termal_name_source_root` (engram_source/roots.rs): names, or with no
+    /// `termal_name_source_root` (engram/source/roots.rs): names, or with no
     /// `path` clears, the source root of a work this session holds a claim on.
     pub(crate) fn tool_name_source_root(&self, arguments: Value) -> Result<Value> {
         // Refuse before shaping the body: dropping a misspelled `path`
@@ -58,7 +58,7 @@ impl TermalDelegationMcpBridge {
     }
 }
 
-/// `termal_name_source_root` (engram_source/roots.rs).
+/// `termal_name_source_root` (engram/source/roots.rs).
 pub(crate) fn source_root_tool_definition() -> Value {
     json!({
         "name": "termal_name_source_root",

@@ -1,8 +1,8 @@
 // Durable, explicitly federation-owned mailbox locators. These are not
 // SessionRecords and can never acquire a legacy remote executor configuration.
 
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_link::{FEDERATION_PROTOCOL_VERSION, FederationLinkLease};
 use crate::federation_mailbox::bridge::mailbox_reference_handle;
 use crate::federation_mailbox::identity::federation_mailbox_central_locked;

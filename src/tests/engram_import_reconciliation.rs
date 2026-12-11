@@ -1,5 +1,5 @@
 // Owns the strict codec and recording-rule witnesses of the host
-// import-reconciliation journal (engram_import/reconciliation.rs). Does not
+// import-reconciliation journal (engram/import/reconciliation.rs). Does not
 // cover its persistence, lazy activation, restore or any active path.
 use super::*;
 

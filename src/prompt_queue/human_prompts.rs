@@ -9,15 +9,15 @@ use crate::delegations::{
     reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
     worker_queued_followup_expanded_text,
 };
-use crate::engram_host_adapter::engram_project_for_session_locked;
-use crate::engram_mcp_config::{
+use crate::engram::host_adapter::engram_project_for_session_locked;
+use crate::engram::mcp_config::{
     claude_runtime_needs_launch, engram_mcp_runtime_config_for_session_locked,
     is_local_root_claude_locked, session_is_acceptance_evaluator_child_locked,
     session_is_read_only_delegation_child_locked,
 };
-use crate::engram_source::finish_engram_named_root_selection_locked;
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_unadmitted::{
+use crate::engram::source::finish_engram_named_root_selection_locked;
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::unadmitted::{
     ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_refuses_explicit_start,
     engram_opening_waits_for_predecessor,
 };

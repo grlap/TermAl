@@ -7,18 +7,18 @@
 
 use super::acceptance_named_root_turn_pending_locked;
 use crate::acceptance::evaluation::AcceptanceEvaluationTask;
-use crate::engram_host_adapter::EngramHeldClaim;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::EngramHeldClaim;
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
 };
-use crate::engram_named_root::engram_authority_work_unresolved_reason;
-use crate::engram_named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
-use crate::engram_source::{
+use crate::engram::named_root::engram_authority_work_unresolved_reason;
+use crate::engram::named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
+use crate::engram::source::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
     engram_named_root_selection_applicable_locked, engram_source_root_display,
     engram_work_source_root_for_claim,
 };
-use crate::engram_unadmitted::ordinary_runtime_observation_enabled;
+use crate::engram::unadmitted::ordinary_runtime_observation_enabled;
 use crate::messages::push_message_on_record;
 use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::{

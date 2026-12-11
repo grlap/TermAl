@@ -1,7 +1,7 @@
 // Owns bounded authenticated mailbox error classification and correlation.
 // No remote prose acquires retry authority; transport verification comes first.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_mailbox::protocol::{FederationMailboxOperation, FederationMailboxRequest};
 use crate::federation_mailbox::reads::{
     federation_mailbox_read_expired, federation_mailbox_read_not_found,

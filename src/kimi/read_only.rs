@@ -12,7 +12,7 @@
 // (claude/turn_processing.rs, `claude_bash_command_is_read_only`, reused
 // unchanged),
 // control-plane authority (delegations/read_only_gate.rs), tracker read
-// policy (engram_mcp_config.rs), or Kimi's effective-mode ACK (mod.rs),
+// policy (engram/mcp_config.rs), or Kimi's effective-mode ACK (mod.rs),
 // always `default` for a read-only child.
 //
 // New module, not split from another file. Contract and evidence:
@@ -37,7 +37,7 @@ use crate::delegations::{
     DELEGATION_REVIEW_RESULT_SCHEMA_VERSION, delegation_control_plane_capability_allowed_locked,
     read_only_session_delegation_block_locked,
 };
-use crate::engram_mcp_config::{
+use crate::engram::mcp_config::{
     engram_mcp_tool_call_only_reads, engram_mcp_tool_word,
     read_only_child_tracker_reads_allowed_locked,
 };

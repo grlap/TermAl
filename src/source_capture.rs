@@ -2,9 +2,9 @@
 // Source identity itself is supplied by the configured Engram owner.
 
 use crate::capture_lifetime::CaptureLifetime;
-use crate::engram_host_adapter::receive_engram_call;
+use crate::engram::host_adapter::receive_engram_call;
 #[cfg(test)]
-use crate::engram_source::SourceTestClock;
+use crate::engram::source::SourceTestClock;
 use std::sync::Arc;
 use std::time::Duration;
 

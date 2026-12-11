@@ -3,7 +3,7 @@
 // New routing beside mailboxes.rs; the bridge/CLI still use their own host.
 
 use crate::api::run_blocking_api;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_delivery::FederationDeliveryCapability;
 use crate::federation_link::{FederationLinkLease, federation_stale_link};
 use crate::federation_mailbox::alias::FederationMailboxAliasBasis;

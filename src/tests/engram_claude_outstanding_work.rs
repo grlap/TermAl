@@ -871,7 +871,7 @@ fn a_replaced_runtimes_buffered_result_is_not_successor_work_but_its_new_command
     // command is now outstanding work of a runtime that can never report its
     // end, overlapping the live trace and making its sources uncertain, as any
     // the session's own outstanding work, when the result's end reconciles
-    // the session's records with it (`engram_turn_checks/claude_interference.rs`).
+    // the session's records with it (`engram/turn_checks/claude_interference.rs`).
     reader.feed(root_bash_result("old-command", "done"));
     turn.record(|record| {
         assert!(source_uncertain(record));

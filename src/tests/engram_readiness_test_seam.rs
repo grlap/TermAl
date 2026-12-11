@@ -1,4 +1,4 @@
-// Tests of the readiness test seam (src/engram_readiness/test_seam.rs): the
+// Tests of the readiness test seam (src/engram/readiness/test_seam.rs): the
 // staged receipt is the one the control fixture prints, a staged home is
 // answered without a process, and an expired launch fails readiness with the
 // budget it enforced, so the tests that hold both hooks are not passing on a

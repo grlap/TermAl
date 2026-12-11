@@ -11,18 +11,18 @@ use crate::codex::terminal_ownership::{
     CODEX_DEFERRED_TERMINAL_BYTES, CODEX_DEFERRED_TERMINAL_LIMIT,
     apply_owned_shared_codex_notification,
 };
-use crate::engram_check::{
+use crate::engram::check::{
     EngramCheckCommand, EngramCommandExit, engram_command_directories,
     engram_launcher_observation_worktree, engram_network_path, engram_observed_focused_launch,
     engram_truncate_utf8,
 };
-use crate::engram_declared_tests::engram_declared_start;
-use crate::engram_host_adapter::sha256_hex;
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_turn_checks::{
+use crate::engram::declared_tests::engram_declared_start;
+use crate::engram::host_adapter::sha256_hex;
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::turn_checks::{
     ENGRAM_TURN_CHECK_LIMIT, EngramTurnCheck, engram_command_started_at,
 };
-use crate::engram_unadmitted::runtime_observation_check_owner;
+use crate::engram::unadmitted::runtime_observation_check_owner;
 use crate::messages::{insert_message_on_record, message_index_on_record};
 use crate::runtime::{CodexTurnState, SharedCodexSessionState, SharedCodexThreadMap};
 use crate::session::{RuntimeToken, SessionRuntime};

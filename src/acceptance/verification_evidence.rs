@@ -17,7 +17,7 @@ use crate::acceptance::evidence_selection::{
 use crate::acceptance::source::{
     ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, acceptance_verification_basis_agrees,
 };
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramControlRequest, EngramTransportError, EngramTransportErrorKind,
     is_engram_record_id, is_lowercase_sha256,
 };

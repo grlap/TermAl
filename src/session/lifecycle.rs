@@ -48,15 +48,15 @@ use crate::delegations::{
     reconcile_removed_followup_prompt_with_submission_locked, refresh_delegation_waits_locked,
     strip_parent_card_delta,
 };
-use crate::engram_host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
-use crate::engram_source::{
+use crate::engram::host_adapter::{EngramProjectSettings, engram_project_for_session_locked};
+use crate::engram::source::{
     EngramObservedTurnOutcome, SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED,
     SOURCE_OBSERVATION_DELETE_RETAINED, finish_engram_named_root_selection_locked,
     retain_source_observation_removal_locked, runtime_observation_terminal_removal_notice,
     source_observation_removal_blocker, source_observation_removal_set,
     source_observation_terminal_removal_notice,
 };
-use crate::engram_unadmitted::{
+use crate::engram::unadmitted::{
     ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL, engram_closing_focus_pending,
     engram_closing_focus_refuses_explicit_start,
 };

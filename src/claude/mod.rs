@@ -37,7 +37,7 @@
 // helpers shared across agents (src/turns.rs), the dispatch of a prompt's
 // turn (src/turn/turn_dispatch.rs), the ordinary finish and error paths
 // runtime_turns calls (src/turn/turn_lifecycle.rs), or the handlers that
-// act on a recorder observation (src/engram_turn_checks/lifecycle.rs).
+// act on a recorder observation (src/engram/turn_checks/lifecycle.rs).
 // Opening a turn no prompt owns and finalizing the turn a result ended, as
 // frame_router resolved it, are runtime_turns' own.
 //

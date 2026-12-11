@@ -5,9 +5,9 @@
 // later resumes that name each such record once it is settled, refused, or
 // left pending by the host's latest look.
 //
-// Does not own: sending or settling records (engram_verification_record/),
+// Does not own: sending or settling records (engram/verification_record/),
 // the settled-record line a session's next prompt carries
-// (engram_unadmitted/lifecycle/received_check_notice.rs), the first resume's verdicts and
+// (engram/unadmitted/lifecycle/received_check_notice.rs), the first resume's verdicts and
 // budgets (test_run/waits.rs), or the queue and dispatch of resumes.
 //
 // New file, a child module of test_run/waits.rs beside
@@ -20,7 +20,7 @@ use super::{
 use crate::delegations::{
     DELEGATION_WAIT_RESUME_TRUNCATED_MARKER, truncate_to_byte_limit_with_marker,
 };
-use crate::engram_verification_record::{
+use crate::engram::verification_record::{
     EngramVerificationRecordLook, EngramVerificationRecordPending, EngramVerificationRecordReceipt,
     EngramVerificationRecordRunOutcome, EngramVerificationRecordVerification,
     TestRunVerificationAck, engram_verification_record_registration_bound,

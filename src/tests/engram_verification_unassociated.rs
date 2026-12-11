@@ -1,7 +1,7 @@
 // Owns the witnesses that a held verification receipt no launch observation
 // can carry any longer becomes final as unassociated
 // (`engram_verification_record_unassociable_locked`,
-// src/engram_verification_record/settle.rs). Each one is driven through the
+// src/engram/verification_record/settle.rs). Each one is driven through the
 // registered committed-run fixture of its parent module
 // (engram_registered_launcher_closures.rs) and the production completion: a
 // launch row still open keeps the receipt held, and the outcome follows the

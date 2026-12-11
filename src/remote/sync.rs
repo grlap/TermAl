@@ -23,7 +23,7 @@ use crate::MessageSequence;
 use crate::SessionSequence;
 use crate::claude::ClaudeOutstandingWork;
 use crate::coordination::instructions::SessionRoleNoticeState;
-use crate::engram_host_adapter::EngramSessionState;
+use crate::engram::host_adapter::EngramSessionState;
 use crate::federation_mailbox::new_federation_native_creation_id;
 use crate::ids::LocalProjectId;
 use crate::ids::LocalSessionId;

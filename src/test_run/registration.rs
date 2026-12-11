@@ -6,18 +6,18 @@
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::api::{api_json_rejection, run_blocking_api};
 use crate::declared_run::{DeclaredRunReservation, DeclaredRunTerminal};
-use crate::engram_declared_tests::EngramDeclaredBinding;
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::{
+use crate::engram::declared_tests::EngramDeclaredBinding;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding, sha256_hex,
 };
-use crate::engram_source::{
+use crate::engram::source::{
     ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET, EngramSourceOwnerAuthority,
     EngramSourceOwnerPin, EngramSourcePhasePlan, SourceOwnerMetadataWire,
     engram_source_owner_authority_locked, engram_source_owner_registration_refusal,
     engram_source_owner_run, test_run_request_source_owner,
 };
-use crate::engram_verification_record::{
+use crate::engram::verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,
 };
 use crate::federation_registry::FederationHostIdentity;
@@ -164,7 +164,7 @@ pub(crate) struct TestRunRegistration {
     #[serde(default)]
     pub(crate) monitoring_interrupted_at: Option<String>,
     // What the host itself observed of the run's Engram verification record
-    // (src/engram_verification_record/progress.rs): the receipt it received and
+    // (src/engram/verification_record/progress.rs): the receipt it received and
     // checked, its settlement once durable, or a refusal. Written only by the
     // host under the state lock; the state file beside the run is an
     // informational mirror and never stands in for it.
@@ -176,7 +176,7 @@ pub(crate) struct TestRunRegistration {
     pub(crate) retired_check_disposition: Option<AcceptanceRetiredCheckReceipt>,
     // The Settled record's notice was put in the owning session's pending
     // lines, which live in memory only, and no accepted prompt has carried
-    // it yet; a load presents it again (src/engram_unadmitted/lifecycle/received_check_notice.rs).
+    // it yet; a load presents it again (src/engram/unadmitted/lifecycle/received_check_notice.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) settlement_notice_undelivered: bool,
 }

@@ -53,7 +53,7 @@
 // - causal_completion_notify: runner-side completion-ready notifications.
 //
 // Does not own: the launcher (scripts/test-launcher.mjs), or the sending
-// and settling of verification records (src/engram_verification_record/).
+// and settling of verification records (src/engram/verification_record/).
 //
 // The children were files in src/, named test_run_*.rs; index, disk and
 // routes were test_runs.rs, test_runs_disk.rs and test_runs_api.rs.

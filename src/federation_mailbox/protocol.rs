@@ -2,7 +2,7 @@
 // Does not authenticate channels or store mail and sender retry intents. New
 // domain protocol beside mailboxes.rs; standalone mailbox APIs stay unchanged.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_delivery::FederationDelivery;
 use crate::federation_mailbox::alias::FederationMailboxAliasBasis;
 use crate::federation_mailbox::reads::{

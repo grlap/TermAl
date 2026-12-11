@@ -13,8 +13,8 @@ use crate::acp::opencode_config::{acp_model_options, current_acp_config_option_v
 use crate::acp::tool_calls::{
     acp_tool_command, acp_tool_cwd, acp_tool_identity, finish_acp_tool_call,
 };
-use crate::engram_check::EngramCommandExit;
-use crate::engram_turn_checks::EngramHost;
+use crate::engram::check::EngramCommandExit;
+use crate::engram::turn_checks::EngramHost;
 use crate::recorders::{SessionRecorder, TurnRecorder};
 use crate::runtime::{AcpRuntimeCommand, AcpTurnState};
 use crate::session::AcpAgent;

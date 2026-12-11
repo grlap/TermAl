@@ -8,18 +8,18 @@ use crate::claude::{
     claude_observation_disposition,
 };
 use crate::declared_run::DeclaredRunReservation;
-use crate::engram_check::{
+use crate::engram::check::{
     EngramCheckCommand, EngramCommandExit, engram_check_worktree_from,
     engram_is_launch_only_focused_command, engram_launcher_observation_worktree,
     engram_observed_focused_launch,
 };
-use crate::engram_declared_tests::{EngramDeclaredBinding, engram_declared_start};
-use crate::engram_host_adapter::{
+use crate::engram::declared_tests::{EngramDeclaredBinding, engram_declared_start};
+use crate::engram::host_adapter::{
     EngramControlWorkBinding, engram_project_for_session_locked, sha256_hex,
 };
-use crate::engram_source::EngramWorkSourceRoot;
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_turn_checks::{
+use crate::engram::source::EngramWorkSourceRoot;
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::turn_checks::{
     EngramVerificationKind, collect_unassociated_launch_notices_locked,
 };
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};

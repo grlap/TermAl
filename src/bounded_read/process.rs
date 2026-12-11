@@ -15,10 +15,10 @@ use crate::capture_lifetime::{
     current_capture_cancellation, register_capture_child,
 };
 #[cfg(windows)]
-use crate::engram_host_adapter::ENGRAM_CALL_WARNING_AFTER;
+use crate::engram::host_adapter::ENGRAM_CALL_WARNING_AFTER;
 #[cfg(not(windows))]
-use crate::engram_host_adapter::engram_command;
-use crate::engram_host_adapter::warn_slow_engram_call;
+use crate::engram::host_adapter::engram_command;
+use crate::engram::host_adapter::warn_slow_engram_call;
 #[cfg(any(not(windows), test))]
 use crate::host;
 #[cfg(any(not(windows), test))]

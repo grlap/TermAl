@@ -2,7 +2,7 @@
 // Does not adopt standalone sessions, authenticate transport, or store messages.
 // New directory over M1's durable federation state and session placement.
 
-use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramBudgetClock;
 use crate::federation_mailbox::identity::{
     federation_mailbox_central_locked, federation_mailbox_participant_current_locked,
     federation_mailbox_remote_in_domain,

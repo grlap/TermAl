@@ -1,7 +1,7 @@
 // Copies process-local observations before acquiring the SQLite read guard.
 // Neither projection nor classification advances the producer's scan cache.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_executor::{
     FEDERATION_EXECUTOR_RESERVATION_WINDOW, FederationExecutorReservationCache,
     FederationExecutorReservationDomain, federation_executor_reservation_domain_locked,

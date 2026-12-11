@@ -128,7 +128,7 @@ fn a_test_command_is_recognised_through_one_shell_wrapper() {
         "npm install",
         "echo cargo test",
         // Only a full gate may be detached: it is carried as a launch
-        // (`engram_turn_checks/carried.rs`).
+        // (`engram/turn_checks/carried.rs`).
         "node scripts/test-launcher.mjs live --detach --notify session-1",
         // A focused launcher run executes whatever follows `--`.
         "node scripts/test-launcher.mjs focused -- true",

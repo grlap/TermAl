@@ -1,5 +1,5 @@
 // Owns the tests of which launcher stages are test stages
-// (src/engram_check/launcher_stages.rs): the rule by a request record's `kind`, or
+// (src/engram/check/launcher_stages.rs): the rule by a request record's `kind`, or
 // by TermAl's two names in a record without kinds; a foreground full gate
 // credited by its own request record, found from its summary's `results:`
 // line; and a carried run judged by the same rule, for Engram's nine-stage

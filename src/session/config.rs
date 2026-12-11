@@ -61,8 +61,8 @@ use crate::acp::{AcpConfigRefreshReply, GEMINI_MODEL_REFRESH_TIMEOUT, GeminiRefr
 use crate::claude::{claude_cli_model_arg, spawn_claude_runtime_with_environment};
 use crate::codex::owned_server::CodexServerOwnership;
 use crate::codex::spawn_codex_runtime_owned_by;
-use crate::engram_host_adapter::{engram_actor_context, engram_seat_id};
-use crate::engram_mcp_config::{
+use crate::engram::host_adapter::{engram_actor_context, engram_seat_id};
+use crate::engram::mcp_config::{
     engram_mcp_runtime_config_for_session_locked, session_is_acceptance_evaluator_child_locked,
     session_is_read_only_delegation_child_locked,
 };

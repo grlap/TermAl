@@ -25,31 +25,33 @@ use crate::codex::{CodexTerminalArchive, restore_codex_terminal_archive_barrier}
 use crate::cold_transcript::ColdTranscriptState;
 use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::delegations::DelegationInventoryState;
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::{
     EngramHostAdapter, EngramRetiredWorkAuthorityGrant, EngramSessionState,
 };
-use crate::engram_import::EngramImportReconciliationState;
-use crate::engram_named_root::{
+use crate::engram::import::EngramImportReconciliationState;
+use crate::engram::named_root::{
     EngramNamedRootEndReason, EngramNamedRootJournal, EngramNamedRootReleaseAudit,
     EngramNamedRootReleasePhase, EngramNamedRootReleaseRoute, EngramRootReclamationSchedule,
     EngramWorkNamingHistory, engram_queue_root_cleanup, engram_record_naming_history,
     engram_root_journal,
 };
-use crate::engram_named_root::{EngramRetainedRunReads, engram_run_retired};
-use crate::engram_session_obligations::{EngramCheckpointOperation, EngramSessionObligationLedger};
-use crate::engram_source::{
+use crate::engram::named_root::{EngramRetainedRunReads, engram_run_retired};
+use crate::engram::session_obligations::{
+    EngramCheckpointOperation, EngramSessionObligationLedger,
+};
+use crate::engram::source::{
     EngramSourceSightingOwner, EngramWorkSourceRoot, engram_end_orphaned_work_source_roots,
     source_observation_removal_blocker, source_observation_removal_set,
 };
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_turn_checks::engram_batch_member_lost_line;
-use crate::engram_turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
-use crate::engram_unadmitted::{
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::turn_checks::engram_batch_member_lost_line;
+use crate::engram::turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
+use crate::engram::unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
     EngramRuntimeObservedTurn,
 };
-use crate::engram_verification_record::{
+use crate::engram::verification_record::{
     ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, TestRunVerificationAck,
 };
 use crate::federation_diagnostics::FederationDurabilityDiagnostics;
@@ -901,7 +903,7 @@ impl PersistedState {
             engram_record_naming_history(&mut inner, &root.store, &root.work_id, root.generation);
         }
         // A work's source root whose naming session did not survive has
-        // nobody left who named it (`engram_source/roots.rs`). A session
+        // nobody left who named it (`engram/source/roots.rs`). A session
         // whose row was quarantined still exists: its row is kept, and it may
         // load again once repaired.
         let session_ids = inner
@@ -912,7 +914,7 @@ impl PersistedState {
             .collect::<HashSet<_>>();
         for root in &inner.engram_work_source_roots {
             // A retired run's journal was settled with it and stays settled
-            // (engram_named_root/retained_runs.rs); no cleanup reopens it.
+            // (engram/named_root/retained_runs.rs); no cleanup reopens it.
             let retired = engram_root_journal(
                 &inner.engram_named_root_journal,
                 &root.store,
@@ -1055,7 +1057,7 @@ pub(crate) struct PersistedSessionRecord {
     #[serde(flatten)]
     pub(crate) historical_control: BTreeMap<String, Value>,
     /// One marker per background full gate carried when the record was
-    /// written (`engram_turn_checks/carried.rs`). A host restart loses the carried
+    /// written (`engram/turn_checks/carried.rs`). A host restart loses the carried
     /// checks themselves; loading tells each holder its run lost its credit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) engram_carried_launches: Vec<EngramCarriedLaunchMarker>,

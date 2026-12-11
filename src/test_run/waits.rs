@@ -24,7 +24,7 @@ use crate::delegations::{
     delegation_wait_parent_eligibility_locked, non_empty_trimmed,
     queue_delegation_wait_resume_locked, truncate_to_byte_limit_with_marker,
 };
-use crate::engram_verification_record::{
+use crate::engram::verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,
     engram_verification_record_unassociable_locked,
 };

@@ -1,11 +1,11 @@
 // Host capture for one typed send. Ordinary mail keeps its existing constructors
 // and path; custody is composed beside the send, then pinned in that same intent.
 
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
 };
-use crate::engram_source::EngramWorkSourceRoot;
-use crate::engram_verification_record::{
+use crate::engram::source::EngramWorkSourceRoot;
+use crate::engram::verification_record::{
     EngramVerificationRecordRoot, EngramVerificationRecordRootState,
 };
 use crate::federation_mailbox::federation_mailbox_root_locked;

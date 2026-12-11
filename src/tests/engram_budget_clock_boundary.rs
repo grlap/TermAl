@@ -1,5 +1,5 @@
 // Owns the tests of the state-owned Engram budget clock boundary
-// (src/engram_host_adapter/budget.rs): every snapshot comes from the one reader, a
+// (src/engram/host_adapter/budget.rs): every snapshot comes from the one reader, a
 // fixture's first choice of clock is kept when it chooses again, a choice made
 // after a snapshot fails at once, and a test boot chooses its clock before its
 // own recovery runs. Does not own the families that use the boundary (the

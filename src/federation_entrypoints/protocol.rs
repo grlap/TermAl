@@ -1,7 +1,7 @@
 // Central placement and authenticated satellite binding command vocabulary.
 // The native token is a recreation fence, never an agent or proxy identity.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_mailbox::{FederationMailboxBinding, FederationMailboxParticipant};
 use crate::federation_registry::{
     FEDERATION_STALE_AUTHORITY, FederationHostIdentity, FederationPeerSnapshot,

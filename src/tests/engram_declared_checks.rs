@@ -5,8 +5,8 @@
 // Owns: end-to-end turn tests of the declared route through the real
 // command-start, completion and ordinary observation path, the guards that the built-in
 // recognition is unchanged beside it, and the unit tests of the declaration
-// (`engram_declared_tests/commands.rs`), the artifact rules and the TRX reading
-// (`engram_declared_tests/trx.rs`), on real captured TRX files
+// (`engram/declared_tests/commands.rs`), the artifact rules and the TRX reading
+// (`engram/declared_tests/trx.rs`), on real captured TRX files
 // (fixtures/declared-trx).
 // Does not own: built-in recognition and outcome rules, whose tests stay in
 // engram_turn_checks.rs.

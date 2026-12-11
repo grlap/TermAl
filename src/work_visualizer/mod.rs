@@ -16,7 +16,7 @@
 // file was src/work_visualizer.rs.
 
 use crate::api::{api_query_rejection, run_blocking_api};
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramConnectionConfig,
     EngramProjectSettings,
 };

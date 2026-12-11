@@ -12,13 +12,13 @@ use crate::claude::{ClaudeOutstandingWork, UnassignedClaudeObservation, Unmediat
 use crate::codex::shared_profile::SharedCodexProfile;
 use crate::codex::{CodexDelegationRelease, CodexTerminalArchive};
 use crate::coordination::instructions::SessionRoleNoticeState;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramControlWorkBinding, EngramSessionState,
 };
-use crate::engram_named_root::EngramNamedRootState;
-use crate::engram_source::EngramPendingNamingSelection;
-use crate::engram_turn_checks::EngramHost;
-use crate::engram_unadmitted::EngramRuntimeObservedTurn;
+use crate::engram::named_root::EngramNamedRootState;
+use crate::engram::source::EngramPendingNamingSelection;
+use crate::engram::turn_checks::EngramHost;
+use crate::engram::unadmitted::EngramRuntimeObservedTurn;
 use crate::federation_mailbox::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::gemini::GeminiConversationState;

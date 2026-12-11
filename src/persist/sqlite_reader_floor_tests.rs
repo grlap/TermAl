@@ -3,7 +3,7 @@
 // not SQL and must be removed before executing the same script via rusqlite.
 
 use super::*;
-use crate::engram_session_obligations::EngramSessionObligationLedger;
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::read_federation_persist_image;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::test_support::temp_root::TestTempRoot;

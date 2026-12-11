@@ -45,8 +45,8 @@
 
 use crate::claude::EngramObservationProvenance;
 use crate::diff_change_set_id;
-use crate::engram_check::EngramCommandExit;
-use crate::engram_turn_checks::{EngramHost, EngramRecorderObservation};
+use crate::engram::check::EngramCommandExit;
+use crate::engram::turn_checks::{EngramHost, EngramRecorderObservation};
 use crate::runtime::{
     AcpPendingApproval, ClaudePendingApproval, ClaudePendingUserInput, CodexPendingAppRequest,
     CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput, SessionRecorderState,
@@ -134,7 +134,7 @@ pub(crate) trait TurnRecorder {
     /// caller that has only a label for it uses `command_started_in`.
     fn command_started(&mut self, key: &str, command: &str) -> Result<()>;
     /// `command_started`, with what a mediated turn's test evidence
-    /// (`engram_turn_checks/lifecycle.rs`) needs to know about the command: `ran`, the
+    /// (`engram/turn_checks/lifecycle.rs`) needs to know about the command: `ran`, the
     /// command line the runtime says runs, when it says (`None` when
     /// `command` only names the call, as an ACP title does), and `cwd`, the
     /// directory it runs in (Codex's item `cwd`, ACP's `rawInput.cwd`), which
@@ -154,7 +154,7 @@ pub(crate) trait TurnRecorder {
     /// The runtime said again what a started command runs (`ran`) or where
     /// (`cwd`), without starting or ending it: an ACP update without a
     /// status, or the one that ends it. A test check it contradicts is
-    /// dropped (`engram_turn_checks/lifecycle.rs`). Recorders that keep no such
+    /// dropped (`engram/turn_checks/lifecycle.rs`). Recorders that keep no such
     /// evidence ignore it; a recorder that forwards to another must forward
     /// this too.
     fn command_described(&mut self, key: &str, ran: Option<&str>, cwd: Option<&str>) -> Result<()> {
@@ -172,7 +172,7 @@ pub(crate) trait TurnRecorder {
     ) -> Result<()>;
     /// `command_completed`, with what the runtime said about how the command
     /// ended, which a mediated turn's test evidence may rely on
-    /// (`engram_turn_checks/lifecycle.rs`). Recorders that keep no such evidence
+    /// (`engram/turn_checks/lifecycle.rs`). Recorders that keep no such evidence
     /// record the completion alone; a recorder that forwards to another must
     /// forward this too, or the exit is lost.
     fn command_completed_with_exit(

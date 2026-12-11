@@ -39,7 +39,7 @@ use crate::api::{
     HandoffPreparedTurnDispatchOutcome, TurnDispatchDeliveryOutcome, deliver_turn_dispatch,
 };
 use crate::claude::claude_frame_is_top_level;
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_executor::{
     FederationExecutorHandoffIdentity, FederationExecutorOperation,
     federation_executor_target_locked,

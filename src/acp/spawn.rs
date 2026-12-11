@@ -21,7 +21,7 @@ use crate::acp::session_update::finish_acp_turn_state;
 use crate::claude::apply_read_only_git_environment;
 use crate::codex::{format_runtime_stderr_prefix, runtime_stderr_timestamp};
 use crate::delegation_mcp::{TermalDelegationMcpStdioConfig, termal_agent_process_env_with_role};
-use crate::engram_mcp_config::apply_agent_process_env;
+use crate::engram::mcp_config::apply_agent_process_env;
 use crate::gemini::agy_auth_method;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::recorders::{SessionRecorder, TurnRecorder};

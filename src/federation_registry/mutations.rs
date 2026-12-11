@@ -1,7 +1,7 @@
 // Owns content-fenced persistence, configuration and explicit continuity reset. Does not own credentials, transport or runtime execution.
 // Split from registry.rs while implementing the new domain foundation.
 
-use crate::engram_host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramBudgetClock;
 use crate::federation_entrypoints::{FederationBindingsFence, FederationNativeBindingFence};
 use crate::federation_link::FederationLinkLease;
 #[cfg(test)]

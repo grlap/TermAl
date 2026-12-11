@@ -7,11 +7,11 @@
 // The encoded aggregate is still checked before every save and decode.
 
 use crate::acceptance::encode_engram_control_request;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     ENGRAM_CONTROL_MAX_FRAME_BYTES, EngramConnectionConfig, sha256_hex,
 };
-use crate::engram_remote_verification;
-use crate::engram_source::ENGRAM_SOURCE_JSON_LIMIT;
+use crate::engram::remote_verification;
+use crate::engram::source::ENGRAM_SOURCE_JSON_LIMIT;
 use crate::mailbox_test_request::custody::MailboxTestSenderScope;
 use crate::mailbox_test_request::pending::{CausalPendingMetadata, CausalPendingReason};
 use crate::mailbox_test_request::{
@@ -143,7 +143,7 @@ pub(crate) fn project_causal_admission_checks(state: &mut Value, encoded: &str) 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CausalTestAdmission {
-    pub(crate) request: Option<engram_remote_verification::Request>,
+    pub(crate) request: Option<remote_verification::Request>,
     pub(crate) wire: Option<String>,
     pub(crate) connection: Option<EngramConnectionConfig>,
     pub(crate) receipt: Option<Value>,
@@ -170,8 +170,8 @@ fn causal_test_admission_request(
     scope: Option<&MailboxTestSenderScope>,
     completion: &native_test_completion::Completion,
     index: usize,
-) -> Result<engram_remote_verification::Request, ApiError> {
-    use engram_remote_verification::{Association, IntendedUse, Purpose, Request};
+) -> Result<remote_verification::Request, ApiError> {
+    use remote_verification::{Association, IntendedUse, Purpose, Request};
     let target = &selector.payload.targets[index];
     let captured = target.association.as_ref().ok_or_else(|| {
         ApiError::conflict("association_stale: original request has no captured association")

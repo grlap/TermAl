@@ -307,8 +307,8 @@ Stored revision strings remain readable, and producer-shaped fixtures exercise
 the active readers.
 
 Production ordinary observations use `engram_observation_source_capture`
-in `engram_source/observation_capture.rs`; named-root capture uses
-`engram_naming_source_basis_until` in `engram_source/naming_capture.rs`. Both call
+in `engram/source/observation_capture.rs`; named-root capture uses
+`engram_naming_source_basis_until` in `engram/source/naming_capture.rs`. Both call
 the configured Engram source owner and retain its complete `source_id`.
 New observation bases leave the legacy `source_revision` text empty.
 A missing or refused owner does not fall back to a local content fingerprint

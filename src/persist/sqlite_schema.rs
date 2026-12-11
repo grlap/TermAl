@@ -12,7 +12,7 @@ use super::{
     SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
     SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR, configure_sqlite_state_connection,
 };
-use crate::engram_session_obligations::EngramSessionObligationLedger;
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistedState;
 use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{

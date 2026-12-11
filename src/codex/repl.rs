@@ -29,7 +29,7 @@ use crate::codex::{
     summarize_codex_app_server_web_search_output, validate_codex_mcp_elicitation_submission,
     validate_codex_user_input_answers,
 };
-use crate::engram_check::EngramCommandExit;
+use crate::engram::check::EngramCommandExit;
 use crate::recorders::TurnRecorder;
 use crate::runtime::{
     CodexApprovalKind, CodexJsonRpcResponseCommand, CodexJsonRpcResponsePayload, CodexTurnState,

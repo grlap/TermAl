@@ -2,7 +2,7 @@
 // Does not own a writer, credentials, transport, or session execution. New
 // persistence module used by persist/mod.rs and the ordinary state writer.
 
-use crate::engram_host_adapter::sha256_hex;
+use crate::engram::host_adapter::sha256_hex;
 use crate::federation_registry::{
     FederationHostIdentity, FederationQuarantineReason, federation_next_generation,
 };

@@ -66,23 +66,23 @@ use crate::delegations::{
     delegation_is_terminal, detach_terminal_delegation_child_runtime_locked,
     mark_delegation_canceled_locked, refresh_delegation_waits_locked, truncate_chars,
 };
-use crate::engram_host_adapter::EngramHeldClaims;
-use crate::engram_host_adapter::engram_host_workdir;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::EngramHeldClaims;
+use crate::engram::host_adapter::engram_host_workdir;
+use crate::engram::host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey,
     EngramCliOutput, EngramConnectionConfig, EngramTransportError,
     engram_project_for_session_locked, engram_runtime_actor_identity,
     run_engram_cli_command_with_lock_retry, run_engram_json_command_with_lock_retry,
 };
-use crate::engram_named_root::{
+use crate::engram::named_root::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityPhase, engram_authority_work_unresolved,
 };
-use crate::engram_named_root::{
+use crate::engram::named_root::{
     EngramNamedRootKind, EngramRootCapture, EngramRootRetirement, EngramWorkNamingBound,
     EngramWorkNamingChange, EngramWorkNamingToken, engram_root_capture_locked, engram_root_journal,
     engram_work_authority_transition_in_flight, engram_work_naming_change,
 };
-use crate::engram_source::{
+use crate::engram::source::{
     AcceptanceEvaluationSourceClaim, AcceptanceEvaluationSourceRoot, ENGRAM_SOURCE_COMMAND_BUDGET,
     ENGRAM_SOURCE_METADATA_BUDGET, ENGRAM_SOURCE_PROCESS_BUDGET, EngramBasisPlace,
     acceptance_evaluation_claim_named_since, acceptance_evaluation_in_flight_context_locked,
@@ -1939,7 +1939,7 @@ impl AppState {
         // after the reads, on the worktree the evaluator reads: the work's
         // named source root for its held claim, or the retained task root for
         // an unheld requester after canonical sighting validation, where the
-        // evaluator child then runs (`engram_source/roots.rs`). With neither,
+        // evaluator child then runs (`engram/source/roots.rs`). With neither,
         // use the parent's workdir, which is also the child's (cwd None).
         // With no root named, the requested work's claim is kept, so
         // a root named for it later refuses the submission whatever the

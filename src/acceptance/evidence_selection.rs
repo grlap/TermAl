@@ -20,7 +20,7 @@ use crate::acceptance::source::{
     AcceptanceVerificationSourceBasis, acceptance_attempt_source_label, acceptance_source_bytes,
     acceptance_verification_basis_agrees, deserialize_acceptance_verification_applicability,
 };
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
     EngramCliOutput, EngramConnectionConfig, EngramControlErrorBody, EngramControlRequest,
     EngramTransportError, EngramTransportErrorKind, engram_decode_slice, engram_operation_timeout,
@@ -1146,7 +1146,7 @@ pub(crate) struct AcceptanceBindingEvidenceVerification {
     /// original's run, not this one.
     pub(crate) producer: AcceptanceBindingEvidenceProducer,
     /// Present only on a record Engram bound from a check run on another item
-    /// (`verification_bind`, `engram_turn_checks/verification_bind.rs`); absent on every
+    /// (`verification_bind`, `engram/turn_checks/verification_bind.rs`); absent on every
     /// native record.
     #[serde(default)]
     pub(crate) bound: Option<AcceptanceBindingEvidenceBound>,

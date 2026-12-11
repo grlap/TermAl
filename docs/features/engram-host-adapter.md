@@ -630,7 +630,7 @@ The ownership rules come from live stream-json captures (Claude Code
   process-local record; that is a limitation, not a reset. Recovering from
   orphaned work is separate work.
 - **One interference rule.** Whether outstanding work fences a record or
-  mixes a turn's observation is decided in one place (`src/engram_turn_checks/claude_interference.rs`),
+  mixes a turn's observation is decided in one place (`src/engram/turn_checks/claude_interference.rs`),
   from the same retained facts, under the state lock. Work interferes with a
   check or a carried run when it was registered no later than the record's
   evidence interval closed, and, for another session's or a deleted
@@ -831,7 +831,7 @@ routing token. TermAl sends eligible committed-input launcher runs through
 records remain readable through acceptance evidence, and captured launch
 members and stored owed binds remain passive history
 ([batch full gates](#batch-full-gates)). The reporting
-path lives in `src/engram_unadmitted/`: `capture.rs`, `lifecycle.rs`,
+path lives in `src/engram/unadmitted/`: `capture.rs`, `lifecycle.rs`,
 `closing.rs`, `delivery.rs` and `worker.rs`.
 
 - **Identity and checks.** A delivered turn opens its trace when its prompt
@@ -1087,7 +1087,7 @@ item's work in a linked worktree. By default every basis above is taken on
 the session's workdir, which would measure the main checkout while the work
 happens elsewhere. The agent therefore names the item's worktree once with
 `termal_name_source_root { work, path }` (tm-5gi4 phase 2, Greg's option B;
-`src/engram_source/roots.rs`), and TermAl measures that tree instead.
+`src/engram/source/roots.rs`), and TermAl measures that tree instead.
 
 - **Who names it, and what.** Only a root session that holds a live claim on
   `work` (its id or short reference), as `engram work core held` lists it
@@ -1813,7 +1813,7 @@ on an admitted clean checkout or explicitly with `--input commit`
 in a claim's named source root, on the exact store, that ends with terminal
 results and a coherent committed-input record, is sent to Engram with
 `verification_record` over the initiating session's work session
-(`src/engram_verification_record/`), once that work session lists
+(`src/engram/verification_record/`), once that work session lists
 `verification_record_v1`, and its durable receipt is kept. Engram decides
 credit and acceptance from it; a criterion bound with `--bind N=test` is
 satisfied by that record, not by what the agent says. Every other recognised
@@ -2171,7 +2171,7 @@ counts and what fences it, and so what a turn's report says about a check.
   host cannot judge is reported as `indeterminate`, never as `passed`.
 - **Environment.** No environment or toolchain evidence is sent to Engram.
   TermAl still takes a check's toolchain label as the check starts
-  (`src/engram_check/toolchain.rs`: only for `cargo` run by name, resolved
+  (`src/engram/check/toolchain.rs`: only for `cargo` run by name, resolved
   outside the worktree without running anything the workspace chose) and
   keeps it with the check, locally.
 
@@ -2179,7 +2179,7 @@ counts and what fences it, and so what a turn's report says about a check.
 
 A full gate outlasts a Claude tool call, which is capped at 10 minutes, so it
 runs in the runtime's background mode or detached, and its result marks only
-its launch (`src/engram_turn_checks/carried.rs`). TermAl keeps local custody of
+its launch (`src/engram/turn_checks/carried.rs`). TermAl keeps local custody of
 such a launch: its run, its launch facts and the fences below. That custody
 is not verification and settles nothing at a later turn. A gate earns credit
 only as registered verification with committed input, selected automatically

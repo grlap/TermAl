@@ -1662,7 +1662,7 @@ termal/
 |   |   |-- args.rs          # Claude CLI argv construction + message parsing
 |   |   |-- read_only_git.rs # Bounded Git queries the read-only gate allows, and its Git environment
 |   |   |-- read_only_refusal.rs # The text of the refusal a read-only Claude child gets
-|   |-- engram_turn_checks/claude_interference.rs # The one rule for when Claude's outstanding work reaches a check or carried gate
+|   |-- engram/turn_checks/claude_interference.rs # The one rule for when Claude's outstanding work reaches a check or carried gate
 |   |-- codex/               # Codex runtime: spawn, writer thread, thread setup, turn start;
 |   |                        # new-thread instruction composition + async config/read;
 |   |                        # Codex home directory setup + stderr formatters;

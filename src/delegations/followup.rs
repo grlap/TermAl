@@ -31,7 +31,7 @@ use crate::delegations::review_attempts::{
 use crate::delegations::waits::refresh_delegation_waits_locked;
 use crate::delegations::worker_handoff::worker_followup_request;
 use crate::delegations::worktree_owner::confirm_followup_worktree_locked;
-use crate::engram_source::SOURCE_OBSERVATION_DELETE_RETAINED;
+use crate::engram::source::SOURCE_OBSERVATION_DELETE_RETAINED;
 use crate::runtime::DispatchTurnResult;
 use crate::state::{AppState, StateInner, StopSessionOptions};
 use crate::turns::parse_prompt_image_attachments;

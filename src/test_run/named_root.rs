@@ -11,27 +11,27 @@
 // (`TestRunNamedRoot`) the registration records. The held read runs off-lock;
 // the root, service and claim identity are revalidated before publication.
 // Does not own the registration itself (src/test_run/registration.rs), the
-// named-root entries and their lifecycle (src/engram_source/roots.rs), the
-// naming history (src/engram_named_root/authority.rs), or the binding of commands a
+// named-root entries and their lifecycle (src/engram/source/roots.rs), the
+// naming history (src/engram/named_root/authority.rs), or the binding of commands a
 // provider reports (`TestRunCommandOrigin::capture` in
 // src/test_run/observations.rs), which knows no worktree to compare. New
 // module, split beside src/test_run/registration.rs to keep it from growing.
 
-use crate::engram_check::engram_exact_path_key;
-use crate::engram_host_adapter::EngramBudgetClock;
-use crate::engram_host_adapter::EngramHeldClaims;
-use crate::engram_host_adapter::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
-use crate::engram_host_adapter::{
+use crate::engram::check::engram_exact_path_key;
+use crate::engram::host_adapter::EngramBudgetClock;
+use crate::engram::host_adapter::EngramHeldClaims;
+use crate::engram::host_adapter::{ENGRAM_STORE_TRANSIENT_API_CODE, engram_store_transient};
+use crate::engram::host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramBindingTarget,
     EngramControlWorkBinding,
 };
-use crate::engram_named_root::{
+use crate::engram::named_root::{
     EngramAuthorityProof, engram_same_recovery_run, engram_work_naming_proofs,
 };
-use crate::engram_named_root::{
+use crate::engram::named_root::{
     EngramNamedRootState, EngramWorkNamingHistory, engram_named_at_matches,
 };
-use crate::engram_source::{EngramWorkSourceRoot, engram_source_root_common_dir};
+use crate::engram::source::{EngramWorkSourceRoot, engram_source_root_common_dir};
 use crate::state::{AppState, StateInner};
 use crate::test_run::registration::{
     TestRunRegistration, TestRunRegistrationDiagnostics, test_run_registration_remaining,

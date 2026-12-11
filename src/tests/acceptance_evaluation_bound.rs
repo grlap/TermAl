@@ -1,6 +1,6 @@
 // Tests for a bound verification record in acceptance evaluation briefs: a
 // record Engram bound to this item from a full gate run on another item
-// (`verification_bind`, src/engram_turn_checks/verification_bind.rs), as the criterion
+// (`verification_bind`, src/engram/turn_checks/verification_bind.rs), as the criterion
 // binding read serves it.
 // Owns: that such a record closes its criterion like a native one, with its
 // provenance named, that its producer is ordered on the original's run rather

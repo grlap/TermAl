@@ -15,15 +15,15 @@ use crate::acceptance::evidence_selection::{
     AcceptanceEvidenceIdentity, acceptance_criterion_evidence_read_timeout,
 };
 use crate::acceptance::source::ACCEPTANCE_VERIFICATION_FRAME_MAX_BYTES;
-use crate::engram_host_adapter::{
+use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramConnectionConfig, EngramTransportError,
     engram_runtime_actor_identity,
 };
-use crate::engram_source::{
+use crate::engram::source::{
     AcceptanceEvaluationSourceRoot, EngramSourceId, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
 };
-use crate::engram_verification_record::{
+use crate::engram::verification_record::{
     ENGRAM_VERIFICATION_RECORD_BODY_FILE, TestRunVerificationAck,
     engram_verification_record_digest_answers, engram_verification_record_parse,
     engram_verification_record_receipt_check, engram_verification_rejected_by_producer,
