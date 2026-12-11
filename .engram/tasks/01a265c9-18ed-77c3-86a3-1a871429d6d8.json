@@ -1,0 +1,29 @@
+{
+  "id": "01a265c9-18ed-77c3-86a3-1a871429d6d8",
+  "external_ref": null,
+  "title": "Verify an exact Windows B TermAl build for the Engram schema migration",
+  "outcome": "Identify a native Windows B TermAl executable with verified source provenance and demonstrate the ordinary host-work capability with exact Engram df172218 against a private compatible store. Hand both project coordinators the exact operator startup command and working directory for the future authorized window.",
+  "acceptance": [
+    "The selected Windows B TermAl executable and its retained release build evidence are tied to the same exact clean, published source input. The recorded operator startup command and working directory select that executable.",
+    "An isolated readback using that executable and the exact Engram df172218 binary on a private compatible store reports a successful ordinary WorkSessionRead with host_work_v1. The WinB live host, installed binary, and live stores remain untouched throughout preparation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "engram",
+    "operational-readiness",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
