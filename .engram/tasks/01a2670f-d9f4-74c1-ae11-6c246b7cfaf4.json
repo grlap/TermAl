@@ -1,0 +1,30 @@
+{
+  "id": "01a2670f-d9f4-74c1-ae11-6c246b7cfaf4",
+  "external_ref": null,
+  "title": "Transkrypt gubi miejsce czytania przy doczytaniu początku rozmowy mającej mniej niż 30 wiadomości",
+  "outcome": "Po załadowaniu całej krótkiej rozmowy zachować identyfikator i położenie czytanego tekstu podczas przejścia z listy wirtualizowanej na zwykłą.",
+  "acceptance": [
+    "Po dołączeniu pierwszych pięciu wiadomości do ostatnich 20 czytany fragment pozostaje w tym samym miejscu. Sprawdzono także 29 i 30 wiadomości łącznie, w tym karty o różnej wysokości.",
+    "Po uzyskaniu pełnej historii wszystkie wiadomości są dostępne w kolejności bez powtórzeń. Można dotrzeć do obu końców rozmowy, a czytanie historii nie wznawia śledzenia końca.",
+    "Test zachowania sprawdza położenie widocznego tekstu przy doczytaniu ostatniej brakującej strony po obu stronach progu."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "scroll",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

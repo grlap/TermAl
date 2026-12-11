@@ -1,0 +1,30 @@
+{
+  "id": "01a2670f-da51-79a3-b114-73524a5488e5",
+  "external_ref": null,
+  "title": "Transkrypt przyjmuje stronę historii z luką mimo dostępnego indeksu początku strony",
+  "outcome": "Wykluczyć łączenie rozłącznych zakresów w jeden ciągły transkrypt, gdy pozycje potwierdzają lukę. Jest to zabezpieczenie klienta przed niespójną odpowiedzią.",
+  "acceptance": [
+    "Przy znanych pozycjach strona pozostawiająca lukę przed lub za wczytanym zakresem nie jest scalana jako ciągła. Nie dochodzi do fałszywego oznaczenia historii jako kompletnej.",
+    "Prawidłowe sąsiednie strony z obu kierunków nadal się łączą, również przy równoczesnej nowej odpowiedzi. Zachowano zgodność z obsługiwanymi odpowiedziami bez opcjonalnych pozycji.",
+    "Testy funkcji scalania obejmują lukę jednej wiadomości w obu kierunkach i prawidłowe granice."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "history",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
