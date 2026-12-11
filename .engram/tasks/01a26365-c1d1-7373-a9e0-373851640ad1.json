@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fixed the false Codex paused-queue card on Stop → type → Enter and prevented queue/delivery status changes from moving the attached transcript. Confirmed queue controls remain immediate. New ambiguous attempts qualify after 5 s and remain readable for at least 5 s from first readable presentation unless dismissed; settlement updates the same row. Windows FULL passed, exact UI delivered and read back via HTTP on Central; independent acceptance recorded 2/2 in a55d622d2bfd44a2b733d2e6be88b6bc. The user's own WinB field check is separate.",
+    "completed_at": "2026-12-11T08:37:30.199224900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
