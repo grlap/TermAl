@@ -96,10 +96,11 @@ describe("mounted prepend restore generation", () => {
         endIndex: 0,
         startIndex: 0,
       })),
-      clearPendingDeferredLayoutTimer: vi.fn(),
+      flushPrependLayout: vi.fn(),
       estimateMessageHeight: vi.fn(() => 80),
       getUserScrollGeneration: () => 8,
       hasUserScrollInteractionRef: { current: true },
+      historyPrefixCorrectionPending: false,
       isActive: true,
       isDetachedFromBottomRef: { current: true },
       lastNativeScrollTopRef: { current: scrollTop },
@@ -109,6 +110,7 @@ describe("mounted prepend restore generation", () => {
       messages: [],
       mountedPageRange: { endIndex: 0, startIndex: 0 },
       mountedPageRangeRef: { current: { endIndex: 0, startIndex: 0 } },
+      prependRestoreVersion: { current: 0 },
       pageLayout: { tops: [], totalHeight: 0 },
       pages: [],
       pendingMountedPrependRestoreRef: { current: null },
@@ -137,6 +139,7 @@ describe("mounted prepend restore generation", () => {
     );
 
     expect(pendingPrependedMessageAnchorRef.current).toBeNull();
+    expect(hookArgs.prependRestoreVersion.current).toBe(0);
     expect(scrollWrites).toEqual([]);
     expect(scrollTop).toBe(860);
     unmount();

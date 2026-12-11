@@ -135,6 +135,8 @@ export type VirtualizedConversationMessageListHandle = {
   // An origin lets the initiating navigation recognize its own DOM signal.
   beginUserScrollNavigation: (origin?: object) => number;
   getUserScrollGeneration: () => number;
+  // Advances only when the list restores a measured message after a prepend.
+  getPrependRestoreVersion?: () => number;
   // Returns false when the list is inactive, the scroll node is missing, or the
   // target cannot be resolved from the currently loaded transcript.
   jumpToMessageId: (

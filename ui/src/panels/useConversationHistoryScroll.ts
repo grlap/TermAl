@@ -27,8 +27,10 @@ const READER_REST_MS = 400;
 const HELD_FAR_PX = 2_000;
 
 type PendingPrefixCorrection = {
+  sameWindow: boolean;
   top: number;
   generation: number | undefined;
+  prependRestoreVersion: number | undefined;
   delta: number;
   scope: string;
   sessionId: string;
@@ -62,7 +64,9 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
     }));
   }
   const navigation = navigationRef.current;
-  const restoreRef = useRef<PendingPrefixCorrection | null>(null);
+  // Commit the correction with the extent. Until the layout effect below
+  // settles it, the DOM still has the old scrollTop under the new prefix.
+  const [restore, setRestore] = useState<PendingPrefixCorrection | null>(null);
   // Set by the input listeners: re-requests the history in view after a
   // correction write moved a reader who was still moving or waiting for one.
   const rearmAfterCorrectionRef = useRef<(() => void) | null>(null);
@@ -201,55 +205,72 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
     // its position until the reader rests.
     const sharesResidentMessages = Math.max(previous.start, next.start) <
       Math.min(previous.start + previous.resident, next.start + next.resident);
-    if (!sharesResidentMessages || previous.scope !== next.scope || previous.sessionId !== next.sessionId) adoptedPx.current = 0;
+    const sameHistory = sharesResidentMessages && previous.scope === next.scope && previous.sessionId === next.sessionId;
+    if (!sameHistory) adoptedPx.current = 0;
     next = { ...next, prefix: next.prefix + adoptedPx.current, suffix: next.suffix - adoptedPx.current, adopted: adoptedPx.current };
-    const readerActive = performance.now() < readerActiveUntilRef.current;
-    if (readerActive && !adopting.current && sharesResidentMessages && previous.scope === next.scope && previous.sessionId === next.sessionId &&
-      previous.residentHeight > 0 && next.prefix !== previous.prefix) {
+    // Release a small upper-edge hold in the same commit as the prepend.
+    // Otherwise the list restores against the shifted rows and clearing the
+    // hold afterwards moves the text again. A seek owns its own placement.
+    const releaseEdge = sameHistory && next.start < previous.start &&
+      slideRef.current < 0 && slideRef.current >= -HELD_FAR_PX &&
+      !adopting.current && !navigation.isPending();
+    const previousPrefix = previous.prefix + (releaseEdge ? slideRef.current : 0);
+    // A frame can measure after motion ends but before the deferred timer.
+    // Leave the held prefix to that timer while the window is unchanged.
+    const holdPrefix = performance.now() < readerActiveUntilRef.current ||
+      (sameWindow && deferredMeasureRef.current !== null);
+    if (holdPrefix && !adopting.current && sameHistory &&
+      previous.residentHeight > 0 && next.prefix !== previousPrefix) {
       // Hold the estimate, not an adoption made meanwhile.
-      next = { ...next, prefix: previous.prefix + next.adopted - previous.adopted };
+      next = { ...next, prefix: previousPrefix + next.adopted - previous.adopted };
       if (deferredMeasureRef.current === null) {
         deferredMeasureRef.current = window.setTimeout(() => {
           deferredMeasureRef.current = null;
-          measureRef.current();
+          // Commit the prefix and its layout correction before a new wheel
+          // event can invalidate just the scroll write and shift every row.
+          flushSync(() => measureRef.current());
         }, Math.max(16, readerActiveUntilRef.current - performance.now() + 16));
       }
     }
     if (next.scope === previous.scope && next.sessionId === previous.sessionId && next.prefix === previous.prefix && next.suffix === previous.suffix && next.residentHeight === previous.residentHeight && next.start === previous.start && next.count === previous.count && next.resident === previous.resident) return;
-    restoreRef.current = null;
     // An adopted placement changes the estimate, not the layout: no correction.
     const adoptedNow = adopting.current;
     adopting.current = false;
-    if (!sharesResidentMessages && slideRef.current !== 0) {
-      // A new window has its own estimate; the layout effect places it.
+    if (releaseEdge || (!sharesResidentMessages && slideRef.current !== 0)) {
       slideRef.current = 0;
       setSlidePx(0);
     }
     const node = context.scrollContainerRef.current;
-    if (node && !adoptedNow && !context.tailFollowIntent && sharesResidentMessages && previous.scope === next.scope && previous.sessionId === next.sessionId && previous.prefix !== next.prefix) {
-      restoreRef.current = {
+    if (node && !adoptedNow && !context.tailFollowIntent && sameHistory && previousPrefix !== next.prefix) {
+      setRestore({
+        sameWindow,
         top: node.scrollTop,
         generation: handle.current?.getUserScrollGeneration(),
+        prependRestoreVersion: handle.current?.getPrependRestoreVersion?.(),
         // An adoption moves the estimate, not the content: no correction.
-        delta: (next.prefix - next.adopted) - (previous.prefix - previous.adopted),
+        delta: (next.prefix - next.adopted) - (previousPrefix - previous.adopted),
         scope: context.scrollStateKey,
         sessionId: context.sessionId,
         start: context.messageStartIndex,
         resident: context.renderedMessageCount,
-      };
+      });
+    } else {
+      setRestore(null);
     }
     setExtent(next);
   };
   const measureRef = useCommittedRef(measure);
 
   useLayoutEffect(() => {
-    const restore = restoreRef.current;
-    restoreRef.current = null;
+    if (restore) setRestore(null);
     const node = options.scrollContainerRef.current;
     if (restore && node && !options.tailFollowIntent &&
       restore.scope === options.scrollStateKey && restore.sessionId === options.sessionId &&
       restore.start === options.messageStartIndex && restore.resident === options.renderedMessageCount &&
-      restore.generation === handle.current?.getUserScrollGeneration()) {
+      restore.generation === handle.current?.getUserScrollGeneration() &&
+      // A child that just remounted the anchor measured it with the new
+      // prefix already in the DOM. Its restore supersedes this estimate.
+      restore.prependRestoreVersion === handle.current?.getPrependRestoreVersion?.()) {
       const target = Math.min(Math.max(0, node.scrollHeight - node.clientHeight), Math.max(0, restore.top + restore.delta));
       markMessageStackVirtualizerPositionCorrection(node, target);
       writeMessageStackScrollTopImmediately(node, target);
@@ -258,7 +279,7 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
     }
     navigation.committed();
     if (node) applySlideRef.current(node, false);
-  }, [extent, handle, navigation, options.scrollContainerRef, applySlideRef]);
+  }, [extent, restore, handle, navigation, options.scrollContainerRef, applySlideRef]);
 
   useLayoutEffect(() => {
     measureRef.current();
@@ -508,6 +529,9 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
     contentRef,
     prefixHeight: extent.prefix + slidePx,
     suffixHeight: extent.suffix - slidePx,
+    // While placing a new window the list already owns its prepend anchor.
+    // Only a later estimate change must hold that window through correction.
+    prefixCorrectionPending: restore?.sameWindow ?? false,
     // True while the loaded messages are held at the viewport edge: page
     // demand at their edges would load around the old window, not the seek's.
     // Only a hold far from the loaded window's own place: one that a seek is

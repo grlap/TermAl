@@ -60,6 +60,7 @@ describe("native history scrolling", () => {
         <VirtualizedConversationMessageList isActive={active} sessionId={current.id} messages={current.messages}
           messageStartIndex={current.messageStartIndex} scrollContainerRef={scrollContainerRef} virtualizerHandleRef={handle}
           historyBeforePx={history.prefixHeight} historyAfterPx={history.suffixHeight}
+          historyPrefixCorrectionPending={history.prefixCorrectionPending}
           renderMessageCard={message => <div>{message.id}</div>}
           onApprovalDecision={() => {}} onUserInputSubmit={async () => {}}
           onMcpElicitationSubmit={() => {}} onCodexAppRequestSubmit={() => {}} />
@@ -177,6 +178,7 @@ describe("native history scrolling", () => {
         <VirtualizedConversationMessageList isActive sessionId={current.id} messages={current.messages}
           messageStartIndex={current.messageStartIndex} scrollContainerRef={scrollContainerRef} virtualizerHandleRef={handle}
           historyBeforePx={history.prefixHeight} historyAfterPx={history.suffixHeight}
+          historyPrefixCorrectionPending={history.prefixCorrectionPending}
           renderMessageCard={message => <div>{message.id}</div>}
           onApprovalDecision={() => {}} onUserInputSubmit={async () => {}}
           onMcpElicitationSubmit={() => {}} onCodexAppRequestSubmit={() => {}} />

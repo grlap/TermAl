@@ -1227,6 +1227,7 @@ const SessionConversationPage = memo(
         messageStartIndex={conversationMessageStartIndex}
         historyBeforePx={conversationHistoryScroll.prefixHeight}
         historyAfterPx={conversationHistoryScroll.suffixHeight}
+        historyPrefixCorrectionPending={conversationHistoryScroll.prefixCorrectionPending}
         messages={visibleMessages}
         scrollContainerRef={scrollContainerRef}
         tailFollowIntent={liveTailPinned}
@@ -1343,6 +1344,7 @@ const SessionConversationPage = memo(
 export function ConversationMessageList({
   historyBeforePx,
   historyAfterPx,
+  historyPrefixCorrectionPending,
   renderMessageCard,
   sessionId,
   messageStartIndex,
@@ -1423,6 +1425,7 @@ export function ConversationMessageList({
       messageStartIndex={messageStartIndex}
       historyBeforePx={historyBeforePx}
       historyAfterPx={historyAfterPx}
+      historyPrefixCorrectionPending={historyPrefixCorrectionPending}
       messages={messages}
       scrollContainerRef={scrollContainerRef}
       tailFollowIntent={tailFollowIntent}

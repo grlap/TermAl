@@ -42,10 +42,11 @@ type MountedPrependRestore = {
 export function useVirtualizedConversationPrependEffects({
   applyMountedPageRange,
   buildWorkingMountedRangeForScrollTop,
-  clearPendingDeferredLayoutTimer,
+  flushPrependLayout,
   estimateMessageHeight,
   getUserScrollGeneration,
   hasUserScrollInteractionRef,
+  historyPrefixCorrectionPending,
   isActive,
   isDetachedFromBottomRef,
   lastNativeScrollTopRef,
@@ -55,6 +56,7 @@ export function useVirtualizedConversationPrependEffects({
   messages,
   mountedPageRange,
   mountedPageRangeRef,
+  prependRestoreVersion,
   pageLayout,
   pages,
   pendingMountedPrependRestoreRef,
@@ -79,10 +81,11 @@ export function useVirtualizedConversationPrependEffects({
     scrollTop: number,
     clientHeight: number,
   ) => VirtualizedRange;
-  clearPendingDeferredLayoutTimer: () => void;
+  flushPrependLayout: () => void;
   estimateMessageHeight: (message: Message) => number;
   getUserScrollGeneration: () => number;
   hasUserScrollInteractionRef: MutableRefObject<boolean>;
+  historyPrefixCorrectionPending: boolean;
   isActive: boolean;
   isDetachedFromBottomRef: MutableRefObject<boolean>;
   lastNativeScrollTopRef: MutableRefObject<number>;
@@ -92,6 +95,7 @@ export function useVirtualizedConversationPrependEffects({
   messages: readonly Message[];
   mountedPageRange: VirtualizedRange;
   mountedPageRangeRef: MutableRefObject<VirtualizedRange>;
+  prependRestoreVersion: MutableRefObject<number>;
   pageLayout: { tops: readonly number[]; totalHeight: number };
   pages: readonly MessagePage[];
   pendingMountedPrependRestoreRef: MutableRefObject<MountedPrependRestore | null>;
@@ -175,7 +179,7 @@ export function useVirtualizedConversationPrependEffects({
       skipNextMountedPrependRestoreRef.current = false;
       pendingPrependedMessageAnchorRef.current = null;
       latestVisibleMessageAnchorRef.current = null;
-      clearPendingDeferredLayoutTimer();
+      flushPrependLayout();
       const nextMountedRange = buildWorkingMountedRangeForScrollTop(
         0,
         node.clientHeight,
@@ -246,7 +250,7 @@ export function useVirtualizedConversationPrependEffects({
     pendingMountedPrependRestoreRef.current = null;
     // Preserve any user-scroll skip intent so the next mounted-range prepend
     // restore can still consume it.
-    clearPendingDeferredLayoutTimer();
+    flushPrependLayout();
     pendingPrependedMessageAnchorRef.current =
       preservedAnchor && !shouldPreserveBottomGapAfterPrepend
         ? {
@@ -305,7 +309,7 @@ export function useVirtualizedConversationPrependEffects({
   }, [
     applyMountedPageRange,
     buildWorkingMountedRangeForScrollTop,
-    clearPendingDeferredLayoutTimer,
+    flushPrependLayout,
     estimateMessageHeight,
     getUserScrollGeneration,
     isActive,
@@ -388,17 +392,24 @@ export function useVirtualizedConversationPrependEffects({
     );
     writeScrollTopAndSyncViewport(node, targetScrollTop);
     lastNativeScrollTopRef.current = targetScrollTop;
+    prependRestoreVersion.current += 1;
+    flushPrependLayout();
   }, [
+    flushPrependLayout,
     getUserScrollGeneration,
     isActive,
     layoutVersion,
     mountedPageRange,
+    prependRestoreVersion,
     scrollContainerRef,
     writeScrollTopAndSyncViewport,
   ]);
 
+  // The history hook can shift the loaded rows to the viewport edge after
+  // the native scroll listener captured its anchor, without a range change.
+  const historyBeforePx = pageLayout.tops[0] ?? 0;
   useLayoutEffect(() => {
-    if (!isActive || pendingPrependedMessageAnchorRef.current) {
+    if (!isActive || pendingPrependedMessageAnchorRef.current || historyPrefixCorrectionPending) {
       return;
     }
 
@@ -415,5 +426,5 @@ export function useVirtualizedConversationPrependEffects({
     if (nextAnchor) {
       latestVisibleMessageAnchorRef.current = nextAnchor;
     }
-  }, [isActive, layoutVersion, mountedPageRange, scrollContainerRef]);
+  }, [historyBeforePx, historyPrefixCorrectionPending, isActive, layoutVersion, mountedPageRange, scrollContainerRef]);
 }

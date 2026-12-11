@@ -132,6 +132,7 @@ export function VirtualizedConversationMessageList({
   messageStartIndex = 0,
   historyBeforePx = 0,
   historyAfterPx = 0,
+  historyPrefixCorrectionPending = false,
   messages,
   scrollContainerRef,
   tailFollowIntent = false,
@@ -154,6 +155,7 @@ export function VirtualizedConversationMessageList({
   messageStartIndex?: number;
   historyBeforePx?: number;
   historyAfterPx?: number;
+  historyPrefixCorrectionPending?: boolean;
   messages: Message[];
   scrollContainerRef: RefObject<HTMLElement | null>;
   tailFollowIntent?: boolean;
@@ -1110,6 +1112,7 @@ export function VirtualizedConversationMessageList({
     viewportHeight,
   ]);
   const preserveMountedPageRangeForPrepend =
+    historyPrefixCorrectionPending ||
     isMessagePrependCommit ||
     pendingPrependedMessageAnchorRef.current !== null;
   const renderedMountedPageRange = useMemo(() => {
@@ -1473,11 +1476,23 @@ export function VirtualizedConversationMessageList({
     ],
   );
 
+  const prependRestoreVersion = useRef(0);
+  const flushPrependLayout = useCallback(() => {
+    // A prepend can mount rows above the anchor both before and during
+    // restoration. Use their measured heights before they become spacers.
+    if (pendingDeferredLayoutTimerRef.current !== null) {
+      clearPendingDeferredLayoutTimer();
+      bumpLayoutVersion();
+    }
+  }, [bumpLayoutVersion, clearPendingDeferredLayoutTimer]);
+
   useVirtualizedConversationPrependEffects({
+    historyPrefixCorrectionPending,
+    prependRestoreVersion,
     tailFollowIntent: tailFollowIntentIsAuthoritative && tailFollowIntent,
     applyMountedPageRange,
     buildWorkingMountedRangeForScrollTop,
-    clearPendingDeferredLayoutTimer,
+    flushPrependLayout,
     estimateMessageHeight,
     getUserScrollGeneration,
     hasUserScrollInteractionRef,
@@ -1507,6 +1522,7 @@ export function VirtualizedConversationMessageList({
   });
 
   useVirtualizedConversationHandle({
+    prependRestoreVersion,
     estimatedResidentHeightPx: pageLayout.totalHeight - historyBeforePx - historyAfterPx,
     beginUserScrollNavigation,
     applyMountedPageRange,
@@ -1595,7 +1611,7 @@ export function VirtualizedConversationMessageList({
     pendingAggressiveIdleCompactionRef,
     pendingIdleCompactionTimerRef,
     pendingMountedPrependRestoreRef,
-    pendingPrependedMessageAnchorRef,
+    preserveMountedPageRangeForPrepend,
     pendingProgrammaticBottomFollowUntilRef,
     renderedListRef,
     scrollContainerRef,

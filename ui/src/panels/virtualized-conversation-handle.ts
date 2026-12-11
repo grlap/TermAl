@@ -59,6 +59,7 @@ type VirtualizerHandleState = {
 };
 
 export function useVirtualizedConversationHandle({
+  prependRestoreVersion,
   estimatedResidentHeightPx,
   beginUserScrollNavigation,
   applyMountedPageRange,
@@ -97,6 +98,7 @@ export function useVirtualizedConversationHandle({
   visiblePageRange,
   writeScrollTopAndSyncViewport,
 }: {
+  prependRestoreVersion: MutableRefObject<number>;
   estimatedResidentHeightPx?: number;
   beginUserScrollNavigation: VirtualizedConversationMessageListHandle["beginUserScrollNavigation"];
   applyMountedPageRange: (nextRange: VirtualizedRange, options?: { flush?: boolean }) => void;
@@ -502,6 +504,7 @@ export function useVirtualizedConversationHandle({
       beginUserScrollNavigation,
       getLayoutSnapshot: () =>
         readVirtualizerHandleState().buildLayoutSnapshot(),
+      getPrependRestoreVersion: () => prependRestoreVersion.current,
       getUserScrollGeneration,
       getViewportSnapshot: () =>
         readVirtualizerHandleState().buildViewportSnapshot(),
@@ -554,6 +557,7 @@ export function useVirtualizedConversationHandle({
     [
       beginUserScrollNavigation,
       getUserScrollGeneration,
+      prependRestoreVersion,
       readVirtualizerHandleState,
     ],
   );

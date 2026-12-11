@@ -50,6 +50,11 @@ import {
   peekMessageStackNativeScrollOwnership,
 } from "../message-stack-scroll-sync";
 import { mountedPrependRestoreIsCurrent } from "./virtualized-conversation-mounted-range";
+import { useConversationHistoryScroll } from "./useConversationHistoryScroll";
+import {
+  SESSION_HISTORY_PAGE_MESSAGE_COUNT,
+  SESSION_TAIL_WINDOW_MESSAGE_COUNT,
+} from "../session-tail-policy";
 import type { Message } from "../types";
 import { DeferredHeavyContent } from "../deferred-heavy-content";
 import { DeferredHeavyContentActivationProvider } from "../deferred-heavy-content-activation";
@@ -148,6 +153,7 @@ type VirtualizedHarnessOptions = {
   tailFollowIntent?: boolean;
   tailFollowIntentIsAuthoritative?: boolean;
   committedDomGeometry?: boolean;
+  includeHistoryExtent?: boolean;
   committedSlotHeight?: (slot: HTMLElement) => number;
   manualAnimationFrames?: boolean;
   modelPaneActivation?: boolean;
@@ -206,6 +212,7 @@ function renderVirtualizedHarness({
   tailFollowIntent = false,
   tailFollowIntentIsAuthoritative = false,
   committedDomGeometry = false,
+  includeHistoryExtent = false,
   committedSlotHeight,
   manualAnimationFrames = false,
   modelPaneActivation = false,
@@ -384,6 +391,9 @@ function renderVirtualizedHarness({
       const element = this as HTMLElement;
       if (committedDomGeometry) {
         const geometry = readCommittedGeometry();
+        if (element.classList.contains("conversation-history-window")) {
+          return makeDomRect({ height: geometry.height, top: -scrollTop, width: clientWidth });
+        }
         const rect = geometry.slots.get(element) ?? geometry.bands.get(element);
         if (rect) {
           return makeDomRect({ ...rect, top: rect.top - scrollTop, width: clientWidth });
@@ -435,7 +445,10 @@ function renderVirtualizedHarness({
     current: scrollNode,
   } as RefObject<HTMLElement | null>;
 
-  const renderList = (searchOptions: VirtualizedSearchOptions = {}) => (
+  const renderList = (
+    searchOptions: VirtualizedSearchOptions,
+    history?: ReturnType<typeof useConversationHistoryScroll>,
+  ) => (
     <VirtualizedConversationMessageList
       key={currentSessionId}
       isActive={isActive}
@@ -471,9 +484,26 @@ function renderVirtualizedHarness({
       preferInitialEstimatedBottomViewport={
         preferInitialEstimatedBottomViewport
       }
-      virtualizerHandleRef={virtualizerHandleRef}
+      virtualizerHandleRef={history?.virtualizerHandleRef ?? virtualizerHandleRef}
+      historyBeforePx={history?.prefixHeight}
+      historyAfterPx={history?.suffixHeight}
+      historyPrefixCorrectionPending={history?.prefixCorrectionPending}
     />
   );
+  function HistoryWindow({ search }: { search: VirtualizedSearchOptions }) {
+    const history = useConversationHistoryScroll({
+      isActive, sessionId: currentSessionId, scrollStateKey: "pane",
+      messageCount: currentMessageStartIndex + currentMessages.length,
+      messageStartIndex: currentMessageStartIndex,
+      renderedMessageCount: currentMessages.length,
+      scrollContainerRef, virtualizerHandleRef, tailFollowIntent,
+    });
+    return (
+      <div className="conversation-history-window" ref={history.contentRef}>
+        {renderList(search, history)}
+      </div>
+    );
+  }
   function ActivationRestore({ children, sessionId, active }: {
     children: ReactNode;
     sessionId: string;
@@ -497,7 +527,7 @@ function renderVirtualizedHarness({
   }
   const renderView = (searchOptions: VirtualizedSearchOptions = {}) => (
     <ActivationRestore sessionId={currentSessionId} active={isActive}>
-      {renderList(searchOptions)}
+      {includeHistoryExtent ? <HistoryWindow search={searchOptions} /> : renderList(searchOptions)}
     </ActivationRestore>
   );
   if (committedDomGeometry) document.body.append(scrollNode);
@@ -2125,6 +2155,158 @@ describe("VirtualizedConversationMessageList foundation", () => {
       expect(evictionSnapshot.estimatedTotalHeightPx).toBeLessThanOrEqual(
         replacementSnapshot.estimatedTotalHeightPx,
       );
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it.each([
+    { delivery: "during scrolling" },
+    { delivery: "during continued input", keepScrolling: true },
+    { delivery: "after scrolling stops", idle: true },
+    { delivery: "after opening an empty pane and stopping", empty: true, idle: true },
+    { delivery: "at the loaded edge during scrolling", edge: true },
+    { delivery: "at the loaded edge after scrolling stops", edge: true, idle: true },
+    { delivery: "after an empty pane loads and scrolls to the edge", empty: true, edge: true, idle: true },
+    { delivery: "in two pages before a live reply", empty: true, edge: true, idle: true, secondPage: true },
+    { delivery: "during motion with a full older page already loaded", fullPageLoaded: true },
+    { delivery: "before a wheel step racing the pending correction", fullPageLoaded: true, lateWheel: true },
+    { delivery: "before another wheel step with a full page loaded", fullPageLoaded: true, keepScrolling: true },
+    { delivery: "at rest with a full older page already loaded", fullPageLoaded: true, idle: true },
+  ])(
+    "holds the same text when older history arrives $delivery",
+    async ({ empty, idle, edge, keepScrolling, secondPage, fullPageLoaded, lateWheel }) => {
+      vi.useFakeTimers();
+      // With a full page already loaded the old scrollTop still lands inside
+      // the conversation when the prefix shrinks. Compaction must use the
+      // corrected viewport even when the browser wouldn't clamp scrollTop.
+      const pageStart = 11;
+      const tailStart = pageStart + SESSION_HISTORY_PAGE_MESSAGE_COUNT;
+      const end = tailStart + SESSION_TAIL_WINDOW_MESSAGE_COUNT +
+        (fullPageLoaded ? SESSION_HISTORY_PAGE_MESSAGE_COUNT : 0);
+      const messages = makeTextMessages(end + 1);
+      const virtualizerHandleRef: VirtualizedConversationMessageListHandleRef = { current: null };
+      const harness = renderVirtualizedHarness({
+        virtualizerHandleRef,
+        messages: empty ? [] : messages.slice(tailStart, end),
+        messageStartIndex: empty ? 0 : tailStart,
+        clientHeight: secondPage ? 500 : 120,
+        clientWidth: 610,
+        slotHeight: fullPageLoaded ? () => 100 : (message) => message.author === "you" ? 80 : 60,
+        committedDomGeometry: true,
+        includeHistoryExtent: true,
+        manualAnimationFrames: true,
+        tailFollowIntentIsAuthoritative: true,
+      });
+      try {
+        const node = harness.scrollNode;
+        if (empty) harness.rerenderWithWindow(messages.slice(tailStart, end), tailStart);
+        harness.advanceAnimationFrame();
+        act(() => {
+          node.scrollTop = node.scrollHeight - node.clientHeight;
+          fireEvent.scroll(node);
+        });
+        harness.advanceAnimationFrame();
+        const scrollBy = (deltaY: number) => {
+          act(() => {
+            fireEvent.wheel(node, { deltaY });
+            node.scrollTop += deltaY;
+            fireEvent.scroll(node);
+          });
+          harness.advanceAnimationFrame();
+        };
+        if (edge || fullPageLoaded) {
+          // Approach the loaded edge, then send one more upward wheel step.
+          const start = virtualizerHandleRef.current!.getLayoutSnapshot().messages[0]!.estimatedTopPx;
+          scrollBy(start + 64 - node.scrollTop);
+          scrollBy(edge ? -112 : -48);
+        } else {
+          scrollBy(-56);
+        }
+        const settle = async () => {
+          await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+          harness.advanceAnimationFrame();
+        };
+        if (idle) await settle();
+
+        let anchor = harness.capturePaint().visible[0]!;
+        expect(anchor).toBeDefined();
+        if (edge || fullPageLoaded) {
+          expect(anchor.id).toBe(messages[tailStart].id);
+          expect(anchor.top).toBe(0);
+        }
+        const expectSameText = () => {
+          const first = harness.capturePaint().visible[0];
+          expect(first?.id).toBe(anchor.id);
+          expect(first?.top).toBeCloseTo(anchor.top, 5);
+        };
+        harness.rerenderWithWindow(messages.slice(pageStart, end), pageStart);
+        expectSameText();
+        harness.advanceAnimationFrame();
+        expectSameText();
+        if (keepScrolling) {
+          // The estimate above the loaded rows still needs to be reconciled.
+          // A second wheel step now owns the visible position.
+          scrollBy(-96);
+          const moved = harness.capturePaint().visible[0]!;
+          expect(moved.id).not.toBe(anchor.id);
+          anchor = moved;
+        }
+        if (lateWheel) {
+          // Deliver a wheel step in the same batch as the deferred estimate.
+          // Stay inside the row so only this input should change its offset.
+          const deltaY = 32;
+          act(() => {
+            vi.advanceTimersByTime(500);
+            fireEvent.wheel(node, { deltaY });
+            node.scrollTop += deltaY;
+            fireEvent.scroll(node);
+          });
+          anchor = { ...anchor, top: anchor.top - deltaY };
+          expectSameText();
+        }
+        await settle();
+        expectSameText();
+        if (secondPage) {
+          harness.rerenderWithWindow(messages.slice(0, end), 0);
+          expectSameText();
+          await settle();
+          expectSameText();
+        }
+        harness.rerenderWithMessages(messages.slice(secondPage ? 0 : pageStart));
+        expectSameText();
+        await settle();
+        expectSameText();
+      } finally {
+        harness.restore();
+      }
+    },
+  );
+
+  it("keeps following new output at the bottom through a history prepend", () => {
+    vi.useFakeTimers();
+    const messages = makeTextMessages(25);
+    const harness = renderVirtualizedHarness({
+      messages: messages.slice(16, 24),
+      messageStartIndex: 16,
+      committedDomGeometry: true,
+      includeHistoryExtent: true,
+      manualAnimationFrames: true,
+      tailFollowIntent: true,
+      tailFollowIntentIsAuthoritative: true,
+      modelPaneActivation: true,
+    });
+    try {
+      harness.advanceAnimationFrame();
+      expect(harness.capturePaint().bottomGap).toBe(0);
+      harness.rerenderWithWindow(messages.slice(8, 24), 8);
+      harness.advanceAnimationFrame();
+      expect(harness.capturePaint().bottomGap).toBe(0);
+      harness.rerenderWithMessages(messages.slice(8));
+      harness.advanceAnimationFrame();
+      const paint = harness.capturePaint();
+      expect(paint.visible[paint.visible.length - 1]?.id).toBe(messages[messages.length - 1].id);
+      expect(paint.bottomGap).toBe(0);
     } finally {
       harness.restore();
     }

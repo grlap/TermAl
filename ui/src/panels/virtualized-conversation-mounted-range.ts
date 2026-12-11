@@ -7,7 +7,6 @@ import { isScrollContainerNearBottom } from "./conversation-virtualization";
 import {
   resolvePageCoverageHeight,
   resolveRenderedPageCoverageHeight,
-  type PendingVisibleMessageAnchor,
   type VirtualizedRange,
   type VisibleMessageAnchor,
 } from "./virtualized-conversation-measurement";
@@ -139,7 +138,7 @@ export function useVirtualizedConversationMountedRangeEffects({
   pendingAggressiveIdleCompactionRef,
   pendingIdleCompactionTimerRef,
   pendingMountedPrependRestoreRef,
-  pendingPrependedMessageAnchorRef,
+  preserveMountedPageRangeForPrepend,
   pendingProgrammaticBottomFollowUntilRef,
   renderedListRef,
   scrollContainerRef,
@@ -166,7 +165,7 @@ export function useVirtualizedConversationMountedRangeEffects({
   pendingAggressiveIdleCompactionRef: MutableRefObject<boolean>;
   pendingIdleCompactionTimerRef: MutableRefObject<number | null>;
   pendingMountedPrependRestoreRef: MutableRefObject<MountedPrependRestore | null>;
-  pendingPrependedMessageAnchorRef: MutableRefObject<PendingVisibleMessageAnchor | null>;
+  preserveMountedPageRangeForPrepend: boolean;
   pendingProgrammaticBottomFollowUntilRef: MutableRefObject<number>;
   renderedListRef: RefObject<HTMLDivElement | null>;
   scrollContainerRef: RefObject<HTMLElement | null>;
@@ -177,8 +176,11 @@ export function useVirtualizedConversationMountedRangeEffects({
   visiblePageRange: VirtualizedRange;
   workingMountedPageRange: VirtualizedRange;
 }) {
+  // Use the same decision as the render. The prepend effect can finish
+  // restoring the anchor earlier in this layout pass, but the ranges below
+  // still describe the viewport before that restore.
   useLayoutEffect(() => {
-    if (!isActive || pendingPrependedMessageAnchorRef.current) {
+    if (!isActive || preserveMountedPageRangeForPrepend) {
       return;
     }
 
@@ -230,6 +232,7 @@ export function useVirtualizedConversationMountedRangeEffects({
     isActive,
     mountedPageRange,
     pagesLength,
+    preserveMountedPageRangeForPrepend,
     scrollContainerRef,
     userScrollAdjustmentCooldownMs,
     visiblePageRange,
@@ -237,7 +240,7 @@ export function useVirtualizedConversationMountedRangeEffects({
   ]);
 
   useLayoutEffect(() => {
-    if (pendingPrependedMessageAnchorRef.current) {
+    if (preserveMountedPageRangeForPrepend) {
       return;
     }
 
@@ -293,7 +296,6 @@ export function useVirtualizedConversationMountedRangeEffects({
     if (
       isActive &&
       node &&
-      !pendingPrependedMessageAnchorRef.current &&
       workingMountedPageRange.startIndex > mountedPageRange.startIndex &&
       !isScrollContainerNearBottom(node)
     ) {
@@ -309,6 +311,7 @@ export function useVirtualizedConversationMountedRangeEffects({
     isActive,
     mountedPageRange,
     pendingIdleCompactionTimerRef,
+    preserveMountedPageRangeForPrepend,
     scrollContainerRef,
     scrollIdleVersion,
     visiblePageRange,
@@ -318,15 +321,10 @@ export function useVirtualizedConversationMountedRangeEffects({
   useLayoutEffect(() => {
     if (
       !isActive ||
+      preserveMountedPageRangeForPrepend ||
       searchPinnedMountedPageRange !== null ||
       mountedPageRange.startIndex <= 0
     ) {
-      return;
-    }
-    // A history prepend in this commit re-indexed the pages; this render's
-    // mounted range and DOM bounds predate it. The prepend's anchor restore
-    // owns the range until it lands.
-    if (pendingPrependedMessageAnchorRef.current) {
       return;
     }
 
@@ -393,6 +391,7 @@ export function useVirtualizedConversationMountedRangeEffects({
     layoutVersion,
     mountedPageRange,
     pageHeights,
+    preserveMountedPageRangeForPrepend,
     scrollContainerRef,
     searchPinnedMountedPageRange,
     userScrollAdjustmentCooldownMs,
@@ -402,15 +401,10 @@ export function useVirtualizedConversationMountedRangeEffects({
   useLayoutEffect(() => {
     if (
       !isActive ||
+      preserveMountedPageRangeForPrepend ||
       searchPinnedMountedPageRange !== null ||
       mountedPageRange.endIndex >= pagesLength
     ) {
-      return;
-    }
-    // A history prepend in this commit re-indexed the pages; this render's
-    // mounted range and DOM bounds predate it. The prepend's anchor restore
-    // owns the range until it lands.
-    if (pendingPrependedMessageAnchorRef.current) {
       return;
     }
 
@@ -480,6 +474,7 @@ export function useVirtualizedConversationMountedRangeEffects({
     mountedPageRange,
     pageHeights,
     pagesLength,
+    preserveMountedPageRangeForPrepend,
     scrollContainerRef,
     searchPinnedMountedPageRange,
     userScrollAdjustmentCooldownMs,
