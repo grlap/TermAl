@@ -20,7 +20,7 @@ use crate::messages::{
     global_message_index, message_index_on_record, push_message_on_record, session_message_count,
 };
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner};
 #[cfg(test)]
 use crate::test_run::history_probe::TEST_HISTORY_EXCERPT;

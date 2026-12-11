@@ -1,12 +1,11 @@
 /*
 Content-specific persist acknowledgements.
-Owns fence identity, completion and worker batching alongside app_boot.rs and
+Owns fence identity, completion and worker batching alongside state/app_boot.rs and
 persist/mod.rs. This is a new boundary, not a moved implementation. It does not own
 delegation admission, provider delivery, SQL schema, or HTTP response policy.
 */
 
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
-use crate::app_boot::PersistWorkerWaitOutcome;
 use crate::declared_run::DeclaredRunReservation;
 use crate::engram::host_adapter::EngramBudgetClock;
 use crate::engram::named_root::EngramAuthorityImage;
@@ -30,6 +29,7 @@ use crate::persist::{persist_observe_phase, persist_observed_us};
 use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::prompt_queue::queued_prompt_durability_persisted_content;
 use crate::remote_prompt::RemotePromptPrimaryAssociation;
+use crate::state::app_boot::PersistWorkerWaitOutcome;
 use crate::state::{PersistDelta, PersistRequest, SessionRecord};
 #[cfg(test)]
 use crate::test_run::TEST_HISTORY_COMMITTED;

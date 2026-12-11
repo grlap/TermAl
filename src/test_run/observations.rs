@@ -24,7 +24,7 @@ use crate::engram::turn_checks::{
 };
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::project_environment::AppliedProjectEnvironment;
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::test_run::InterruptTestRunMonitoringRequest;
 #[cfg(test)]

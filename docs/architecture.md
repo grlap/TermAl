@@ -1607,9 +1607,9 @@ termal/
 |   |                        # snapshot / readiness cache / session-state readers;
 |   |                        # boot-time: discovered Codex threads + recovery +
 |   |                        # normalize; the broadcast worker and its stateDiff
-|   |-- app_boot.rs          # AppState::new_with_paths — the heavy startup wiring
+|   |   |-- app_boot.rs      # AppState::new_with_paths — the heavy startup wiring
+|   |   |-- sse_broadcast.rs # commit_locked + persist-wake + state/delta/file broadcast
 |   |-- server_instance_lock.rs # server mode: data-directory instance lock, then boot
-|   |-- sse_broadcast.rs     # commit_locked + persist-wake + state/delta/file broadcast
 |   |-- persist/             # SQLite schema + persist_delta_via_cache + connection cache
 |   |   |-- persisted_state.rs # disk-projection types (PersistedState / PersistedSessionRecord)
 |   |-- paths.rs             # path resolution, canonicalization, project-scoped guards

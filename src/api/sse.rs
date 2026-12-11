@@ -4,7 +4,7 @@
 // that the frontend subscribes to for live state updates. It:
 //
 // 1. Subscribes to the two `broadcast::Receiver` channels created
-//    in `sse_broadcast.rs` (`subscribe_stream_events` for full
+//    in `state/sse_broadcast.rs` (`subscribe_stream_events` for full
 //    snapshots and narrow delta events together, in the order they
 //    were published, and `subscribe_file_events` for workspace file
 //    changes).

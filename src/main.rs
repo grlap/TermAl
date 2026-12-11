@@ -1071,6 +1071,10 @@ use test_support::temp_paths::*;
 use test_support::temp_root::*;
 
 mod state;
+#[cfg(test)]
+use state::app_boot::*;
+#[cfg(test)]
+use state::sse_broadcast::*;
 use state::*;
 
 mod engram;
@@ -1218,9 +1222,6 @@ use turn::*;
 
 mod project_environment;
 use project_environment::*;
-mod sse_broadcast;
-#[cfg(test)]
-use sse_broadcast::*;
 mod workspace_queries;
 #[cfg(test)]
 use workspace_queries::*;
@@ -1235,9 +1236,6 @@ use delegations::*;
 
 mod ids;
 
-mod app_boot;
-#[cfg(test)]
-use app_boot::*;
 mod server_instance_lock;
 #[cfg(test)]
 use server_instance_lock::*;

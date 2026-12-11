@@ -17,7 +17,7 @@ use crate::federation::registry::registry::{
 use crate::persist::PersistedState;
 use crate::persist::federation_persist_image;
 use crate::persist::{PersistFence, PersistFenceTarget};
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner, normalize_local_user_facing_path};
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;

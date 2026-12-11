@@ -4,7 +4,6 @@
 // of the areas they serve; this file has only the test helper for the
 // temporary root. New file, split from state.rs.
 
-use crate::app_boot::PersistSettlementLifetime;
 use crate::capture_lifetime::CaptureLifetime;
 use crate::codex::owned_server::OwnedCodexServerRegistry;
 use crate::codex::{CodexAccountControl, CodexTokenUsageDiagnostics};
@@ -22,6 +21,7 @@ use crate::remote::RemoteRegistry;
 use crate::session::SharedCodexRuntime;
 #[cfg(test)]
 use crate::session::TestAcpRuntimeOverride;
+use crate::state::app_boot::PersistSettlementLifetime;
 use crate::state::broadcast::{StateBroadcastMailbox, StateBroadcastSenders};
 use crate::state::broadcast_worker::StateBroadcastWorker;
 use crate::state::inner::StateInner;

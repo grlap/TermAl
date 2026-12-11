@@ -16,7 +16,7 @@ use crate::runtime::{
     AcpJsonRpcError, AcpPendingRequestMap, AcpResponseError, AcpRuntimeState, GeminiConfigReply,
 };
 use crate::session::{AcpAgent, RuntimeToken};
-use crate::sse_broadcast::PersistDispatchOutcome;
+use crate::state::sse_broadcast::PersistDispatchOutcome;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::wire::{Agent, ApiError, GeminiApprovalMode, SessionModelOption, SessionStatus};
 use anyhow::{Context, Result, bail};

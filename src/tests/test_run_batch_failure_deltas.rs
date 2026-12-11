@@ -6,7 +6,7 @@
 // card's registration durability, the card names each merged row whose save
 // failed, and no revision is reused. Does not own
 // the batch's fences or durable saves (test_run_lifecycle_batch.rs) or delta
-// allocation itself (sse_broadcast.rs). New file, not split from another.
+// allocation itself (state/sse_broadcast.rs). New file, not split from another.
 use super::*;
 
 /// A second live row in the same exact lifecycle as `row`.

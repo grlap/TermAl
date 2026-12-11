@@ -48,7 +48,7 @@
 // src/engram/host_adapter/work_session.rs, the process transport in
 // src/engram/control/transport.rs) and its capability reading
 // (src/engram/host_adapter/capabilities.rs); the call that starts the tick thread in the
-// post-listen boot (src/app_boot.rs); any credit, acceptance or tracker
+// post-listen boot (src/state/app_boot.rs); any credit, acceptance or tracker
 // decision, which stay Engram's.
 
 // This file is the module's parent: it declares the child modules, one per

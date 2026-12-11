@@ -5,7 +5,7 @@ open and pre-write checks, writer-ticket wait, SQL statements, commit
 including any WAL checkpoint SQLite runs inside it, post-commit checks and
 fence acknowledgement; a failed phase records its time too), the one
 bounded log line a slow tick writes, and the summary a fence deadline
-quotes. Does not own the writer loop (app_boot.rs), the SQL (persist/mod.rs) or
+quotes. Does not own the writer loop (state/app_boot.rs), the SQL (persist/mod.rs) or
 fence resolution (persist/fence.rs). New file.
 */
 

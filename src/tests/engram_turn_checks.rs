@@ -825,7 +825,7 @@ impl EOFixtureHost {
 
 impl Drop for EOFixtureHost {
     /// The production stop sequence, in `AppState::trigger_shutdown_signal`'s
-    /// order (sse_broadcast.rs).
+    /// order (state/sse_broadcast.rs).
     fn drop(&mut self) {
         retire_capture_observation_workers(
             &self.captures,

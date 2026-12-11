@@ -2,17 +2,17 @@
 // file lock a server-mode process takes on `<data dir>/termal-server.lock`
 // before it loads, recovers or persists anything there, and the refusal a
 // second server gets while another process holds that lock.
-// Does not own the boot itself (`app_boot.rs`), the port bind (`main.rs`), or
+// Does not own the boot itself (`state/app_boot.rs`), the port bind (`main.rs`), or
 // any stale-lock cleanup: the OS releases the lock when its process exits or
 // crashes, so nothing is left to clean up. The owner file next to the lock
 // only describes the holder for the refusal message and decides nothing.
 // New module; the server entry point in `main.rs` previously called
-// `AppState::new` (`app_boot.rs`) directly, which loaded, recovered and queued
+// `AppState::new` (`state/app_boot.rs`) directly, which loaded, recovered and queued
 // a persist of the store before a second process failed to bind its port.
 
-use crate::app_boot::log_startup_phase;
 use crate::orchestrators::resolve_orchestrator_templates_path;
 use crate::persist::resolve_persistence_path;
+use crate::state::app_boot::log_startup_phase;
 use crate::state::{AppState, normalize_local_user_facing_path};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};

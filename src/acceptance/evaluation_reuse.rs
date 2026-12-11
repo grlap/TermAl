@@ -19,8 +19,8 @@ use crate::acceptance::evaluation_attempts::{
 use crate::acceptance::evidence_recovery::AcceptanceEvidenceRecovery;
 use crate::acceptance::retired_checks::AcceptanceRetiredCheckSnapshot;
 use crate::delegations::MAX_DELEGATION_PROMPT_BYTES;
-use crate::sse_broadcast::PersistDispatch;
 use crate::state::AppState;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::wire::{
     AcceptanceEvaluationMode, AcceptanceEvaluationSubmission, ApiError, DelegationMode,
     DelegationRecord, DelegationStatus, DelegationWritePolicy,

@@ -100,7 +100,7 @@ use crate::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::session::SessionRuntime;
 #[cfg(test)]
 use crate::session::TEST_PHASE_DEADLOCK_GUARD;
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{

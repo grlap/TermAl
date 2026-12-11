@@ -2806,7 +2806,7 @@ fn persist_worker_wait_observes_explicit_shutdown_signal() {
     // The wait must distinguish a graceful shutdown signal from a
     // disconnected channel: shutdown still wants one final drain pass
     // (so the in-flight commit reaches SQLite) before the loop exits,
-    // while disconnect aborts immediately. See `app_boot.rs`'s persist
+    // while disconnect aborts immediately. See `state/app_boot.rs`'s persist
     // loop for the corresponding `should_exit_after_tick` handling.
     assert_eq!(
         retry_state.wait_for_next_tick(&persist_rx, &mut PersistFenceBatch::default()),
@@ -3184,7 +3184,7 @@ async fn shutdown_signal_is_idempotent_and_durable() {
 
 #[test]
 fn shutdown_persist_blocking_drains_and_joins_a_real_worker() {
-    // Spawn a worker thread that mirrors the production `app_boot.rs`
+    // Spawn a worker thread that mirrors the production `state/app_boot.rs`
     // loop semantics. Sending a Delta enqueues work; sending Shutdown
     // signals the loop to perform one final drain pass and exit.
     // `shutdown_persist_blocking` must wait until the thread actually

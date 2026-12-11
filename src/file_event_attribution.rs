@@ -1,4 +1,4 @@
-// Split out of src/sse_broadcast.rs (record_active_turn_file_changes).
+// Split out of src/state/sse_broadcast.rs (record_active_turn_file_changes).
 // Owns watcher attribution: freeze owners under StateInner, resolve paths
 // off-lock, then consume each capture once. Does not own watcher dedup,
 // which remains in src/workspace_watch/.

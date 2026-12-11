@@ -47,10 +47,6 @@ use crate::acceptance::{
     RetiredNamedRootContinuationQueue, retire_named_root_continuations_for_association_reset,
 };
 use crate::api::deliver_turn_dispatch;
-use crate::app_boot::{
-    process_pending_coordination_scope_deletions,
-    process_pending_response_board_project_detachments,
-};
 use crate::engram::host_adapter::{
     ENGRAM_MAX_CALL_TIMEOUT_MS, EngramAuthorityStoreKey, EngramProjectSettings, EngramSessionState,
     validate_engram_host_connection_paths, validate_engram_project_connection_paths,
@@ -71,7 +67,11 @@ use crate::paths::{
 use crate::response_board::convert_deleted_project_response_board_tab;
 use crate::session::interaction::record_has_archived_codex_thread;
 use crate::session::runtime::{SessionRuntime, shutdown_stopped_runtime};
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::app_boot::{
+    process_pending_coordination_scope_deletions,
+    process_pending_response_board_project_detachments,
+};
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, SessionRecord, StateInner, normalize_remote_configs};
 use crate::turn::{
     EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationOutcome,

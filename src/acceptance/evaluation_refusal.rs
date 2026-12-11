@@ -20,8 +20,8 @@ use crate::acceptance::evaluation_citation_retry::{
 };
 use crate::acceptance::evidence_selection::AcceptanceEvidenceIdentity;
 use crate::delegations::truncate_chars;
-use crate::sse_broadcast::PersistDispatch;
 use crate::state::AppState;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::wire::{
     AcceptanceEvaluationOpenWrite, AcceptanceEvaluationSubmission, ApiError,
     DelegationAcceptanceEvaluation,

@@ -43,9 +43,9 @@ use crate::messages::{
     cached_message_index_on_record, global_message_index, insert_message_on_record,
     message_index_on_record, push_message_on_record, session_message_count,
 };
-#[cfg(test)]
-use crate::sse_broadcast::TEST_AFTER_TEXT_COMMIT;
 use crate::state::AppState;
+#[cfg(test)]
+use crate::state::sse_broadcast::TEST_AFTER_TEXT_COMMIT;
 use crate::turns::{infer_command_output_language, make_preview, shell_language, stamp_now};
 use crate::wire::{
     Author, CommandStatus, DeltaEvent, Message, ParallelAgentProgress, SessionLiveActivity,

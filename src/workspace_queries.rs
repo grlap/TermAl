@@ -5,7 +5,7 @@
 // Workspace layouts (list / get / put / delete) are user-curated
 // bindings of pane trees that persist across restarts; they live in
 // `StateInner.workspace_layouts` and flow through the same commit +
-// broadcast pipeline as sessions (see `sse_broadcast.rs`). Serialized
+// broadcast pipeline as sessions (see `state/sse_broadcast.rs`). Serialized
 // summaries are built by `collect_workspace_layout_summaries` so list
 // responses are cheap.
 //

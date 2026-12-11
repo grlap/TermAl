@@ -11,7 +11,7 @@ use crate::federation::registry::{
 use crate::federation::runtime::FederationPeerHandle;
 use crate::persist::PersistedSessionRecord;
 use crate::persist::federation_committed_image_matches;
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest};
 use crate::wire::ApiError;
 use anyhow::Result;

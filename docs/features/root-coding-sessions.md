@@ -125,7 +125,7 @@ The creation path checks blocking agent readiness, creates the record and
 publishes `SessionCreated` (`src/agent_readiness.rs:42`,
 `src/session/crud.rs:3835`, `src/session/crud.rs:3941–4023`). Persistence normally
 queues a background delta; the 201 receipt is not a synchronous SQLite commit
-acknowledgment (`src/sse_broadcast.rs:159–181`). Creation has no prompt and does
+acknowledgment (`src/state/sse_broadcast.rs:419–434`). Creation has no prompt and does
 not authorize a turn, prove provider/model availability or claim an Engram item.
 Assignment delivery and Engram turn admission happen separately
 (`src/api.rs:1817`, `src/api.rs:266`).

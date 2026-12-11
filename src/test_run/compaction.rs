@@ -6,7 +6,7 @@ use crate::engram::host_adapter::{EngramAuthorityStoreKey, EngramControlWorkBind
 use crate::engram::named_root::EngramNamedRootReadResponse;
 use crate::engram::verification_record::TestRunVerificationAck;
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
-use crate::sse_broadcast::PersistDispatch;
+use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, StateInner};
 use crate::test_run::evidence::test_run_lifecycle_binding_matches;
 use crate::test_run::history_store::TestRunLifecycleKey;

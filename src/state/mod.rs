@@ -27,14 +27,19 @@ mutex.
 // area, re-exports what the rest of termal names, and keeps four constants:
 // `SESSION_NOT_RUNNING_CONFLICT_MESSAGE`, the two terminal command
 // concurrency limits and `ACTIVE_TURN_FILE_CHANGE_GRACE`. Twelve children
-// are split from the former single state.rs; the other six (accessors,
-// boot, broadcast_diff, broadcast_worker, inner_methods and lock_observer)
-// were files beside it, named state_*.rs. The methods of `StateInner` and
-// of `AppState` that are not in the children live outside this module, in
-// the files of the areas they serve.
+// are split from the former single state.rs; six (accessors, boot,
+// broadcast_diff, broadcast_worker, inner_methods and lock_observer) were
+// files beside it, named state_*.rs; app_boot and sse_broadcast were files
+// at the top of src/. Those two are declared pub(crate) and nothing of
+// theirs is re-exported here: their items are named by path, as
+// state::app_boot::item, or through the test-build imports in main.rs. The
+// methods of `StateInner` and of `AppState` that are not in the children
+// live outside this module, in the files of the areas they serve.
 //
 // Children:
 // - app_state: the `AppState` struct.
+// - app_boot: the `AppState` constructor, the single entry point for
+//   bringing a fresh or restored state into a ready-to-serve shape.
 // - accessors: the read side of `AppState`, with the state snapshot
 //   builders.
 // - inner: the `StateInner` struct, its constructor and the bookkeeping of
@@ -51,6 +56,8 @@ mutex.
 // - broadcast_worker: the immutable state cuts and the broadcaster's
 //   worker.
 // - broadcast_diff: the broadcaster's `stateDiff` producer.
+// - sse_broadcast: the commit, persist and SSE broadcast pipeline of
+//   `AppState`.
 // - remote_delta_replay: suppressing exact redeliveries of a remote's
 //   deltas.
 // - persist_delta: what the persist thread is asked and what it writes.
@@ -80,6 +87,10 @@ mod remote_delta_replay;
 mod reset_fences;
 mod session_record;
 mod stop;
+
+// Named by path from outside; see the header.
+pub(crate) mod app_boot;
+pub(crate) mod sse_broadcast;
 
 // What the rest of termal uses from the child modules.
 pub(crate) use self::accessors::{

@@ -8,10 +8,10 @@
 // mailbox's tests are at the end. New file, split from state.rs.
 
 use crate::output::encoding::{encode_sse_json, observe_output_limit};
-#[cfg(test)]
-use crate::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
 use crate::state::broadcast_diff::StateDiffCounters;
 use crate::state::broadcast_worker::ImmutableStateSnapshot;
+#[cfg(test)]
+use crate::state::sse_broadcast::TEST_BEFORE_STATE_SERIALIZE;
 #[cfg(test)]
 use crate::test_run::TestRunOverviewSnapshot;
 #[cfg(test)]
