@@ -1544,7 +1544,7 @@ fn file_change_canonicalization_does_not_hold_global_state() {
             *hook.borrow_mut() = Some(Box::new(move |_| {
                 if first.replace(false) {
                     entered_tx.send(()).unwrap();
-                    release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    phase_sync::receive(&release_rx, "the test released canonicalization");
                 }
             }));
         });
@@ -1559,7 +1559,7 @@ fn file_change_canonicalization_does_not_hold_global_state() {
         PATH_NORMALIZATION_TEST_HOOK.with(|hook| *hook.borrow_mut() = None);
     });
 
-    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    phase_sync::receive(&entered_rx, "canonicalization is in progress");
     // The barrier proves canonicalization is in progress. This non-waiting read
     // distinguishes lock ownership without a latency threshold or sleeps.
     let readable_session = state

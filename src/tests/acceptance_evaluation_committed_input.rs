@@ -446,7 +446,7 @@ fn decide(
     decide_by(
         state,
         parent,
-        std::time::Instant::now() + std::time::Duration::from_secs(60),
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
     )
 }
 
@@ -1832,7 +1832,7 @@ fn reader_at_fence(
 fn a_committed_run_survives_recovery_only_with_the_same_work_run_binding() {
     let (state, parent, _store, named_root, head) = named_root_parent_committed();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
-    let deadline = || std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = || std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
     let naming_fence = state.inner.lock().unwrap().engram_work_source_roots[0].claim_fence;
     assert_eq!(naming_fence, 1, "the root is named at fence F");
 

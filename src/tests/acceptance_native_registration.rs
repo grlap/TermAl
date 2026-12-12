@@ -138,14 +138,19 @@ fn decision(
         another_held_focused: false,
         binding: Some(start.binding.clone()),
     });
+    // The scan and the source admission each read a clock that stands still,
+    // so a request that ran out of time can never stand in for the refusal a
+    // test expects. Only the real Git reads can still stop, at the shared guard.
+    let started = std::time::Instant::now();
+    let _clock = crate::engram::source::SourceTestClock::at(started, started);
     native.fixture.state.acceptance_committed_input_decision(
         &native.session,
         &target.connection,
         &target.store,
         &task,
         Some(&root),
-        std::time::Instant::now() + SOURCE_READ_TIMEOUT,
-        &std::time::Instant::now,
+        started + crate::TEST_PHASE_DEADLOCK_GUARD,
+        &|| started,
     )
 }
 
@@ -253,10 +258,23 @@ fn native_admission_rejects_rewritten_results_body_and_receipt() {
                 *body_digest = "b".repeat(64);
             }
         }
-        assert!(
-            decision(&native, &start).is_err(),
-            "{damaged} must not admit or go legacy"
-        );
+        let Err(refusal) = decision(&native, &start) else {
+            panic!("{damaged} must not admit or go legacy");
+        };
+        // Rewritten results no longer rebuild the host's record, so the run
+        // cannot be classified. A rewritten body or receipt leaves the run
+        // readable and is refused as a record Engram did not acknowledge.
+        let unacknowledged = match damaged {
+            "results" => None,
+            "body" => Some("cannot be read back"),
+            _ => Some("acknowledged for another body"),
+        };
+        match (&refusal, unacknowledged) {
+            (AcceptanceCommittedInputRefusal::ScanIncomplete, None) => {}
+            (AcceptanceCommittedInputRefusal::RecordNotAcknowledged { state, .. }, Some(why))
+                if state.contains(why) => {}
+            _ => panic!("{damaged} was refused for another reason: {refusal:?}"),
+        }
     }
 }
 

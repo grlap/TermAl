@@ -146,32 +146,54 @@ fn bounded_read_retains_early_exit_until_group_cleanup_and_collects_after_deadli
 
 #[test]
 fn bounded_read_diagnostics_are_drained_and_truncated_without_losing_failure_status() {
-    let diagnostics = bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, true)
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap()
-        .unwrap();
+    let diagnostics = phase_sync::receive(
+        &bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, true),
+        "truncated diagnostics are read",
+    )
+    .unwrap();
     assert_eq!(diagnostics, vec![b'x'; 4096]);
-    let overflow = bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, false)
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap()
-        .unwrap_err();
+    let overflow = phase_sync::receive(
+        &bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, false),
+        "the output limit is reported",
+    )
+    .unwrap_err();
     assert!(overflow.to_string().contains("output limit"));
 }
 
 #[cfg(unix)]
 #[test]
 fn bounded_read_reclaims_descendant_pipes_after_the_launcher_exits() {
-    // The background sleep inherits both pipes. EOF before its 60-second
-    // lifetime proves the owned group was terminated, not merely the shell.
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    // The background reader inherits both output pipes and waits on a pipe
+    // whose only writer is this test process. It never ends by itself while
+    // the test runs, so EOF before the read's deadline proves the owned group
+    // was terminated, not merely the shell. It ends with this process too: a
+    // test killed from outside leaves no fixture behind.
+    let (alive_reader, alive_writer) = std::io::pipe().unwrap();
+    let alive_fd = alive_reader.as_raw_fd();
+    let script = format!("cat /dev/fd/{alive_fd} & printf 'launched\\n'; exit 0");
     let mut command = Command::new("sh");
-    command.args(["-c", "sleep 60 & printf 'launched\\n'; exit 0"]);
+    command.args(["-c", script.as_str()]);
+    // Both ends are close-on-exec, so no other child of this process inherits
+    // them. The flag is cleared on the read end in this one child only.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(alive_fd, libc::F_SETFD, 0) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let output = run_bounded_read_process(
         &mut command,
-        std::time::Instant::now() + Duration::from_secs(5),
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         4096,
         true,
     )
     .unwrap();
+    // Held until here: the reader was stopped by the read, never by its EOF.
+    drop(alive_writer);
     assert!(output.status.success());
     assert_eq!(output.stdout, b"launched\n");
     assert!(output.stderr.is_empty());
@@ -221,7 +243,14 @@ fn bounded_read_windows_fixture_process() {
         let pending_marker = marker.with_extension("ready.tmp");
         fs::write(&pending_marker, std::process::id().to_string()).unwrap();
         fs::rename(pending_marker, &marker).unwrap();
-        std::thread::sleep(Duration::from_secs(60));
+        // Lives until the test removes its root, and the marker with it. A
+        // lifetime that ended by itself inside the shared guard would let an
+        // exit the job never caused pass for cleanup. The limit, far beyond
+        // the guard, only stops an orphan whose test process was killed.
+        let orphan_limit = std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD;
+        while marker.exists() && std::time::Instant::now() < orphan_limit {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         return;
     }
     assert_eq!(stage, "launcher");
@@ -232,17 +261,13 @@ fn bounded_read_windows_fixture_process() {
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let readiness = phase_sync::PollGuard::new();
     while !marker.exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "descendant readiness deadline"
-        );
         assert!(
             descendant.try_wait().unwrap().is_none(),
             "descendant exited before readiness"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        readiness.wait("bounded fixture descendant readiness");
     }
     if std::env::var("TERMAL_BOUNDED_FIXTURE_WAIT").unwrap() == "1" {
         descendant.wait().unwrap();
@@ -269,7 +294,8 @@ fn assert_windows_fixture_descendant_exited(marker: &FsPath) {
         if handle.is_null() {
             assert_eq!(GetLastError(), ERROR_INVALID_PARAMETER);
         } else {
-            let result = WaitForSingleObject(handle, 1000);
+            let guard = u32::try_from(crate::TEST_PHASE_DEADLOCK_GUARD.as_millis()).unwrap();
+            let result = WaitForSingleObject(handle, guard);
             CloseHandle(handle);
             assert_eq!(result, WAIT_OBJECT_0, "descendant survived job cleanup");
         }
@@ -284,7 +310,7 @@ fn bounded_read_windows_job_reclaims_descendant_pipes_after_launcher_exit() {
     let marker = root.join("ready.txt");
     let output = run_bounded_read_process(
         &mut windows_bounded_fixture(&marker, false),
-        std::time::Instant::now() + Duration::from_secs(20),
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         4096,
         true,
     )
@@ -301,11 +327,25 @@ fn bounded_read_windows_deadline_terminates_launcher_and_ready_descendant() {
     // The descendant writes its marker inside a guarded root, removed with it.
     let root = TestTempRoot::create("bounded-deadline");
     let marker = root.join("ready.txt");
-    let error = run_bounded_read_process(
+    // The read is handed a deadline that has already passed, and meets it only
+    // after the descendant reported ready: both processes are then alive, and
+    // the test neither waits a deadline out nor races the fixture's startup.
+    let error = run_bounded_read_process_with_setup(
         &mut windows_bounded_fixture(&marker, true),
-        std::time::Instant::now() + Duration::from_secs(15),
+        std::time::Instant::now(),
         4096,
         true,
+        |_| {
+            let guard = std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
+            while !marker.exists() {
+                anyhow::ensure!(
+                    std::time::Instant::now() < guard,
+                    "the descendant never reported ready"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        },
     )
     .unwrap_err();
     assert!(error.to_string().contains("deadline"), "{error:#}");

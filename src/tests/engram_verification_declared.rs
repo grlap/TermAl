@@ -392,7 +392,12 @@ fn observed_declared_source_retains_local_changes_and_requires_a_committed_decla
     let fixture = native_fixture("native-declared-source");
     let binding = test_run_declared_binding(&native_request(&fixture.root), &fixture.root).unwrap();
     let owner = NativeSourceOwner::new(&fixture.root);
-    let capture = || owner.source(&binding, std::time::Instant::now() + SOURCE_READ_TIMEOUT);
+    let capture = || {
+        owner.source(
+            &binding,
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
+        )
+    };
     let before = capture().unwrap();
     assert_eq!(before.source_id.commit.len(), 40);
     fs::write(fixture.root.join("untracked.txt"), "dirt").unwrap();
@@ -433,9 +438,15 @@ fn observed_declared_source_retains_local_changes_and_requires_a_committed_decla
         ],
     );
     owner.refresh_commit();
+    // Git itself must answer that the path is absent from the commit; a read
+    // that ran out of time carries the same refusal code and proves nothing.
+    let Err(refusal) = capture() else {
+        panic!("an ignored declaration is not a committed declaration");
+    };
+    let refusal = format!("{refusal:#}");
     assert!(
-        capture().is_err(),
-        "an ignored declaration is not a committed declaration"
+        refusal.contains("declaration_not_committed") && refusal.contains("Git read refused"),
+        "an ignored declaration is not a committed declaration: {refusal}"
     );
 }
 
@@ -511,7 +522,10 @@ fn native_committed_declaration_membership_does_not_require_blob_byte_equality()
         "Git actually checked out CRLF"
     );
     let owner = NativeSourceOwner::new(&fixture.root);
-    let snapshot = owner.snapshot(std::time::Instant::now() + SOURCE_READ_TIMEOUT, None);
+    let snapshot = owner.snapshot(
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
+        None,
+    );
     assert!(
         snapshot.is_ok(),
         "committed CRLF declaration path: {snapshot:?}"
@@ -583,7 +597,12 @@ fn native_source_retains_child_changes_in_the_full_owner_object() {
         changes: Vec::new(),
     }];
     owner.replace(identity);
-    let capture = || owner.source(&binding, std::time::Instant::now() + SOURCE_READ_TIMEOUT);
+    let capture = || {
+        owner.source(
+            &binding,
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
+        )
+    };
     let before = capture().unwrap();
     assert_eq!(capture().unwrap().source_id, before.source_id);
     fs::write(child.join("input.txt"), "dirty after\n").unwrap();
@@ -613,7 +632,10 @@ fn native_opening_keeps_the_pre_prompt_artifact_image_and_exact_command() {
     let timings = Arc::new(SourceReadTimings::default());
     let owner = NativeSourceOwner::new(&fixture.root);
     let started = std::time::Instant::now();
-    let captured = owner.snapshot(started + SOURCE_READ_TIMEOUT, Some(timings.clone()));
+    let captured = owner.snapshot(
+        started + crate::TEST_PHASE_DEADLOCK_GUARD,
+        Some(timings.clone()),
+    );
     let summary = timings.summary();
     eprintln!(
         "scripted-owner native S0 assembly: success={} elapsed_ms={} stages={summary}",
@@ -752,7 +774,10 @@ fn codex_native_command_and_claude_one_call_select_the_same_opening_entry() {
     let fixture = native_fixture("native-provider-command");
     let owner = NativeSourceOwner::new(&fixture.root);
     let snapshot = owner
-        .snapshot(std::time::Instant::now() + SOURCE_READ_TIMEOUT, None)
+        .snapshot(
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
+            None,
+        )
         .unwrap();
     let mut codex = TestRecorder::default();
     handle_codex_app_server_item_started(

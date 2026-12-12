@@ -160,7 +160,7 @@ fn the_newest_terminal_result_at_the_checked_commit_decides() {
             &state,
             &parent,
             &task,
-            std::time::Instant::now() + Duration::from_secs(60),
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         );
         if matches!(
             case,
@@ -267,7 +267,7 @@ fn recovery_on_the_same_work_run_keeps_the_original_registered_evidence() {
             &state,
             &parent,
             &task,
-            std::time::Instant::now() + Duration::from_secs(60)
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD
         ),
         Ok(AcceptanceCommittedInputDecision::Admitted(
             AcceptanceCommittedInputAdmission {
@@ -327,7 +327,7 @@ fn recovery_on_the_same_work_run_keeps_the_original_registered_evidence() {
                 &state,
                 &parent,
                 &task_under(current_claim(other.claim_fence, Some(other))),
-                std::time::Instant::now() + Duration::from_secs(60)
+                std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD
             ),
             Ok(AcceptanceCommittedInputDecision::Legacy),
             "a different {field} cannot inherit the registration"
@@ -351,7 +351,7 @@ fn recovery_on_the_same_work_run_keeps_the_original_registered_evidence() {
                 &state,
                 &parent,
                 &task_under(current_claim(current_fence, Some(other))),
-                std::time::Instant::now() + Duration::from_secs(60)
+                std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD
             ),
             Ok(AcceptanceCommittedInputDecision::Legacy),
             "{case}",
@@ -386,7 +386,7 @@ fn a_new_naming_generation_does_not_reuse_the_original_evidence() {
             commit: head,
         },
     ));
-    let deadline = || std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = || std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
     assert_eq!(
         decide_task(&state, &parent, &task, deadline()),
         expected,

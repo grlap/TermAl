@@ -293,7 +293,7 @@ pub(super) fn retain_registration(state: &AppState, newer: &TestRunRegistration)
 fn a_compacted_newer_failure_still_supersedes_an_older_pass() {
     let (state, parent, root, head, older) = passed_baseline();
     let task = task_under(current_claim(1, older.work_binding.clone()));
-    let deadline = || std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = || std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
     assert_eq!(
         decide_task(&state, &parent, &task, deadline()),
         Ok(AcceptanceCommittedInputDecision::Admitted(

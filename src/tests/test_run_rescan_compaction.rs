@@ -139,7 +139,7 @@ fn a_stale_observation_fence_removed_by_the_step_is_compacted_by_the_next_rescan
         stale.summary.exit_code = Some(99);
         let (fence, waiter) = PersistFence::new(
             PersistFenceTarget::TestRunObservation(Box::new(stale.clone())),
-            std::time::Instant::now() + Duration::from_secs(5),
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         );
         // A dropped fence resolves, as when its writer is gone.
         drop(fence);
@@ -1630,7 +1630,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
             .clone();
         let (fence_a, waiter_a) = PersistFence::new(
             PersistFenceTarget::TestRunObservation(Box::new(obs.clone())),
-            std::time::Instant::now() + Duration::from_secs(5),
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         );
         inner
             .test_runs
@@ -1656,7 +1656,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
         // counted fallback and invalidates the cut.
         let (fence_b, waiter_b) = PersistFence::new(
             PersistFenceTarget::TestRunObservation(Box::new(obs.clone())),
-            std::time::Instant::now() + Duration::from_secs(5),
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         );
         inner
             .test_runs
