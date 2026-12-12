@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Authority-text change landed b44dd0aa with exact two-coordinator concurrence, Greg notice and widening instruction, deterministic exact-package verification, link check PASS, sync f398e440; independent acceptance 106f1ad539b54f918da183964a2b13f4 PASS 3/3 on exact source.",
+    "completed_at": "2026-12-12T15:29:04.405443500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
