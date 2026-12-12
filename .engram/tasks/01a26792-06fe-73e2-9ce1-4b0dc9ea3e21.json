@@ -1,0 +1,28 @@
+{
+  "id": "01a26792-06fe-73e2-9ce1-4b0dc9ea3e21",
+  "external_ref": null,
+  "title": "Retain the scope mismatch when a closing read exhausts its last retry",
+  "outcome": "When a local scope recheck fails during the last allowed closing read, the exact-turn diagnostic explains the terminal refusal using only safe facts.",
+  "acceptance": [
+    "With a controlled in-flight binding or root fence change on the last attempt, the per-turn diagnostic reports terminal_no_report and a host-defined safe reason, with numeric facts only when supported by the comparison.",
+    "The same local failure on an earlier attempt follows the existing retry policy. The closing guard, original command outcome, and privacy of retained state are preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "engram-host-adapter"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Zachowano czytaną wiadomość i jej pozycję podczas doczytywania starszych stron w wirtualizowanym transkrypcie. Korekta po pomiarze respektuje kolejny ruch użytkownika i śledzenie odpowiedzi na końcu rozmowy. Zmiany tylko w UI, opublikowane w master i zainstalowane.",
+    "completed_at": "2026-12-11T23:57:07.359083800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

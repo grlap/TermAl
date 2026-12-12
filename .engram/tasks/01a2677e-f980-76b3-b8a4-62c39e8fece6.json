@@ -1,0 +1,30 @@
+{
+  "id": "01a2677e-f980-76b3-b8a4-62c39e8fece6",
+  "external_ref": null,
+  "title": "Nadejście 30. wiadomości przesuwa czytany tekst w pełnym transkrypcie",
+  "outcome": "Zachować położenie czytanego fragmentu, gdy odpowiedź dopisana na końcu przełącza pełną rozmowę z listy zwykłej na wirtualizowaną.",
+  "acceptance": [
+    "Przy przejściu z 29 do 30 wiadomości w pełnej rozmowie z kartami o różnych wysokościach odłączony czytelnik widzi tę samą wiadomość na tej samej wysokości z tolerancją zaokrąglenia piksela, również po ustaleniu układu.",
+    "Dopisanie odpowiedzi nadal sygnalizuje nową treść odłączonemu czytelnikowi, a użytkownika śledzącego koniec utrzymuje na dole.",
+    "Test z kontrolowaną geometrią porównuje położenie tej samej wiadomości przed dopisaniem i po nim, z próbami kontrolnymi po obu stronach progu."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "scroll",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a26783-6d5c-7f30-bd81-37663c7dbab2",
+  "external_ref": null,
+  "title": "Przejście na początek lub koniec historii może oznaczyć niepełną stronę jako cały transkrypt przy sprzecznych metadanych",
+  "outcome": "Gdy odpowiedź jawnie podaje pozycję, sprawdzać, czy strona zastępująca okno rozmowy zawiera żądany początek lub koniec. Nie ukrywać brakujących wiadomości przez przeliczenie początku i oznaczenie niepełnego zakresu jako kompletny.",
+  "acceptance": [
+    "Strona startowa z dodatnim deklarowanym początkiem i strona końcowa, której wyłączny koniec nie zgadza się z liczbą wiadomości w odpowiedzi, nie zastępują aktualnego okna jako komplet. Klient sygnalizuje niespójność lub uruchamia istniejącą obsługę ponownej synchronizacji.",
+    "Prawidłowe strony częściowe i pełne działają także bez opcjonalnego indeksu. Zachowana jest obsługa nowszej lokalnej odpowiedzi i nieaktualnej strony końcowej.",
+    "Testy obu kierunków dotyczą zastępowania okna, a nie dołączania do istniejących danych."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "history",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

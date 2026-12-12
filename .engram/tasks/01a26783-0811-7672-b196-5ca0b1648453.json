@@ -1,0 +1,31 @@
+{
+  "id": "01a26783-0811-7672-b196-5ca0b1648453",
+  "external_ref": null,
+  "title": "Gotowy transkrypt przy pierwszym montażu panelu może nie żądać historii po przewinięciu poza wczytane wiadomości",
+  "outcome": "Aktywny panel musi nasłuchiwać przewijania na rzeczywistym elemencie od otwarcia, również gdy ostatnie wiadomości są już dostępne przy pierwszym montażu. Żądanie właściwej pozycji historii powinno być możliwe bez zmiany karty lub ponownego wejścia do sesji.",
+  "acceptance": [
+    "Po jednoczesnym montażu kontenera i gotowej końcówki rozmowy przewinięcie do wnętrza niewczytanego zakresu emituje jedno żądanie around dla wybranej pozycji, tak jak przy montażu najpierw pustego panelu.",
+    "Po dostarczeniu strony w panelu widać docelową wiadomość. Po dezaktywacji lub zmianie sesji stary nasłuch nie żąda stron ani nie przestawia nowego panelu.",
+    "Test zachowania montuje prawdziwe nadrzędne section z ref i potomny panel w tym samym renderze. Używa kontrolowanej geometrii, zdarzeń przewijania i sterowanego zegara."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "history",
+    "scroll",
+    "transcript",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

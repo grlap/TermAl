@@ -1,10 +1,11 @@
 {
   "id": "01a2676d-1782-71c1-a967-41b2007bf126",
   "external_ref": null,
-  "title": "Acceptance preparation permits more evidence locators than the evaluator can submit",
-  "outcome": "Align the public acceptance request, evaluator brief and verdict submission around the supported per-criterion citation limit, so the requester and evaluator learn the limit before evaluation work begins.",
+  "title": "The acceptance evaluator brief omits the per-verdict citation limit",
+  "outcome": "Disclose the host's verdict citation limit before independent evaluation begins, and distinguish citations submitted in a verdict from the explicit evidence records a requester supplies for discovery. Preserve eligible explicit criterionEvidence locators.",
   "acceptance": [
-    "Boundary coverage exercises the advertised citation limit through preparation and submission. Oversized requests or verdicts give the exact limit and affected criterion before the evaluator would do work on an unsubmitable brief."
+    "The prepared evaluator brief advertises the same per-verdict citation cap the submit schema and validator enforce. The request schema or its guidance distinguishes the larger selected-evidence budget from the verdict citation budget.",
+    "Controlled coverage exercises a request with more selected evidence records than a single verdict can cite, exposes the records to the evaluator, and verifies that a verdict within the advertised cap is accepted while one above it produces the criterion-specific limit."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

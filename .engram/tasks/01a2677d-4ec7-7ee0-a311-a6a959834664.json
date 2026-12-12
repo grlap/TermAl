@@ -1,0 +1,35 @@
+{
+  "id": "01a2677d-4ec7-7ee0-a311-a6a959834664",
+  "external_ref": null,
+  "title": "Przegląd błędów transkryptu sesji po zmianie przewijania i aktualizacja zgłoszeń",
+  "outcome": "Na prośbę Grega zebrać błędy transkryptu sesji na aktualnym kodzie UI, rozdzielić usterki widoczne w panelu od ryzyk i uzupełnić odpowiadające im zgłoszenia bez duplikacji. Diagnostyka bez zmian produktu.",
+  "acceptance": [
+    "W zgłoszeniach zapisano warunki odtworzenia i wyniki dla przewijania krótkiej rozmowy, pokrycia widoku po skoku oraz ciągłości stron historii. Zestawienie wskazuje źródła obserwacji i odróżnia odtworzone błędy od hipotez."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 2,
+  "labels": [
+    "transcript",
+    "triage",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Przegląd transkryptu sesji na 176f83b4. Utworzono 3 zgłoszenia błędów, uzupełniono 6 wcześniejszych i zweryfikowano odczytem wszystkie 9 wpisów. Odróżniono odtworzone błędy panelu, zabezpieczenia przy celowo niespójnych stronach i możliwe ryzyka. Bez zmian kodu produktu.",
+    "completed_at": "2026-12-11T23:59:02.525979800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}
