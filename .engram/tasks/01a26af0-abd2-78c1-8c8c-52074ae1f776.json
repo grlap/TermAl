@@ -1,0 +1,37 @@
+{
+  "id": "01a26af0-abd2-78c1-8c8c-52074ae1f776",
+  "external_ref": null,
+  "title": "Remove the persistent Cargo jobs=2 override from the Windows B author-check runner",
+  "outcome": "Windows B author runners use Cargo’s ordinary parallelism. Remove the runner-private unconditional override on 211 and correct its source if an inherited startup instruction seeded it. Retain run-specific limits only for a concrete resource reason recorded on that run.",
+  "acceptance": [
+    "Identify the source of the effective jobs=2 default on WinB session-211 and retire that default in its private runner configuration after the active scoped run settles. Record an owner readback of the exact private path and the effective next-launch configuration.",
+    "Check startup instructions for both WinB author lanes. Update any instruction causing a default jobs=2 and record the readback that both use ordinary Cargo parallelism unless a run has a specific resource reason. Preserve the existing run and its original result."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "build-time",
+    "coordination",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Fixed the Windows B runner 211 private Cargo default after terminal 084d5110 fixed-input check. Removed only the self-created [build] jobs=2 file, confirmed ordinary Cargo defaults on the two WinB author lanes and retained the original 084d5110 focused PASS and artifacts. Independent acceptance 68f306b8494e444391deab418dfac9d5 passed 2/2.",
+    "completed_at": "2026-12-12T15:55:39.350696800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

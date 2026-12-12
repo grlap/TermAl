@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Recorded Greg’s no-author-FULL direction, routed it to the relevant authors, corrected pending overbroad author checks in their original lane without duplicating their input, and verified the first affected exact a64c2e3f READY with the targeted WinB checks and two independent reviews. The Merger used the ordinary separate FULL gate and its six stages passed and settled. Independent acceptance a59859370a5b433abd4752426631d615 passed 2/2.",
+    "completed_at": "2026-12-12T16:57:58.379326200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

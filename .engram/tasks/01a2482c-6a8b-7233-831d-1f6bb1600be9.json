@@ -6,7 +6,6 @@
   "acceptance": [
     "Cargo.toml sets debug = \"line-tables-only\" and a codegen-units cap above the crate's unit count under [profile.dev.package.termal], so the two settings apply to the termal crate only, and no other tracked file changes",
     "The whole Rust test suite passes on the exact candidate commit",
-    "Before/after durations of a cold compile of the test crate and of a rebuild after adding one test are recorded on this item from runs on one host",
     "The candidate has a clean independent review pair and passes the FULL gate on the exact input"
   ],
   "acceptance_bindings": [],

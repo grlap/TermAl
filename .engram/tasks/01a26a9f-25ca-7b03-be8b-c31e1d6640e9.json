@@ -2,16 +2,18 @@
   "id": "01a26a9f-25ca-7b03-be8b-c31e1d6640e9",
   "external_ref": null,
   "title": "TermAl FULL queue stays idle after a completed publication despite a queued READY",
-  "outcome": "After the current TermAl integration slot is released, an eligible queued candidate advances under the existing landing policy or its concrete blocker is recorded and the next owner is notified.",
+  "outcome": "Keep eligible reviewed TermAl READY packages moving when a FULL slot releases. Preserve the observed queue-handoff incident, and adopt the agreed TermAl–Engram clean-carry proof and one final FULL for compatible queued packages, with exact gate and publication requirements.",
   "acceptance": [
     "Use the original queue, mailbox and host records to identify where the handoff stopped, or document the missing observation and how the transition can be diagnosed.",
-    "After a completed publication releases the slot, a queued eligible READY proceeds through the existing admission rules without an ad hoc Coordinator wake. If it cannot proceed, the recorded blocker has an owner and a recovery event."
+    "After a completed publication releases the slot, a queued eligible READY proceeds through the existing admission rules without an ad hoc Coordinator wake. If it cannot proceed, the recorded blocker has an owner and a recovery event.",
+    "Publish the agreed TermAl authority documentation for unchanged reviewed text contributions across base moves, one clean final commit for a compatible batch, complete per-surface coverage, and evidence-first failure isolation. Preserve the existing exact authority route, operator boundaries, dependencies and Markdown coverage gate. Record the matched Engram wording, both exact-freeze concurrences, Greg's notice and deterministic verification."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
   "priority": 0,
   "labels": [
+    "authority-text",
     "autonomy-p0",
     "coordination",
     "full-gate",

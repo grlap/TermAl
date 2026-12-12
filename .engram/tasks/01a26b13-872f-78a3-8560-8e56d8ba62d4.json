@@ -1,0 +1,30 @@
+{
+  "id": "01a26b13-872f-78a3-8560-8e56d8ba62d4",
+  "external_ref": null,
+  "title": "Make the reported OpenCode dependent timeout test independent of thread scheduling",
+  "outcome": "The partial post-model update test proves that the reported effort is applied and the missing mode resets, with deterministic ordering before the exercised timeout. Preserve the production timeout behavior.",
+  "acceptance": [
+    "The existing partial post-model timeout scenario uses controlled time or explicit synchronization so the reported effort is available before the timeout decision and a scheduler pause after the model acknowledgement cannot suppress the expected effort request.",
+    "The test still asserts the effort RPC and acknowledged high effort, and the missing mode's auto fallback. The check adds no real-time test limit, retries or production timeout changes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "load-dependent",
+    "opencode",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

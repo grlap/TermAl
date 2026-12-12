@@ -18,12 +18,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": "01a1fc5b-acd0-72a3-8b6b-941594527e99",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a26ae1-33a3-7262-8961-46b5d798d403",
+  "disposal_reason": "Continue the already identified Markdown source-coverage gap independently after its completed parent, under Greg's 2026-12-12 agreement to align the return and batch rules.",
   "completion": null
 }

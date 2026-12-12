@@ -1,0 +1,31 @@
+{
+  "id": "01a26ae1-33a3-7262-8961-46b5d798d403",
+  "external_ref": null,
+  "title": "Define outgoing link coverage for root instructions, skills and commands",
+  "outcome": "Extend the existing TermAl outgoing relative Markdown link and anchor check from docs/ sources to all Git-tracked Markdown source files. Provide exact committed-input coverage before any proposal relies on the expanded scope or removes the current Markdown guard.",
+  "acceptance": [
+    "On committed input, the checker covers all Git-tracked Markdown sources, including outside docs/, while preserving current relative-link and anchor resolution. The source set is deterministic and excludes untracked/ignored inputs.",
+    "Behavioral fixture tests cover valid and broken relative links from outside docs/, existing docs behavior, and exclusion of untracked Markdown without pinning the repository's actual instruction prose.",
+    "The unchanged published authority route supplies independent reviews and the required exact gate on the script candidate. Until published behavior proves the coverage, the Markdown clean-carry guard remains in force."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "authority-text",
+    "docs",
+    "greg-directed",
+    "instructions"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
