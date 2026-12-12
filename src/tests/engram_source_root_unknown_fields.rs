@@ -58,7 +58,7 @@ impl NamingServer {
         TermalDelegationMcpBridge::new_with_timeout(
             session.to_owned(),
             self.url.clone(),
-            Duration::from_secs(2),
+            crate::TEST_PHASE_DEADLOCK_GUARD,
         )
         .unwrap()
     }
@@ -257,7 +257,7 @@ fn source_root_unknown_fields_preserve_a_pending_intent_at_both_boundaries() {
     let bridge = server.bridge(&claimed.session_id);
     let arguments = json!({"work": naming_work(&claimed), "root": worktree.to_string_lossy()});
     let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(2))
+        .timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
         .build()
         .unwrap();
     let response = client

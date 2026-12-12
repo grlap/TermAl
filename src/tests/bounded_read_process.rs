@@ -104,6 +104,123 @@ fn observe_fixture_exit_without_reaping(pid: u32) {
     }
 }
 
+/// The lifetime of a Unix fixture's background descendant, owned by the test.
+/// The descendant reports ready on one pipe and then reads another whose only
+/// writer is this test process. It has no expiry of its own: while the test
+/// runs only the read under test can end it, and a test process that is gone
+/// closes the pipe and so releases it.
+#[cfg(unix)]
+struct UnixFixtureLink {
+    alive_reader: std::io::PipeReader,
+    _alive_writer: std::io::PipeWriter,
+    ready_reader: std::io::PipeReader,
+    /// This process's copy of the end the fixture reports on, kept until the
+    /// fixture runs and holds its own.
+    ready_writer: std::cell::Cell<Option<std::io::PipeWriter>>,
+    ready_writer_fd: std::os::fd::RawFd,
+}
+
+#[cfg(unix)]
+impl UnixFixtureLink {
+    fn open() -> Self {
+        use std::os::fd::AsRawFd;
+        let (alive_reader, _alive_writer) = std::io::pipe().unwrap();
+        let (ready_reader, ready_writer) = std::io::pipe().unwrap();
+        Self {
+            alive_reader,
+            _alive_writer,
+            ready_reader,
+            ready_writer_fd: ready_writer.as_raw_fd(),
+            ready_writer: std::cell::Cell::new(Some(ready_writer)),
+        }
+    }
+
+    /// Shell text of the descendant, for the fixture to start in the
+    /// background. It inherits the fixture's output pipes. It takes its
+    /// lifetime pipe as standard input before it reports, and after the report
+    /// only reads that input with the shell itself: nothing it still has to
+    /// start or open could fail and end it once it has reported ready.
+    fn descendant(&self) -> String {
+        use std::os::fd::AsRawFd;
+        format!(
+            "(exec </dev/fd/{} && printf r >/dev/fd/{} && read held)",
+            self.alive_reader.as_raw_fd(),
+            self.ready_writer_fd
+        )
+    }
+
+    /// Every end is close-on-exec, so no other child of this process inherits
+    /// one. The flag is cleared, in the fixture's own process only, on the two
+    /// ends its descendant uses.
+    fn attach(&self, command: &mut Command) {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let inherited = [self.alive_reader.as_raw_fd(), self.ready_writer_fd];
+        unsafe {
+            command.pre_exec(move || {
+                for fd in inherited {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
+    /// Waits, under the shared guard, until the descendant reported ready.
+    /// Called once the fixture runs: this process's copy of the reporting end
+    /// is closed first, so from here on only the fixture's processes hold it.
+    fn ready(&self) -> Result<()> {
+        drop(self.ready_writer.take());
+        if self.report("the descendant never reported ready")? == 0 {
+            bail!("the fixture ended before its descendant reported ready");
+        }
+        Ok(())
+    }
+
+    /// Waits, under the shared guard, until the launcher and its descendant
+    /// are both gone. Each of them inherited the reporting end, so that end's
+    /// end of file is their exit, observed without naming or signalling a
+    /// process. The descendant's lifetime pipe is still held here, so it did
+    /// not end by itself.
+    fn ended(&self) -> Result<()> {
+        drop(self.ready_writer.take());
+        if self.report("launcher or descendant survived the read's cleanup")? != 0 {
+            bail!("the fixture reported again instead of ending");
+        }
+        Ok(())
+    }
+
+    /// Length of the fixture's next report, zero once every process holding
+    /// the reporting end is gone. `missing` names a report the shared guard
+    /// ran out on.
+    fn report(&self, missing: &str) -> Result<usize> {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let mut readable = libc::pollfd {
+            fd: self.ready_reader.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let guard = libc::c_int::try_from(crate::TEST_PHASE_DEADLOCK_GUARD.as_millis()).unwrap();
+        let mut reader = &self.ready_reader;
+        let mut report = [0];
+        loop {
+            let reported = match unsafe { libc::poll(&mut readable, 1, guard) } {
+                0 => bail!("{missing}"),
+                1 => reader.read(&mut report),
+                _ => Err(io::Error::last_os_error()),
+            };
+            match reported {
+                Ok(length) => return Ok(length),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn bounded_read_old_constructor_reaps_an_already_exited_fixture() {
@@ -122,8 +239,11 @@ fn bounded_read_old_constructor_reaps_an_already_exited_fixture() {
 #[cfg(unix)]
 #[test]
 fn bounded_read_retains_early_exit_until_group_cleanup_and_collects_after_deadline() {
+    let link = UnixFixtureLink::open();
+    let script = format!("{} & printf 'early\\n'; exit 0", link.descendant());
     let mut command = Command::new("sh");
-    command.args(["-c", "sleep 60 & printf 'early\\n'; exit 0"]);
+    command.args(["-c", script.as_str()]);
+    link.attach(&mut command);
     let output = run_bounded_read_process_with_setup(
         &mut command,
         std::time::Instant::now(),
@@ -163,28 +283,14 @@ fn bounded_read_diagnostics_are_drained_and_truncated_without_losing_failure_sta
 #[cfg(unix)]
 #[test]
 fn bounded_read_reclaims_descendant_pipes_after_the_launcher_exits() {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::process::CommandExt;
-    // The background reader inherits both output pipes and waits on a pipe
-    // whose only writer is this test process. It never ends by itself while
-    // the test runs, so EOF before the read's deadline proves the owned group
-    // was terminated, not merely the shell. It ends with this process too: a
-    // test killed from outside leaves no fixture behind.
-    let (alive_reader, alive_writer) = std::io::pipe().unwrap();
-    let alive_fd = alive_reader.as_raw_fd();
-    let script = format!("cat /dev/fd/{alive_fd} & printf 'launched\\n'; exit 0");
+    // The background descendant inherits both output pipes and cannot end by
+    // itself while the test runs, so EOF before the read's deadline proves the
+    // owned group was terminated, not merely the shell.
+    let link = UnixFixtureLink::open();
+    let script = format!("{} & printf 'launched\\n'; exit 0", link.descendant());
     let mut command = Command::new("sh");
     command.args(["-c", script.as_str()]);
-    // Both ends are close-on-exec, so no other child of this process inherits
-    // them. The flag is cleared on the read end in this one child only.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(alive_fd, libc::F_SETFD, 0) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    link.attach(&mut command);
     let output = run_bounded_read_process(
         &mut command,
         std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
@@ -192,8 +298,6 @@ fn bounded_read_reclaims_descendant_pipes_after_the_launcher_exits() {
         true,
     )
     .unwrap();
-    // Held until here: the reader was stopped by the read, never by its EOF.
-    drop(alive_writer);
     assert!(output.status.success());
     assert_eq!(output.stdout, b"launched\n");
     assert!(output.stderr.is_empty());
@@ -202,16 +306,26 @@ fn bounded_read_reclaims_descendant_pipes_after_the_launcher_exits() {
 #[cfg(unix)]
 #[test]
 fn bounded_read_deadline_kills_the_waiting_launcher_and_its_descendants() {
+    // The launcher waits for a descendant that cannot end by itself, so the
+    // read can only end at its deadline. That deadline has already passed and
+    // is met only after the descendant reported ready: launcher and descendant
+    // are then both alive, and the test neither waits a deadline out nor races
+    // the fixture's startup.
+    let link = UnixFixtureLink::open();
+    let script = format!("{} & wait", link.descendant());
     let mut command = Command::new("sh");
-    command.args(["-c", "sleep 60 & wait"]);
-    let error = run_bounded_read_process(
+    command.args(["-c", script.as_str()]);
+    link.attach(&mut command);
+    let error = run_bounded_read_process_with_setup(
         &mut command,
-        std::time::Instant::now() + Duration::from_millis(200),
+        std::time::Instant::now(),
         4096,
         true,
+        |_| link.ready(),
     )
     .unwrap_err();
     assert!(error.to_string().contains("deadline"), "{error:#}");
+    link.ended().unwrap();
 }
 
 #[cfg(windows)]

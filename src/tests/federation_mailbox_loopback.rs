@@ -157,7 +157,7 @@ async fn two_process_all_operations_use_c_and_outage_never_creates_satellite_mai
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
+        .timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
         .build()
         .unwrap();
     let (status, protocol) = api(

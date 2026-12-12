@@ -490,7 +490,7 @@ async fn federation_delivery_review_r1_satellite_prepare_api_preserves_qualified
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
+        .timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
         .build()
         .unwrap();
     let url = format!(

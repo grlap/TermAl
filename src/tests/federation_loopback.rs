@@ -146,7 +146,7 @@ async fn federation_two_process_loopback_bidirectional_and_reconnect() {
     let wire = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
+        .timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
         .build()
         .unwrap();
     for port in [central_port, satellite_port] {

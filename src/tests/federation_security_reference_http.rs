@@ -161,7 +161,7 @@ pub(super) async fn wire(
         .no_proxy()
         .no_gzip()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
+        .timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
         .build()
         .unwrap()
         .request(

@@ -150,6 +150,9 @@ async fn federation_disabled_and_standalone_start_without_os_effects() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn federation_shutdown_closes_an_authenticated_incomplete_body() {
     let mut fixture = Fixture::new().await;
+    // The body deadline follows this clock, which the test never advances: the
+    // incomplete body cannot expire, so only shutdown can end its request.
+    fixture.io.control_clock = FederationControlClock::scripted_io();
     let (entered, entered_rx) = tokio::sync::oneshot::channel();
     let entered = Arc::new(Mutex::new(Some(entered)));
     fixture.io.control_observed = Arc::new(move |event, _| {
@@ -192,19 +195,51 @@ async fn federation_shutdown_closes_an_authenticated_incomplete_body() {
     let mut shutdown = tokio::spawn(runtime.shutdown());
     // A deadlock guard, not a throughput assertion. Closing the caller below
     // also lets the RED implementation unwind without leaving a server alive.
-    let settled = tokio::time::timeout(Duration::from_secs(10), &mut shutdown)
-        .await
-        .is_ok();
-    drop(stream);
-    if !settled {
+    let settled = tokio::time::timeout(phase_sync::DEADLOCK_GUARD, &mut shutdown).await;
+    let closed = if settled.is_ok() {
+        // The caller is still open and sends nothing more, so only the host
+        // can end this connection.
+        tokio::task::spawn_blocking(move || host_ended_the_connection(stream))
+            .await
+            .unwrap()
+    } else {
+        drop(stream);
         shutdown.await.unwrap();
-    }
+        false
+    };
     fixture.satellite_stop.send_replace(true);
     fixture.satellite_task.await.unwrap().unwrap();
+    settled
+        .expect("an incomplete body must not hold host shutdown indefinitely")
+        .expect("the task that ran host shutdown joins");
     assert!(
-        settled,
-        "an incomplete body must not hold host shutdown indefinitely"
+        closed,
+        "host shutdown must close the connection of the incomplete request"
     );
+}
+
+/// Whether the host ended a connection whose caller stays open and silent: an
+/// end of file or a reset, awaited from the caller's side on the shared guard.
+fn host_ended_the_connection(mut caller: std::net::TcpStream) -> bool {
+    use std::io::Read;
+    caller
+        .set_read_timeout(Some(phase_sync::DEADLOCK_GUARD))
+        .unwrap();
+    let mut answer = [0; 512];
+    loop {
+        match caller.read(&mut answer) {
+            Ok(0) => return true,
+            // An answer the host wrote before it closed.
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => {
+                return matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
