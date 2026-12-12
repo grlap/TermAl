@@ -1,0 +1,32 @@
+{
+  "id": "01a26b47-fe91-7aa0-99d5-6124cef6dbef",
+  "external_ref": null,
+  "title": "Align the test-ref and Coordinator references with the published A/B authority wording",
+  "outcome": "After the A/B authority package is published, carry its adopted TermAl test-ref boundary and batch-failure responsibility into the two existing reference pages. Preserve the rule and the exact scope in the published package.",
+  "acceptance": [
+    "The TermAl integration test-ref reference explicitly limits test-ref binding for a candidate that adopts a review under section 6a to equal before/after Git blob IDs on every path, using the final published rule as the source.",
+    "The Coordinator role reference points to its responsibility for splitting a failed batch into compatible groups under the final published clause 4."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "authority-text",
+    "autonomy-p0",
+    "coordination",
+    "documentation",
+    "full-gate",
+    "integration-queue"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a26a9f-25ca-7b03-be8b-c31e1d6640e9",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

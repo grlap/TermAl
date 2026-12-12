@@ -1,0 +1,37 @@
+{
+  "id": "01a26b3e-4d3d-77a2-bfa7-a2f312cee589",
+  "external_ref": null,
+  "title": "Reconcile custody of three historical TermAl checkouts under the S3 Engram runner",
+  "outcome": "Record exact TermAl checkout ownership and retained evidence for .worktrees/ta, ta-source-owner-8395ced5 and ta-mim2c4499b1 beneath the S3 Engram-runner clone. Preserve the common Git owner and any necessary evidence. The separate Engram cache can be scoped to a verified Engram checkout without waiting for cleanup.",
+  "acceptance": [
+    "For each of the three exact S3 paths record its canonical location, checkout/common Git owner, current active uses, attributable historical owner and artifact or source retention decision. Record a specific unresolved owner or dependency if proof is missing.",
+    "Keep the Engram-only Cargo configuration outside the inheritance chain of all three TermAl roots. Route any eligible later cleanup under the published exact-path procedure from the verified current custody."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 2,
+  "labels": [
+    "cleanup",
+    "cross-project",
+    "macos",
+    "s3"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reconciled the three S3 TermAl paths. ta remains the common Git owner and retains the archive. The 8395ced5 linked checkout was removed non-forced after preserving and verifying the original PASS and the exact recoverable source bundle under ta. ta-mim2c4499b1 remains the only confirmed exact source under the original STOP, with its runs retained and the unresolved source owner recorded. Engram's Cargo config and verified cache hit are scoped to its separate .worktrees/engram parent. Independent acceptance 2d343ef85244495c84db1bcba1cdf70a passed both criteria.",
+    "completed_at": "2026-12-12T17:30:12.985367900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

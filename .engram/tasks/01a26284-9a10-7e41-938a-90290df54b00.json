@@ -1,10 +1,12 @@
 {
   "id": "01a26284-9a10-7e41-938a-90290df54b00",
   "external_ref": null,
-  "title": "Keep the activity line continuous across a send-to-active handoff",
-  "outcome": "When the same prompt changes from local sending to active work, preserve an already visible activity label through that handoff while retaining delay for fresh unrelated activity.",
+  "title": "Show the working indicator immediately and continuously when an agent starts work",
+  "outcome": "At the live end of a conversation show the existing Agent is working indicator for the entire resolved working state, including the first render and a handoff from a local send. Keep unrelated temporary notices on the existing timing policy and keep the reserved line stable.",
   "acceptance": [
-    "Keep the activity line continuous across a send-to-active handoff is done"
+    "The live transcript shows Agent is working and its three squares on the first render of resolved working activity and keeps them visible during work, including a transition from a visible sending state and a return to an active session.",
+    "Other temporary states retain the existing display delay and minimum display rules. Historical windows stay empty and the trailing line remains reserved.",
+    "Controlled UI tests exercise immediate working activity, handoff and session transitions, and unchanged delayed notices without real-time timing assertions."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -12,6 +14,7 @@
   "priority": 3,
   "labels": [
     "conversation",
+    "greg-reported",
     "ui"
   ],
   "assigned_to": null,

@@ -1,0 +1,30 @@
+{
+  "id": "01a26b56-8236-7580-b35b-ec6d7183a931",
+  "external_ref": null,
+  "title": "Refine the session activity strip above the composer",
+  "outcome": "Make the solid blue line beneath the agent activity label quieter and more distinctive, keeping the status legible and preserving the conversation viewport.",
+  "acceptance": [
+    "During work the full-width solid blue bar is replaced by a restrained accent that is visible on dark and light themes. Idle, waiting, approval, stopping and error states retain appropriate cues.",
+    "The separator keeps its three-pixel footprint, existing keyboard and pointer tooltip and live announcements. The design adds no continuous motion or layout shifts.",
+    "Verify the appearance with representative browser views and run the affected UI checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "greg-reported",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
