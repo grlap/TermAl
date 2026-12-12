@@ -72,17 +72,53 @@ fn native_opening_uses_only_the_acknowledged_binding_for_its_exact_selection() {
     // All 28 cases mutate only in-memory AppState/naming history and leave the
     // checkout untouched; validate one materialized checkout through the real
     // pinned Git + declaration snapshot path eagerly before the loop while
-    // keeping an independent AppState and SQLite store per case.
+    // keeping an independent AppState and SQLite store per case. How fast this
+    // host reads the checkout is not under test: the shared deadlock guard is
+    // the only limit on the read, and the wait under it is the only thing
+    // that reports a read that does not finish.
     let (seed, commit, tree) = native_fixture_git_seed();
-    let shared_checkout = TestTempRoot::create("native-local-recovered-binding-checkout");
+    let shared_checkout = Arc::new(TestTempRoot::create(
+        "native-local-recovered-binding-checkout",
+    ));
     let shared_root = shared_checkout.path().join("repo");
     fs::create_dir_all(&shared_root).expect("shared checkout root should exist");
     seed.materialize(&shared_root);
     let source_owner =
         NativeSourceOwner::with_commit_and_tree(&shared_root, commit.clone(), tree.clone());
-    let snapshot = source_owner
-        .snapshot(std::time::Instant::now() + SOURCE_READ_TIMEOUT, None)
+    let (snapshot_tx, snapshot_rx) = std::sync::mpsc::channel();
+    // Dropped when this test stops waiting for the read, however it ends.
+    let (waiting_for_read, stopped_waiting) = std::sync::mpsc::channel::<()>();
+    // One cutoff, the guard's length from here, ends both the read and the
+    // wait for it, so the read is never stopped while the test would still
+    // have waited for it.
+    let cutoff = std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
+    {
+        // The reader holds the checkout until its read has ended, so a read
+        // the guard gave up on still has its directory while Git runs in it.
+        let source_owner = source_owner.clone();
+        let checkout = shared_checkout.clone();
+        std::thread::spawn(move || {
+            let snapshot = source_owner.snapshot(cutoff, None);
+            drop(checkout);
+            if let Err(error) = &snapshot
+                && std::time::Instant::now() >= cutoff
+            {
+                // A read that ran into the cutoff is a read that did not
+                // finish. Its error is not published before the test has
+                // stopped waiting, so the wait is what reports it.
+                eprintln!("native opening snapshot read reached its cutoff: {error:#}");
+                let _ = stopped_waiting.recv();
+            }
+            let _ = snapshot_tx.send(snapshot);
+        });
+    }
+    let snapshot = snapshot_rx
+        .recv_timeout(cutoff.saturating_duration_since(std::time::Instant::now()))
+        .unwrap_or_else(|error| {
+            panic!("fixture phase `native opening snapshot` did not complete: {error}")
+        })
         .unwrap();
+    drop(waiting_for_read);
     for claude in [false, true] {
         for case in [
             "current",

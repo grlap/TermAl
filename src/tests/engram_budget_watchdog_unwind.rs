@@ -40,9 +40,11 @@ fn a_watchdog_expiry_with_a_queued_fence_fails_the_test_without_aborting() {
 
 /// The child's body. A fence waits on a scripted clock that never advances,
 /// with the fence still queued in this frame, as when a fixture hangs. Its
-/// driver's watchdog fails the test, and unwinding then drops the fence.
+/// driver's watchdog fails the test, and unwinding then drops the fence. The
+/// watchdog is created already expired, so the driver fails at its first
+/// check and the child waits for no real time.
 fn watchdog_expires_with_a_queued_fence() -> ! {
-    let clock = EngramBudgetClock::scripted_with_watchdog(Duration::from_millis(100));
+    let clock = EngramBudgetClock::scripted_with_watchdog(Duration::ZERO);
     let (_queued, waiter) = PersistFence::new_with_clock(
         PersistFenceTarget::TestRunCardsEpoch("watchdog-unwind".to_owned()),
         clock.now() + Duration::from_secs(1),

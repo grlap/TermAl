@@ -595,7 +595,7 @@ fn mailbox_relay_pin_allows_only_connection_accounting_to_advance_not_enrollment
 }
 
 #[test]
-fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_settled_history() {
+fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_as_settled_history_grows() {
     let (_root, path, store) = store();
     let (base_relay, peer) = envelope(&store);
     let store_id = mailbox_relay_store_id(&store.connection().unwrap()).unwrap();
@@ -664,7 +664,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
     // for both sequences so `read_message_op` exercises populated home AND
     // target progress lookups (`mailbox_relay_association`,
     // `mailbox_relay_notification`, and multi-sequence recursive expansion in
-    // `MailboxRelayWakeSegment::read`) against the same 200 -> 4,000-row store.
+    // `MailboxRelayWakeSegment::read`) against the same growing store.
     let mut inbound_first = base_relay.clone();
     inbound_first.sender = base_relay.target.clone();
     inbound_first.target = base_relay.sender.clone();
@@ -807,8 +807,61 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         }
     };
 
-    let measure_cold_page_reads = |run_op: &dyn Fn(&MailboxStore)| -> i32 {
+    // Adds the VM steps of each statement a traced connection finishes to the
+    // counter the trace was installed with.
+    unsafe extern "C" fn add_finished_statement_steps(
+        _event: std::ffi::c_uint,
+        total: *mut std::ffi::c_void,
+        statement: *mut std::ffi::c_void,
+        _elapsed: *mut std::ffi::c_void,
+    ) -> std::ffi::c_int {
+        // SAFETY: for a profile event SQLite passes the finished statement,
+        // and `total` is the counter its installer keeps alive until it has
+        // removed the trace.
+        unsafe {
+            let steps = rusqlite::ffi::sqlite3_stmt_status(
+                statement.cast(),
+                rusqlite::ffi::SQLITE_STMTSTATUS_VM_STEP,
+                1,
+            );
+            (*total.cast::<std::sync::atomic::AtomicI64>())
+                .fetch_add(i64::from(steps), std::sync::atomic::Ordering::Relaxed);
+        }
+        0
+    }
+
+    // Runs one operation on a freshly opened store and returns the pages it
+    // read from disk and the VM steps of all its statements together.
+    let measure_cold = |run_op: &dyn Fn(&MailboxStore)| -> (i32, i64) {
+        // Declared before the store, so the counter is dropped after the
+        // store's connection on every exit, an unwinding one included.
+        let steps = std::sync::atomic::AtomicI64::new(0);
         let cold_store = MailboxStore::open(&path).expect("reopen cold mailbox store");
+        let trace_statements = |on: bool| {
+            let connection = cold_store.connection().expect("cold connection");
+            // SAFETY: `connection.handle()` is exclusively borrowed under the
+            // mutex guard, and `steps` outlives the connection the trace is
+            // installed on.
+            unsafe {
+                assert_eq!(
+                    rusqlite::ffi::sqlite3_trace_v2(
+                        connection.handle(),
+                        if on {
+                            rusqlite::ffi::SQLITE_TRACE_PROFILE as std::ffi::c_uint
+                        } else {
+                            0
+                        },
+                        if on {
+                            Some(add_finished_statement_steps)
+                        } else {
+                            None
+                        },
+                        std::ptr::from_ref(&steps).cast_mut().cast(),
+                    ),
+                    rusqlite::ffi::SQLITE_OK
+                );
+            }
+        };
         let flush_and_reset_misses = |store: &MailboxStore, flush_cache: bool| -> i32 {
             let connection = store.connection().expect("cold connection");
             if flush_cache {
@@ -834,8 +887,13 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
             miss
         };
         let _ = flush_and_reset_misses(&cold_store, true);
+        trace_statements(true);
         run_op(&cold_store);
-        flush_and_reset_misses(&cold_store, false)
+        trace_statements(false);
+        (
+            flush_and_reset_misses(&cold_store, false),
+            steps.load(std::sync::atomic::Ordering::Relaxed),
+        )
     };
     let list_op = |target_store: &MailboxStore| {
         let listed = target_store
@@ -948,89 +1006,188 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
             );
         }
     };
-    let measure_repeated_cold = |runs: usize, run_op: &dyn Fn(&MailboxStore)| -> i32 {
+    // The most pages any run read, and each run's VM steps in run order.
+    let measure_repeated_cold = |runs: usize, run_op: &dyn Fn(&MailboxStore)| -> (i32, Vec<i64>) {
         let mut max_pages = 0;
+        let mut steps = Vec::new();
         for _ in 0..runs {
-            max_pages = max_pages.max(measure_cold_page_reads(run_op));
+            let (pages, run_steps) = measure_cold(run_op);
+            max_pages = max_pages.max(pages);
+            steps.push(run_steps);
         }
-        max_pages
+        (max_pages, steps)
     };
-    let measure_repeated_admit = |prefix: &str, runs: usize| -> i32 {
+    let measure_repeated_admit = |prefix: &str, runs: usize| -> (i32, Vec<i64>) {
         let mut max_pages = 0;
+        let mut steps = Vec::new();
         for idx in 0..runs {
             let key = format!("{prefix}-{idx}");
             let op = admit_op(&key);
-            max_pages = max_pages.max(measure_cold_page_reads(&op));
-            // Settle each measured admission so pending count stays at 1.
-            let mut admit_relay = base_relay.clone();
-            admit_relay.idempotency_key = key;
-            let receipt = store
-                .append_mailbox_relay(&admit_relay, &peer, || Ok(()), |_| Ok(()))
+            let (pages, run_steps) = measure_cold(&op);
+            max_pages = max_pages.max(pages);
+            steps.push(run_steps);
+            // Take the measured admission out again: the pending count stays
+            // at 1, and no message is added, so the next run starts from the
+            // same store.
+            let removed = store
+                .connection()
+                .unwrap()
+                .execute(
+                    "DELETE FROM mailbox_relay_intents WHERE sender_key=?1 AND idempotency_key=?2",
+                    rusqlite::params![base_relay.sender.participant_key(), key],
+                )
                 .unwrap();
-            store
-                .settle_mailbox_relay(&admit_relay, &receipt, || Ok(()))
-                .unwrap();
+            assert_eq!(removed, 1, "the measured admission must have pinned {key}");
         }
-        max_pages
+        (max_pages, steps)
     };
 
-    // Baseline with 200 settled rows, then grow settled history 20x to 4,000 rows.
-    insert_settled_history(0, 200);
-    let (cap_steps_200, cap_scans_200) =
-        measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
-    let (conv_steps_200, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
-    let list_pages_200 = measure_repeated_cold(5, &list_op);
-    let read_pages_200 = measure_repeated_cold(5, &read_message_op);
-    let admit_pages_200 = measure_repeated_admit("admit-bench-200", 5);
-
-    insert_settled_history(200, 4_000);
-    let (cap_steps_4000, cap_scans_4000) =
-        measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
-    let (conv_steps_4000, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
-    let full_table_scan_pages_4000 = measure_cold_page_reads(&|target_store: &MailboxStore| {
-        let count: i64 = target_store
-            .connection()
-            .unwrap()
+    // An operation may read this many more pages once settled history has
+    // grown, because a B-tree it searches can gain a level. Settled history
+    // grows one row at a time and stops at the first row with which a full
+    // scan of the table reads more than that many pages on top of what it
+    // read before: the smallest history at which an operation that walked the
+    // settled rows would break the page bound. A walk of a narrow index over
+    // the same rows stays far inside that allowance, so every statement an
+    // operation runs is counted as well, and its VM steps must not change at
+    // all: one step more per settled row shows at any history size.
+    const GROWTH_PAGE_ALLOWANCE: i32 = 16;
+    // However small the history, no operation may read more pages than this.
+    const COLD_PAGE_CEILING: i32 = 64;
+    const SETTLED_BASELINE_ROWS: usize = 16;
+    const SETTLED_ROW_LIMIT: usize = 512;
+    // Every probe of the table's size runs on this one plain connection, which
+    // empties its page cache first: opening a store for each added row would
+    // validate all the rows added so far every time.
+    let scan_connection = rusqlite::Connection::open(&path).expect("open scan connection");
+    // A connection reads the schema when it is first used. That happens
+    // here, so that no probe counts those pages.
+    let _rows: i64 = scan_connection
+        .query_row("SELECT count(*) FROM mailbox_relay_intents", [], |row| {
+            row.get(0)
+        })
+        .expect("first use of the scan connection");
+    let scan_cache_misses = || -> i32 {
+        let mut miss = 0;
+        let mut hiwtr = 0;
+        // SAFETY: `scan_connection` is open and used by this thread only.
+        unsafe {
+            assert_eq!(
+                rusqlite::ffi::sqlite3_db_status(
+                    scan_connection.handle(),
+                    rusqlite::ffi::SQLITE_DBSTATUS_CACHE_MISS,
+                    &mut miss,
+                    &mut hiwtr,
+                    1,
+                ),
+                rusqlite::ffi::SQLITE_OK
+            );
+        }
+        miss
+    };
+    let full_scan_pages = || -> i32 {
+        scan_connection
+            .execute_batch("PRAGMA shrink_memory;")
+            .expect("empty the scan connection's page cache");
+        let _ = scan_cache_misses();
+        let _settled: i64 = scan_connection
             .query_row(
                 "SELECT count(*) FROM mailbox_relay_intents WHERE length(receipt_json) >= 0",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert!(count >= 4_000, "expected >= 4000 settled rows, got {count}");
-    });
-    let list_pages_4000 = measure_repeated_cold(5, &list_op);
-    let read_pages_4000 = measure_repeated_cold(5, &read_message_op);
-    let admit_pages_4000 = measure_repeated_admit("admit-bench-4000", 5);
+        scan_cache_misses()
+    };
+
+    // The measurements run in the same order before and after the growth,
+    // and none of them leaves a row or a message behind: listing refreshes
+    // association rows in place, and a measured admission is taken out again.
+    // Settled history is the only thing that differs between the two sets.
+    let mut settled_rows = SETTLED_BASELINE_ROWS;
+    insert_settled_history(0, settled_rows);
+    let (cap_steps_before, cap_scans_before) =
+        measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
+    let (conv_steps_before, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+    let (list_pages_before, list_steps_before) = measure_repeated_cold(5, &list_op);
+    let (read_pages_before, read_steps_before) = measure_repeated_cold(5, &read_message_op);
+    let (admit_pages_before, admit_steps_before) = measure_repeated_admit("admit-before-growth", 5);
+    let scan_pages_before = full_scan_pages();
+
+    let mut scan_pages_after = scan_pages_before;
+    while scan_pages_after - scan_pages_before <= GROWTH_PAGE_ALLOWANCE
+        && settled_rows < SETTLED_ROW_LIMIT
+    {
+        insert_settled_history(settled_rows, settled_rows + 1);
+        settled_rows += 1;
+        scan_pages_after = full_scan_pages();
+    }
+    assert!(
+        scan_pages_after - scan_pages_before > GROWTH_PAGE_ALLOWANCE,
+        "{settled_rows} settled relay rows must add more than {GROWTH_PAGE_ALLOWANCE} pages to a full table scan: before={scan_pages_before}, after={scan_pages_after}"
+    );
+    let (cap_steps_after, cap_scans_after) =
+        measure_vm_steps(MAILBOX_RELAY_PENDING_INTENT_CAPACITY_REACHED_SQL);
+    let (conv_steps_after, _) = measure_vm_steps(MAILBOX_RELAY_CONVERSATIONS_SQL);
+    let (list_pages_after, list_steps_after) = measure_repeated_cold(5, &list_op);
+    let (read_pages_after, read_steps_after) = measure_repeated_cold(5, &read_message_op);
+    let (admit_pages_after, admit_steps_after) = measure_repeated_admit("admit-after-growth", 5);
 
     assert_eq!(
-        cap_steps_200, cap_steps_4000,
+        cap_steps_before, cap_steps_after,
         "pending capacity check VM steps must be independent of settled history size"
     );
     assert_eq!(
-        cap_scans_200, cap_scans_4000,
+        cap_scans_before, cap_scans_after,
         "pending capacity check index steps must be independent of settled history size"
     );
     assert_eq!(
-        conv_steps_200, conv_steps_4000,
+        conv_steps_before, conv_steps_after,
         "conversation discovery VM steps must be independent of settled history size"
     );
-    assert!(
-        full_table_scan_pages_4000 >= 400,
-        "4,000 settled relay rows should span >= 400 SQLite pages on a full table scan, got {full_table_scan_pages_4000}"
-    );
-    for (op_name, pages_200, pages_4000) in [
-        ("list", list_pages_200, list_pages_4000),
-        ("read_message", read_pages_200, read_pages_4000),
-        ("admit_intent", admit_pages_200, admit_pages_4000),
+    for (op_name, pages_before, pages_after, steps_before, steps_after) in [
+        (
+            "list",
+            list_pages_before,
+            list_pages_after,
+            &list_steps_before,
+            &list_steps_after,
+        ),
+        (
+            "read_message",
+            read_pages_before,
+            read_pages_after,
+            &read_steps_before,
+            &read_steps_after,
+        ),
+        (
+            "admit_intent",
+            admit_pages_before,
+            admit_pages_after,
+            &admit_steps_before,
+            &admit_steps_after,
+        ),
     ] {
         assert!(
-            pages_4000 <= 64,
-            "{op_name} cold page reads at 4,000 settled rows must stay bounded (<= 64 pages vs {full_table_scan_pages_4000} full-table pages), got {pages_4000} (baseline@200={pages_200})"
+            pages_before.max(pages_after) <= COLD_PAGE_CEILING,
+            "{op_name} cold page reads must stay within {COLD_PAGE_CEILING} pages: before={pages_before}, after={pages_after}"
         );
         assert!(
-            pages_4000 <= pages_200 + 16,
-            "{op_name} cold page reads must not scale linearly with 20x settled history growth: 200 rows={pages_200}, 4,000 rows={pages_4000} (full scan={full_table_scan_pages_4000})"
+            pages_after <= pages_before + GROWTH_PAGE_ALLOWANCE,
+            "{op_name} cold page reads must not follow settled history: before={pages_before}, after={pages_after}, while a full table scan went from {scan_pages_before} to {scan_pages_after} pages at {settled_rows} settled rows"
+        );
+        // An early run of an operation may leave state in the database that
+        // later runs find already there, such as a refreshed association, so
+        // the last run of each series is the one compared. A total of zero
+        // would mean the trace saw none of the operation's statements.
+        assert!(
+            steps_before.last().is_some_and(|steps| *steps > 0),
+            "{op_name} must run its statements under the trace: runs before={steps_before:?}"
+        );
+        assert_eq!(
+            steps_before.last(),
+            steps_after.last(),
+            "{op_name} VM steps must not follow settled history at {settled_rows} settled rows: runs before={steps_before:?}, runs after={steps_after:?}"
         );
     }
 
@@ -1054,7 +1211,7 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_with_large_sett
         store_id
     );
 
-    // Exact 1024 pending-capacity boundary holds despite 2,500 settled rows in the table:
+    // Exact 1024 pending-capacity boundary holds beside the settled rows in the table:
     // 1 pending intent already exists (`pending_only_relay`), so 1,023 more must succeed,
     // the 1,025th pending intent must fail with Capacity, and settling one frees a slot.
     {

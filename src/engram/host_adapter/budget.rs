@@ -30,12 +30,6 @@ pub(crate) struct ScriptedEngramBudgetClock {
     pub(crate) watchdog: Duration,
 }
 
-/// The real-time bound on a scripted driver whose fixture never advances it.
-/// A driver also waits here for real work, such as a SQLite commit on a busy
-/// host, so the bound is the shared deadlock guard and nothing shorter.
-#[cfg(test)]
-const SCRIPTED_ENGRAM_DRIVER_WATCHDOG: Duration = crate::session::TEST_PHASE_DEADLOCK_GUARD;
-
 impl EngramBudgetClock {
     pub(crate) fn now(&self) -> std::time::Instant {
         match self {
@@ -98,9 +92,13 @@ impl EngramBudgetClock {
         }
     }
 
+    /// A scripted clock. The real-time bound on a driver whose fixture never
+    /// advances it is the shared deadlock guard and nothing shorter, because
+    /// a driver also waits here for real work, such as a SQLite commit on a
+    /// busy host.
     #[cfg(test)]
     pub(crate) fn scripted() -> Self {
-        Self::scripted_with_watchdog(SCRIPTED_ENGRAM_DRIVER_WATCHDOG)
+        Self::scripted_with_watchdog(crate::session::TEST_PHASE_DEADLOCK_GUARD)
     }
 
     /// A scripted clock whose drivers give up after `watchdog` of real time,
