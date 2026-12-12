@@ -1,12 +1,12 @@
 {
   "id": "01a26c1a-ac9e-7280-9529-8efaa0f90400",
   "external_ref": null,
-  "title": "Specify verification credit for Cargo runs started by the TermAl host",
-  "outcome": "Agree a TermAl producer and Engram consumer contract for a queued Cargo run that the host launches while the requesting session is idle. Preserve existing admission and verification authority. Until a supported route is delivered, the pilot reports the actual launcher verdict and an explicit uncredited state.",
+  "title": "Determine how Engram credits a federated test started by the destination host",
+  "outcome": "Establish whether the existing typed-request and K3 producer/consumer contract admits a genuine executor-started native completion bound to the original message and source. Reuse existing credit admission if the evidence satisfies it; record the exact missing proof otherwise. Launch and result delivery remain independent of credit. This is a design item.",
   "acceptance": [
-    "Trace the current registered-launcher observation and Engram admission paths to the exact missing association for a host-started run. Document the behavior of the pilot before the new route exists.",
-    "An independent read by both projects confirms the proposed evidence binds the original requestId and runId to the requester, claim, fence, work run, named root and observed source_id. The design defines explicit refusals for missing or stale evidence and replay of the original record without granting second credit.",
-    "The decision records producer and consumer ownership and a focused verification plan for success, missing evidence, stale authority and replay. It leaves request resumption independent of verification settlement and leaves the direct-launch route intact."
+    "Trace sender-side claim and named-root capture, original-message registration custody, and the existing original provider-execution requirement at native completion. Identify precisely how authorized destination-host start changes that proof, using existing TermAl and Engram producer/consumer paths.",
+    "An independent read by both projects confirms the actual executor-started evidence can bind the original canonical message, destination and run to the genuine requester authority, claim/fence/work run/named root and observed source_id. Reuse K3 admission where it already covers the genuine record. Document missing or stale evidence and exact replay without manufacturing provider proof or granting second credit.",
+    "Record the decision and a focused verification plan for genuine success, unavailable evidence, stale authority and duplicate settlement. The request wait reports the original verdict independently of later credit. The existing manual typed-request and direct launcher routes keep their current proof."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
