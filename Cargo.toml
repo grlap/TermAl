@@ -55,3 +55,14 @@ windows-native-keyring-store = "1.0.0"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+
+# Applies to this crate only, not its dependencies. The test profile inherits it.
+[profile.dev.package.termal]
+# Line tables only: backtraces keep function, file and line; a debugger shows
+# no local variables or types for this crate.
+debug = "line-tables-only"
+# A cap, not a target. In an incremental build the compiler merges this crate's
+# code generation units only when there are more than the cap, so with a high
+# cap the units stay per module and more of them can be reused after a change.
+# The linker then receives one object file per unit.
+codegen-units = 16384
