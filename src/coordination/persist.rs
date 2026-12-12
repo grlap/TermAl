@@ -1175,38 +1175,6 @@ mod sqlite_coordination_tests {
                 Err(error) => format!("failed to collect child output: {error}"),
             }
         }
-
-        fn wait_with_output(mut self, description: &str) -> std::process::Output {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let status = self
-                    .child
-                    .as_mut()
-                    .expect("schema initialization child should still be owned")
-                    .try_wait();
-                match status {
-                    Ok(Some(_)) => {
-                        return self
-                            .child
-                            .take()
-                            .expect("finished child should still be owned")
-                            .wait_with_output()
-                            .expect("schema initialization child output should collect");
-                    }
-                    Ok(None) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Ok(None) => {
-                        let report = self.terminate_and_capture();
-                        panic!("timed out waiting for {description}\n{report}");
-                    }
-                    Err(error) => {
-                        let report = self.terminate_and_capture();
-                        panic!("failed to inspect {description}: {error}\n{report}");
-                    }
-                }
-            }
-        }
     }
 
     impl Drop for SchemaInitializationChild {
@@ -1216,6 +1184,138 @@ mod sqlite_coordination_tests {
                 let _ = child.wait();
             }
         }
+    }
+
+    fn terminate_and_capture_all(children: &mut [SchemaInitializationChild]) -> String {
+        children
+            .iter_mut()
+            .enumerate()
+            .map(|(index, child)| format!("child {index}:\n{}", child.terminate_and_capture()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn child_output_report(outputs: &[std::io::Result<std::process::Output>]) -> String {
+        outputs
+            .iter()
+            .enumerate()
+            .map(|(index, output)| match output {
+                Ok(output) => format!(
+                    "child {index}:\nstatus: {}\nstdout:\n{}\nstderr:\n{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+                Err(error) => format!("child {index}:\nfailed to collect child output: {error}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Waits for every child under one deadlock guard. Returns each child's
+    /// output and one report of what was collected from them all, which every
+    /// later failure message carries so the children's steps can be read side
+    /// by side.
+    fn wait_for_children_exit(
+        mut children: Vec<SchemaInitializationChild>,
+    ) -> (Vec<std::process::Output>, String) {
+        let deadline = Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
+        loop {
+            let mut running = false;
+            let mut failure = None;
+            for child in &mut children {
+                let status = child
+                    .child
+                    .as_mut()
+                    .expect("schema initialization child should still be owned")
+                    .try_wait();
+                match status {
+                    Ok(Some(_)) => {}
+                    Ok(None) => running = true,
+                    Err(error) => {
+                        failure = Some(format!(
+                            "failed to inspect a schema initialization child: {error}"
+                        ));
+                    }
+                }
+            }
+            if failure.is_none() && !running {
+                let collected = children
+                    .into_iter()
+                    .map(|mut child| {
+                        child
+                            .child
+                            .take()
+                            .expect("finished child should still be owned")
+                            .wait_with_output()
+                    })
+                    .collect::<Vec<_>>();
+                let report = child_output_report(&collected);
+                let outputs = collected
+                    .into_iter()
+                    .collect::<std::io::Result<Vec<_>>>()
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "schema initialization child output should collect: {error}\n{report}"
+                        )
+                    });
+                return (outputs, report);
+            }
+            if failure.is_none() && Instant::now() >= deadline {
+                failure = Some("timed out waiting for schema initialization children".to_owned());
+            }
+            if let Some(failure) = failure {
+                panic!("{failure}\n{}", terminate_and_capture_all(&mut children));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// One line of a child's record of its own steps. The parent shows the
+    /// record only when the test fails. The clock reading helps to line the
+    /// two children's steps up against each other; it is approximate, and
+    /// nothing is asserted about it.
+    fn report_child_step(step: &str) {
+        let clock = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since_epoch| since_epoch.as_millis());
+        eprintln!(
+            "schema initialization child {} at {clock} ms: {step}",
+            std::process::id()
+        );
+    }
+
+    /// The operating-system error SQLite holds for the main database file once
+    /// the ensure has returned. It is a hint, not proof of cause: the value is
+    /// whatever failed file operation stored it last, which need not be the
+    /// operation that failed the ensure. On Windows a refused lock stores the
+    /// system's error and can surface as a busy database, so the value can
+    /// tell a lock another handle holds from a lock the system could not
+    /// grant.
+    fn last_database_file_os_error(connection: &rusqlite::Connection) -> String {
+        let mut code: std::ffi::c_int = 0;
+        // SAFETY: the connection is live and borrowed for this call, main names
+        // its database, and LAST_ERRNO writes one initialized int.
+        let status = unsafe {
+            rusqlite::ffi::sqlite3_file_control(
+                connection.handle(),
+                c"main".as_ptr(),
+                rusqlite::ffi::SQLITE_FCNTL_LAST_ERRNO,
+                (&mut code as *mut std::ffi::c_int).cast(),
+            )
+        };
+        if status == rusqlite::ffi::SQLITE_OK {
+            code.to_string()
+        } else {
+            format!("unavailable ({status})")
+        }
+    }
+
+    fn sqlite_extended_code(error: &anyhow::Error) -> Option<std::ffi::c_int> {
+        error.chain().find_map(|cause| match cause.downcast_ref() {
+            Some(rusqlite::Error::SqliteFailure(failure, _)) => Some(failure.extended_code),
+            _ => None,
+        })
     }
 
     fn expected_coordination_tables() -> BTreeSet<String> {
@@ -1228,7 +1328,7 @@ mod sqlite_coordination_tests {
     }
 
     fn wait_for_test_path(path: &FsPath, description: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
         while !path.exists() {
             assert!(
                 Instant::now() < deadline,
@@ -1244,17 +1344,10 @@ mod sqlite_coordination_tests {
         description: &str,
         children: &mut [SchemaInitializationChild],
     ) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
         while !path.exists() {
             if Instant::now() >= deadline {
-                let reports = children
-                    .iter_mut()
-                    .enumerate()
-                    .map(|(index, child)| {
-                        format!("child {index}:\n{}", child.terminate_and_capture())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let reports = terminate_and_capture_all(children);
                 panic!(
                     "timed out waiting for {description}: {}\n{reports}",
                     path.display()
@@ -1343,10 +1436,22 @@ mod sqlite_coordination_tests {
         ) {
             let connection = open_sqlite_state_connection_unconfigured(FsPath::new(&database))
                 .expect("child SQLite connection should open");
+            report_child_step("connection opened");
             fs::write(&ready, b"ready").expect("child readiness marker should write");
             wait_for_test_path(FsPath::new(&go), "schema initialization release marker");
-            ensure_sqlite_coordination_schema_for_path(&connection, FsPath::new(&database))
-                .expect("cross-process current-schema ensure should succeed");
+            report_child_step("release marker seen");
+            let ensured =
+                ensure_sqlite_coordination_schema_for_path(&connection, FsPath::new(&database));
+            match &ensured {
+                Ok(()) => report_child_step("schema ensure succeeded"),
+                Err(error) => report_child_step(&format!(
+                    "schema ensure failed; SQLite extended code {:?}; last OS error of the \
+                     database file {}",
+                    sqlite_extended_code(error),
+                    last_database_file_os_error(&connection)
+                )),
+            }
+            ensured.expect("cross-process current-schema ensure should succeed");
             return;
         }
 
@@ -1394,30 +1499,27 @@ mod sqlite_coordination_tests {
                 );
             }
             fs::write(&go, b"go").expect("schema initialization release marker should write");
-            for child in children {
-                let output = child.wait_with_output("schema initialization child");
-                let stdout = String::from_utf8_lossy(&output.stdout);
+            let (outputs, report) = wait_for_children_exit(children);
+            for output in &outputs {
                 assert!(
                     output.status.success(),
-                    "schema initialization child failed with {}\nstdout:\n{}\nstderr:\n{}",
-                    output.status,
-                    stdout,
-                    String::from_utf8_lossy(&output.stderr)
+                    "a schema initialization child failed\n{report}"
                 );
                 assert!(
-                    stdout.contains("running 1 test"),
-                    "exact child filter `{exact_test_filter}` did not select one test\nstdout:\n{stdout}"
+                    String::from_utf8_lossy(&output.stdout).contains("running 1 test"),
+                    "exact child filter `{exact_test_filter}` did not select one test\n{report}"
                 );
             }
 
-            let connection =
-                rusqlite::Connection::open(&path).expect("schema database should reopen");
-            validate_current_coordination_schema(&connection)
-                .expect("concurrently initialized schema should be current");
+            let connection = rusqlite::Connection::open(&path)
+                .unwrap_or_else(|error| panic!("schema database should reopen: {error}\n{report}"));
+            validate_current_coordination_schema(&connection).unwrap_or_else(|error| {
+                panic!("concurrently initialized schema should be current: {error:#}\n{report}")
+            });
             let metadata_count: u32 = connection
                 .query_row("SELECT COUNT(*) FROM meta", [], |row| row.get(0))
-                .expect("metadata count should read");
-            assert_eq!(metadata_count, 1);
+                .unwrap_or_else(|error| panic!("metadata count should read: {error}\n{report}"));
+            assert_eq!(metadata_count, 1, "{report}");
             drop(connection);
         }
     }
