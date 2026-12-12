@@ -6,6 +6,8 @@ Bounded TLA+ specifications and TLC configurations modeling TermAl's standardize
 
 `Coord.tla`, `CoordDelivery.tla`, and `CoordQueue.tla` model TermAl's host mailbox, wake/read/ACK, and named-wait semantics as specified in [agent mailboxes](../features/agent-mailboxes.md) and [wait and recovery rules](../../.agents/skills/termal-coordination/references/waits.md): one durable mailbox per participant pair, separate send/wake/read/ACK transitions (where an ACK never proves execution), and host-delivered fan-in or test-run wakes. All `CoordDelivery` configurations below pin `CanMedium = FALSE` (focusing on the delivery, carry, stale-READY, final-gate, and recovery protocol; review-finding ruling rounds are specified in `Coord.tla` and not exercised by the `CoordDelivery` configurations below).
 
+The model covers one candidate per final `FULL` gate. It does not model batching compatible `READY` packages into one final candidate or splitting a failed batch; those rules live in [review special cases](../../.agents/skills/termal-integration/references/review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry).
+
 ## Modules
 
 - [`spec/Coord.tla`](spec/Coord.tla): Base bounded handoff, named-wait, mailbox wake/read/ACK, recovery-gap, and single-slot scheduler specification.
