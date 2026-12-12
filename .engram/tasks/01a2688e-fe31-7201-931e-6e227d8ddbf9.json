@@ -1,0 +1,28 @@
+{
+  "id": "01a2688e-fe31-7201-931e-6e227d8ddbf9",
+  "external_ref": null,
+  "title": "Inventory and retire stale TermAl author test refs",
+  "outcome": "Reconcile remote author-test branches with current work and retained evidence and retire those confirmed eligible under the existing test-ref lifecycle.",
+  "acceptance": [
+    "The inventory identifies each eligible ref, the retained evidence and its owning work or documented authority, with active and unresolved refs held.",
+    "The authorized stale refs are retired and a fresh remote read verifies the resulting inventory."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 2,
+  "labels": [
+    "cleanup",
+    "test-refs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

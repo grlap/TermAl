@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The five tests of run test-ba5150e2 no longer depend on machine speed. Two were already covered by 91c05c73 (injected probe runners). The other three - the typed-summary onboarding test and two get_session hydration tests - were repaired in 26474e4b7b20bccb912ea07173e2591ba3c99795: they inject the bounded read's typed failure and the owning host's answer instead of launching a process or making an HTTP round trip under a time limit; production request paths and limits are unchanged, and a new bounded-read test keeps a real launch of a missing program covered. The earlier e8adcff6 (test-build limits equal to the deadlock guard) stays on master by the Coordinator's decision. Clean review pair on 26474e4b, Merger FULL test-a4d64728 PASS, bound focused run test-17150a85 PASS 18/0 on the landed commit, independent evaluation e98b36f6d04645da90763c3efd26efdf passed all three criteria. Evidence note 671cf339be374ad7ad732c50f81096ae. Not measured under load for this record; the evidence is by construction.",
+    "completed_at": "2026-12-12T04:20:48.823347900Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

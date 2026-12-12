@@ -1,0 +1,31 @@
+{
+  "id": "01a268a4-25a6-7710-a3b1-0fb3093ba7c9",
+  "external_ref": null,
+  "title": "Expose an audited acceptance path for landed work with pre-typed test evidence",
+  "outcome": "Support an explicit acceptance disposition for already-landed source when the retained exact original tests passed but no native typed test record was produced, and the exact historical source predates the launcher mode required to create one. Preserve provenance, evidence semantics and existing policy authority.",
+  "acceptance": [
+    "The acceptance readback distinguishes a retained exact original PASS with no typed record from a failed test, an unconfirmed write, and a retired acknowledged check.",
+    "The supported disposition is explicitly authorized and audited, preserves the original evidence and source scope, and does not fabricate or relabel typed verification.",
+    "A deterministic fixture covers the legacy-exact input and a distinct current commit so that credit or judgment is never transferred across source revisions by ancestry alone."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "engram",
+    "legacy-launcher",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "cancelled",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": "Greg, native session-25654 message-3117859 (author=you), exact IB11 scope: „absolutnie nie, jak sie da zamknac poprawnie, a jak nie to zamknac jakkolwiek..\nnie tracmy czasu”. Cancel the launcher design work opened for this sole historical acceptance case. Preserve Codex 207 proposal and independent reviewer #176/#178 as historical, and stop this scope before implementation, test, or launch. Independent P0 and normal verification policy continue.",
+  "completion": null
+}

@@ -48,12 +48,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Greg explicitly directed native session-25654 message-3117859 to close this specific historical IB11 case: „absolutnie nie, jak sie da zamknac poprawnie, a jak nie to zamknac jakkolwiek..\nnie tracmy czasu”. The independent optional trace clock wording issue has been preserved by supersession to independent root w-ad6385c42664 before disposition. Close this child administratively and remove only its barrier to the open writer parent. Both historical FULL results remain PASS on their own inputs; no typed Test or acceptance PASS is claimed for C2–C5. Other writer and P0 work remains active.",
   "completion": null
 }

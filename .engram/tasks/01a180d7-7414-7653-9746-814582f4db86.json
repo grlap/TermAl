@@ -21,12 +21,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": "01a167dd-6506-7a42-8668-ccfc6536a372",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a268c3-9760-7322-bd20-ad6385c42664",
+  "disposal_reason": "Retain this independent current-product clock wording issue as its own root with unchanged title, outcome, criteria, severity and original review provenance. The IB11 historical acceptance parent is being cancelled under Greg’s native message-3117859 and cannot be disposed while this optional descendant is open. No assertion that this Low was fixed or waived.",
   "completion": null
 }

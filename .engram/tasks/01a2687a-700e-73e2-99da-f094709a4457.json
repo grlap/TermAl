@@ -1,0 +1,29 @@
+{
+  "id": "01a2687a-700e-73e2-99da-f094709a4457",
+  "external_ref": null,
+  "title": "Focused Vitest --no-file-parallelism passes the launcher but is refused native verification",
+  "outcome": "Align serial Vitest guidance for focused committed-input checks with TermAl's supported options. Preserve bounded command classification. Make the supported --maxWorkers 1 form discoverable before agents choose the equivalent unsupported option.",
+  "acceptance": [
+    "A coder requesting serial execution can identify a supported direct Vitest form for an exact registered UI check, with a concrete remedy if --no-file-parallelism is refused.",
+    "Verification coverage distinguishes supported serial runs from unsupported commands and does not infer native credit from a passing test log alone."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "test-launcher",
+    "verification",
+    "vitest"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
