@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed fddd8ca7b5ee0a5ddb0de8e5234dd915567ef984 on origin/master (tree be70de03832e8f3530ef733d392a455bfb215621, section 6a carry from reviewed A2 commit edc123a599b04acd4898719ac8ced7f883ca735c per Coordinator scope ruling bafebdfe904941128594dde9d4806ded). Verified via Merger FULL PASS test-65108880-5efa-4b68-a6fa-bcad3c056fbd (6/6 stages, 5300/5300 Vitest + Rust + Node, landing 6a17b93de52949458ae064b56b3e1953), post-push binary install ef6e01545af04d39a40be3365596b45d, task-data sync fd2fe089c6dca190bc9c2cc98815c5864f5fefba, landed-commit focused PASS test-170b74be-877f-4030-880b-c1bf2a7ea5b3 (85/85), and fresh independent acceptance evaluation 3730ee2b582c49fc93b6bb761ea956c8 (2/2 pass). Deferred Low follow-ups filed as w-d55c5aeb0e66, w-8c40c1a5e413, w-b40d7483c488.",
+    "completed_at": "2026-12-12T02:50:07.333949800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
