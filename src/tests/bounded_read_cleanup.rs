@@ -202,11 +202,11 @@ fn bounded_read_cleanup_native_zombie_only_group_finishes_successfully() {
     command.args(["-c", "printf 'zombie-only\\n'; exit 23"]);
     let output = run_bounded_read_process_with_setup(
         &mut command,
-        std::time::Instant::now() + Duration::from_secs(2),
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         4096,
         true,
         |process| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let deadline = std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
             while !read_child_has_exited(process)? {
                 anyhow::ensure!(std::time::Instant::now() < deadline, "fixture did not exit");
                 std::thread::sleep(Duration::from_millis(1));
@@ -241,7 +241,7 @@ fn bounded_read_cleanup_native_live_group_control_is_killed_and_reaped() {
         let result = io::BufRead::read_line(&mut reader, &mut line).map(|_| line);
         let _ = tx.send(result);
     });
-    let ready = rx.recv_timeout(Duration::from_secs(2));
+    let ready = phase_sync::receive_before_cleanup(&rx, "the fixture reported readiness");
     // Always clean up before making readiness assertions.
     let mut reaped = false;
     let result = finish_read_process_tree(&tree, &process, &mut reaped);

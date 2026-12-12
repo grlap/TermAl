@@ -1186,7 +1186,7 @@ impl GeminiConfigFixture {
         )?;
         assert!(wait_for_acp_turn_settle(
             &self.handle.turn_lifecycle,
-            Duration::from_secs(5),
+            crate::TEST_PHASE_DEADLOCK_GUARD,
         ));
         Ok(())
     }
@@ -1314,7 +1314,7 @@ fn gemini_reasoning_prompt_reconciles_catalog_notification_after_setup_reply() {
                     })
                     .unwrap();
             });
-            reader.recv_timeout(Duration::from_secs(10)).unwrap();
+            phase_sync::receive(&reader, "discovery is waiting");
             assert!(!fixture.session().gemini_reasoning.catalog_observed);
             let mut config = catalog("low");
             config["sessionUpdate"] = json!("config_option_update");
@@ -2587,9 +2587,7 @@ fn gemini_prompt_restores_model_from_scoped_catalog_after_continuation_ack() {
                     .unwrap();
                 assert_eq!(frames, [method, "session/prompt"]);
             });
-            reader
-                .recv_timeout(Duration::from_secs(5))
-                .expect("prompt waiting after ACK");
+            phase_sync::receive(&reader, "prompt waiting after ACK");
             fixture.notify_config("gemini-pro", Some("low"));
             writer.join().unwrap();
         });
@@ -4636,9 +4634,10 @@ fn gemini_cold_refresh_waits_for_the_owned_catalog_after_the_setup_reply() {
 
             // The writer consumed the bare ACK. Only a later scoped update
             // can populate the catalog, and discovery does not set effort.
-            reader
-                .recv_timeout(Duration::from_secs(5))
-                .expect("refresh should wait for the catalog after consuming the ACK");
+            phase_sync::receive(
+                &reader,
+                "refresh should wait for the catalog after consuming the ACK",
+            );
             assert!(fixture.session().gemini_reasoning.options.is_empty());
             if expires {
                 *now.lock().unwrap() = deadline;
@@ -4799,7 +4798,7 @@ fn gemini_reasoning_delayed_refresh_cannot_write_over_a_newer_prompt() {
     fixture.reply(&prompt_request, json!({"stopReason":"end_turn"}));
     assert!(wait_for_acp_turn_settle(
         &fixture.handle.turn_lifecycle,
-        Duration::from_secs(5)
+        crate::TEST_PHASE_DEADLOCK_GUARD
     ));
     assert!(
         refresh_result.is_ok(),

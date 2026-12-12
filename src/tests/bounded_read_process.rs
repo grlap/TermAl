@@ -146,32 +146,54 @@ fn bounded_read_retains_early_exit_until_group_cleanup_and_collects_after_deadli
 
 #[test]
 fn bounded_read_diagnostics_are_drained_and_truncated_without_losing_failure_status() {
-    let diagnostics = bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, true)
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap()
-        .unwrap();
+    let diagnostics = phase_sync::receive(
+        &bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, true),
+        "truncated diagnostics are read",
+    )
+    .unwrap();
     assert_eq!(diagnostics, vec![b'x'; 4096]);
-    let overflow = bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, false)
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap()
-        .unwrap_err();
+    let overflow = phase_sync::receive(
+        &bounded_read_pipe(io::Cursor::new(vec![b'x'; 100_000]), 4096, false),
+        "the output limit is reported",
+    )
+    .unwrap_err();
     assert!(overflow.to_string().contains("output limit"));
 }
 
 #[cfg(unix)]
 #[test]
 fn bounded_read_reclaims_descendant_pipes_after_the_launcher_exits() {
-    // The background sleep inherits both pipes. EOF before its 60-second
-    // lifetime proves the owned group was terminated, not merely the shell.
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    // The background reader inherits both output pipes and waits on a pipe
+    // whose only writer is this test process. It never ends by itself while
+    // the test runs, so EOF before the read's deadline proves the owned group
+    // was terminated, not merely the shell. It ends with this process too: a
+    // test killed from outside leaves no fixture behind.
+    let (alive_reader, alive_writer) = std::io::pipe().unwrap();
+    let alive_fd = alive_reader.as_raw_fd();
+    let script = format!("cat /dev/fd/{alive_fd} & printf 'launched\\n'; exit 0");
     let mut command = Command::new("sh");
-    command.args(["-c", "sleep 60 & printf 'launched\\n'; exit 0"]);
+    command.args(["-c", script.as_str()]);
+    // Both ends are close-on-exec, so no other child of this process inherits
+    // them. The flag is cleared on the read end in this one child only.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(alive_fd, libc::F_SETFD, 0) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let output = run_bounded_read_process(
         &mut command,
-        std::time::Instant::now() + Duration::from_secs(5),
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         4096,
         true,
     )
     .unwrap();
+    // Held until here: the reader was stopped by the read, never by its EOF.
+    drop(alive_writer);
     assert!(output.status.success());
     assert_eq!(output.stdout, b"launched\n");
     assert!(output.stderr.is_empty());
@@ -207,6 +229,67 @@ fn windows_bounded_fixture(marker: &FsPath, wait: bool) -> Command {
     command
 }
 
+/// Names the owning test's endpoint to the descendant of the Windows fixture.
+#[cfg(windows)]
+const WINDOWS_FIXTURE_LINK_ENV: &str = "TERMAL_BOUNDED_FIXTURE_LINK";
+
+/// The lifetime of the Windows fixture's descendant, owned by the test. The
+/// descendant connects here, reports ready and then blocks on the connection.
+/// It has no expiry of its own: while the test runs only the job can end it,
+/// and a test process that is gone closes the connection and so releases it.
+#[cfg(windows)]
+struct WindowsFixtureLink {
+    endpoint: std::net::SocketAddr,
+    ready: mpsc::Receiver<io::Result<std::net::TcpStream>>,
+    acceptor: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl WindowsFixtureLink {
+    fn open() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let (ready_tx, ready) = mpsc::channel();
+        let acceptor = std::thread::spawn(move || {
+            use std::io::Read;
+            let _ = ready_tx.send(listener.accept().and_then(|(mut peer, _)| {
+                peer.set_read_timeout(Some(crate::TEST_PHASE_DEADLOCK_GUARD))?;
+                let mut ready = [0];
+                peer.read_exact(&mut ready)?;
+                Ok(peer)
+            }));
+        });
+        Self {
+            endpoint,
+            ready,
+            acceptor: Some(acceptor),
+        }
+    }
+
+    /// The connection of a descendant that reported ready. Whoever holds it
+    /// keeps the descendant alive; one that is never asked for stays held by
+    /// the link itself.
+    fn descendant(&self) -> Result<std::net::TcpStream> {
+        let reported = phase_sync::receive_before_cleanup(&self.ready, "descendant readiness")
+            .context("the descendant never reported ready")?;
+        Ok(reported?)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsFixtureLink {
+    fn drop(&mut self) {
+        let Some(acceptor) = self.acceptor.take() else {
+            return;
+        };
+        // Releases an acceptor still waiting for a descendant that never came.
+        if !acceptor.is_finished() {
+            let _ = std::net::TcpStream::connect(self.endpoint);
+        }
+        let _ = acceptor.join();
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn bounded_read_windows_fixture_process() {
@@ -215,13 +298,21 @@ fn bounded_read_windows_fixture_process() {
     };
     let marker = PathBuf::from(std::env::var_os("TERMAL_BOUNDED_FIXTURE_MARKER").unwrap());
     if stage == "descendant" {
-        use std::io::Write;
+        use std::io::{Read, Write};
         std::io::stdout().write_all(b"descendant-ready\n").unwrap();
         std::io::stdout().flush().unwrap();
+        let endpoint = std::env::var(WINDOWS_FIXTURE_LINK_ENV).unwrap();
+        let mut link = std::net::TcpStream::connect(endpoint).expect("connect to the owning test");
         let pending_marker = marker.with_extension("ready.tmp");
         fs::write(&pending_marker, std::process::id().to_string()).unwrap();
         fs::rename(pending_marker, &marker).unwrap();
-        std::thread::sleep(Duration::from_secs(60));
+        link.write_all(&[1]).unwrap();
+        // No lifetime of its own: an exit the job never caused would pass for
+        // cleanup. While the test runs nothing arrives here, so only the job
+        // ends this process; a test process that is gone closes the connection
+        // and the read returns.
+        let mut released = [0];
+        let _ = link.read(&mut released);
         return;
     }
     assert_eq!(stage, "launcher");
@@ -232,17 +323,13 @@ fn bounded_read_windows_fixture_process() {
         .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let readiness = phase_sync::PollGuard::new();
     while !marker.exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "descendant readiness deadline"
-        );
         assert!(
             descendant.try_wait().unwrap().is_none(),
             "descendant exited before readiness"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        readiness.wait("bounded fixture descendant readiness");
     }
     if std::env::var("TERMAL_BOUNDED_FIXTURE_WAIT").unwrap() == "1" {
         descendant.wait().unwrap();
@@ -269,7 +356,8 @@ fn assert_windows_fixture_descendant_exited(marker: &FsPath) {
         if handle.is_null() {
             assert_eq!(GetLastError(), ERROR_INVALID_PARAMETER);
         } else {
-            let result = WaitForSingleObject(handle, 1000);
+            let guard = u32::try_from(crate::TEST_PHASE_DEADLOCK_GUARD.as_millis()).unwrap();
+            let result = WaitForSingleObject(handle, guard);
             CloseHandle(handle);
             assert_eq!(result, WAIT_OBJECT_0, "descendant survived job cleanup");
         }
@@ -282,9 +370,14 @@ fn bounded_read_windows_job_reclaims_descendant_pipes_after_launcher_exit() {
     // The descendant writes its marker inside a guarded root, removed with it.
     let root = TestTempRoot::create("bounded-ready");
     let marker = root.join("ready.txt");
+    // Never asked for the descendant's connection: the link keeps it, and with
+    // it the descendant, until the test ends.
+    let link = WindowsFixtureLink::open();
+    let mut fixture = windows_bounded_fixture(&marker, false);
+    fixture.env(WINDOWS_FIXTURE_LINK_ENV, link.endpoint.to_string());
     let output = run_bounded_read_process(
-        &mut windows_bounded_fixture(&marker, false),
-        std::time::Instant::now() + Duration::from_secs(20),
+        &mut fixture,
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
         4096,
         true,
     )
@@ -301,13 +394,27 @@ fn bounded_read_windows_deadline_terminates_launcher_and_ready_descendant() {
     // The descendant writes its marker inside a guarded root, removed with it.
     let root = TestTempRoot::create("bounded-deadline");
     let marker = root.join("ready.txt");
-    let error = run_bounded_read_process(
-        &mut windows_bounded_fixture(&marker, true),
-        std::time::Instant::now() + Duration::from_secs(15),
+    let link = WindowsFixtureLink::open();
+    let mut fixture = windows_bounded_fixture(&marker, true);
+    fixture.env(WINDOWS_FIXTURE_LINK_ENV, link.endpoint.to_string());
+    // The read is handed a deadline that has already passed, and meets it only
+    // after the descendant reported ready: both processes are then alive, and
+    // the test neither waits a deadline out nor races the fixture's startup.
+    // The connection is held past the read, so the descendant cannot have
+    // ended by itself.
+    let mut descendant = None;
+    let error = run_bounded_read_process_with_setup(
+        &mut fixture,
+        std::time::Instant::now(),
         4096,
         true,
+        |_| {
+            descendant = Some(link.descendant()?);
+            Ok(())
+        },
     )
     .unwrap_err();
     assert!(error.to_string().contains("deadline"), "{error:#}");
     assert_windows_fixture_descendant_exited(&marker);
+    drop(descendant);
 }

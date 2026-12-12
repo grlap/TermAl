@@ -25,7 +25,7 @@ fn confirm_exact_sqlite_content(app: &AppState, epoch: &str) {
     let target = PersistFenceTarget::TestRunCardsEpoch(epoch.into());
     let (fence, waiter) = PersistFence::new(
         target.clone(),
-        std::time::Instant::now() + Duration::from_secs(5),
+        std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
     );
     app.persist_tx
         .send(PersistRequest::Fence(Box::new(fence)))
@@ -33,7 +33,7 @@ fn confirm_exact_sqlite_content(app: &AppState, epoch: &str) {
     assert_eq!(
         waiter.wait(),
         Ok(()),
-        "real-clock five-second fence must acknowledge"
+        "a fence on the real clock must acknowledge"
     );
     let connection = rusqlite::Connection::open(app.persistence_path.as_path()).unwrap();
     // Epoch fences acknowledge the complete committed delta; their late-row

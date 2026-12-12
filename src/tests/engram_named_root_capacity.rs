@@ -833,9 +833,7 @@ fn the_scheduler_runs_a_disposition_pass_for_a_table_of_legacy_roots_alone() {
         scheduled, "a bounded reclamation pass was scheduled",
         "no canonical read is needed"
     );
-    done_rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the pass ran");
+    crate::tests::phase_sync::receive(&done_rx, "the pass ran");
     claimed
         .state
         .inner

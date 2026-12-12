@@ -557,7 +557,7 @@ fn read_with(
 }
 
 fn later() -> std::time::Instant {
-    std::time::Instant::now() + Duration::from_secs(60)
+    std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD
 }
 
 #[test]

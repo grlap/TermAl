@@ -77,7 +77,7 @@ fn concurrent_text_publication(before_fix: bool) -> (u64, Vec<Value>) {
         TEST_AFTER_TEXT_COMMIT.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
                 at_boundary.send(()).unwrap();
-                released.recv_timeout(Duration::from_secs(10)).unwrap();
+                phase_sync::receive(&released, "the test released the boundary hook");
             }))
         });
         if before_fix {
@@ -94,7 +94,7 @@ fn concurrent_text_publication(before_fix: bool) -> (u64, Vec<Value>) {
                 .unwrap();
         }
     });
-    boundary.recv_timeout(Duration::from_secs(10)).unwrap();
+    phase_sync::receive(&boundary, "the first commit reached the boundary");
     let second_state = state.clone();
     let second = std::thread::spawn(move || {
         let mut inner = second_state.inner.lock().unwrap();
@@ -272,9 +272,7 @@ fn ordered_publication_overflow_under_the_lock_never_blocks_and_signals_loss_fir
             done.send(()).unwrap();
         })
     };
-    finished
-        .recv_timeout(Duration::from_secs(30))
-        .expect("no producer waits for queue capacity");
+    phase_sync::receive(&finished, "no producer waits for queue capacity");
     producer.join().unwrap();
     let last_revision = state.inner.lock().unwrap().revision;
 
@@ -341,7 +339,7 @@ fn ordered_publication_serialization_does_not_hold_the_commit_mutex() {
             *hook.borrow_mut() = Some(Box::new(move || {
                 assert!(worker_state.inner.is_not_held_by_current_thread_for_test());
                 at_serialization.send(()).unwrap();
-                released.recv_timeout(Duration::from_secs(10)).unwrap();
+                phase_sync::receive(&released, "the test released the serializer");
                 *probe_started.lock().unwrap() = Some(std::time::Instant::now());
             }))
         });
@@ -349,7 +347,7 @@ fn ordered_publication_serialization_does_not_hold_the_commit_mutex() {
         let elapsed = serialization_started.lock().unwrap().unwrap().elapsed();
         elapsed
     });
-    serialization.recv_timeout(Duration::from_secs(10)).unwrap();
+    phase_sync::receive(&serialization, "the worker reached serialization");
     // This actual commit must finish while the serializer is suspended. A
     // duration threshold alone would not prove independence from serialization.
     let producer = state.clone();
@@ -359,11 +357,17 @@ fn ordered_publication_serialization_does_not_hold_the_commit_mutex() {
         producer.commit_locked(&mut inner).unwrap();
         committed.send(()).unwrap();
     });
-    let commit_result = commit.recv_timeout(Duration::from_secs(10));
-    release.send(()).unwrap();
-    let serialization = worker.join().unwrap();
-    publisher.join().unwrap();
+    let commit_result =
+        phase_sync::receive_before_cleanup(&commit, "the commit ran beside serialization");
+    // Both threads are released and joined before any of these results is
+    // asserted, so a failure of one cannot leave the other running.
+    let released = release.send(());
+    let serialization = worker.join();
+    let published = publisher.join();
     commit_result.expect("serialization cannot block a concurrent commit");
+    released.expect("the serializer was still waiting for its release");
+    let serialization = serialization.unwrap();
+    published.unwrap();
     let holds = holds.lock().unwrap();
     assert!(holds.len() >= 2);
     eprintln!(

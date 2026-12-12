@@ -150,7 +150,10 @@ fn authority_lock_wait_fixture(panic_before_release: bool) {
                         &evidence_selection::canonical_core_receipt(),
                     );
                 });
-                entered_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+                crate::tests::phase_sync::receive(
+                    &entered_rx,
+                    "the evaluation entered the authority gate",
+                );
                 if panic_before_release {
                     panic!("driver assertion before authority gate release");
                 }
