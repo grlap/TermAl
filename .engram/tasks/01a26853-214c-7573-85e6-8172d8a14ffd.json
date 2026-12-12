@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Test Runs UI landed and installed at 452db37c19632555c8354efc1768a92453f3249e, confirmed origin/master 2026-12-12T07:11:50Z. Background refresh keeps selected details and the open log in place. Command, execution, stage and duration are visible with separate diagnostics and verification. Expandable run directory and worktree paths have keyboard-accessible copy icons and feedback.",
+    "completed_at": "2026-12-12T07:23:46.128249900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

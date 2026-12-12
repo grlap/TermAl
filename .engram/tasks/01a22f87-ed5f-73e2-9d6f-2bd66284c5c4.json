@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The wake-authority fixture no longer depends on real durability admission time: its durable writes are driven by the fixture's own clock and explicit synchronization, so the routing-only and native-mail wake scenario passes on a loaded host. Landed as 00a6afcccf7e027382fc4fe2ae54a84089b381f1 on origin/master (Merger FULL test-16683b91-ddb7-4388-996f-e5126b2941e0 PASS; release build installed, note 6ad6f1982aec4f67a91405ae46c15a8f). Bound check on the landed commit in the named root: focused test-663595f0-a991-4f03-b5ee-1ef4de65f16c PASS, 93 passed, 0 failed (record a17e22eb75454ce4b10f5102c58655e0). Independent evaluation c494e5b7e71c4850a5c2ef11b2854908: criterion 1 pass.",
+    "completed_at": "2026-12-12T07:19:06.155186100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
