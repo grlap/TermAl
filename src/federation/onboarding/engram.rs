@@ -2,6 +2,7 @@
 // Does not implement Engram checks or interpret task-sync authority. New O1
 // boundary; commands are configured only by the local operator, never over L1.
 
+use crate::federation::onboarding::probe::FEDERATION_PROBE_TIMEOUT;
 use crate::federation::onboarding::record::{
     FederationEngramOnboardingOutcome, FederationEngramProbeStatus, FederationEngramProbeSummary,
 };
@@ -14,7 +15,6 @@ use crate::wire::ApiError;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::Duration;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -55,7 +55,7 @@ pub(crate) fn run_federation_engram_probe(
         command.args(&config.args).current_dir(&config.project_root);
         run_bounded_read_command(
             &mut command,
-            std::time::Instant::now() + Duration::from_secs(2),
+            std::time::Instant::now() + FEDERATION_PROBE_TIMEOUT,
             4096,
             true,
         )

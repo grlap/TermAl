@@ -78,8 +78,12 @@ use anyhow::{Result, anyhow};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+// Without a limit of its own a request falls back to the HTTP client's
+// default, a budget a busy host can exceed while a loopback fixture answers.
+// In tests the hydration limit is the shared deadlock guard instead.
 #[cfg(test)]
-const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Option<Duration> = None;
+const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Option<Duration> =
+    Some(crate::session::TEST_PHASE_DEADLOCK_GUARD);
 #[cfg(not(test))]
 const REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT: Option<Duration> = Some(Duration::from_secs(5));
 pub(crate) const SESSION_TAIL_DEFAULT_MESSAGES: usize = 20;

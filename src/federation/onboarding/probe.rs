@@ -25,6 +25,16 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The budget of one isolated probe. Its deadline is set this far ahead when
+/// the probe is requested, before its child is launched.
+#[cfg(not(test))]
+pub(crate) const FEDERATION_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+// A busy host can hold a process start for longer than any budget. In tests
+// the probe limit is the shared deadlock guard. No test waits for it to
+// expire.
+#[cfg(test)]
+pub(crate) const FEDERATION_PROBE_TIMEOUT: Duration = crate::session::TEST_PHASE_DEADLOCK_GUARD;
+
 #[derive(Clone)]
 pub(crate) struct FederationOnboardingIo {
     pub(crate) profile: Arc<dyn Fn() -> Result<FederationExecutionProfile, ApiError> + Send + Sync>,
@@ -67,7 +77,7 @@ pub(crate) fn federation_probe_command(
         command.args(args).current_dir(directory);
         run_bounded_read_command(
             &mut command,
-            std::time::Instant::now() + Duration::from_secs(2),
+            std::time::Instant::now() + FEDERATION_PROBE_TIMEOUT,
             4096,
             true,
         )

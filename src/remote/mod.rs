@@ -107,7 +107,14 @@ pub(crate) use std::time::Instant;
 pub(crate) const REMOTE_SERVER_PORT: u16 = 8787;
 pub(crate) const REMOTE_FORWARD_PORT_START: u16 = 47000;
 pub(crate) const REMOTE_FORWARD_PORT_END: u16 = 56999;
+#[cfg(not(test))]
 pub(crate) const REMOTE_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+// A test's remote is a loopback fixture served by another thread of the test
+// binary, and a busy host can hold that thread for longer than any budget.
+// There the health limit is the shared deadlock guard. No test waits for it
+// to expire.
+#[cfg(test)]
+pub(crate) const REMOTE_HEALTH_TIMEOUT: Duration = crate::session::TEST_PHASE_DEADLOCK_GUARD;
 pub(crate) const REMOTE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Session settings can wait up to 55 seconds for acknowledged OpenCode
 /// model/effort/mode updates on the owning backend. Leave transport overhead
