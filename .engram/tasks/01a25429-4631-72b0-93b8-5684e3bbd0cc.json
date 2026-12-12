@@ -24,7 +24,18 @@
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
-  "blockers": [],
+  "blockers": [
+    {
+      "blocker_id": "01a26849-5975-7ab0-87cc-841b4b3b8d7f",
+      "kind": "manual",
+      "detail": "Waiting for evidence: the cause of the SQLITE_BUSY is unidentified and the failure has not recurred since the diagnostics landed in 4e34b3b573d7a04838515c9b39a9b1f8fd51c480. Unblock when current_coordination_schema_initialization_is_safe_across_processes fails again in any run; keep that run directory and note its id here (see note b7abba588db44ad4814430af64fe88f2).",
+      "created_by": {
+        "actor_id": "greg/claude",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-12T03:26:07.203560400Z"
+    }
+  ],
   "superseded_by": null,
   "disposal_reason": null,
   "completion": null

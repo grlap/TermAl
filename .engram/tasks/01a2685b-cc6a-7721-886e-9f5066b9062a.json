@@ -1,0 +1,31 @@
+{
+  "id": "01a2685b-cc6a-7721-886e-9f5066b9062a",
+  "external_ref": null,
+  "title": "Explain that a registered launcher is uncredited because Claude started the turn without a TermAl prompt",
+  "outcome": "When a registered launcher run reports its own directory in an adopted Claude runtime-started turn, TermAl preserves the actual verdict and explains that the turn was not eligible for verification. The background restriction notice and the run's final diagnostics give compatible actionable information. Keep the existing turn-, worktree- and artifact-custody boundaries intact.",
+  "acceptance": [
+    "In a deterministic runtime-started Claude turn with a valid foreground launcher locator and passed registered result, the operator-visible verification notice identifies the uncredited turn disposition rather than suggesting that the operator omitted the launcher directory. The actual launcher verdict and existing verification eligibility stay intact.",
+    "Ending a correlated earlier background task clears that task's restriction with wording that does not imply its autonomous continuation is creditable. A normal TermAl-dispatched control can still settle its exact eligible run, and an actually missing or ambiguous artifact in an eligible turn retains its existing diagnostic and refusal."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "claude",
+    "coordination",
+    "diagnostics",
+    "host-recording",
+    "verification-credit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a0e6c9-9c20-7ad3-8066-df1ef323efe9",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

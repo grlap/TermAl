@@ -1,0 +1,29 @@
+{
+  "id": "01a26853-214c-7573-85e6-8172d8a14ffd",
+  "external_ref": null,
+  "title": "Test Runs — stabilny widok podczas odświeżania, czytelny przebieg i kopiowanie ścieżek",
+  "outcome": "Na zgłoszeniu Grega z aktywnym cargo build panel skacze podczas odświeżania, a powtarzające się informacje o śledzeniu przesłaniają postęp i katalog. Uporządkować widok UI, zachować istniejące dane diagnostyczne i reguły weryfikacji. Zmiany po stronie widoku, stylów i testów bez dodatkowych odpytań.",
+  "acceptance": [
+    "Odświeżanie w tle zachowuje widoczne dane wybranego uruchomienia i logu bez wstawiania przeskakującej etykiety ładowania. Pierwsze ładowanie i błędy są czytelne.",
+    "Panel eksponuje polecenie, wynik wykonania, etap i czas, rozróżnia weryfikację od wykonania oraz udostępnia pełną diagnostykę bez powielania jej w każdym wierszu.",
+    "Katalog uruchomienia i ścieżka robocza są czytelne także w wąskim widoku. Dostępna z klawiatury ikona pozwala skopiować dokładną ścieżkę i informuje o wyniku."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "test-runs",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The doc comment of `last_database_file_os_error` in the schema test now says the OS error is read once the ensure has returned, for any ensure failure, and that it is a hint whose last value a later file operation can replace; it no longer claims a refused lock is always reported as busy. Landed with the diagnostics change as 4e34b3b573d7a04838515c9b39a9b1f8fd51c480 on origin/master; comment-only relative to the reviewed round the finding was raised on, test module only. Evidence note 44320b3062394db2bb19e8d58f649269; independent evaluation 880fb92a2e8d414da172a2b0d71a6dd4 passed both criteria. The cause of the SQLITE_BUSY failure itself stays open on its own item.",
+    "completed_at": "2026-12-12T03:44:08.543237100Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
