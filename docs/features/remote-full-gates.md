@@ -17,6 +17,8 @@ Related:
   [remote runners](../test.md#git-prerequisite-and-remote-runners) and
   [detached gates](../test.md#credit-for-a-background-or-detached-gate).
 - [Test Runs](test-runs.md): reading runs in the UI.
+- [Resource Queue](resource-queue.md): a proposed per-host queue for
+  requested heavy runs.
 
 ## How a remote gate runs
 

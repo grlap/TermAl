@@ -1911,3 +1911,6 @@ and a run that has left the index shows "not indexed" and no elapsed time.
   remote gate runs on.
 - [Project Status](./project-status.md): the latest remote gate results and
   the open problems.
+- [Resource Queue](./resource-queue.md): a proposed per-host queue that starts
+  a requested heavy run when declared capacity is free, with one wait from
+  request to result.
