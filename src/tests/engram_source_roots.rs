@@ -745,7 +745,7 @@ fn a_validation_that_outlasts_its_budget_names_nothing_and_keeps_its_place() {
         &live,
         &Arc::new(CaptureLifetime::default()),
         1,
-        Duration::from_secs(60),
+        TEST_PHASE_DEADLOCK_GUARD,
         "next".to_owned(),
         || panic!("no check starts while the place is held"),
     );
@@ -755,10 +755,10 @@ fn a_validation_that_outlasts_its_budget_names_nothing_and_keeps_its_place() {
     );
     drop(release);
     ended
-        .recv_timeout(Duration::from_secs(60))
+        .recv_timeout(TEST_PHASE_DEADLOCK_GUARD)
         .expect("the stalled check ends once released");
     // Its place is given back as its thread ends.
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD;
     while live.load(std::sync::atomic::Ordering::SeqCst) != 0 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -771,7 +771,7 @@ fn a_validation_that_outlasts_its_budget_names_nothing_and_keeps_its_place() {
             &live,
             &Arc::new(CaptureLifetime::default()),
             1,
-            Duration::from_secs(60),
+            TEST_PHASE_DEADLOCK_GUARD,
             "bad".to_owned(),
             || Err("not a worktree".to_owned()),
         ),

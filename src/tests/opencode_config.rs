@@ -1722,7 +1722,7 @@ fn opencode_live_config_commits_only_after_protocol_acknowledgement() {
                 model: Some("openai/gpt-5.6-sol".to_owned()),
                 ..OpenCodeConfigSelections::default()
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
             started_tx,
             proceed_rx,
             response_tx,
@@ -1853,7 +1853,7 @@ fn opencode_combined_model_and_effort_update_waits_for_model_specific_options() 
                 effort: Some("xhigh".to_owned()),
                 mode: None,
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
             started_tx,
             proceed_rx,
             response_tx,
@@ -2013,7 +2013,7 @@ fn opencode_dependent_rejection_after_model_change_resets_only_that_selection() 
                 effort: Some("xhigh".to_owned()),
                 mode: None,
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
         )
     });
 
@@ -2187,7 +2187,7 @@ fn opencode_model_change_resets_missing_carried_effort_to_auto() {
                 effort: Some("xhigh".to_owned()),
                 mode: None,
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
         )
     });
 
@@ -2339,7 +2339,7 @@ fn opencode_post_model_options_timeout_resets_dependents_without_failing_writer(
                 effort: Some("high".to_owned()),
                 mode: None,
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
             Duration::from_millis(20),
         )
     });
@@ -2470,7 +2470,7 @@ fn opencode_post_model_timeout_preserves_and_applies_reported_dependent() {
                 effort: Some("high".to_owned()),
                 mode: Some("plan".to_owned()),
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
             Duration::from_millis(30),
         )
     });
@@ -2588,7 +2588,7 @@ fn opencode_post_model_options_accumulate_across_repeated_model_notifications() 
         "provider/new-model",
         true,
         true,
-        Duration::from_millis(50),
+        TEST_PHASE_DEADLOCK_GUARD,
     )
     .expect("split expected-model notifications should accumulate");
     assert_eq!(
@@ -2647,7 +2647,7 @@ fn opencode_post_model_options_accept_dependent_only_notification_after_ack() {
         "provider/new-model",
         true,
         true,
-        Duration::from_millis(50),
+        TEST_PHASE_DEADLOCK_GUARD,
     )
     .expect("first dependent-only notification after model ack should be authoritative");
     assert_eq!(
@@ -2693,7 +2693,7 @@ fn opencode_post_model_options_reject_model_less_followup_after_mismatch() {
         "provider/new-model",
         true,
         false,
-        Duration::from_millis(50),
+        TEST_PHASE_DEADLOCK_GUARD,
     )
     .expect_err("model-less update after an explicit mismatch must stay untrusted");
     assert!(incomplete.options.effort.is_none());
@@ -2774,7 +2774,7 @@ fn opencode_live_config_rejection_preserves_authority_and_runtime() {
                 model: Some("openai/gpt-5.6-sol".to_owned()),
                 ..OpenCodeConfigSelections::default()
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
             started_tx,
             proceed_rx,
             response_tx,
@@ -2860,7 +2860,7 @@ fn opencode_config_command_skips_apply_after_scheduling_waiter_expires() {
             model: Some("openai/gpt-5.6-sol".to_owned()),
             ..OpenCodeConfigSelections::default()
         },
-        std::time::Instant::now() + Duration::from_secs(30),
+        std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
         started_tx,
         proceed_rx,
         response_tx,
@@ -3022,7 +3022,7 @@ fn opencode_config_command_requires_post_start_authorization() {
                 model: Some("openai/gpt-5.6-sol".to_owned()),
                 ..OpenCodeConfigSelections::default()
             },
-            std::time::Instant::now() + Duration::from_secs(30),
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
             started_tx,
             proceed_rx,
             response_tx,

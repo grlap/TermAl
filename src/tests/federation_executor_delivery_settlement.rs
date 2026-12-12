@@ -362,7 +362,7 @@ fn federation_m4_runtime_abrupt_central_exit_preserves_atomic_receiver_ownership
             .env(DATA, serde_json::to_string(&(&request, &receipt)).unwrap())
             .env(DATABASE, &path).env(PHASE, phase)
             .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + phase_sync::DEADLOCK_GUARD;
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() { break status; }
             if std::time::Instant::now() >= deadline {

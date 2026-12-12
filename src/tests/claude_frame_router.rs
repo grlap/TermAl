@@ -97,7 +97,7 @@ impl Reader {
     /// Waits for the delayed dispatch of the retry `ticket`, then writes it
     /// as the writer thread does; returns the new attempt's uuid.
     fn next_retry(&mut self, ticket: &ClaudeRetryTicket) -> String {
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD;
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             match self.commands.recv_timeout(remaining) {

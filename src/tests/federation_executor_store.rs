@@ -37,7 +37,7 @@ fn assert_kind<T: std::fmt::Debug>(result: Result<T>, kind: MailboxStoreErrorKin
 }
 
 fn wait_for_executor_child(mut child: Child, phase: &str) -> std::process::Output {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
