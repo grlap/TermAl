@@ -24,12 +24,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a243d7-3f7a-7493-9954-1f34dec6dc2a",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed 524d0ff4 on origin/master; FULL b26606cc PASS and native records settled, release build 63e2e766 PASS installed and byte-compared, engram-data 0a212323 confirmed. Independent evaluation 68cda405ab9149c5aeebc4a56d536f63 passed 4/4.",
+    "completed_at": "2026-12-12T14:40:41.065677900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
