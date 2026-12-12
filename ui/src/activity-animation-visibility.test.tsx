@@ -79,6 +79,26 @@ it("admits visible spinner and dot motion together and leaves offscreen motion p
   expect(dots.element.dataset.activityVisible).toBe("false");
 });
 
+it("tracks the glow when a mounted strip starts and stops working", async () => {
+  const f = fixture();
+  const glow = new AnimationHarness("session-activity-glow");
+  const { element } = f.indicator("session-activity-strip", glow);
+  element.dataset.state = "idle";
+  f.start();
+  expect(f.observed.has(element)).toBe(false);
+  element.dataset.state = "working";
+  await Promise.resolve();
+  expect(f.observed.has(element)).toBe(true);
+  f.visible(element, true);
+  expect(glow.startTime).toBe(0);
+  f.visible(element, false);
+  expect(element.dataset.activityVisible).toBe("false");
+  element.dataset.state = "stopping";
+  await Promise.resolve();
+  expect(f.observed.has(element)).toBe(false);
+  expect(element).not.toHaveAttribute("data-activity-visible");
+});
+
 it("rejoins the common phase on document/motion changes and removes all controls at teardown", () => {
   const f = fixture();
   const dot = new AnimationHarness("transcript-activity-lift");

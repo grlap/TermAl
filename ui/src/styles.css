@@ -5328,6 +5328,36 @@ textarea {
   opacity: 0;
 }
 
+/* Move only the soft highlight. The blue base and tooltip target stay put. */
+@media (prefers-reduced-motion: no-preference) {
+  .session-activity-strip[data-state="working"][data-activity-visible] .session-activity-strip-fill {
+    background: var(--activity-accent);
+  }
+
+  .session-activity-strip[data-state="working"][data-activity-visible] .session-activity-strip-track::after {
+    content: "";
+    position: absolute;
+    inset: 0 30%;
+    background:
+      radial-gradient(ellipse 48% 2.5px at 50% 100%, color-mix(in srgb, var(--ink) 65%, transparent), transparent),
+      radial-gradient(ellipse 50% 85% at 50% 100%, color-mix(in srgb, var(--activity-accent) 42%, transparent), transparent);
+    animation: session-activity-glow 3200ms steps(24) infinite alternate paused;
+  }
+
+  [data-activity-document-visible="true"] .session-activity-strip[data-state="working"][data-activity-visible="true"] .session-activity-strip-track::after {
+    animation-play-state: running;
+  }
+}
+
+/* Four 800ms segments share the dots' 30 Hz cadence and ease into each turn. */
+@keyframes session-activity-glow {
+  0%   { transform: translateX(-65%); opacity: .45; }
+  25%  { transform: translateX(-46%); opacity: .8; }
+  50%  { transform: translateX(0); opacity: 1; }
+  75%  { transform: translateX(46%); opacity: .8; }
+  100% { transform: translateX(65%); opacity: .45; }
+}
+
 .session-activity-strip[data-state="approval"] {
   --activity-accent: var(--signal-gold);
 }

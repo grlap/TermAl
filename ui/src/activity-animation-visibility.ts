@@ -1,6 +1,14 @@
 // Owns viewport/document visibility for decorative activity motion. One observer
 // follows mounted indicators; it never polls or schedules animation frames.
-const indicatorSelector = ".status-agent-badge, .activity-spinner, .composer-slash-status-spinner, .composer-slash-option-spinner, .message-activity-squares";
+const indicatorSelector = [
+  ".status-agent-badge",
+  ".activity-spinner",
+  ".composer-slash-status-spinner",
+  ".composer-slash-option-spinner",
+  ".message-activity-squares",
+  '.session-activity-strip[data-state="working"]',
+].join(", ");
+const activityAnimations = new Set(["activity-step-spin", "transcript-activity-lift", "session-activity-glow"]);
 
 export function startActivityAnimationVisibility(root: HTMLElement): () => void {
   const doc = root.ownerDocument;
@@ -14,8 +22,7 @@ export function startActivityAnimationVisibility(root: HTMLElement): () => void 
     // Sessions mount at different times. Keep their 30 Hz step boundaries
     // aligned instead of scheduling separate draws for each indicator.
     for (const animation of element.getAnimations({subtree: true})) {
-      if (view.CSSAnimation && animation instanceof view.CSSAnimation &&
-          (animation.animationName === "activity-step-spin" || animation.animationName === "transcript-activity-lift")) {
+      if (view.CSSAnimation && animation instanceof view.CSSAnimation && activityAnimations.has(animation.animationName)) {
         animation.startTime = 0;
       }
     }
@@ -67,7 +74,10 @@ export function startActivityAnimationVisibility(root: HTMLElement): () => void 
       }));
     }
   });
-  mutations.observe(root, {childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-status", "data-work"]});
+  mutations.observe(root, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ["class", "data-status", "data-work", "data-state"],
+  });
   visit(root, observe);
   const updateDocument = () => {
     root.setAttribute("data-activity-document-visible", String(doc.visibilityState === "visible"));

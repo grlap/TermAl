@@ -42,7 +42,7 @@ await build({
           });
           observer.observe(host);
         });
-        const indicators = host.querySelectorAll('.status-agent-badge, .activity-spinner, .composer-slash-status-spinner, .composer-slash-option-spinner, .message-activity-squares');
+        const indicators = host.querySelectorAll('.status-agent-badge, .activity-spinner, .composer-slash-status-spinner, .composer-slash-option-spinner, .message-activity-squares, .session-activity-strip[data-state="working"]');
         if (!indicators.length || [...indicators].some(e => e.dataset.activityVisible !== String(visible))) {
           throw Error('Expected indicator visibility ' + visible + ' after intersection delivery');
         }
@@ -111,7 +111,12 @@ await build({
             }
             const reduced = observation.reduced;
             const hasDots = status === 'active' || status === 'stopping';
-            const expectedAnimations = reduced || placement === 'hidden' ? 0 : count * (status === 'idle' ? 3 : hasDots ? 7 : 4);
+            const glows = animations.filter(a => a.animationName === 'session-activity-glow');
+            const expectedGlows = !reduced && placement !== 'hidden' && status === 'active' ? count : 0;
+            const expectedAnimations = reduced || placement === 'hidden' ? 0 : count * (status === 'idle' ? 3 : hasDots ? 7 : 4) + expectedGlows;
+            if (glows.length !== expectedGlows) {
+              failures.push({...observation, reason:'Expected one glow per working pane with motion enabled'});
+            }
             if (animations.length !== expectedAnimations ||
                 animations.some(a => a.playState !== (placement === 'visible' ? 'running' : 'paused'))) {
               failures.push({...observation, reason: 'Activity motion does not follow visibility/motion preference'});
@@ -122,6 +127,31 @@ await build({
             if (timings.some(timing => timing.easing !== 'linear' || !timing.segments.length ||
                 timing.segments.some(segment => segment.framesPerSecond !== 30))) {
               failures.push({...observation, reason: 'Activity motion is not 30 frames per second'});
+            }
+            if (placement === 'visible') {
+              for (const glow of glows) {
+                const track = glow.effect.target;
+                const bar = track.closest('.session-activity-strip');
+                const top = bar.getBoundingClientRect().top;
+                const sample = fraction => {
+                  glow.currentTime = fraction * Number(glow.effect.getTiming().duration);
+                  const style = getComputedStyle(track, '::after');
+                  const x = new DOMMatrixReadOnly(style.transform).m41;
+                  const left = parseFloat(style.left) + x;
+                  const right = left + parseFloat(style.width);
+                  if (left < 0 || right > track.getBoundingClientRect().width ||
+                      Number(style.opacity) === 0 || style.backgroundImage === 'none' ||
+                      bar.getBoundingClientRect().top !== top) {
+                    failures.push({...observation, reason:'Glow escapes its track, disappears or moves the strip'});
+                  }
+                  return x;
+                };
+                const left = sample(0), right = sample(1);
+                glow.startTime = 0;
+                if (!(left < 0 && right > 0)) {
+                  failures.push({...observation, reason:'Working highlight does not move'});
+                }
+              }
             }
             if (!reduced && placement === 'visible' && hasDots) {
               const dots = animations.filter(a => a.animationName === 'transcript-activity-lift');
@@ -288,7 +318,7 @@ for (const reduced of [false, true]) {
     await cdp.send('Target.activateTarget', {targetId});
     const foregroundStates = await evaluate('window.checkDocumentVisibility(true).then(() => document.getAnimations().filter(a => a instanceof CSSAnimation).map(a => ({state:a.playState,start:a.startTime})))');
     result.foregroundStates = foregroundStates;
-    if (!reduced && (foregroundStates.length !== 42 || foregroundStates.some(a => a.state !== 'running' || a.start !== 0))) {
+    if (!reduced && (foregroundStates.length !== 48 || foregroundStates.some(a => a.state !== 'running' || a.start !== 0))) {
       result.failures.push({reason:'Visible activity fails to resume in phase'});
     }
     const screenshot = await cdp.send('Page.captureScreenshot', {format:'png'}, sessionId);
