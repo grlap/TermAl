@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Enabled bounded, host-local TermAl Rust compiler caching on Central, WinB, DL560 and S3 in their documented scopes, with an opt-in process-scoped existing MSVC C wrapper on Windows. Private-target cold/warm/bypass checks and SQLite smoke passed, and the unchanged normal launcher checks and first ordinary Rust-cached FULL passed. Independent evaluation 29fbfcb5a0b84c09b2943c28fdf0d398 passed all three criteria at clean 63446dcd. The first ordinary FULL at 324366db was 17m17.721s with no same-input uncached comparator; no speedup or unobserved check credit is asserted.",
+    "completed_at": "2026-12-12T19:52:33.145906Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
