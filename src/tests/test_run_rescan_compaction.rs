@@ -707,6 +707,7 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     }
     let wt_a_gone = fixture_a.root.join(".git/worktrees/wt-gone");
     fs::create_dir_all(wt_a_gone.join("review-runs")).unwrap();
+    fs::create_dir_all(fixture_a.root.join(".git/worktrees/wt-keep/review-runs")).unwrap();
     let wt_b_keep = repo_b.join(".git/worktrees/wt-keep");
     fs::create_dir_all(wt_b_keep.join("review-runs")).unwrap();
     let wt_b_live = repo_b.join(".git/worktrees/wt-live/review-runs");
@@ -732,22 +733,63 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
 
     TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
     TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
-    assert!(fixture_a.state.refresh_test_runs_from("initial"));
+    let scan_started = std::time::Instant::now();
+    assert!(
+        fixture_a
+            .state
+            .refresh_test_runs_from_with_clock("initial", &|| scan_started)
+    );
+
+    let repo_a_worktrees =
+        normalize_user_facing_path(&fs::canonicalize(fixture_a.root.join(".git")).unwrap())
+            .join("worktrees");
+    let repo_b_worktrees =
+        normalize_user_facing_path(&fs::canonicalize(repo_b.join(".git")).unwrap())
+            .join("worktrees");
+    let removed_a_review = repo_a_worktrees.join("wt-gone/review-runs");
+    let cold_a_review = repo_a_worktrees.join("wt-keep/review-runs");
+    let cold_b_review = repo_b_worktrees.join("wt-keep/review-runs");
+    fs::remove_dir_all(&wt_a_gone).unwrap();
+
+    assert!(test_run_dir_stamp(&repo_a_worktrees).is_some());
+    let current_b_stamp = test_run_dir_stamp(&repo_b_worktrees).expect("repo B worktrees exists");
+    assert!(test_run_dir_stamp(&cold_b_review).is_some());
     {
-        let inner = fixture_a.state.inner.lock().unwrap();
+        let mut inner = fixture_a.state.inner.lock().unwrap();
+        let runs = &mut inner.test_runs;
         assert!(
-            inner
-                .test_runs
-                .tracked_dirs
+            runs.tracked_dirs
                 .iter()
-                .any(|(d, _)| d == &pending_dir),
+                .any(|(d, _)| d == &removed_a_review)
+        );
+        assert!(
+            runs.tracked_dirs.iter().any(|(d, _)| d == &pending_dir),
             "pending run dir is tracked initially"
         );
+        // Make only repo A's cached worktrees stamp differ from disk. The
+        // active tick must re-enumerate it even on coarse-timestamp filesystems.
+        runs.dir_cache
+            .worktrees
+            .get_mut(&repo_a_worktrees)
+            .expect("repo A worktrees cached")
+            .stamp = None;
+        let repo_b_listing = runs
+            .dir_cache
+            .worktrees
+            .get_mut(&repo_b_worktrees)
+            .expect("repo B worktrees cached");
+        repo_b_listing.stamp = Some(current_b_stamp);
+        repo_b_listing.settled_when_enumerated = true;
+        // Visiting an existing cold directory replaces its missing stamp.
+        for cold_review in [&cold_a_review, &cold_b_review] {
+            assert!(
+                runs.tracked_dirs
+                    .set_stamp_for_test(|dir| dir == cold_review, None)
+            );
+        }
     }
 
-    // Remove Repo A's worktree (forces Repo A to full-scan) and finish the
-    // pending dir in Repo B while Repo B stays partially scanned on active tick.
-    fs::remove_dir_all(&wt_a_gone).unwrap();
+    // Finish the pending run in repo B before the mixed active scan.
     let mut resolved_results = passed_results();
     resolved_results["runId"] = json!("test-pending-dir");
     write_run(
@@ -756,7 +798,11 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
         full_request(repo_b.path(), &test_run_timestamp()),
         Some(resolved_results),
     );
-    assert!(fixture_a.state.refresh_test_runs_from("active"));
+    assert!(
+        fixture_a
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| scan_started)
+    );
 
     let tracked = fixture_a
         .state
@@ -767,9 +813,7 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
         .tracked_dirs
         .clone();
     assert!(
-        !tracked
-            .iter()
-            .any(|(d, _)| d == &wt_a_gone.join("review-runs")),
+        !tracked.iter().any(|(d, _)| d == &removed_a_review),
         "removed worktree from full-scanned repo A must be pruned from tracked_dirs"
     );
     assert!(
@@ -779,8 +823,14 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     assert!(
         tracked
             .iter()
-            .any(|(d, _)| d == &wt_b_keep.join("review-runs")),
-        "skipped quiescent worktree in repo B must remain tracked"
+            .any(|(d, stamp)| d == &cold_a_review && stamp.is_some()),
+        "repo A's full scan must visit its surviving cold worktree"
+    );
+    assert!(
+        tracked
+            .iter()
+            .any(|(d, stamp)| d == &cold_b_review && stamp.is_none()),
+        "repo B's cold worktree must remain tracked without being visited"
     );
 
     // 4. A failed `.git/worktrees` enumeration during a forced/direct scan
@@ -797,9 +847,6 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
     fixture_a.state.refresh_test_runs_from("direct");
     assert_eq!(fixture_a.summary(main_run_id).state, TestRunState::Passed);
     fs::remove_file(main_run_dir.join("results.json")).unwrap();
-    let repo_a_worktrees =
-        normalize_user_facing_path(&fs::canonicalize(fixture_a.root.join(".git")).unwrap())
-            .join("worktrees");
     // Mark the cached worktrees listing unsettled so the forced scan must
     // re-enumerate `.git/worktrees` and hit the injected read_dir failure.
     fixture_a

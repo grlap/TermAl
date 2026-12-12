@@ -1133,11 +1133,20 @@ impl AppState {
     }
 
     pub(crate) fn refresh_test_runs_from(&self, origin: &'static str) -> bool {
+        self.refresh_test_runs_from_with_clock(origin, &std::time::Instant::now)
+    }
+
+    pub(crate) fn refresh_test_runs_from_with_clock(
+        &self,
+        origin: &'static str,
+        scan_clock: &dyn Fn() -> std::time::Instant,
+    ) -> bool {
         self.refresh_test_runs_at_from(
             chrono::Utc::now(),
             origin,
             &test_run_process_writer_may_be_alive,
             &|inner, event| self.publish_delta_locked(inner, event.clone()),
+            scan_clock,
         )
     }
 
@@ -1164,7 +1173,13 @@ impl AppState {
         writer_may_be_alive: &TestRunLiveness,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> bool {
-        self.refresh_test_runs_at_from(now, "direct", writer_may_be_alive, publish)
+        self.refresh_test_runs_at_from(
+            now,
+            "direct",
+            writer_may_be_alive,
+            publish,
+            &std::time::Instant::now,
+        )
     }
 
     fn refresh_test_runs_at_from(
@@ -1173,6 +1188,7 @@ impl AppState {
         origin: &'static str,
         writer_may_be_alive: &TestRunLiveness,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
+        scan_clock: &dyn Fn() -> std::time::Instant,
     ) -> bool {
         let trace = self.test_run_phase_traces.begin(
             "rescan",
@@ -1211,7 +1227,7 @@ impl AppState {
         // The card map and the published detail versions are copied too: they
         // decide the retention exemption and which failure excerpts to read
         // before the lock.
-        let scan_started = std::time::Instant::now();
+        let scan_started = scan_clock();
         let scan_system_now = std::time::SystemTime::now();
         points.mark("roots_requested");
         let (
