@@ -1,0 +1,29 @@
+{
+  "id": "01a26b60-5fcd-7a60-8b28-ef40788b9972",
+  "external_ref": null,
+  "title": "Show terminal verification disposition when test-run attention reports Unknown",
+  "outcome": "A cleanup operator can distinguish an unavailable launcher artifact or unmatched host run from an actual outstanding verification obligation using the existing supported Test Runs read path.",
+  "acceptance": [
+    "For the recorded Central cases, reconcile the existing attention row and exact verification response without upgrading Engram's terminal outcome into unsupported launcher or check credit.",
+    "When launcher state is Unknown but exact verification has an attributed terminal disposition, surface that disposition alongside it so operators can distinguish this case from received or still pending verification. Preserve the Unknown launcher state where its original artifact is unavailable."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "check-credit",
+    "cleanup",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a26b58-a4bf-7b33-92e8-99b7be611cdc",
+  "external_ref": null,
+  "title": "Document which transcript activity notices wait before appearing",
+  "outcome": "Align the virtualized transcript brief with the shipped activity-line timing, including stopping, display holds and the immediate working exception when landed.",
+  "acceptance": [
+    "The description of the trailing activity line agrees with the then-current live-tail, stopping, delay and minimum display behavior. Documentation links pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "conversation",
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
