@@ -1,0 +1,33 @@
+{
+  "id": "01a26c13-ce5a-71a1-ac49-635e472b0dfc",
+  "external_ref": null,
+  "title": "Persist and dispatch opt-in heavy Cargo requests on Central Windows",
+  "outcome": "Extend the existing TermAl test-run admission and supervisor with one durable local FIFO for explicitly submitted heavy-build Cargo requests, starting with one declared unit on Central Windows. Keep direct runs and Merger FULL ordering on their existing routes and keep each run's Cargo target private.",
+  "acceptance": [
+    "For the Central Windows pilot, an authorized local session submits committed_input targets that all name one commit. Reject test-ref and tree targets or targets naming different commits before saving; leave remote typed requests on their current route without reissuing them as local queue requests. Before replying, durably save the requester, idempotency key, original typed intent including targets, and requestId. Identical retries recover that request; a changed intent under the key is refused.",
+    "The oldest eligible queued request acquires a durable starting reservation before a single spawn. Recheck the recorded claim, fence, work run, named root and commit with the current admission owners. An active run or any held reservation in the worktree makes it busy, even without a runId. Refuse explicitly for stale authority, drift or a busy worktree. Cancelling while queued creates neither a process nor a verification record. A request in starting cannot be cancelled through the queue. After binding, stop execution through the run's existing cancel route.",
+    "Persist starting, the held unit and startToken before spawn. Record the process identity when start returns. The launcher presents the token and complete admitted source_id. An unmatched token changes neither the request nor its reservation. An exact retry returns the original durable registration receipt, even after the bound run settles, without authorizing a fresh launch or changing request state. Refuse a different registration under the same token after a run has bound. Only a new registration in starting with an admitted commit matching the recorded targets can bind a runId. Commit mismatch settles the identified request with a reason and no verdict or stage start. A known live unregistered launcher remains starting with its unit held.",
+    "Recovery preserves FIFO and never respawns. Preserve an already recorded terminal launcher verdict after restart or process exit. Without one, a bound run whose process is confirmed gone is unknown pending existing recovery. An unbound start that ends settles without a verdict and records why. A terminal request refuses new late registration. Expose unit custody, reason, request state and nullable runId. Release automatically only on evidence the tree ended or no process was created. An authorized operator can release after checking that no process of the start runs and recording the reason; the release starts nothing and settles an unbound starting request without a verdict. Deterministic fixtures cover recovery around spawn, exact registration replay, terminal verdict retention and single counts per request."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "acceptance-needed",
+    "beads-migrated",
+    "central-windows",
+    "pilot",
+    "resource-queue"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a0e6d3-c653-7243-bd50-c3af8f060c29",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

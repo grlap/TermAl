@@ -1,0 +1,32 @@
+{
+  "id": "01a26c1a-ac9e-7280-9529-8efaa0f90400",
+  "external_ref": null,
+  "title": "Specify verification credit for Cargo runs started by the TermAl host",
+  "outcome": "Agree a TermAl producer and Engram consumer contract for a queued Cargo run that the host launches while the requesting session is idle. Preserve existing admission and verification authority. Until a supported route is delivered, the pilot reports the actual launcher verdict and an explicit uncredited state.",
+  "acceptance": [
+    "Trace the current registered-launcher observation and Engram admission paths to the exact missing association for a host-started run. Document the behavior of the pilot before the new route exists.",
+    "An independent read by both projects confirms the proposed evidence binds the original requestId and runId to the requester, claim, fence, work run, named root and observed source_id. The design defines explicit refusals for missing or stale evidence and replay of the original record without granting second credit.",
+    "The decision records producer and consumer ownership and a focused verification plan for success, missing evidence, stale authority and replay. It leaves request resumption independent of verification settlement and leaves the direct-launch route intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 2,
+  "labels": [
+    "acceptance-needed",
+    "beads-migrated",
+    "check-credit",
+    "cross-project",
+    "resource-queue"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a0e6d3-c653-7243-bd50-c3af8f060c29",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a26c0b-15bf-7920-b041-1148bccfd481",
+  "external_ref": null,
+  "title": "Coordinate the standard Central Engram upgrade across all stores",
+  "outcome": "Restore Central Engram compatibility through the normal shared-release upgrade of the entire Engram home. Coordinate the exact qualified release, the required readiness or projection-repair procedure, and the supported TermAl return to service. The Engram Merger owns release and store operations; TermAl Coordinator owns shared-host scheduling and readback.",
+  "acceptance": [
+    "Record the qualified exact Engram release and original qualification evidence. Reconcile the complete Central home store inventory with the seven distinct active TermAl project declarations, and retain the supported readiness, projection-repair or migration disposition for every affected store.",
+    "Complete the standard Central upgrade in the agreed recoverable window. Record the installed release, backup and recovery evidence, and read back Engram readiness for each affected store, including the original Engram project and the healthy TermAl project. Confirm restored host consumers and report any actual refusal or unfinished store."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "central",
+    "engram",
+    "operations",
+    "upgrade"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

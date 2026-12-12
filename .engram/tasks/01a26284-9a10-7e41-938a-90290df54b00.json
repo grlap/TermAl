@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered immediate Agent is working at the live transcript tail, including handoff and tab return. Other notices retain the existing delay, the 4-second minimum still runs from display, and historical windows keep their reserved empty line. Controlled tests on the landed commit passed 31/31 and integration FULL passed. Independent evaluation 3dbd175547be438c8ced3e4949bbc555 passed all three criteria.",
+    "completed_at": "2026-12-12T20:39:27.958508Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

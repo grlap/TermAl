@@ -1,0 +1,30 @@
+{
+  "id": "01a26c26-be23-70a1-bc7d-b2c04a592602",
+  "external_ref": null,
+  "title": "Animate the session activity glow while the agent is working",
+  "outcome": "Animate the existing compact glow under Agent is working above the composer without moving the text or transcript.",
+  "acceptance": [
+    "While the agent is working a soft highlight visibly moves within the existing short glow in light and dark themes. Other activity states keep their current appearance.",
+    "The highlight stays still with reduced motion enabled and does not run in a hidden document or off-screen pane.",
+    "The strip keeps its three-pixel height, stable conversation viewport, full-width tooltip and keyboard access."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "greg-reported",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

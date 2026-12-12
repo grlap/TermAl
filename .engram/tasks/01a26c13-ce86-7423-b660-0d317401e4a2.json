@@ -1,0 +1,35 @@
+{
+  "id": "01a26c13-ce86-7423-b660-0d317401e4a2",
+  "external_ref": null,
+  "title": "Deliver one durable resume for a queued Cargo request before run registration",
+  "outcome": "Extend the existing TermAl test-run wait and resume machinery to a requestId that exists before run registration. Carry one logical wait from queue entry to terminal outcome while Engram continues to settle verification through its existing contract.",
+  "acceptance": [
+    "An authorized caller in the request's project can register a durable wait on requestId while queued, starting or running, using existing run-wait access boundaries. The same wait follows the original runId when it binds. An already terminal request queues its one resume immediately.",
+    "Terminal request state and its resume are preserved through persistence failure, retry and restart. An identical retry or replay delivers at most one logical resume per wait. Stop consumes that wait without cancelling or restarting the request. After Stop, an authorized caller in the same project, including another session, can register a new wait on the same requestId.",
+    "The resume reports the request and final state, reason when applicable, and the runId and run directory when present. A pending, credited or uncredited verification state is independent from the launcher verdict. Resume occurs at the terminal request state, and later verification settlement creates no second resume for that request.",
+    "Show waiting and delivery state and count resumes under the original wait identity. Deterministic tests cover recovery before runId, after run binding and at the send boundary, plus already terminal registration, Stop followed by a fresh wait, same-project and cross-project access, refusal, cancellation and a passing run whose verification settles later."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "acceptance-needed",
+    "beads-migrated",
+    "durable-wait",
+    "pilot",
+    "resource-queue"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a0e6d3-c653-7243-bd50-c3af8f060c29",
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a26c13-ce5a-71a1-ac49-635e472b0dfc"
+  ],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
