@@ -43,8 +43,9 @@ pub(crate) use self::build::{
     EngramBuildDiagnostic, EngramBuildRejection, engram_build_completion, engram_is_build_command,
 };
 pub(crate) use self::focused_node::{
-    engram_focused_node_completion, engram_is_direct_vitest_run, engram_is_focused_node_check,
-    engram_unsupported_focused_line_in,
+    engram_focused_launcher_kind_for_command, engram_focused_node_completion,
+    engram_is_direct_vitest_run, engram_is_focused_node_check,
+    engram_unsupported_focused_feedback_with,
 };
 pub(crate) use self::launcher_stages::{
     engram_launcher_output_ran_no_stage, engram_launcher_output_test_stages,

@@ -7,7 +7,6 @@ use crate::claude::{
     claude_exclude_observation, claude_observation_disposition,
 };
 use crate::engram::check::engram_launcher_output_ran_no_stage;
-use crate::engram::check::engram_unsupported_focused_line_in;
 #[cfg(test)]
 use crate::engram::check::{EngramBuildDiagnostic, engram_build_toolchain_command};
 use crate::engram::check::{
@@ -26,6 +25,9 @@ use crate::engram::check::{
 };
 #[cfg(test)]
 use crate::engram::check::{engram_cargo_toolchain_selector, engram_toolchain_label};
+use crate::engram::check::{
+    engram_focused_launcher_kind_for_command, engram_unsupported_focused_feedback_with,
+};
 #[cfg(test)]
 use crate::engram::declared_tests::EngramDeclaredArtifactFormat;
 use crate::engram::declared_tests::engram_write_declared_diagnostic;
@@ -910,7 +912,99 @@ pub(crate) fn engram_note_turn_started(inner: &mut StateInner, index: usize) {
     record.engram.running_command_keys.clear();
     record.engram.withheld_command_keys.clear();
     record.engram.uncredited_command_notice_keys.clear();
+    record.engram.active_uncredited_notice_lines.clear();
+    record.engram.completed_uncredited_notice_lines.clear();
+    record.engram.pending_detached_launcher_notices.clear();
     engram_mark_checks_overlapped_by(inner, index, EngramWriterAct::Presence);
+}
+
+/// Publishes or updates uncredited/detached focused-launcher feedback for `key`,
+/// retaining notice state until command completion so foreground-to-detached
+/// transitions and later `cwd` or command updates replace stale wording cleanly
+/// while preserving valid foreground notices on `cwd`-only frames and keeping
+/// unchanged duplicates suppressed.
+fn engram_apply_uncredited_command_notice(
+    engram: &mut EngramSessionState,
+    key: &str,
+    ran: Option<&str>,
+    dialect: EngramShellDialect,
+    cwd_supplied_now: bool,
+    argument_refusal: Option<String>,
+    unsupported_focused: Option<(String, bool)>,
+) {
+    let is_detached_notice =
+        argument_refusal.is_none() && matches!(unsupported_focused, Some((_, true)));
+    if let Some((saved_cmd, prior_notice, ever_detached)) =
+        engram.pending_detached_launcher_notices.remove(key)
+    {
+        if !ever_detached {
+            // Prior notice was non-detached (foreground launcher or refusal).
+            // Preserve existing non-detached behavior unless the invocation
+            // transitions into a detached launcher form.
+            if is_detached_notice && let Some((new_notice, true)) = unsupported_focused {
+                engram.replace_pending_uncredited_command_line(
+                    key,
+                    prior_notice.as_deref(),
+                    Some(new_notice.clone()),
+                );
+                let next_saved_cmd = ran.map(|ran| (ran.to_owned(), dialect));
+                engram
+                    .pending_detached_launcher_notices
+                    .insert(key.to_owned(), (next_saved_cmd, Some(new_notice), true));
+            } else {
+                engram
+                    .pending_detached_launcher_notices
+                    .insert(key.to_owned(), (saved_cmd, prior_notice, false));
+            }
+            return;
+        }
+        // A cwd-only update while the invocation currently holds a non-detached
+        // foreground notice (or an ordinary retraction) has no detached command
+        // to reclassify; preserve its current notice unchanged.
+        if ran.is_none() && saved_cmd.is_none() {
+            engram
+                .pending_detached_launcher_notices
+                .insert(key.to_owned(), (None, prior_notice, true));
+            return;
+        }
+        if cwd_supplied_now || ran.is_some() {
+            let updated = argument_refusal
+                .as_ref()
+                .cloned()
+                .or_else(|| unsupported_focused.as_ref().map(|(line, _)| line.clone()));
+            engram.replace_pending_uncredited_command_line(
+                key,
+                prior_notice.as_deref(),
+                updated.clone(),
+            );
+            let next_saved_cmd = if is_detached_notice {
+                ran.map(|ran| (ran.to_owned(), dialect)).or(saved_cmd)
+            } else {
+                None
+            };
+            engram
+                .pending_detached_launcher_notices
+                .insert(key.to_owned(), (next_saved_cmd, updated, true));
+        } else {
+            engram
+                .pending_detached_launcher_notices
+                .insert(key.to_owned(), (saved_cmd, prior_notice, true));
+        }
+        return;
+    }
+    let published_now = !engram.uncredited_command_notice_keys.contains(key);
+    let notice =
+        argument_refusal.or_else(|| unsupported_focused.as_ref().map(|(line, _)| line.clone()));
+    engram.set_pending_uncredited_command_line(key, notice.clone());
+    if published_now && let Some(notice_line) = notice {
+        let saved_cmd = is_detached_notice
+            .then(|| ran.map(|ran| (ran.to_owned(), dialect)))
+            .flatten();
+        engram.pending_detached_launcher_notices.insert(
+            key.to_owned(),
+            (saved_cmd, Some(notice_line), is_detached_notice),
+        );
+    }
 }
 
 /// The key of the worktree the session in `record` works in, as last resolved
@@ -1415,10 +1509,6 @@ impl AppState {
             }
         };
         let recognised = ran.and_then(|ran| engram_check_command_in(ran, dialect));
-        let unsupported_focused = recognised
-            .is_none()
-            .then(|| ran.and_then(|ran| engram_unsupported_focused_line_in(ran, dialect)))
-            .flatten();
         // A runtime that reports no directory may run its commands in one
         // shell, which keeps a `cd` for the commands after it.
         let shell_move = match (cwd, ran) {
@@ -1443,6 +1533,7 @@ impl AppState {
             turn_generation,
             unresolved_writers,
             test_run_origin,
+            prior_detached_notice,
         ) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
@@ -1498,6 +1589,7 @@ impl AppState {
                     Vec::new()
                 },
                 TestRunCommandOrigin::capture(&inner, index, provenance, key),
+                engram.pending_detached_launcher_notices.get(key).cloned(),
             )
         };
         if ran.is_none() {
@@ -1711,6 +1803,27 @@ impl AppState {
                         )
                     })
             }
+        };
+        let unsupported_focused = if mediated && recognised.is_none() {
+            let effective = ran.map(|ran| (ran, dialect)).or_else(|| {
+                cwd.and_then(|_| {
+                    prior_detached_notice
+                        .as_ref()
+                        .and_then(|(saved_cmd, _, _)| saved_cmd.as_ref())
+                        .map(|(saved_ran, saved_dialect)| (saved_ran.as_str(), *saved_dialect))
+                })
+            });
+            effective.and_then(|(line, line_dialect)| {
+                engram_unsupported_focused_feedback_with(line, line_dialect, || {
+                    engram_focused_launcher_kind_for_command(
+                        line,
+                        FsPath::new(&workdir),
+                        places.as_deref(),
+                    )
+                })
+            })
+        } else {
+            None
         };
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         // Before any writer is counted below, in this same hold of the lock.
@@ -1928,6 +2041,8 @@ impl AppState {
         if fresh {
             record.engram.withheld_command_keys.remove(key);
             record.engram.uncredited_command_notice_keys.remove(key);
+            record.engram.finish_uncredited_command_notice_owner(key);
+            record.engram.pending_detached_launcher_notices.remove(key);
         }
         let engram = &mut record.engram;
         // Reset belongs to a genuinely new command. Keep its notice marker
@@ -1941,8 +2056,15 @@ impl AppState {
             && record.active_turn_generation == turn_generation
             && record.session.workdir == workdir
         {
-            engram
-                .set_pending_uncredited_command_line(key, argument_refusal.or(unsupported_focused));
+            engram_apply_uncredited_command_notice(
+                engram,
+                key,
+                ran,
+                dialect,
+                !fresh && cwd.is_some(),
+                argument_refusal,
+                unsupported_focused,
+            );
         }
         let started = engram
             .active_turn_checks
@@ -2176,7 +2298,7 @@ impl AppState {
         // The check the key started, where its shell is and where the command
         // may run, read under a brief lock, so what the description names can
         // be resolved on the file system off it.
-        let (runtime, turn_generation, feedback, position, running, started) = {
+        let (runtime, turn_generation, feedback, prior_detached_notice, position, running, started) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
@@ -2204,6 +2326,7 @@ impl AppState {
                                 .is_some_and(Option::is_some),
                     )
                 }),
+                engram.pending_detached_launcher_notices.get(key).cloned(),
                 engram_shell_position(record, key),
                 engram
                     .running_command_worktrees
@@ -2310,6 +2433,29 @@ impl AppState {
                 .and_then(EngramUncreditedLine::into_arguments)
             },
         );
+        let unsupported_focused = if argument_refusal.is_none() {
+            feedback.as_ref().and_then(|(workdir, directories, ..)| {
+                let effective = ran.map(|ran| (ran, dialect)).or_else(|| {
+                    cwd.and_then(|_| {
+                        prior_detached_notice
+                            .as_ref()
+                            .and_then(|(saved_cmd, _, _)| saved_cmd.as_ref())
+                            .map(|(saved_ran, saved_dialect)| (saved_ran.as_str(), *saved_dialect))
+                    })
+                });
+                effective.and_then(|(line, line_dialect)| {
+                    engram_unsupported_focused_feedback_with(line, line_dialect, || {
+                        engram_focused_launcher_kind_for_command(
+                            line,
+                            FsPath::new(workdir),
+                            directories.as_deref(),
+                        )
+                    })
+                })
+            })
+        } else {
+            None
+        };
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_session_index(session_id) else {
             return;
@@ -2372,16 +2518,14 @@ impl AppState {
             && runtime_observation_check_owner(record).is_some()
             && record.engram.running_command_keys.contains_key(key)
         {
-            let dialect = match provenance {
-                EngramObservationProvenance::Claude(_) => EngramShellDialect::Bash,
-                EngramObservationProvenance::Ambient
-                | EngramObservationProvenance::Runtime { .. } => EngramShellDialect::Unknown,
-            };
-            record.engram.set_pending_uncredited_command_line(
+            engram_apply_uncredited_command_notice(
+                &mut record.engram,
                 key,
-                argument_refusal.or_else(|| {
-                    ran.and_then(|ran| engram_unsupported_focused_line_in(ran, dialect))
-                }),
+                ran,
+                dialect,
+                cwd.is_some(),
+                argument_refusal,
+                unsupported_focused,
             );
         }
         if let (Some((sequence, _, _, _, workdir, _, _)), Some(stands)) = (started, stands)
@@ -2912,6 +3056,8 @@ impl AppState {
                 engram_forget_running_codex_test(&mut record.engram, key);
                 record.engram.withheld_command_keys.remove(key);
                 record.engram.uncredited_command_notice_keys.remove(key);
+                record.engram.finish_uncredited_command_notice_owner(key);
+                record.engram.pending_detached_launcher_notices.remove(key);
                 record
                     .engram
                     .running_command_worktrees
@@ -3199,6 +3345,8 @@ impl AppState {
             engram.running_command_keys.remove(key);
             engram.withheld_command_keys.remove(key);
             engram.uncredited_command_notice_keys.remove(key);
+            engram.finish_uncredited_command_notice_owner(key);
+            engram.pending_detached_launcher_notices.remove(key);
             engram
                 .running_command_worktrees
                 .retain(|(running, _)| running != key);

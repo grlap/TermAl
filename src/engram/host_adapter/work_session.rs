@@ -12,7 +12,7 @@ use crate::acceptance::{
     EngramNamedRootSettledKey, EngramRootNamedInTurn,
 };
 use crate::declared_run::DeclaredRunTurn;
-use crate::engram::check::EngramShellDirectory;
+use crate::engram::check::{EngramShellDialect, EngramShellDirectory};
 use crate::engram::control::{EngramControlProcessEvidence, ProcessEngramControlTransport};
 use crate::engram::host_adapter::budget::EngramBudgetClock;
 use crate::engram::host_adapter::capabilities::{
@@ -2487,6 +2487,24 @@ pub(crate) struct EngramSessionState {
     /// from withholding: invalidating a check need not publish a notice.
     /// In memory only; cleared with `running_command_keys`.
     pub(crate) uncredited_command_notice_keys: BTreeSet<String>,
+    /// Active running command key -> its published normalized notice line while
+    /// that line may still sit in `pending_source_root_line`. Moved to
+    /// `completed_uncredited_notice_lines` when the command finishes or resets.
+    pub(crate) active_uncredited_notice_lines: BTreeMap<String, String>,
+    /// Normalized notice lines still owned by at least one completed invocation
+    /// in this turn, pruned against active `pending_source_root_line` so
+    /// completed invocations compact per line without overflowing or blocking
+    /// replacement of unrelated lines. Cleared on turn reset.
+    pub(crate) completed_uncredited_notice_lines: BTreeSet<String>,
+    /// Running commands that published an uncredited or detached focused
+    /// launcher notice: `key -> (latest_detached_command,
+    /// current_published_notice, ever_detached)`. Retained until command
+    /// completion so foreground-to-detached transitions and later `cwd` or
+    /// command updates (including retraction and restoration) replace stale
+    /// wording cleanly without dropping foreground notices on `cwd`-only
+    /// frames. Cleared with `running_command_keys`.
+    pub(crate) pending_detached_launcher_notices:
+        BTreeMap<String, (Option<(String, EngramShellDialect)>, Option<String>, bool)>,
     /// Bound committed-input runs registered by this session awaiting launcher
     /// observation settlement, used to surface immediate launch feedback if the
     /// invoking command or output owner closes without an associated direct
@@ -2658,6 +2676,9 @@ impl Default for EngramSessionState {
             capture_workers: Arc::default(),
             withheld_command_keys: BTreeSet::new(),
             uncredited_command_notice_keys: BTreeSet::new(),
+            active_uncredited_notice_lines: BTreeMap::new(),
+            completed_uncredited_notice_lines: BTreeSet::new(),
+            pending_detached_launcher_notices: BTreeMap::new(),
             turn_registered_bound_runs: Vec::new(),
             unassociated_launch_notice_runs: std::collections::VecDeque::new(),
             unended_check_closures: std::collections::VecDeque::new(),

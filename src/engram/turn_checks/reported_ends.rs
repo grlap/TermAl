@@ -868,6 +868,8 @@ impl AppState {
         carried.terminal_at = Some(engram_interference_tick());
         engram.running_command_keys.remove(key);
         engram.withheld_command_keys.remove(key);
+        engram.finish_uncredited_command_notice_owner(key);
+        engram.pending_detached_launcher_notices.remove(key);
         engram
             .running_command_worktrees
             .retain(|(running, _)| running != key);

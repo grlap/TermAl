@@ -500,8 +500,101 @@ impl EngramSessionState {
         if let Some(line) = line {
             self.withheld_command_keys.insert(key.to_owned());
             if self.uncredited_command_notice_keys.insert(key.to_owned()) {
+                let normalized = line.replace(['\r', '\n'], " ");
+                self.prune_uncredited_notice_owners();
+                self.active_uncredited_notice_lines
+                    .insert(key.to_owned(), normalized);
                 self.set_pending_source_root_line(line);
             }
+        }
+    }
+
+    /// Moves a finished/reset running command's notice ownership into the
+    /// per-line completed set while that line remains pending, so key reuse or
+    /// many completed invocations sharing one line stay bounded and exact.
+    pub(crate) fn finish_uncredited_command_notice_owner(&mut self, key: &str) {
+        if let Some(line) = self.active_uncredited_notice_lines.remove(key) {
+            self.prune_uncredited_notice_owners();
+            if self
+                .pending_source_root_line
+                .as_deref()
+                .is_some_and(|pending| pending.lines().any(|active| active == line))
+            {
+                self.completed_uncredited_notice_lines.insert(line);
+            }
+        }
+    }
+
+    fn prune_uncredited_notice_owners(&mut self) {
+        let Some(pending) = self.pending_source_root_line.as_deref() else {
+            self.active_uncredited_notice_lines.clear();
+            self.completed_uncredited_notice_lines.clear();
+            return;
+        };
+        let active: std::collections::BTreeSet<&str> = pending.lines().collect();
+        self.active_uncredited_notice_lines
+            .retain(|_, line| active.contains(line.as_str()));
+        self.completed_uncredited_notice_lines
+            .retain(|line| active.contains(line.as_str()));
+    }
+
+    /// Updates a detached-launcher notice when the same invocation later
+    /// receives an authoritative `cwd` or updated command text (including
+    /// publishing after a prior retraction when `previous` is `None`). Removes
+    /// `previous` only if it has not left in flight and no other running or
+    /// completed invocation still owns the same pending text, then queues
+    /// `updated` (if any) without clearing the key's deduplication marker.
+    pub(crate) fn replace_pending_uncredited_command_line(
+        &mut self,
+        key: &str,
+        previous: Option<&str>,
+        updated: Option<String>,
+    ) {
+        self.withheld_command_keys.insert(key.to_owned());
+        self.uncredited_command_notice_keys.insert(key.to_owned());
+        let previous = previous.map(|line| line.replace(['\r', '\n'], " "));
+        let updated_norm = updated
+            .as_deref()
+            .map(|line| line.replace(['\r', '\n'], " "));
+        if updated_norm == previous {
+            return;
+        }
+        self.prune_uncredited_notice_owners();
+        match updated_norm {
+            Some(ref normalized) => {
+                self.active_uncredited_notice_lines
+                    .insert(key.to_owned(), normalized.clone());
+            }
+            None => {
+                self.active_uncredited_notice_lines.remove(key);
+            }
+        }
+        if let Some(previous) = previous {
+            let still_owned_by_other = self.completed_uncredited_notice_lines.contains(&previous)
+                || self
+                    .active_uncredited_notice_lines
+                    .iter()
+                    .any(|(other_key, line)| other_key != key && *line == previous);
+            let in_flight = self
+                .source_root_line_delivery
+                .as_ref()
+                .map(|(delivered, _)| delivered.lines().map(str::to_owned).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if !in_flight.contains(&previous)
+                && !still_owned_by_other
+                && let Some(pending) = self.pending_source_root_line.as_mut()
+            {
+                let mut lines: Vec<String> = pending.lines().map(str::to_owned).collect();
+                lines.retain(|line| *line != previous);
+                if lines.is_empty() {
+                    self.pending_source_root_line = None;
+                } else {
+                    *pending = lines.join("\n");
+                }
+            }
+        }
+        if let Some(updated) = updated {
+            self.set_pending_source_root_line(updated);
         }
     }
 
