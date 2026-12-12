@@ -1,0 +1,29 @@
+{
+  "id": "01a26ad3-5f28-7221-92ca-d81777a57b33",
+  "external_ref": null,
+  "title": "Detect when a moved base makes carried Markdown an input to the TermAl binary",
+  "outcome": "Determine how a moved base that newly compiles a carried file into the binary can surface a landing-surface escalation without returning packages for unrelated base edits. Keep current clean-carry and exact landing requirements in force while investigating.",
+  "acceptance": [
+    "Use a concrete example to distinguish a new build dependency on a carried path from an unrelated base delta and document the consequence for md_only, no_install and ui_only.",
+    "Record an evidence-based mechanical or producer-owned way to detect that dependency, or the specific reason it cannot be known at the current boundary. Any change to landing authority is separate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 2,
+  "labels": [
+    "clean-carry",
+    "landing-surface",
+    "review-follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

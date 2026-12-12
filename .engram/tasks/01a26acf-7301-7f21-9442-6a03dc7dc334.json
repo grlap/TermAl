@@ -1,0 +1,30 @@
+{
+  "id": "01a26acf-7301-7f21-9442-6a03dc7dc334",
+  "external_ref": null,
+  "title": "Stop running the full test suite as a TermAl author check before READY",
+  "outcome": "Authors prepare reviewed packages using targeted checks for the changed behavior before READY. Existing integration policy governs the final gate in the Merger lane.",
+  "acceptance": [
+    "Record Greg's exact direction and distribute it to the relevant TermAl authors. For already queued author checks, narrow overbroad commands in the original queue without duplicating a run or changing ownership.",
+    "On the next affected READY, show the intended commands, fresh exact evidence and independent reviews. Verify that author checks target the changed behavior and the Merger still applies the normal landing gate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "coordination",
+    "greg-directed",
+    "test-speed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

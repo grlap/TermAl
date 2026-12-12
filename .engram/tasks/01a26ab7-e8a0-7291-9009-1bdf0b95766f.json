@@ -1,0 +1,30 @@
+{
+  "id": "01a26ab7-e8a0-7291-9009-1bdf0b95766f",
+  "external_ref": null,
+  "title": "After another session closes the task, the original author receives a stale named-root mismatch",
+  "outcome": "After a valid cross-session completion, the original naming session sees the canonical retired selection or a truthful pending outcome and can continue without an obsolete root mismatch. Retain live, foreign and unknown roots safely.",
+  "acceptance": [
+    "Use the original author diagnostic, completion receipt and fresh host named-root projection to distinguish an obsolete local selection, delayed retirement, stale diagnostic and a legitimate binding refusal.",
+    "For the confirmed path, after another session closes the task the original author no longer receives a misleading root mismatch for the completed selection. Preserve claim ownership, exact-root retirement fences and valid diagnostics for active or unknown bindings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "coordination",
+    "host-recording",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

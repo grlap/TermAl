@@ -2,16 +2,19 @@
   "id": "01a26972-c230-76f2-9fbf-16e9860f14e2",
   "external_ref": null,
   "title": "Record recurring cross-surface review returns for byte-identical binary test changes",
-  "outcome": "Assess the repeated mechanical guard 3(e) returns when an unrelated UI publication moves the base of a previously clean test-only binary candidate. Preserve exact gate and review authority while documenting what evidence would be needed for a narrower future re-verification route.",
+  "outcome": "Document the cost of cross-surface READY returns and update guard 3(c)–(e) so movement of master alone does not bounce an unchanged reviewed contribution on those guards. Preserve all other guards, clean-carry proof, sibling-package restrictions and exact final landing checks. Process the Markdown change through the existing authority-text route.",
   "acceptance": [
-    "Record the existing return sequence and matching path/blob evidence from concrete cases, including whether code, reviewed contribution, or only reviewed base moved.",
-    "Record an evidence-based disposition on the existing rule and any potential simplification. Any authority wording change follows the repository's separate concurrence and approval policy."
+    "Record the original READY return and the exact path/blob evidence distinguishing a changed base from an unchanged reviewed contribution.",
+    "In review-special-cases.md section 6a, clauses (c)–(e) check sibling-package paths only for their cross-surface restrictions. Keep (a), (b), (f), unchanged-contribution proof, sibling protections and the required final landing gate intact.",
+    "Both verified coordinators concur in the exact frozen authority wording, Greg receives that exact wording and consequence, his recorded widening directive is cited, and the mechanical exact-package match binds the independent review, committed-input link check and published candidate under standing policy."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
-  "kind": "research",
-  "priority": 3,
+  "kind": "task",
+  "priority": 0,
   "labels": [
+    "authority-text",
+    "autonomy-p0",
     "clean-carry",
     "integration",
     "review-workflow"

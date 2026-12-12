@@ -12,7 +12,7 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "task",
-  "priority": 1,
+  "priority": 0,
   "labels": [
     "build-time",
     "greg-directed",
