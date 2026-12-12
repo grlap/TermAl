@@ -1,0 +1,29 @@
+{
+  "id": "01a26801-b12d-7911-9973-fef46e71f9f8",
+  "external_ref": null,
+  "title": "Describe SQLite file OS errors after schema initialization failures accurately",
+  "outcome": "The schema test comment and its diagnostic wording accurately describe when the SQLite file OS error is collected and what it can establish.",
+  "acceptance": [
+    "The comment on last_database_file_os_error matches the call site for all ensure errors, including failure to start the transaction and file hardening failures. It describes the OS error as a diagnostic hint whose last value can be overwritten by a later operation.",
+    "Avoid implying that an invalid handle always presents as a busy database. Preserve the production behavior, test assertions and existing failure details."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "documentation",
+    "test-reliability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a26804-e679-7370-a779-0a3890048250",
+  "external_ref": null,
+  "title": "Windows TermAl release install temporarily breaks new reviewer MCP bridge startup",
+  "outcome": "A supported Windows release install keeps a usable TermAl delegation MCP bridge available to new reviewer children across the executable replacement, or rejects the affected launch immediately with a precise recoverable reason. Existing review attempts and their authority stay intact.",
+  "acceptance": [
+    "Reproduce the Windows install gap deterministically using an isolated fixture. Show the exact provider bridge command lookup when the running executable has been set aside and the replacement is not yet available.",
+    "Cover Codex and Claude reviewer launch behavior across the transition using the existing bridge configuration and documented install path. Preserve the ability to submit only an authoritative result from an eligible exact reviewer attempt, and preserve existing attempts without restarting TermAl."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "release-install",
+    "review",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
