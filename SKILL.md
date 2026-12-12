@@ -7,8 +7,9 @@ description: Work in the TermAl repository. Use when changing transcript virtual
 
 ## Read First
 
-- Use [docs/bugs.md](docs/bugs.md) for current open bugs only. Do not treat
-  `Also fixed in the current tree` entries as active work.
+- Open bugs are tracked in Engram; see
+  [TermAl work and evidence](.agents/skills/termal-work/SKILL.md). The old
+  `docs/bugs.md` list is retired.
 - Use `docs/features/` for behavior and design notes. Read only the files that
   match the area you are changing:
   - `docs/features/session-virtualized-transcript.md`
@@ -129,8 +130,8 @@ out of project memory. Retire a rule when it no longer applies.
 - Prefer small helpers over adding more stateful branches to already-large UI
   files, but do not break the ownership boundaries above.
 - Update the relevant `docs/features/*.md` file when behavior changes.
-- Update `docs/bugs.md` only when an issue is actually fixed, newly introduced,
-  or narrowed by real evidence.
+- Tracker updates follow
+  [TermAl work and evidence](.agents/skills/termal-work/SKILL.md).
 - Keep user-visible keyboard behavior explicit. If a shortcut is pane-owned,
   keep editable-target guards and active-pane ownership intact.
 - Do not commit or push unless the user explicitly asks.

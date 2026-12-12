@@ -1518,7 +1518,9 @@ focused launcher registration cannot adopt a declaration or a later artifact
 as that execution's evidence.
 
 The exact focused argv `node scripts/check-doc-links.mjs`, with no arguments,
-is a registered Lint check. Run it from the named root with
+is a registered Lint check. It checks the relative links and anchors of every
+Markdown file Git tracks in the repository, inside and outside `docs/`;
+untracked and ignored files are not sources. Run it from the named root with
 `node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs`.
 Both passing and failing outcomes are recorded as Lint; it creates no Test
 observation or Test/Build credit. No declaration or test artifact is needed.

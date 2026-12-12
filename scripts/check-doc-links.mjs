@@ -1,14 +1,19 @@
-// Owns the docs link check: every relative Markdown link in docs/**/*.md must
-// reach an existing file or directory, spelled with its exact case, and a
-// #fragment on a Markdown target (or on the same file) must match a heading
-// slug as GitHub renders it, or an HTML id/name anchor. Run it from the
+// Owns the Markdown link check: every relative link in a Markdown file that
+// Git tracks, anywhere in the repository, must reach an existing file or
+// directory, spelled with its exact case, and a #fragment on a Markdown target
+// (or on the same file) must match a heading slug as GitHub renders it, or an
+// HTML id/name anchor. The sources are the tracked regular `.md` files and
+// nothing else: an untracked or ignored file, a tracked symbolic link and a
+// file reached through a link in the work tree are never sources, and a tracked
+// `.md` name that is not valid UTF-8 stops the check. Run it from the
 // repository with no arguments: `node scripts/check-doc-links.mjs` (docs/test.md
 // names this exact argv as a registered Lint check). Does not own external
-// URLs, which it skips, link wording, or files outside docs/ other than as link
-// targets. New file, not split from another.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+// URLs, which it skips, or link wording. New file, not split from another.
+import { spawnSync } from "node:child_process";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isolatedGitEnvironment } from "./git-environment.mjs";
 
 // GitHub's heading slug (github-slugger): lowercase, drop punctuation and
 // symbols except `-` and `_`, then turn each space into `-`.
@@ -301,25 +306,100 @@ function decode(part) {
   }
 }
 
-function markdownFiles(directory) {
+// The Markdown files Git tracks as regular files in the repository at `root`
+// that are present as plain files in its work tree, as absolute paths in a
+// stable order. Untracked and ignored files are not listed, so the source set
+// is the same for the same commit. A tracked symbolic link is not a source on
+// any platform (Git may write it out as a plain file holding the target path),
+// and neither is a file that the work tree reaches through a link or junction:
+// its text could come from outside the tracked content. Each path keeps Git's
+// spelling and the file system decides whether that spelling reaches the file,
+// so a volume that folds case or normalises Unicode loses no source.
+export function trackedMarkdownFiles(root) {
+  // The caller's Git variables and user configuration could point Git at
+  // another repository, index or work tree.
+  const env = isolatedGitEnvironment();
+  // Read as bytes: a file name need not be valid UTF-8.
+  const listed = spawnSync("git", ["-C", root, "ls-files", "-z", "--stage", "--full-name"], {
+    env,
+    maxBuffer: 256 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (listed.error) throw new Error(`cannot list tracked files under ${root}: ${listed.error.message}`);
+  if (listed.status !== 0) {
+    throw new Error(`cannot list tracked files under ${root}: ${String(listed.stderr).trim() || `git exited ${listed.status}`}`);
+  }
+  // Asked as a yes or no and a prefix, both empty of any path at the top, so
+  // no spelling of the root is read back: a directory name may end in white
+  // space or a line end.
+  const place = spawnSync("git", ["-C", root, "rev-parse", "--is-inside-work-tree", "--show-prefix"], {
+    encoding: "utf8",
+    env,
+    windowsHide: true,
+  });
+  if (place.error) throw new Error(`cannot find the Git work tree of ${root}: ${place.error.message}`);
+  if (place.status !== 0) {
+    throw new Error(`cannot find the Git work tree of ${root}: ${String(place.stderr).trim() || `git exited ${place.status}`}`);
+  }
+  if (!/^true\r?\n\r?\n$/.test(place.stdout)) throw new Error(`${root} is not the top of a Git work tree`);
+  // One record per index entry: `<mode> <object> <stage>\t<path>`. An unmerged
+  // path has several, hence the set.
+  const names = new Set();
+  // A name may begin with a byte order mark; it is part of the name.
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  for (let start = 0; start < listed.stdout.length;) {
+    const nul = listed.stdout.indexOf(0, start);
+    const end = nul < 0 ? listed.stdout.length : nul;
+    const record = listed.stdout.subarray(start, end);
+    start = end + 1;
+    const tab = record.indexOf(9);
+    if (tab < 0 || record.toString("latin1", 0, 3) !== "100") continue;
+    const name = record.subarray(tab + 1);
+    if (name.toString("latin1", Math.max(0, name.length - 3)).toLowerCase() !== ".md") continue;
+    try {
+      names.add(utf8.decode(name));
+    } catch {
+      // Reading it under a repaired spelling could reach a different file.
+      throw new Error(`a tracked Markdown file name is not valid UTF-8: ${name.toString("utf8")}`);
+    }
+  }
+  // Whether a directory is a real one, not a link or junction, asked once each.
+  const directories = new Map();
+  const isDirectory = (path) => {
+    if (!directories.has(path)) directories.set(path, lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true);
+    return directories.get(path);
+  };
   const files = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...markdownFiles(path));
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) files.push(path);
+  for (const name of names) {
+    const parts = name.split("/");
+    let directory = root;
+    for (const part of parts.slice(0, -1)) {
+      directory = join(directory, part);
+      if (!isDirectory(directory)) {
+        directory = null;
+        break;
+      }
+    }
+    if (directory === null) continue;
+    const path = join(directory, parts.at(-1));
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) files.push(path);
   }
   return files.sort();
 }
 
-// Whether `destination` exists inside `root` with every path segment spelled
-// in its exact case, so case-insensitive file systems give the same verdict
-// as GitHub.
-function existsExactly(root, destination, listings) {
-  const inside = relative(root, destination);
-  if (inside === "") return true;
-  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return null;
-  let current = root;
-  for (const segment of inside.split(sep).filter(Boolean)) {
+// Whether the path a link writes leads from `start` to something that exists,
+// every written segment spelled in its exact case, so case-insensitive file
+// systems give the same verdict as GitHub. `start` is taken as it is: for a
+// relative link it is the source's directory under Git's spelling, which the
+// link does not write.
+function existsExactly(start, written, listings) {
+  let current = start;
+  for (const segment of posix.normalize(written).split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      current = dirname(current);
+      continue;
+    }
     if (!listings.has(current)) {
       try {
         listings.set(current, new Set(readdirSync(current)));
@@ -333,13 +413,10 @@ function existsExactly(root, destination, listings) {
   return true;
 }
 
-// Checks every Markdown file under `root/docsDirectory` and returns the counts
-// and each unresolved link.
-export function checkDocLinks(root, docsDirectory = "docs") {
-  const docs = join(root, docsDirectory);
-  if (!existsSync(docs) || !statSync(docs).isDirectory()) {
-    throw new Error(`no ${docsDirectory} directory under ${root}`);
-  }
+// Checks every Markdown file Git tracks in the repository at `root` and returns
+// the counts and each unresolved link.
+export function checkDocLinks(root) {
+  const files = trackedMarkdownFiles(root);
   const anchorCache = new Map();
   const anchorsOf = (path) => {
     if (!anchorCache.has(path)) anchorCache.set(path, markdownAnchors(readFileSync(path, "utf8")));
@@ -348,7 +425,6 @@ export function checkDocLinks(root, docsDirectory = "docs") {
   const listings = new Map();
   const problems = [];
   let linkCount = 0;
-  const files = markdownFiles(docs);
   for (const file of files) {
     const shown = relative(root, file).split(sep).join("/");
     for (const { line, target } of markdownLinks(readFileSync(file, "utf8"))) {
@@ -361,14 +437,22 @@ export function checkDocLinks(root, docsDirectory = "docs") {
         problems.push({ file: shown, line, target, reason: "backslash in path (GitHub reads it literally; use /)" });
         continue;
       }
+      const fromRoot = pathPart.startsWith("/");
       const destination = pathPart === ""
         ? file
-        : pathPart.startsWith("/") ? join(root, pathPart) : resolve(dirname(file), pathPart);
-      const exists = existsExactly(root, destination, listings);
-      if (exists === null) {
+        : fromRoot ? join(root, pathPart) : resolve(dirname(file), pathPart);
+      const inside = relative(root, destination);
+      if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
         problems.push({ file: shown, line, target, reason: "outside the repository" });
         continue;
       }
+      // Only what the link writes is held to its spelling. A link with no
+      // path part stays in the source, which is already open, and a relative
+      // link starts in the source's directory as Git spells it. A root link
+      // is walked along the place it lands in, from the root.
+      const exists = pathPart === "" || (fromRoot
+        ? existsExactly(root, inside.split(sep).join("/"), listings)
+        : existsExactly(dirname(file), pathPart, listings));
       if (!exists) {
         problems.push({ file: shown, line, target, reason: "missing file" });
         continue;
