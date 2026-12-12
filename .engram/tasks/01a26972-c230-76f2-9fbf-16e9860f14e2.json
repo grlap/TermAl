@@ -1,0 +1,29 @@
+{
+  "id": "01a26972-c230-76f2-9fbf-16e9860f14e2",
+  "external_ref": null,
+  "title": "Record recurring cross-surface review returns for byte-identical binary test changes",
+  "outcome": "Assess the repeated mechanical guard 3(e) returns when an unrelated UI publication moves the base of a previously clean test-only binary candidate. Preserve exact gate and review authority while documenting what evidence would be needed for a narrower future re-verification route.",
+  "acceptance": [
+    "Record the existing return sequence and matching path/blob evidence from concrete cases, including whether code, reviewed contribution, or only reviewed base moved.",
+    "Record an evidence-based disposition on the existing rule and any potential simplification. Any authority wording change follows the repository's separate concurrence and approval policy."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 3,
+  "labels": [
+    "clean-carry",
+    "integration",
+    "review-workflow"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
