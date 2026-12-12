@@ -28,6 +28,7 @@
   "priority": 0,
   "labels": [
     "acceptance-evaluation",
+    "autonomy-p0",
     "cross-project",
     "engram-host"
   ],

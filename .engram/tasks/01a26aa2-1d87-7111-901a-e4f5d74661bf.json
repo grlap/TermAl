@@ -1,0 +1,30 @@
+{
+  "id": "01a26aa2-1d87-7111-901a-e4f5d74661bf",
+  "external_ref": null,
+  "title": "Central TermAl FULL loses disk headroom because closed worktree build outputs remain",
+  "outcome": "TermAl owners retire eligible build outputs when work closes and the Coordinator verifies the cleanup handoff in the first permitted window. Disk headroom for the next FULL is visible before launch, with active outputs and retained evidence preserved.",
+  "acceptance": [
+    "Resolve the three inventoried closed-work Cargo target paths in the first permitted build window. Record verified removals and before/after free space, or the exact retention blocker, its owner and release event for each retained path.",
+    "Trace the missed closure cleanup and verify the existing owner-to-Codex handoff through the next eligible closure or build-window transition. Record who owns cleanup, the handoff and actual disposition, and the free space observed before resuming FULL."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "coordination",
+    "disk",
+    "full-gate"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a26aac-936d-76c3-b94f-076ff975ff7d",
+  "external_ref": null,
+  "title": "TermAl repeats an already handled test refusal or mailbox continuation across later turns",
+  "outcome": "The same already handled refusal or demonstrably fulfilled continuation does not generate repeated diagnostics or unnecessary turns. A real new failure, intervening message or still-owed continuation remains visible and deliverable.",
+  "acceptance": [
+    "Classify the reported repeated refusal and the already-read mailbox wakes from their exact producer identity and delivery or coverage evidence. Record uncertainty explicitly where a retained identity or proof is missing.",
+    "Verify that a repeated report of an identical already handled refusal and any demonstrably fulfilled continuation are idempotent through the existing owners, while a new refusal, later message, or still-owed continuation is surfaced or delivered. Preserve existing receipt, Stop and recovery fences without adding watchers."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "coordination",
+    "diagnostics",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -38,8 +38,9 @@
   ],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 1,
+  "priority": 0,
   "labels": [
+    "autonomy-p0",
     "fan-in",
     "provider-error",
     "wakes"

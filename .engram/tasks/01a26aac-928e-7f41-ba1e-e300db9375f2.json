@@ -1,0 +1,30 @@
+{
+  "id": "01a26aac-928e-7f41-ba1e-e300db9375f2",
+  "external_ref": null,
+  "title": "A READY awaiting TermAl FULL can lose accountable claim ownership before the slot opens",
+  "outcome": "Every READY awaiting FULL has an accountable owner, an observable live claim or transfer state, and a supported recovery step if the claim lapses before admission. Preserve exact-input admission, normal gate order and the current owner's authority.",
+  "acceptance": [
+    "From existing READY, claim, and queue records, distinguish an expired claim from a completed transfer, an active owner or an unproven status read. Record which owner is accountable and what event advances or recovers each waiting item.",
+    "Show a READY waiting for its slot across claim expiry can be recovered or explicitly held via existing claim/offer authority without duplicate FULL, human prompting for routine recovery, or a watcher. The active gate and current proof requirements remain intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "coordination",
+    "full-gate",
+    "integration-queue"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
