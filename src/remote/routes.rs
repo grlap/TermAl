@@ -961,9 +961,31 @@ impl AppState {
         expected_connection: Option<&RemoteConnection>,
         expected_state_continuity_generation: Option<u64>,
     ) -> Result<SessionResponse, ApiError> {
+        let request_timeout = request_timeout.into();
+        self.fetch_remote_session_tail_target_with(
+            target,
+            message_limit,
+            min_remote_revision,
+            delta_expectation,
+            expected_remote,
+            expected_connection,
+            expected_state_continuity_generation,
+            |target, message_limit| {
+                self.request_remote_session_tail(target, message_limit, request_timeout)
+            },
+        )
+    }
+
+    /// Asks the owning host for a session's visible tail and returns its
+    /// answer with the lease the request was issued under.
+    pub(crate) fn request_remote_session_tail(
+        &self,
+        target: &RemoteSessionTarget,
+        message_limit: usize,
+        request_timeout: Option<Duration>,
+    ) -> Result<(SessionResponse, RemoteRequestLease), ApiError> {
         let query = vec![("tail".to_owned(), message_limit.to_string())];
-        let (remote_response, response_lease): (SessionResponse, RemoteRequestLease) = self
-            .remote_registry
+        self.remote_registry
             .request_json_with_optional_timeout_and_lease(
                 &target.remote,
                 Method::GET,
@@ -973,8 +995,28 @@ impl AppState {
                 ),
                 &query,
                 None,
-                request_timeout.into(),
-            )?;
+                request_timeout,
+            )
+    }
+
+    /// Validates the owner's answer to a tail request and applies it to the
+    /// local proxy. `request` obtains that answer; everything after it is the
+    /// same whichever way the answer arrived.
+    pub(crate) fn fetch_remote_session_tail_target_with(
+        &self,
+        target: &RemoteSessionTarget,
+        message_limit: usize,
+        min_remote_revision: Option<u64>,
+        delta_expectation: Option<RemoteDeltaHydrationExpectation>,
+        expected_remote: Option<&RemoteConfig>,
+        expected_connection: Option<&RemoteConnection>,
+        expected_state_continuity_generation: Option<u64>,
+        request: impl FnOnce(
+            &RemoteSessionTarget,
+            usize,
+        ) -> Result<(SessionResponse, RemoteRequestLease), ApiError>,
+    ) -> Result<SessionResponse, ApiError> {
+        let (remote_response, response_lease) = request(target, message_limit)?;
 
         let response_validation = (|| -> Result<(), ApiError> {
             if remote_response.session.id != target.remote_session_id {

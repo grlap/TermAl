@@ -1926,6 +1926,25 @@ fn get_session_hydration_skips_side_fetch_when_remote_revision_is_already_seen()
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
 
+/// Reads the default tail of the proxy for `remote-session-1` with
+/// `owner_response` standing in for the owning host's answer. The lease is the
+/// registry's own for the target, so the answer is validated and applied as an
+/// answer received over HTTP is, while no socket is opened and nothing waits
+/// on another thread.
+fn get_session_with_owner_response(
+    state: &AppState,
+    session_id: &str,
+    owner_response: SessionResponse,
+) -> Result<SessionResponse, ApiError> {
+    let default_tail = crate::state::SESSION_TAIL_DEFAULT_MESSAGES;
+    state.get_session_tail_with(session_id, default_tail, |target, message_limit| {
+        assert_eq!(target.remote_session_id, "remote-session-1");
+        assert_eq!(message_limit, default_tail);
+        let lease = state.remote_registry.connection(&target.remote)?;
+        Ok((owner_response, lease))
+    })
+}
+
 #[test]
 fn get_session_hydration_suppresses_same_revision_delta_for_hydrated_session_only() {
     let state = test_app_state();
@@ -2012,21 +2031,16 @@ fn get_session_hydration_suppresses_same_revision_delta_for_hydrated_session_onl
         inner.sessions[index].session.id.clone()
     };
 
-    let (port, _requests, server) = spawn_remote_session_response_server(SessionResponse {
-        revision: 3,
-        session: hydrated_session,
-        server_instance_id: "remote-instance".to_owned(),
-    });
-    insert_test_remote_connection(
+    get_session_with_owner_response(
         &state,
-        &remote,
-        port,
-        TestRemoteBridgeOwnership::RequestOnly,
-    );
-
-    state
-        .get_session(&local_session_id)
-        .expect("remote proxy should hydrate from owner");
+        &local_session_id,
+        SessionResponse {
+            revision: 3,
+            session: hydrated_session,
+            server_instance_id: "remote-instance".to_owned(),
+        },
+    )
+    .expect("remote proxy should hydrate from owner");
 
     let mut delta_receiver = state.subscribe_delta_events();
     state
@@ -2103,8 +2117,6 @@ fn get_session_hydration_suppresses_same_revision_delta_for_hydrated_session_onl
     assert_eq!(session_watermarks.get("remote-session-2"), None);
     drop(inner);
 
-    join_test_server(server);
-
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
 
@@ -2170,20 +2182,15 @@ fn get_session_propagates_remote_protocol_error_instead_of_cached_summary() {
     };
 
     remote_session.id = "remote-session-other".to_owned();
-    let (port, _requests, server) = spawn_remote_session_response_server(SessionResponse {
-        revision: 3,
-        session: remote_session,
-        server_instance_id: "remote-instance".to_owned(),
-    });
-    insert_test_remote_connection(
+    let result = get_session_with_owner_response(
         &state,
-        &remote,
-        port,
-        TestRemoteBridgeOwnership::RequestOnly,
+        &local_session_id,
+        SessionResponse {
+            revision: 3,
+            session: remote_session,
+            server_instance_id: "remote-instance".to_owned(),
+        },
     );
-
-    let result = state.get_session(&local_session_id);
-    join_test_server(server);
 
     let err = match result {
         Ok(_) => panic!("bad owner protocol response should not fall back to cached summary"),

@@ -42,7 +42,7 @@ use crate::engram::host_adapter::sha256_hex;
 use crate::gemini::GeminiReasoning;
 use crate::messages::session_message_count;
 use crate::prompt_queue::QueuePauseReason;
-use crate::remote::RemoteConnection;
+use crate::remote::{RemoteConnection, RemoteRequestLease, RemoteSessionTarget};
 use crate::session::{
     RuntimeToken, SessionHistorySelector, normalize_body_sequence_pair,
     projected_pending_prompt_identities, projected_pending_prompts,
@@ -1049,6 +1049,27 @@ impl AppState {
         session_id: &str,
         message_limit: usize,
     ) -> Result<SessionResponse, ApiError> {
+        self.get_session_tail_with(session_id, message_limit, |target, message_limit| {
+            self.request_remote_session_tail(
+                target,
+                message_limit,
+                REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT,
+            )
+        })
+    }
+
+    /// [`Self::get_session_tail`] with the owner request supplied by the
+    /// caller. `request` runs only for a remote proxy whose transcript is not
+    /// loaded, and its answer is validated and applied as any owner answer is.
+    pub(crate) fn get_session_tail_with(
+        &self,
+        session_id: &str,
+        message_limit: usize,
+        request: impl FnOnce(
+            &RemoteSessionTarget,
+            usize,
+        ) -> Result<(SessionResponse, RemoteRequestLease), ApiError>,
+    ) -> Result<SessionResponse, ApiError> {
         let tail_limit = message_limit.min(SESSION_TAIL_HYDRATION_MAX_MESSAGES);
         let (should_hydrate_remote_proxy, needs_durable_tail) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -1072,15 +1093,15 @@ impl AppState {
             let target = self
                 .remote_session_target(session_id)?
                 .ok_or_else(ApiError::local_session_missing)?;
-            return self.fetch_remote_session_tail_target(
+            return self.fetch_remote_session_tail_target_with(
                 &target,
                 message_limit,
                 None,
                 None,
-                REMOTE_VISIBLE_SESSION_HYDRATION_TIMEOUT,
                 None,
                 None,
                 None,
+                request,
             );
         }
 

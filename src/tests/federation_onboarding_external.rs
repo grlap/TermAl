@@ -1,8 +1,9 @@
 // Owns the external-command adapter and local platform-probe contract checks.
-// Does not run Engram sync or install tools. Success paths exercise the adapter
-// and platform-probe seams deterministically so they do not depend on a shell
-// finishing inside the production 2 s probe bound under concurrent suite load;
-// real bounded-read child launch and reaping are covered directly in
+// Does not run Engram sync or install tools. Success and failure paths exercise
+// the adapter and platform-probe seams with an injected runner, so none depends
+// on a child launching or finishing inside the probe bound under concurrent
+// suite load; real bounded-read child launch and reaping, and the typed failure
+// of launching a missing program, are covered directly in
 // `src/tests/bounded_read_process.rs` and `src/tests/windows_launch.rs`.
 use super::*;
 
@@ -167,14 +168,22 @@ fn federation_onboarding_external_typed_summary_and_unavailable_are_distinct() {
         assert!(timeout_result.reason.contains(field), "{timeout_result:?}");
     }
 
-    // Exercise the real production entrypoints against a missing binary: spawn
-    // fails synchronously with NotFound without launching a shell child.
+    // A missing binary reaches both adapters as the bounded read's own typed
+    // spawn failure. The runner returns that failure directly, so neither case
+    // launches a child or depends on a probe deadline.
+    let missing_program = || {
+        BoundedReadObservation::new()
+            .failure(io::Error::new(io::ErrorKind::NotFound, "executable unavailable").into())
+    };
     let mut missing = command("exit 0", false);
     missing.binary = std::env::current_dir()
         .unwrap()
         .join(".tmp")
         .join("absent-engram-verifier");
-    let result = run_federation_engram_probe(&missing);
+    let result = run_federation_engram_probe_with(&missing, |observed| {
+        assert_eq!(observed, &missing);
+        Err(missing_program())
+    });
     assert_eq!(
         result.status,
         FederationEngramProbeStatus::Unavailable,
@@ -188,9 +197,19 @@ fn federation_onboarding_external_typed_summary_and_unavailable_are_distinct() {
     ] {
         assert!(result.reason.contains(field), "{result:?}");
     }
-    let error =
-        federation_probe_command(missing.binary.to_str().unwrap(), &[], &missing.project_root)
-            .unwrap_err();
+    let missing_binary = missing.binary.to_str().unwrap();
+    let error = federation_probe_command_with(
+        missing_binary,
+        &[],
+        &missing.project_root,
+        |program, args, directory| {
+            assert_eq!(program, missing_binary);
+            assert!(args.is_empty());
+            assert_eq!(directory, missing.project_root.as_path());
+            Err(missing_program())
+        },
+    )
+    .unwrap_err();
     assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
     for field in [
         "stage=spawn",

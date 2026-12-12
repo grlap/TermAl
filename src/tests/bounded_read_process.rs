@@ -29,6 +29,37 @@ fn bounded_read_diagnostics_preserve_io_kind_and_detail() {
 }
 
 #[test]
+fn bounded_read_reports_a_missing_program_as_a_typed_spawn_failure() {
+    // The scratch directory is created empty for this test, so no program of
+    // this name can exist in it. Launching one fails before any child exists.
+    let root = TestTempRoot::create("bounded-missing-program");
+    let missing = root.join("absent-program");
+    // The launch runs on its own thread: the deadline handed to the bounded
+    // read does not cover the wait for the process-wide launch lock, so the
+    // shared deadlock guard is applied here, from outside the call.
+    let (result_tx, result_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        let mut command = crate::windows_native::LaunchSpec::new(&missing);
+        #[cfg(not(windows))]
+        let mut command = Command::new(&missing);
+        let _ = result_tx.send(run_bounded_read_command(
+            &mut command,
+            std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD,
+            4096,
+            true,
+        ));
+    });
+    let error = result_rx
+        .recv_timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
+        .expect("the launch of a missing program outlived the shared deadlock guard")
+        .unwrap_err();
+    let diagnostic = error.downcast_ref::<BoundedReadFailure>().unwrap();
+    assert_eq!(diagnostic.stage, "spawn", "{error:#}");
+    assert_eq!(diagnostic.kind, "NotFound", "{error:#}");
+}
+
+#[test]
 fn bounded_read_cleanup_has_independent_nonrenewing_allowance() {
     let entered = std::time::Instant::now();
     let expired = entered - Duration::from_secs(1);
