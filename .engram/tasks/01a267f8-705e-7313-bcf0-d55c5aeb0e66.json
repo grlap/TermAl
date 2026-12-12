@@ -1,0 +1,29 @@
+{
+  "id": "01a267f8-705e-7313-bcf0-d55c5aeb0e66",
+  "external_ref": null,
+  "title": "Check native POSIX script path in detached focused launcher advisory notice",
+  "outcome": "POSIX detached focused-launcher advisory classification checks the decoded script token with native path semantics and falls back to neutral guidance on backslash-quoted non-launcher paths.",
+  "acceptance": [
+    "On POSIX platforms, detached focused launcher advisory classification checks the decoded script path with native path semantics and emits neutral startup-receipt guidance when a backslash-quoted script token does not name the repository launcher.",
+    "Shared command recognition and admission remain unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "engram",
+    "follow-up",
+    "launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

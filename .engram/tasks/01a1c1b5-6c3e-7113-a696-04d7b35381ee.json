@@ -19,12 +19,19 @@
   ],
   "assigned_to": "greg/codex",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1c1ae-9b67-76a3-bf05-1d8a8991b237",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published the per-turn scopeMismatch diagnostic for terminal closing-scope refusals. Operators can distinguish a changed work revision, claim fence or named-root generation by safe pinned/current facts. Strict capture checks and original command outcomes are preserved. Independent evaluation 57e5595384c84a058c73c7160877f6a3 passed 2/2 on the exact landing. Author-root record f94b401ad1184d9796f66377f5fa43d4 confirms four behavioral tests. Merger FULL passed; repository installation and project-data sync completed (holder evidence 1e6bbf8fd59b4a7d84c6244c9d83a082). The origin/master reflog records update by push at 2026-12-12T00:49:36Z. No live restart.",
+    "completed_at": "2026-12-12T01:03:09.310838100Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,29 @@
+{
+  "id": "01a267f8-72fc-7b22-aa3e-b40d7483c488",
+  "external_ref": null,
+  "title": "Split monolithic detached focused launcher runtime notice test into focused tests",
+  "outcome": "Focused launcher notice runtime tests are split into independent #[test] cases with explicit reporting if the conditional one-call pushd case is skipped.",
+  "acceptance": [
+    "detached_focused_launcher_guidance_follows_checkout_project_through_runtime_entrypoint in src/tests/engram_focused_launcher_notice.rs is split into focused #[test] functions sharing a fixture helper.",
+    "The conditional one-call pushd case explicitly reports or asserts when skipped instead of passing silently, and all focused_node_checks:: tests pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram",
+    "follow-up",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

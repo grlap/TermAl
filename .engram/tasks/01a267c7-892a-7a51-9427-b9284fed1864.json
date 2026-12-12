@@ -1,0 +1,30 @@
+{
+  "id": "01a267c7-892a-7a51-9427-b9284fed1864",
+  "external_ref": null,
+  "title": "Concurrent Central Windows FULL gates both terminate on rustc allocation failures",
+  "outcome": "Identify the observed Windows compiler allocation failure mode and a supported recovery that validates the two exact Windows gate inputs without blindly repeating the failed concurrency pattern.",
+  "acceptance": [
+    "Retain both original terminal verdicts, run identities, compiler failures and available memory observations. Establish what the observations can distinguish, with explicit unknowns for missing failure-time evidence.",
+    "Record a supported changed condition and a bounded recovery plan with the actual owners, exact inputs and terminal disposition for each gate. Keep ordinary independent work running and represent compiler failures distinctly from executed test failures and missing verification credit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "capacity",
+    "central",
+    "cross-project",
+    "full-gate"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

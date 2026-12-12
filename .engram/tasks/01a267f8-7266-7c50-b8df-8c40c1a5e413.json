@@ -1,0 +1,29 @@
+{
+  "id": "01a267f8-7266-7c50-b8df-8c40c1a5e413",
+  "external_ref": null,
+  "title": "Extract launcher notice ownership state machine from lifecycle.rs and roots.rs",
+  "outcome": "Uncredited and detached launcher notice ownership and revision logic lives in a dedicated module with a named state struct.",
+  "acceptance": [
+    "Uncredited and detached focused-launcher notice ownership and revision helpers are extracted from lifecycle.rs and roots.rs into a dedicated module with a named state struct replacing the 3-tuple.",
+    "Existing focused_node_checks:: tests pass without behavior change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram",
+    "follow-up",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
