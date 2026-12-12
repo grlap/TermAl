@@ -7,6 +7,7 @@ import type { TestRunViewRevision } from "../test-run-overview";
 import { useStableEvent } from "./use-stable-event";
 
 type Page = { after: string | undefined; data: TestRunPage; version: number; revision: number };
+type PageRow = { run: TestRunSummary; revision: number };
 interface PageOwner {
   key: string; projectId: string; filters: TestRunFilters; revision: TestRunViewRevision;
   controller: AbortController; pages: Page[]; visible: ReadonlySet<string>;
@@ -17,11 +18,11 @@ interface PageOwner {
 export function useTestRunPages(projectId: string, filters: TestRunFilters, revision: TestRunViewRevision | undefined) {
   const key = JSON.stringify([projectId, filters.sessionId, filters.state, filters.view, revision?.serverInstanceId]);
   const owner = useRef<PageOwner | undefined>(undefined);
-  const [page, setPage] = useState({ key, runs: [] as TestRunSummary[], busy: false, loaded: false,
+  const [page, setPage] = useState({ key, rows: new Map<string, PageRow>(), runs: [] as TestRunSummary[], busy: false, loaded: false,
     cursor: null as string | null, error: null as string | null });
   const publish = useStableEvent((identity: PageOwner) => {
     if (owner.current !== identity || identity.controller.signal.aborted) return;
-    const rows = new Map<string, { run: TestRunSummary; revision: number }>();
+    const rows = new Map<string, PageRow>();
     for (const part of identity.pages) {
       for (const run of part.data.runs) {
         if ((rows.get(run.runId)?.revision ?? -1) <= part.revision) rows.set(run.runId, { run, revision: part.revision });
@@ -34,7 +35,7 @@ export function useTestRunPages(projectId: string, filters: TestRunFilters, revi
       // disappears. An older canonical page cannot reapply that eviction.
       if ((rows.get(id)?.revision ?? Infinity) <= revision) rows.delete(id);
     }
-    setPage({ key: identity.key, runs: sortTestRuns([...rows.values()].map(row => row.run)), busy: identity.requests.size > 0,
+    setPage({ key: identity.key, rows, runs: sortTestRuns([...rows.values()].map(row => row.run)), busy: identity.requests.size > 0,
       loaded: identity.pages.length > 0, cursor: identity.pages[identity.pages.length - 1]?.data.nextCursor ?? null, error: identity.error });
   });
   const load = useStableEvent(async (identity: PageOwner, after?: string): Promise<void> => {
@@ -123,6 +124,7 @@ export function useTestRunPages(projectId: string, filters: TestRunFilters, revi
   });
   const current = page.key === key;
   return { runs: current ? page.runs : [], busy: !current || page.busy,
+    revisionFor: (id: string) => current ? page.rows.get(id)?.revision : undefined,
     loaded: current && page.loaded, error: current ? page.error : null, hasMore: current && page.cursor !== null,
     more: () => { const identity = owner.current; const after = identity?.pages[identity.pages.length - 1]?.data.nextCursor;
       if (identity && after && !identity.requests.size) { identity.continuations.set(after, 1); void load(identity, after); } },

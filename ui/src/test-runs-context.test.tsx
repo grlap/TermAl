@@ -21,8 +21,9 @@ it("retains missing-artifact uncertainty in the panel without a rail warning", (
   });
   rendered.rerender(view());
   expect(runs).toHaveLength(1);
-  expect(screen.getByText("Evidence impact on restart: unknown")).toBeInTheDocument();
-  expect(screen.getByText("unknown · interrupted")).toBeInTheDocument();
+  const row = screen.getByRole("button", { name: /test-one/ });
+  expect(row).toHaveTextContent("Restart impact unknown");
+  expect(row).toHaveTextContent("Execution: unknown · interrupted");
   expect(screen.getByRole("button", { name: "Open Test Runs" }).textContent).toBe("");
 });
 it("opens all projects without a badge for finished runs regardless of evidence impact", () => {

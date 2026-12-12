@@ -2,8 +2,22 @@
 // canonical history and selected evidence remain with the panel and its reader.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { testRunTrackingLabel, type TestRunSummary } from "../test-runs";
-import { TestRunDuration } from "./TestRunDetails";
+import { TestRunDuration, TestRunUncertainty } from "./TestRunDetails";
 import { useWorkWindow } from "./use-work-window";
+
+const startFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+});
+
+function RunStart({ run }: { run: TestRunSummary }) {
+  if (!run.startedAt) return null;
+  const start = Date.parse(run.startedAt);
+  if (!Number.isFinite(start)) return null;
+  const origin = run.startTimeOrigin === "hostCommandStart" ? "Command start observed" : "Started";
+  return <time dateTime={run.startedAt} title={`${origin}: ${run.startedAt}`}>
+    {origin} {startFormat.format(start)}
+  </time>;
+}
 
 export function TestRunList({ runs, names, selectedId, onSelect, queryKey, ready, onVisible }: {
   runs: readonly TestRunSummary[];
@@ -65,19 +79,27 @@ export function TestRunList({ runs, names, selectedId, onSelect, queryKey, ready
               aria-posinset={index + 1} aria-setsize={runs.length}>
               <button type="button" className="test-run-row" aria-pressed={selectedId === run.runId}
                 onClick={() => onSelect(run.runId)}>
-                <span className={`test-run-state is-${run.state}`}>{run.state}{run.interrupted ? " · interrupted" : ""}</span>
+                <span className="test-run-progress">
+                  <span className={`test-run-state is-${run.state}`}>Execution: {run.state}{run.interrupted ? " · interrupted" : ""}</span>
+                  {run.state === "running" && run.currentStage ? <span>Stage: {run.currentStage}</span> : null}
+                  <TestRunDuration start={run.startedAt} end={run.endedAt} running={run.state === "running"} />
+                </span>
                 <strong>{run.command?.join(" ") || run.preset}{run.commandTruncated ? " … (truncated)" : ""}</strong>
-                <span>{run.runId}</span><span title={run.worktree}>{run.worktree || "Worktree not recorded"}</span>
-                <span>Owner: {run.ownerSessionId ? names.get(run.ownerSessionId) ?? run.ownerSessionId : "not recorded"}</span>
-                <span>Notify: {run.notifySessionId ? names.get(run.notifySessionId) ?? run.notifySessionId : run.notifyTo ?? "none"}</span>
-                <span>Tracking: {testRunTrackingLabel(run)}</span>
-                <span>Observed through: {run.trackingProvenances?.join(", ") ?? "discovery"}</span>
-                <span>Creator PID: {run.creatorPid ?? "unknown"} · Runner PID: {run.runnerPid ?? "unknown"}</span>
-                <span>Evidence impact on restart: {run.restartWouldVoidEvidence === true ? "would void evidence" : run.restartWouldVoidEvidence === false ? "no pending evidence" : "unknown"}</span>
-                <span>{run.restartEvidenceReason ?? "Exact verification correlation is not available."}</span>
-                {run.monitoringInterruptedAt ? <span>Monitoring interrupted: {run.monitoringInterruptedAt}</span> : null}
-                <span>{run.startTimeOrigin === "hostCommandStart" ? "Command start observed" : "Started"}: {run.startedAt ?? "not recorded"} · <TestRunDuration start={run.startedAt} end={run.endedAt} running={run.state === "running"} /></span>
-                {run.state === "running" ? <span>Stage: {run.currentStage ?? "not recorded"}</span> : null}
+                <span className="test-run-meta">
+                  <span>Owner: {run.ownerSessionId ? names.get(run.ownerSessionId) ?? run.ownerSessionId : "not recorded"}</span>
+                  {run.notifySessionId || run.notifyTo ? <span>Notify: {run.notifySessionId ? names.get(run.notifySessionId) ?? run.notifySessionId : run.notifyTo}</span> : null}
+                  <TestRunUncertainty run={run} />
+                </span>
+                <span className="test-run-meta">
+                  <span>{run.registrationState === "hostObserved" ? "Host observed"
+                    : run.registrationState === "registrationPending" ? "Registration pending"
+                    : run.registrationState === "registered" ? "Registered" : "Discovered"}</span>
+                  <RunStart run={run} />
+                  <span className="test-run-list-id" title={run.runId}>{run.runId}</span>
+                </span>
+                {run.failedObservationIds?.length || run.trackingDurability === "failed" ? <span className="test-run-warning">Tracking: {testRunTrackingLabel(run)}</span> : null}
+                {run.restartWouldVoidEvidence ? <span className="test-run-warning">Evidence impact on restart: would void evidence</span> : null}
+                {run.monitoringInterruptedAt ? <span className="test-run-warning">Monitoring interrupted: {run.monitoringInterruptedAt}</span> : null}
               </button>
             </div>
           </Fragment>;

@@ -1,7 +1,7 @@
 // List/detail/read races for the read-only Test Runs surface. Uses wire fixtures,
 // not a launcher process; HTTP encoding is tested separately at the API seam.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as api from "../test-runs-api";
 import { TestRunsContext } from "../test-runs-context";
 import { makeTestRun, makeTestRunDetail } from "../test-runs-fixtures";
@@ -27,6 +27,26 @@ function selectRun(id = "test-one") {
   fireEvent.click(within(screen.getByLabelText("Discovered runs")).getByRole("button", { name: new RegExp(id) }));
 }
 
+function mockBrowserClipboard(allowFallback = true) {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const originalCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
+  let contents = "";
+  const writeText = vi.fn(async (text: string) => { contents = text; });
+  const fallback = vi.fn(() => {
+    if (allowFallback) contents = (document.activeElement as HTMLTextAreaElement).value;
+    return allowFallback;
+  });
+  onTestFinished(() => {
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    if (originalCommand) Object.defineProperty(document, "execCommand", originalCommand);
+    else Reflect.deleteProperty(document, "execCommand");
+  });
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  Object.defineProperty(document, "execCommand", { configurable: true, value: fallback });
+  return { writeText, fallback, read: () => contents };
+}
+
 describe("Test Runs panel", () => {
   it("shows the confirmed unreadable result instead of a stale passing summary", async () => {
     const previous = makeTestRun({ state: "passed", exitCode: 0 });
@@ -39,8 +59,8 @@ describe("Test Runs panel", () => {
     await act(async () => { selectRun(); });
     const details = within(screen.getByLabelText("Run details test-one"));
     expect(details.getByRole("alert")).toHaveTextContent(limitations);
-    expect(details.getByText("State: unknown · Exit: not recorded")).toBeInTheDocument();
-    expect(details.queryByText(/State: passed/)).not.toBeInTheDocument();
+    expect(details.getByText("Execution: unknown · Exit: not recorded")).toBeInTheDocument();
+    expect(details.queryByText(/Execution: passed/)).not.toBeInTheDocument();
     expect(details.queryByRole("table")).not.toBeInTheDocument();
   });
 
@@ -51,7 +71,7 @@ describe("Test Runs panel", () => {
     render(view([previous]));
     await act(async () => { selectRun(); });
     const details = within(screen.getByLabelText("Run details test-one"));
-    expect(details.getByText("State: unknown · Exit: not recorded")).toBeInTheDocument();
+    expect(details.getByText("Execution: unknown · Exit: not recorded")).toBeInTheDocument();
     expect(details.getByRole("table")).toBeInTheDocument();
   });
 
@@ -72,12 +92,12 @@ describe("Test Runs panel", () => {
     if (trigger === "manual") fireEvent.click(details.getByRole("button", { name: "Refresh details" }));
     else rendered.rerender(view([{ ...previous }]));
     expect(details.getByRole("status")).toHaveTextContent("Refreshing details");
-    expect(details.getByText(`State: ${state} · Exit: not recorded`)).toBeInTheDocument();
-    expect(details.queryByText(/State: passed/)).not.toBeInTheDocument();
+    expect(details.getByText(`Execution: ${state} · Exit: not recorded`)).toBeInTheDocument();
+    expect(details.queryByText(/Execution: passed/)).not.toBeInTheDocument();
     expect(details.getByRole("table")).toBeInTheDocument();
 
     await act(async () => resolve({ run: previous, detail: makeTestRunDetail() }));
-    expect(details.getByText("State: passed · Exit: 0")).toBeInTheDocument();
+    expect(details.getByText("Execution: passed · Exit: 0")).toBeInTheDocument();
   });
 
   it("shows actual source observations separately from legacy fingerprint history and credit", async () => {
@@ -106,14 +126,20 @@ describe("Test Runs panel", () => {
       supersededRunIds: ["observed-a", "observed-b"], failedObservationIds: ["observed-a", "observed-b"] });
     const healthy = makeTestRun({ runId: "test-healthy", registrationState: "registered",
       trackingDurability: "durable", supersededRunIds: ["observed-c"] });
-    vi.mocked(api.readTestRun).mockResolvedValue({ run, detail: makeTestRunDetail() });
+    vi.mocked(api.readTestRun).mockImplementation(async id => ({
+      run: id === healthy.runId ? healthy : run, detail: makeTestRunDetail(),
+    }));
     render(view([run, healthy]));
     const rows = screen.getByLabelText("Discovered runs");
     expect(within(rows).getByText("Tracking: registered · durable · observation save failed (2)")).toBeInTheDocument();
-    expect(within(rows).getByText("Tracking: registered · durable")).toBeInTheDocument();
-    selectRun();
+    expect(within(rows).getByRole("button", { name: /test-healthy/ })).not.toHaveTextContent("observation save failed");
+    await act(async () => { selectRun(); });
     const details = await screen.findByLabelText("Run details test-one");
     expect(details).toHaveTextContent("Tracking: registered · durable · observation save failed (2)");
+    await act(async () => { selectRun(healthy.runId); });
+    const healthyDetails = screen.getByLabelText("Run details test-healthy");
+    fireEvent.click(within(healthyDetails).getByText("Tracking and verification"));
+    expect(within(healthyDetails).getByText("Tracking: registered · durable")).toBeVisible();
   });
   it("keeps session-link scope and state filtering without a session picker or execution controls", () => {
     render(view([
@@ -217,6 +243,122 @@ describe("Test Runs panel", () => {
     if (outcome === "success") expect(screen.getByText("Updated evidence")).toBeInTheDocument();
     else expect(screen.getByRole("alert")).toHaveTextContent("previous detail snapshot; it may be stale");
   });
+  it("retains the same log through a failed refresh and replaces its contents on retry", async () => {
+    render(view([makeTestRun()]));
+    await act(async () => { selectRun(); });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "View rust-tests log" })));
+    const log = screen.getByText("tail output");
+    const refresh = screen.getByRole("button", { name: "Refresh log tail" });
+    let fail!: (error: Error) => void;
+    vi.mocked(api.readTestRunLog).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(log).toBeInTheDocument();
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    expect(refresh).toHaveFocus();
+    await act(async () => fail(new Error("Log unavailable")));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Log unavailable.*previous/i);
+    expect(log).toBeInTheDocument();
+    vi.mocked(api.readTestRunLog).mockResolvedValueOnce({ text: "next output", truncated: false, size: 11 });
+    await act(async () => fireEvent.click(refresh));
+    expect(screen.getByText("next output")).toBe(log);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each(["Run directory", "Worktree"])("ignores a late copy failure after copying %s", async label => {
+    const run = makeTestRun({ runDir: "C:/project/.git/worktrees/build/review-runs/test-one" });
+    vi.mocked(api.readTestRun).mockResolvedValueOnce({ run, detail: makeTestRunDetail() });
+    let rejectFirst!: (error: Error) => void;
+    const clipboard = mockBrowserClipboard();
+    clipboard.writeText.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirst = reject; }));
+    render(view([run]));
+    await act(async () => { selectRun(); });
+    const details = within(screen.getByLabelText("Run details test-one"));
+    fireEvent.click(details.getByRole("button", { name: "Copy run directory" }));
+    const copy = details.getByRole("button", { name: `Copy ${label.toLowerCase()}` });
+    await act(async () => fireEvent.click(copy));
+    expect(copy).toHaveAttribute("title", `${label} copied`);
+    await act(async () => rejectFirst(new Error("First copy denied")));
+    expect(clipboard.read()).toBe(label === "Worktree" ? run.worktree : run.runDir);
+    expect(clipboard.fallback).not.toHaveBeenCalled();
+    expect(details.queryByRole("alert")).toBeNull();
+    expect(details.getByText(run.runDir)).not.toBeVisible();
+    expect(copy).toHaveAttribute("title", `${label} copied`);
+  });
+
+  it.each(["same", "split"])("keeps the newer run's path after copying in the %s pane", async pane => {
+    const clipboard = mockBrowserClipboard();
+    let rejectFirst!: (error: Error) => void;
+    clipboard.writeText.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirst = reject; }));
+    const next = makeTestRun({ runId: "test-two", worktree: "C:/second" });
+    vi.mocked(api.readTestRun).mockResolvedValueOnce({ run: makeTestRun(), detail: makeTestRunDetail() })
+      .mockResolvedValueOnce({ run: next, detail: makeTestRunDetail() });
+    render(pane === "same" ? view([makeTestRun(), next]) : <>{view([makeTestRun()])}{view([next])}</>);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /test-one/ })));
+    const first = screen.getByRole("button", { name: "Copy run directory" });
+    fireEvent.click(first);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /test-two/ })));
+    if (pane === "split") expect(first).toBeVisible();
+    const second = within(screen.getByLabelText("Run details test-two"));
+    await act(async () => fireEvent.click(second.getByRole("button", { name: "Copy worktree" })));
+    await act(async () => rejectFirst(new Error("First copy denied")));
+    expect(clipboard.read()).toBe(next.worktree);
+    expect(clipboard.fallback).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(second.getByText("Worktree copied")).toBeInTheDocument();
+  });
+
+  it("copies the literal run directory and worktree, with a selectable path after a failed copy", async () => {
+    const run = makeTestRun({
+      worktree: "C:\\repo with spaces\\.worktrees\\feature-branch-for-build",
+      runDir: "C:/repo with spaces/.git/worktrees/build/review-runs/test-$cash & (1)",
+    });
+    vi.mocked(api.readTestRun).mockResolvedValueOnce({ run, detail: makeTestRunDetail() });
+    let finish!: () => void;
+    const write = mockBrowserClipboard(false).writeText.mockResolvedValueOnce()
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("denied"));
+    render(view([run]));
+    await act(async () => { selectRun(); });
+    const details = within(screen.getByLabelText("Run details test-one"));
+    const copy = details.getByRole("button", { name: "Copy run directory" });
+    const preview = details.getByLabelText(/Full run directory path .*test-\$cash/);
+    expect(details.getByText(run.runDir)).not.toBeVisible();
+    fireEvent.click(preview);
+    expect(details.getByText(run.runDir)).toBeVisible();
+    fireEvent.click(preview);
+    copy.focus();
+    await act(async () => fireEvent.click(copy));
+    expect(write).toHaveBeenCalledWith(run.runDir);
+    expect(copy).toHaveFocus();
+    expect(details.getByText("Run directory copied")).toHaveAttribute("aria-live", "polite");
+    fireEvent.click(copy);
+    expect(details.queryByText("Run directory copied")).toBeNull();
+    await act(async () => finish());
+    expect(details.getByText("Run directory copied")).toBeInTheDocument();
+    await act(async () => fireEvent.click(details.getByRole("button", { name: "Copy worktree" })));
+    expect(write).toHaveBeenLastCalledWith(run.worktree);
+    expect(details.getByRole("alert")).toHaveTextContent(/copy failed/i);
+    expect(details.getByText(run.worktree)).toBeVisible();
+  });
+
+  it.each([true, false])("preserves focus through the document fallback (copied: %s)", async copied => {
+    const clipboard = mockBrowserClipboard(copied);
+    clipboard.writeText.mockRejectedValue(new Error("denied"));
+    const run = makeTestRun();
+    render(view([run]));
+    await act(async () => { selectRun(); });
+    const copy = screen.getByRole("button", { name: "Copy worktree" });
+    copy.focus();
+    await act(async () => fireEvent.click(copy));
+    expect(clipboard.fallback).toHaveBeenCalledWith("copy");
+    expect(copy).toHaveFocus();
+    if (copied) {
+      expect(clipboard.read()).toBe(run.worktree);
+      expect(screen.getByText("Worktree copied")).toBeInTheDocument();
+    } else expect(screen.getByRole("alert")).toHaveTextContent("Copy failed");
+  });
+
   it("aborts an old run request and ignores its late result after selection changes", async () => {
     let resolve!: (value: Awaited<ReturnType<typeof api.readTestRun>>) => void;
     let oldSignal: AbortSignal | undefined;
