@@ -1,0 +1,30 @@
+{
+  "id": "01a26b87-f4ca-7a23-86e2-033867a3f8de",
+  "external_ref": null,
+  "title": "Enable project-local sccache for TermAl Rust and Windows MSVC C builds",
+  "outcome": "Roll out sccache to TermAl build sessions with host-local bounded cache storage and isolated per-run Cargo targets. Initial host pilots feed a safe rollout. Keep the existing source_id, ordinary Cargo execution, and integration gate requirements; a missing cache or bypass must still allow local compilation.",
+  "acceptance": [
+    "TermAl Cargo sessions use the supported installed sccache for Rust on the participating hosts without inheriting Engram or user-wide configuration. Each run retains a distinct disposable target, and disabling caching still builds the same sources locally.",
+    "On Windows where the selected target actually uses MSVC, the TermAl bundled SQLite path uses the existing MSVC toolchain through the process-scoped C cache. With two fresh controlled targets, retain cold miss and warm hit observations for Rust and the SQLite C compile, verify the resulting SQLite behavior, and show a bypass or cache-unavailable path without changing compilers.",
+    "Record exact source, wrapper and ownership, host-local cache path/size/endpoint, before/after observable outcome, and any host-specific activation boundary. Carry normal TermAl focused/FULL evidence without changing the gate. Record representative TermAl build/FULL performance if an ordinary comparable run is available, without requiring any timing threshold."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "build-time",
+    "compiler-cache",
+    "cross-platform"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

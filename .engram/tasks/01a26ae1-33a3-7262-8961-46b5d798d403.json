@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The Markdown link checker now covers every Git-tracked Markdown file instead of only docs/. Landed on origin/master as 63446dcda2f256c449d2b8d15837be19bf02b14d (tree 4d0ce93091e830ef3450cd1ec25f9a2a67c2aaa6) by fast-forward after FULL test-39314167-1f0e-40cd-aa31-eb3d32d31e99 PASS 6/6; surface no_install, nothing installed; remote confirmed by the Merger 2026-12-12T18:06Z, exact push time unknown. Two independent reviews clean on this commit (round 7). Independent acceptance evaluation delegation-320b5caf-44f4-46a7-bba2-d95410470b23: 3 of 3 criteria passed.",
+    "completed_at": "2026-12-12T18:14:23.485092600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
