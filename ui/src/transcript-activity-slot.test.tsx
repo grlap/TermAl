@@ -86,12 +86,66 @@ it("delays the registered wait for Engram verification and holds its displayed l
   expect(slot).toBeEmptyDOMElement();
 });
 
-it("keeps Agent is working visible during a running command", () => {
+it("shows working immediately and keeps the squares through command and text updates", () => {
   vi.useFakeTimers();
-  const view = render(<TranscriptActivitySlot session={session([prompt, command])} />);
+  const view = render(<TranscriptActivitySlot session={session([prompt])} />);
+  const slot = view.container.firstElementChild!;
+  expect(slot).toHaveTextContent("Agent is working");
+  const squares = slot.querySelector(".message-activity-squares")!;
+  expect(squares.children).toHaveLength(3);
+  view.rerender(<TranscriptActivitySlot session={session([prompt, command])} />);
   advanceActivity();
   advanceActivity(4000);
+  expect(slot).toHaveTextContent("Agent is working");
+  view.rerender(<TranscriptActivitySlot session={session([prompt, answer])} />);
+  expect(slot).toHaveTextContent("Agent is working");
+  expect(slot.querySelector(".message-activity-squares")).toBe(squares);
+});
+
+it("keeps the visible sending indicator in place when the agent starts working", () => {
+  vi.useFakeTimers();
+  const view = render(<TranscriptActivitySlot session={session([], { status: "idle" })} isSending />);
+  const slot = view.container.firstElementChild!;
+  expect(slot).toBeEmptyDOMElement();
+  advanceActivity();
+  const squares = slot.querySelector(".message-activity-squares");
+  expect(squares).not.toBeNull();
+  advanceActivity(4000);
+  view.rerender(<TranscriptActivitySlot session={session([prompt])} />);
+  expect(slot).toHaveTextContent("Agent is working");
+  expect(slot.querySelector(".message-activity-squares")).toBe(squares);
+});
+
+it("shows an active session immediately on return to its live tail", () => {
+  vi.useFakeTimers();
+  const active = session([prompt]);
+  const view = render(<TranscriptActivitySlot session={{ ...active, hasNewerHistory: true }} />);
+  expect(view.container.firstElementChild).toBeEmptyDOMElement();
+  view.rerender(<TranscriptActivitySlot session={active} />);
   expect(view.container).toHaveTextContent("Agent is working");
+  view.rerender(<TranscriptActivitySlot session={{ ...active, hasNewerHistory: true }} />);
+  expect(view.container.firstElementChild).toBeEmptyDOMElement();
+  view.rerender(<TranscriptActivitySlot session={session([], { id: "other", status: "idle", pendingPrompts })} />);
+  expect(view.container.firstElementChild).toBeEmptyDOMElement();
+  view.rerender(<TranscriptActivitySlot session={active} />);
+  expect(view.container).toHaveTextContent("Agent is working");
+});
+
+it("gives current work priority over a recently displayed stopping indicator", () => {
+  vi.useFakeTimers();
+  const view = render(<TranscriptActivitySlot session={session([prompt])} isStopping />);
+  const slot = view.container.firstElementChild!;
+  expect(slot).toBeEmptyDOMElement();
+  advanceActivity();
+  expect(slot).toHaveTextContent("Agent is stopping");
+  view.rerender(<TranscriptActivitySlot session={session([prompt])} />);
+  expect(slot).toHaveTextContent("Agent is working");
+  view.rerender(<TranscriptActivitySlot session={session([], { status: "idle" })} />);
+  // Only the initial delay changes. The minimum display starts at first paint.
+  advanceActivity(3999);
+  expect(slot).toHaveTextContent("Agent is working");
+  advanceActivity(1);
+  expect(slot).toBeEmptyDOMElement();
 });
 
 it("does not hold an overlapping wait that never occupied the visible slot", () => {

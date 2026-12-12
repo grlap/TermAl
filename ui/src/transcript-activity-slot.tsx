@@ -69,7 +69,10 @@ function TimedTranscriptActivitySlot({ session, ...inputs }: ActivitySlotProps) 
     if (notices.size === 0) notices.set(currentKey, currentLabel);
     return notices;
   }, [currentKey, currentLabel, delegationWaitIds, runWaitIds]);
-  const { displayed } = useTemporaryConversationNotices(active, { canDisplay: atLiveTail, limit: 1 });
+  // Sending, queueing and waiting share the label but still need the delay.
+  const { displayed } = useTemporaryConversationNotices(active, {
+    canDisplay: atLiveTail, limit: 1, immediateKey: "working",
+  });
   return <TranscriptActivityLine label={displayed.values().next().value ?? null} />;
 }
 

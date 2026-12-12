@@ -31,14 +31,31 @@ await build({
       import './src/themes/index.css';
       import './src/styles.css';
       window.stopActivityVisibility = startActivityAnimationVisibility(document.documentElement);
-      window.waitForActivity = predicate => new Promise((resolve, reject) => {
-        if (predicate()) { resolve(); return; }
-        const observer = new MutationObserver(() => {
-          if (predicate()) { clearTimeout(guard); observer.disconnect(); resolve(); }
+      async function checkIndicatorVisibility(host, visible) {
+        // Let the app register newly mounted indicators. Use a separate
+        // intersection delivery so missing attributes fail the check.
+        await Promise.resolve();
+        await new Promise(resolve => {
+          const observer = new IntersectionObserver(() => {
+            observer.disconnect();
+            requestAnimationFrame(resolve);
+          });
+          observer.observe(host);
         });
-        const guard = setTimeout(() => { observer.disconnect(); reject(Error('Visibility observation did not settle')); }, 5000);
-        observer.observe(document.documentElement, {subtree:true, attributes:true});
-      });
+        const indicators = host.querySelectorAll('.status-agent-badge, .activity-spinner, .composer-slash-status-spinner, .composer-slash-option-spinner, .message-activity-squares');
+        if (!indicators.length || [...indicators].some(e => e.dataset.activityVisible !== String(visible))) {
+          throw Error('Expected indicator visibility ' + visible + ' after intersection delivery');
+        }
+      }
+      window.checkDocumentVisibility = async visible => {
+        if ((document.visibilityState === 'visible') !== visible) {
+          await new Promise(resolve => document.addEventListener('visibilitychange', resolve, {once:true}));
+        }
+        if ((document.visibilityState === 'visible') !== visible ||
+            document.documentElement.dataset.activityDocumentVisible !== String(visible)) {
+          throw Error('Activity visibility does not match the document');
+        }
+      };
       window.checkActivity = async () => {
       const failures = [], observations = [], reservedHeights = new Map();
       const host = document.getElementById('root'), reactRoot = createRoot(host);
@@ -67,8 +84,7 @@ await build({
           for (const placement of ['visible', 'offscreen', 'hidden']) {
             host.style.transform = placement === 'offscreen' ? 'translateY(2000px)' : '';
             host.style.display = placement === 'hidden' ? 'none' : '';
-            await window.waitForActivity(() => [...host.querySelectorAll('.status-agent-badge, .activity-spinner, .composer-slash-status-spinner, .composer-slash-option-spinner, .message-activity-squares')]
-              .every(e => e.dataset.activityVisible === String(placement === 'visible')));
+            await checkIndicatorVisibility(host, placement === 'visible');
             const slots = [...host.querySelectorAll('.transcript-activity-slot')];
             const sizes = slots.map(slot => slot.getBoundingClientRect().height);
             const strips = [...host.querySelectorAll('.session-activity-strip')];
@@ -139,13 +155,34 @@ await build({
               failures.push({...observation, reason: 'Session announcement is lost'});
             }
             if (placement !== 'hidden') {
-              const strip = host.querySelector('.session-activity-strip'); strip.focus();
+              const strip = host.querySelector('.session-activity-strip');
+              strip.focus({preventScroll:true});
               const label = host.querySelector('.message-activity-label');
               if (document.activeElement !== strip || (label &&
                   (getComputedStyle(label).visibility !== 'visible' || label.getBoundingClientRect().width <= 0))) {
                 failures.push({...observation, reason: 'Status cannot be read or focused'});
               }
               const fill = strip.querySelector('.session-activity-strip-fill');
+              if (placement === 'visible' && expected) {
+                const bar = strip.getBoundingClientRect();
+                const accent = fill.getBoundingClientRect();
+                const pane = strip.parentElement;
+                const bounds = pane.getBoundingClientRect();
+                const style = getComputedStyle(pane);
+                const left = bounds.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+                const right = bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+                const atEnd = document.elementFromPoint(right - 2, bar.top + bar.height / 2);
+                const above = document.elementFromPoint(accent.left + accent.width / 2, bar.top - 2);
+                if (Math.abs(bar.left - left) > .5 || Math.abs(bar.right - right) > .5 || !strip.contains(atEnd)) {
+                  failures.push({...observation, reason: 'Tooltip target does not span the pane'});
+                }
+                if (!accent.width || !accent.height || accent.width >= bar.width) {
+                  failures.push({...observation, reason: 'Expected a compact activity accent'});
+                }
+                if (!above || strip.contains(above)) {
+                  failures.push({...observation, reason: 'Activity glow blocks input above the strip'});
+                }
+              }
               const ring = host.querySelector('.status-agent-badge');
               if (expected && (getComputedStyle(fill).backgroundColor === 'rgba(0, 0, 0, 0)' ||
                   parseFloat(getComputedStyle(strip.querySelector('.session-activity-strip-track')).opacity) <= 0 ||
@@ -157,7 +194,7 @@ await build({
         }
       }
       host.style.transform = ''; host.style.display = ''; render(6, 'active');
-      await window.waitForActivity(() => [...host.querySelectorAll('[data-activity-visible]')].every(e => e.dataset.activityVisible === 'true'));
+      await checkIndicatorVisibility(host, true);
       // A keyed row move may recreate its CSSAnimation without an intersection.
       host.prepend(host.lastElementChild);
       await Promise.resolve();
@@ -219,18 +256,16 @@ for (const reduced of [false, true]) {
   chrome.stderr.on('data', chunk => { stderr += chunk; });
   try {
     const websocketUrl = await new Promise((resolve, reject) => {
-      const guard = setTimeout(() => reject(new Error('Chrome debugging endpoint did not start')), 30_000);
-      chrome.once('error', error => { clearTimeout(guard); reject(error); });
-      chrome.once('exit', code => { clearTimeout(guard); reject(new Error('Chrome exited '+code)); });
+      chrome.once('error', reject);
+      chrome.once('exit', code => reject(new Error('Chrome exited '+code)));
       chrome.stderr.on('data', () => {
-        const url = stderr.match(/DevTools listening on (ws:\/\/\S+)/)?.[1];
-        if (url) { clearTimeout(guard); resolve(url); }
+        const url = stderr.match(/DevTools listening on (ws:\/\/\S+)\s/)?.[1];
+        if (url) resolve(url);
       });
     });
     cdp = await connect(websocketUrl);
-    const {targetId} = await cdp.send('Target.createTarget', {url:pathToFileURL(html).href});
+    const {targetId} = await cdp.send('Target.createTarget', {url:'about:blank'});
     const {sessionId} = await cdp.send('Target.attachToTarget', {targetId, flatten:true});
-    await cdp.send('Target.activateTarget', {targetId});
     const evaluate = async expression => {
       const response = await cdp.send('Runtime.evaluate', {expression, returnByValue:true, awaitPromise:true}, sessionId);
       if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
@@ -238,15 +273,20 @@ for (const reduced of [false, true]) {
     };
     await cdp.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]}, sessionId);
     await cdp.send('Page.enable', {}, sessionId);
+    // Attach before navigating. The initial blank document can already
+    // report readyState complete while the fixture is still opening.
+    const navigation = await cdp.send('Page.navigate', {url:pathToFileURL(html).href}, sessionId);
+    if (navigation.errorText) throw new Error(navigation.errorText);
+    await cdp.send('Page.bringToFront', {}, sessionId);
     await evaluate('new Promise(resolve => { if (document.readyState === "complete") resolve(); else addEventListener("load", resolve, {once:true}); })');
     const result = await evaluate('window.checkActivity()');
     const {targetId:background} = await cdp.send('Target.createTarget', {url:'about:blank'});
     await cdp.send('Target.activateTarget', {targetId:background});
-    const backgroundAnimations = await evaluate('window.waitForActivity(() => document.documentElement.dataset.activityDocumentVisible === "false").then(() => document.getAnimations().map(a => ({type:a.constructor.name,name:a.animationName,property:a.transitionProperty,state:a.playState})))');
+    const backgroundAnimations = await evaluate('window.checkDocumentVisibility(false).then(() => document.getAnimations().map(a => ({type:a.constructor.name,name:a.animationName,property:a.transitionProperty,state:a.playState})))');
     result.backgroundAnimations = backgroundAnimations;
     if (backgroundAnimations.some(a => a.type === 'CSSAnimation' && a.state === 'running')) result.failures.push({reason:'Background activity still runs'});
     await cdp.send('Target.activateTarget', {targetId});
-    const foregroundStates = await evaluate('window.waitForActivity(() => document.documentElement.dataset.activityDocumentVisible === "true").then(() => document.getAnimations().filter(a => a instanceof CSSAnimation).map(a => ({state:a.playState,start:a.startTime})))');
+    const foregroundStates = await evaluate('window.checkDocumentVisibility(true).then(() => document.getAnimations().filter(a => a instanceof CSSAnimation).map(a => ({state:a.playState,start:a.startTime})))');
     result.foregroundStates = foregroundStates;
     if (!reduced && (foregroundStates.length !== 42 || foregroundStates.some(a => a.state !== 'running' || a.start !== 0))) {
       result.failures.push({reason:'Visible activity fails to resume in phase'});

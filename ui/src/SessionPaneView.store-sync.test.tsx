@@ -300,7 +300,7 @@ describe("SessionPaneView session-store synchronization", () => {
     expect(view.container.querySelectorAll(".transcript-activity-slot").length,
       "reserved trailing slot count after successful command").toBe(1);
     const slot = view.container.querySelector(".transcript-activity-slot")!;
-    act(() => vi.advanceTimersByTime(5000));
+    expect(slot).toHaveTextContent("Agent is working");
     expect(slot).toHaveAttribute("data-waiting", "true");
     expect(slot.parentElement?.lastElementChild).toBe(slot);
     expect(slot.closest(".streaming-markdown-height-content")).toBeNull();
@@ -322,7 +322,6 @@ describe("SessionPaneView session-store synchronization", () => {
       id: "streaming-answer", author: "assistant", type: "text", timestamp: "10:03", text: "Streaming...",
     }];
     publish({ status: "active", messages: finishedMessages });
-    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is working");
     publish({ status: "idle", messages: finishedMessages });
     act(() => vi.advanceTimersByTime(4000));

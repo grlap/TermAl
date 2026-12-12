@@ -5280,6 +5280,7 @@ textarea {
 /* This sibling of .message-stack always reserves exactly three CSS pixels.
    No status selector may change its box or the transcript's viewport height. */
 .session-activity-strip {
+  --activity-accent: var(--signal-blue);
   position: relative;
   flex: 0 0 3px;
   height: 3px;
@@ -5288,35 +5289,55 @@ textarea {
   padding: 0;
   margin: 0;
   border: 0;
-  background: var(--line);
   cursor: help;
 }
 
+/* Keep the full-width tooltip target. The glow uses the space beneath
+   the activity label and leaves pointer input with the transcript. */
 .session-activity-strip-track {
   position: absolute;
-  inset: 0;
-  overflow: hidden;
+  inset-inline-start: 0;
+  bottom: 0;
+  width: min(100%, 19em);
+  height: var(--space-2xl);
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 50% 100% at 50% 100%,
+    color-mix(in srgb, var(--activity-accent) 30%, transparent),
+    transparent
+  );
   opacity: 1;
   transition: opacity 280ms ease;
 }
 
 .session-activity-strip-fill {
-  display: block;
-  height: 100%;
-  background: var(--signal-blue);
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background:
+    radial-gradient(
+      ellipse 18% 80% at 50% 70%,
+      color-mix(in srgb, var(--ink) 45%, transparent),
+      transparent
+    ),
+    var(--activity-accent);
+  mask-image: radial-gradient(ellipse 50% 100% at 50% 100%, black 24%, transparent);
 }
 
 .session-activity-strip[data-state="idle"] .session-activity-strip-track {
   opacity: 0;
 }
 
-.session-activity-strip[data-state="approval"] .session-activity-strip-fill,
-.session-activity-strip[data-state="paused"] .session-activity-strip-fill {
-  background: var(--muted);
+.session-activity-strip[data-state="approval"] {
+  --activity-accent: var(--signal-gold);
 }
 
-.session-activity-strip[data-state="error"] .session-activity-strip-fill {
-  background: var(--signal-red);
+.session-activity-strip[data-state="paused"] {
+  --activity-accent: var(--muted);
+}
+
+.session-activity-strip[data-state="error"] {
+  --activity-accent: var(--signal-red);
 }
 
 @media (prefers-reduced-motion: reduce) {

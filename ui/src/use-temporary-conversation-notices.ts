@@ -19,9 +19,13 @@ type NoticeTimer = { id: number; observation: object; phase: "pending" | "holdin
 // independent of changing labels, progress details, or snapshot identity.
 export function useTemporaryConversationNotices<T>(
   active: ReadonlyMap<string, T>,
-  { canDisplay = true, limit = Infinity, minimumVisibleMs, requirePresentation = false, retainUntilPresented }: {
+  {
+    canDisplay = true, limit = Infinity, immediateKey, minimumVisibleMs,
+    requirePresentation = false, retainUntilPresented,
+  }: {
     canDisplay?: boolean;
     limit?: number;
+    immediateKey?: string;
     minimumVisibleMs?: number;
     requirePresentation?: boolean;
     retainUntilPresented?: (value: T) => boolean;
@@ -34,6 +38,13 @@ export function useTemporaryConversationNotices<T>(
   const displayed = useMemo(() => {
     const notices = new Map<string, T>();
     if (!canDisplay) return notices;
+    // Give the immediate notice its slot on the very first render. Keep it
+    // ahead of older holds until its own minimum display interval ends.
+    if (immediateKey !== undefined && limit > 0) {
+      const entry = visibility.get(immediateKey);
+      if (active.has(immediateKey)) notices.set(immediateKey, active.get(immediateKey)!);
+      else if (entry?.phase === "holding") notices.set(immediateKey, entry.lastValue);
+    }
     for (const [key, entry] of visibility) {
       if (notices.size >= limit) break;
       if (entry.phase !== "pending" && active.has(key)) {
@@ -43,7 +54,7 @@ export function useTemporaryConversationNotices<T>(
       }
     }
     return notices;
-  }, [active, canDisplay, limit, retainUntilPresented, visibility]);
+  }, [active, canDisplay, immediateKey, limit, retainUntilPresented, visibility]);
 
   useLayoutEffect(() => {
     const scheduled = timers.current;
@@ -103,7 +114,13 @@ export function useTemporaryConversationNotices<T>(
     }
 
     for (const [key, value] of active) {
-      if (!visibility.has(key)) transitions.set(key, { phase: "pending", observation: {}, lastValue: value });
+      if (!visibility.has(key)) {
+        transitions.set(key, {
+          phase: key === immediateKey ? "ready" : "pending",
+          observation: {},
+          lastValue: value,
+        });
+      }
     }
     if (transitions.size > 0) {
       setVisibility(previous => {
@@ -121,7 +138,7 @@ export function useTemporaryConversationNotices<T>(
         return next;
       });
     }
-  }, [active, displayed, minimumVisibleMs, requirePresentation, retainUntilPresented, visibility]);
+  }, [active, displayed, immediateKey, minimumVisibleMs, requirePresentation, retainUntilPresented, visibility]);
 
   // A scrollable list can mount rows outside its viewport. Capture this
   // observation so a late notification cannot start a subsequent attempt.
