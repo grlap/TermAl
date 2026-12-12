@@ -3,7 +3,13 @@
 use super::*;
 
 fn causal_fixture(label: &str, mode: MailboxTestMode) -> (RunFixture, String, String) {
-    let mut fixture = RunFixture::new(label);
+    causal_fixture_with_host(RunFixture::new(label), mode)
+}
+
+fn causal_fixture_with_host(
+    mut fixture: RunFixture,
+    mode: MailboxTestMode,
+) -> (RunFixture, String, String) {
     fixture.state.mailbox_store = Arc::new(
         MailboxStore::open(&resolve_coordination_persistence_path(
             fixture.state.persistence_path.as_path(),
@@ -604,6 +610,396 @@ fn pending_or_changed_selector_never_acknowledges_a_different_causal_request() {
             Some(&original_causal)
         );
     }
+}
+
+const TYPED_ACK_RUN: &str = "test-typed-registration-ack";
+
+fn typed_ack_fixture() -> (RunFixture, String, PathBuf, TypedLauncherEvidence) {
+    let fixture = RunFixture::new("typed-ack");
+    fixture.state.select_test_scripted_engram_budget_clock();
+    let (fixture, runner, selector) = causal_fixture_with_host(fixture, MailboxTestMode::Focused);
+    let principal = fixture
+        .state
+        .native_mailbox_relay_descriptor(&runner)
+        .unwrap()
+        .principal;
+    let (runtime, _commands) = test_codex_runtime_handle("typed-ack-runtime");
+    let (stamp, token, generation) = {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let session = inner.session_mut(&runner).unwrap();
+        session.runtime = SessionRuntime::Codex(runtime);
+        let token = session.runtime.runtime_token().unwrap();
+        let generation = session.active_turn_generation;
+        let turn = TypedTestLaunchTurn::new(
+            token.clone(),
+            generation,
+            TypedLauncherRequest {
+                runner: principal,
+                selector,
+            },
+        );
+        let stamp = turn.stamp;
+        inner
+            .test_runs
+            .typed_launch_turns
+            .insert(runner.clone(), turn);
+        (stamp, token, generation)
+    };
+    let root = fs::canonicalize(&fixture.root).unwrap();
+    let cwd = test_run_display_path(&root);
+    let directory = write_run(
+        &fixture.runs_dir(),
+        TYPED_ACK_RUN,
+        json!({
+            "root": cwd, "owner": runner, "full": false, "input": "commit", "detached": false,
+            "typedLaunchStamp": stamp, "started": test_run_timestamp(),
+            "creatorPid": std::process::id(),
+            "stages": [{"name": "focused", "command": "cargo", "args": ["test"]}],
+        }),
+        Some(json!({"state": "running", "stages": [{"name": "focused", "state": "unrun"}]})),
+    );
+    let key = "typed-ack-tool";
+    let command = "node scripts/test-launcher.mjs focused --input commit -- cargo test";
+    fixture.state.note_engram_command_started(
+        &runner,
+        &EngramObservationProvenance::Runtime {
+            token: token.clone(),
+            turn_generation: generation,
+        },
+        key,
+        Some(command),
+        Some(&cwd),
+    );
+    fixture.state.observe_typed_codex_launcher_frame(
+        &runner, &token, Some(generation), "item/started",
+        &json!({"params": {"item": {"type": "commandExecution", "id": key, "cwd": cwd, "command": command}}}),
+    );
+    fixture.state.observe_typed_codex_launcher_frame(
+        &runner, &token, Some(generation), "item/commandExecution/outputDelta",
+        &json!({"params": {"itemId": key, "delta": format!("RUN {}\n", test_run_display_path(&directory))}}),
+    );
+    let ready = fixture
+        .state
+        .test_ready_typed_launcher(&runner, stamp, &test_run_display_path(&directory))
+        .unwrap();
+    (fixture, runner, directory, ready)
+}
+
+fn typed_ack_custody(ready: &TypedLauncherEvidence, live: bool) -> TestRunCausalAdmission {
+    TestRunCausalAdmission::Api {
+        selector: Some(ready.request.selector.clone()),
+        message: None,
+        typed_stamp: Some(ready.binding.launch_stamp()),
+        typed_launch: live.then(|| ready.clone()),
+    }
+}
+
+fn start_typed_ack(
+    state: &AppState,
+    runner: &str,
+    directory: &FsPath,
+    ready: &TypedLauncherEvidence,
+) -> tokio::task::JoinHandle<Result<RegisterTestRunResponse, ApiError>> {
+    let state = state.clone();
+    let runner = runner.to_owned();
+    let request = registration_request(TYPED_ACK_RUN, directory);
+    // RUN custody is already present. Only the blocking registration and its
+    // explicitly driven persistence fences participate in these schedules.
+    let custody = typed_ack_custody(ready, true);
+    tokio::task::spawn_blocking(move || {
+        state.register_test_run_with_prepared_custody(&runner, request, custody)
+    })
+}
+
+fn typed_ack_receive_fence(
+    rx: &mpsc::Receiver<PersistRequest>,
+    admitted: bool,
+) -> Box<PersistFence> {
+    loop {
+        match rx.recv_timeout(phase_sync::DEADLOCK_GUARD).unwrap() {
+            PersistRequest::Delta => continue,
+            PersistRequest::Fence(fence) => {
+                assert!(
+                    matches!(&fence.target, PersistFenceTarget::TypedTestRunRegistration(row)
+                    if row.run_id == TYPED_ACK_RUN && row.typed_launch_admitted == admitted)
+                );
+                return fence;
+            }
+            _ => panic!("expected registration Delta and fence"),
+        }
+    }
+}
+
+fn typed_ack_persist(
+    state: &AppState,
+    cache: &mut SqlitePersistConnectionCache,
+    batch: &mut PersistFenceBatch,
+) {
+    let delta = collect_persist_delta_from_shared_state(&state.inner, 0);
+    persist_delta_with_fences(cache, state.persistence_path.as_path(), &delta, batch).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_refuses_a_request_changed_during_the_admission_fence() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let (mut fixture, runner, directory, ready) = typed_ack_fixture();
+    let (tx, rx) = mpsc::channel();
+    fixture.state.persist_tx = tx;
+    let post = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    let mut batch = PersistFenceBatch::default();
+    let mut cache = SqlitePersistConnectionCache::new();
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+    typed_ack_persist(&fixture.state, &mut cache, &mut batch);
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, true)));
+    let path = directory.join("request.json");
+    let mut changed: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    changed["stages"][0]["args"] = json!(["check"]);
+    fs::write(path, changed.to_string()).unwrap();
+    typed_ack_persist(&fixture.state, &mut cache, &mut batch);
+    drop(rx);
+
+    let error = post
+        .await
+        .unwrap()
+        .err()
+        .expect("changed request must be refused");
+    assert_eq!(error.status, StatusCode::CONFLICT, "{error:?}");
+    assert!(
+        error
+            .message
+            .contains("request changed before acknowledgement")
+    );
+    let inner = fixture.state.inner.lock().unwrap();
+    assert!(!inner.test_runs.registered.contains(TYPED_ACK_RUN));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_replays_when_the_other_attempt_admits_during_its_first_fence() {
+    verify_overlapping_typed_ack(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_replays_the_durable_pair_when_its_queued_fence_loses_the_worker() {
+    verify_overlapping_typed_ack(Some(PersistFenceError::WorkerStopped)).await;
+}
+
+async fn verify_overlapping_typed_ack(fence_failure: Option<PersistFenceError>) {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let (mut fixture, runner, directory, ready) = typed_ack_fixture();
+    let (tx, rx) = mpsc::channel();
+    fixture.state.persist_tx = tx;
+    let first = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    let first_fence = typed_ack_receive_fence(&rx, false);
+    let retry = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    let retry_fence = typed_ack_receive_fence(&rx, false);
+
+    let mut batch = PersistFenceBatch::default();
+    let mut cache = SqlitePersistConnectionCache::new();
+    batch.accept(PersistRequest::Fence(first_fence));
+    typed_ack_persist(&fixture.state, &mut cache, &mut batch);
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, true)));
+    batch.accept(PersistRequest::Fence(retry_fence));
+    typed_ack_persist(&fixture.state, &mut cache, &mut batch);
+    if batch.pending.is_empty() {
+        batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, true)));
+        if let Some(error) = fence_failure {
+            batch.fail(error);
+        } else {
+            typed_ack_persist(&fixture.state, &mut cache, &mut batch);
+        }
+    } else {
+        // Fail fast if the retry regresses to requiring the old pending bit.
+        batch.fail(PersistFenceError::Superseded);
+    }
+    drop(rx);
+
+    let ack = first.await.unwrap().unwrap();
+    let replay = retry.await.unwrap().unwrap();
+    assert!(ack.registered);
+    assert_eq!(json!(replay), json!(ack));
+    let inner = fixture.state.inner.lock().unwrap();
+    assert_eq!(inner.test_run_registrations.len(), 1);
+    assert!(inner.test_run_registrations[TYPED_ACK_RUN].typed_launch_admitted);
+    assert!(inner.test_runs.registered.contains(TYPED_ACK_RUN));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_reports_a_failed_admission_write_and_keeps_it_pending() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let (fixture, runner, directory, ready) = typed_ack_fixture();
+    let (tx, rx) = mpsc::channel();
+    let mut handler = fixture.state.clone();
+    handler.persist_tx = tx;
+    // The initial fence writes to real SQLite. Only the dispatch fallback
+    // after the worker disconnects sees a path with a regular-file parent.
+    handler.persistence_path = Arc::new(directory.join("request.json").join("state.sqlite"));
+    let post = start_typed_ack(&handler, &runner, &directory, &ready);
+    let mut batch = PersistFenceBatch::default();
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+    drop(rx);
+    typed_ack_persist(
+        &fixture.state,
+        &mut SqlitePersistConnectionCache::new(),
+        &mut batch,
+    );
+
+    let error = post
+        .await
+        .unwrap()
+        .err()
+        .expect("failed write must be refused");
+    assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR, "{error:?}");
+    assert!(
+        error.message.contains("category=persist_write_failed"),
+        "{error:?}"
+    );
+    assert!(
+        error.message.contains("durabilityConfirmed=false"),
+        "{error:?}"
+    );
+    let inner = fixture.state.inner.lock().unwrap();
+    assert!(!inner.test_run_registrations[TYPED_ACK_RUN].typed_launch_admitted);
+    assert!(!inner.test_runs.registered.contains(TYPED_ACK_RUN));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_replays_an_admission_written_after_the_worker_disconnects() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let (mut fixture, runner, directory, ready) = typed_ack_fixture();
+    let (tx, rx) = mpsc::channel();
+    fixture.state.persist_tx = tx;
+    let first = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    let mut batch = PersistFenceBatch::default();
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+    let retry = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+
+    // Both POSTs took the background path for the first write. The next write
+    // runs synchronously because the channel disappears before either can admit.
+    drop(rx);
+    typed_ack_persist(
+        &fixture.state,
+        &mut SqlitePersistConnectionCache::new(),
+        &mut batch,
+    );
+
+    let ack = first.await.unwrap().unwrap();
+    let replay = retry.await.unwrap().unwrap();
+    assert!(ack.registered);
+    assert_eq!(json!(replay), json!(ack));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_withholds_both_responses_if_the_admitted_pair_is_not_durable() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let (mut fixture, runner, directory, ready) = typed_ack_fixture();
+    let (tx, rx) = mpsc::channel();
+    fixture.state.persist_tx = tx;
+    let first = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    let mut batch = PersistFenceBatch::default();
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+    let retry = start_typed_ack(&fixture.state, &runner, &directory, &ready);
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+    typed_ack_persist(
+        &fixture.state,
+        &mut SqlitePersistConnectionCache::new(),
+        &mut batch,
+    );
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, true)));
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, true)));
+    // Hold the receiver so failure reporting cannot dispatch a synchronous
+    // write. The durable row still contains the pending pair from the first cut.
+    batch.fail(PersistFenceError::WorkerStopped);
+
+    for post in [first, retry] {
+        let error = post
+            .await
+            .unwrap()
+            .err()
+            .expect("pending write must be refused");
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR, "{error:?}");
+        assert!(
+            error.message.contains("category=worker_stopped"),
+            "{error:?}"
+        );
+    }
+    drop(rx);
+    let loaded = load_state(fixture.state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    assert!(!loaded.test_run_registrations[TYPED_ACK_RUN].typed_launch_admitted);
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .registered
+            .contains(TYPED_ACK_RUN)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_registration_ack_keeps_the_admitted_pair_after_a_post_commit_error() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let (mut fixture, runner, directory, ready) = typed_ack_fixture();
+    let request = registration_request(TYPED_ACK_RUN, &directory);
+    let custody = typed_ack_custody(&ready, true);
+    let (tx, rx) = mpsc::channel();
+    fixture.state.persist_tx = tx;
+    let state = fixture.state.clone();
+    let caller = runner.clone();
+    let post = tokio::task::spawn_blocking(move || {
+        // The fault is thread-local to the synchronous writer. The first
+        // fence's write is driven from the test thread and does not consume it.
+        METADATA_COMMIT_INTEGRITY_FAULT.with(|fault| fault.set(true));
+        state.register_test_run_with_prepared_custody(&caller, request, custody)
+    });
+    let mut batch = PersistFenceBatch::default();
+    batch.accept(PersistRequest::Fence(typed_ack_receive_fence(&rx, false)));
+    drop(rx);
+    typed_ack_persist(
+        &fixture.state,
+        &mut SqlitePersistConnectionCache::new(),
+        &mut batch,
+    );
+
+    let error = post
+        .await
+        .unwrap()
+        .err()
+        .expect("the failed integrity check must withhold ACK");
+    assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        error.message.contains("durabilityConfirmed=false"),
+        "{error:?}"
+    );
+    assert!(
+        error.message.contains("category=persist_commit_unverified"),
+        "{error:?}"
+    );
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        assert!(!inner.test_runs.registered.contains(TYPED_ACK_RUN));
+        assert!(inner.test_run_registrations[TYPED_ACK_RUN].typed_launch_admitted);
+        inner.test_runs.typed_launch_turns.remove(&runner).unwrap();
+    }
+    let loaded = load_state(fixture.state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    let admitted = &loaded.test_run_registrations[TYPED_ACK_RUN];
+    assert!(admitted.typed_launch_admitted);
+    let replay = fixture
+        .state
+        .register_test_run_with_prepared_custody(
+            &runner,
+            registration_request(TYPED_ACK_RUN, &directory),
+            typed_ack_custody(&ready, false),
+        )
+        .unwrap();
+    assert!(replay.registered);
+    assert_eq!(replay.causal_binding, admitted.causal_binding);
 }
 
 fn committed_run(fixture: &RunFixture, session: &str, id: &str) -> PathBuf {

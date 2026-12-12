@@ -158,6 +158,42 @@ pub(crate) fn current_typed_launch_turn<'a>(
         .then_some(turn)
 }
 
+fn ready_typed_launcher_locked(
+    inner: &StateInner,
+    turn: &TypedTestLaunchTurn,
+    key: &str,
+) -> Result<Option<TypedLauncherEvidence>, ApiError> {
+    let mut starts = turn.starts.values().filter(|start| {
+        !start.output.invalid
+            && start
+                .output
+                .locator
+                .as_ref()
+                .is_some_and(|path| test_run_path_key(&test_run_display_path(path)) == key)
+    });
+    let Some(start) = starts.next() else {
+        return Ok(None);
+    };
+    if starts.next().is_some() {
+        return Err(ApiError::conflict(
+            "typed launch has more than one original RUN observation; no tests started",
+        ));
+    }
+    Ok(inner
+        .test_run_observations
+        .contains_key(&start.execution_id)
+        .then(|| TypedLauncherEvidence {
+            binding: TestRunCausalBinding::TypedWake {
+                launch_stamp: turn.stamp,
+                execution_id: start.execution_id.clone(),
+            },
+            request: turn.request.clone(),
+            locator: start.output.locator.clone().expect("matched RUN locator"),
+            command: start.command.clone(),
+            cwd: start.cwd.clone(),
+        }))
+}
+
 impl TestRunCausalBinding {
     pub(crate) fn launch_stamp(&self) -> Uuid {
         match self {
@@ -209,7 +245,7 @@ pub(crate) fn typed_registration_pair_is_durable(
             row.compacted
                 && row.summary.run_id == expected.run_id
                 && row.registration.as_ref().is_some_and(|registration| {
-                    registration.matches_registration_snapshot(expected)
+                    registration.matches_typed_registration_snapshot(expected)
                         && row.observations.iter().any(|observation| {
                             typed_registration_matches_observation(registration, observation)
                         })
@@ -220,7 +256,7 @@ pub(crate) fn typed_registration_pair_is_durable(
         read_native_completion_unit(connection, "testRunObservations", binding.execution_id())
             .map_err(|error| anyhow!(error.message))?;
     Ok(registration.is_some_and(|registration| {
-        registration.matches_registration_snapshot(expected)
+        registration.matches_typed_registration_snapshot(expected)
             && observation.is_some_and(|observation| {
                 typed_registration_matches_observation(&registration, &observation)
             })
@@ -470,6 +506,21 @@ fn full_typed_launcher_plan_matches(stages: &[Value]) -> bool {
 
 impl AppState {
     #[cfg(test)]
+    pub(crate) fn test_ready_typed_launcher(
+        &self,
+        session: &str,
+        stamp: Uuid,
+        run_directory: &str,
+    ) -> Result<TypedLauncherEvidence, ApiError> {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let turn = current_typed_launch_turn(&inner, session)
+            .filter(|turn| turn.stamp == stamp)
+            .ok_or_else(stale_typed_launch)?;
+        ready_typed_launcher_locked(&inner, turn, &test_run_path_key(run_directory))?
+            .ok_or_else(|| ApiError::conflict("test fixture has no ready typed launcher evidence"))
+    }
+
+    #[cfg(test)]
     pub(crate) fn typed_launch_stamp(&self, session: &str) -> Option<Uuid> {
         let inner = self.inner.lock().expect("state mutex poisoned");
         current_typed_launch_turn(&inner, session).map(|turn| turn.stamp)
@@ -616,57 +667,35 @@ impl AppState {
     ) -> Result<TypedLauncherEvidence, ApiError> {
         let key = test_run_path_key(run_directory);
         tokio::time::timeout(TEST_RUN_REGISTRATION_DURABILITY_BUDGET, async {
-          loop {
-            let state = self.clone();
-            let session = session.to_owned();
-            let key = key.clone();
-            let readiness = run_blocking_api(move || {
-                let inner = state.inner.lock().expect("state mutex poisoned");
-                let turn = current_typed_launch_turn(&inner, &session)
-                    .filter(|turn| turn.stamp == stamp)
-                    .ok_or_else(stale_typed_launch)?;
-                let mut starts = turn.starts.values().filter(|start| {
-                    !start.output.invalid
-                        && start.output.locator.as_ref().is_some_and(|path| {
-                            test_run_path_key(&test_run_display_path(path)) == key
-                        })
-                });
-                if let Some(start) = starts.next() {
-                    if starts.next().is_some() {
-                        return Err(ApiError::conflict(
-                            "typed launch has more than one original RUN observation; no tests started",
-                        ));
+            loop {
+                let state = self.clone();
+                let session = session.to_owned();
+                let key = key.clone();
+                let readiness = run_blocking_api(move || {
+                    let inner = state.inner.lock().expect("state mutex poisoned");
+                    let turn = current_typed_launch_turn(&inner, &session)
+                        .filter(|turn| turn.stamp == stamp)
+                        .ok_or_else(stale_typed_launch)?;
+                    if let Some(evidence) = ready_typed_launcher_locked(&inner, turn, &key)? {
+                        return Ok(std::ops::ControlFlow::Break(evidence));
                     }
-                    if inner
-                        .test_run_observations
-                        .contains_key(&start.execution_id)
-                    {
-                        return Ok(std::ops::ControlFlow::Break(TypedLauncherEvidence {
-                            binding: TestRunCausalBinding::TypedWake {
-                                launch_stamp: stamp,
-                                execution_id: start.execution_id.clone(),
-                            },
-                            request: turn.request.clone(),
-                            locator: start.output.locator.clone().expect("matched RUN locator"),
-                            command: start.command.clone(),
-                            cwd: start.cwd.clone(),
-                        }));
-                    }
+                    // Subscribe while holding the same lock as the frame writer so a
+                    // locator published during the handoff to Tokio cannot be lost.
+                    let mut changed = Box::pin(turn.changed.clone().notified_owned());
+                    changed.as_mut().enable();
+                    Ok(std::ops::ControlFlow::Continue(changed))
+                })
+                .await?;
+                match readiness {
+                    std::ops::ControlFlow::Break(evidence) => return Ok(evidence),
+                    std::ops::ControlFlow::Continue(changed) => changed.await,
                 }
-                // Subscribe while holding the same lock as the frame writer so a
-                // locator published during the handoff to Tokio cannot be lost.
-                let mut changed = Box::pin(turn.changed.clone().notified_owned());
-                changed.as_mut().enable();
-                Ok(std::ops::ControlFlow::Continue(changed))
-            }).await?;
-            match readiness {
-                std::ops::ControlFlow::Break(evidence) => return Ok(evidence),
-                std::ops::ControlFlow::Continue(changed) => changed.await,
             }
-          }
-        }).await.map_err(|_| ApiError::conflict(
-            "original native RUN observation is unavailable; no tests started",
-        ))?
+        })
+        .await
+        .map_err(|_| {
+            ApiError::conflict("original native RUN observation is unavailable; no tests started")
+        })?
     }
 }
 

@@ -486,7 +486,7 @@ pub(crate) fn open_sqlite_state_read_connection(path: &FsPath) -> Result<rusqlit
     open_sqlite_state_read_connection_with_busy_timeout(path, SQLITE_BUSY_TIMEOUT)
 }
 
-fn open_sqlite_state_read_connection_with_busy_timeout(
+pub(crate) fn open_sqlite_state_read_connection_with_busy_timeout(
     path: &FsPath,
     busy_timeout: Duration,
 ) -> Result<rusqlite::Connection> {
@@ -693,6 +693,25 @@ fn harden_persist_commit_files(path: &FsPath) -> Result<()> {
 thread_local! {
     pub(crate) static PERSIST_MESSAGE_COMMIT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
     pub(crate) static METADATA_COMMIT_INTEGRITY_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The synchronous transaction reached COMMIT, but its durable outcome was not verified.
+#[derive(Debug)]
+pub(crate) struct PersistCommitUnverified(String);
+
+impl PersistCommitUnverified {
+    fn annotate(error: anyhow::Error) -> anyhow::Error {
+        // The marker classifies the write for its owner. Preserve the
+        // diagnostic seen by callers and leave the original causes downcastable.
+        let diagnostic = error.to_string();
+        error.context(Self(diagnostic))
+    }
+}
+
+impl std::fmt::Display for PersistCommitUnverified {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
 pub(crate) fn verify_persist_commit_integrity(path: &FsPath) -> Result<()> {
@@ -1861,7 +1880,8 @@ fn persist_state_parts_via_connection(
     validate_sqlite_checkpoint_write_cut(&tx, &committed_metadata, &serialized_sessions)
         .context("refusing incoherent checkpoint persistence cut")?;
     tx.commit()
-        .with_context(|| format!("failed to commit persisted state to `{}`", path.display()))?;
+        .with_context(|| format!("failed to commit persisted state to `{}`", path.display()))
+        .map_err(PersistCommitUnverified::annotate)?;
     metadata
         .metadata_capture
         .committed(committed_metadata.generation);
@@ -1872,13 +1892,13 @@ fn persist_state_parts_via_connection(
         metadata.metadata_capture.adopt_own_committed(metadata);
     }
     persist_observe_metadata_commit();
-    verify_federation_write(connection, metadata)?;
+    verify_federation_write(connection, metadata).map_err(PersistCommitUnverified::annotate)?;
     drop(write_guard);
     // Keep post-commit redirection and owner-only permission verification
     // fatal. The chmod helper itself honors
     // TERMAL_ALLOW_INSECURE_STATE_PERMISSIONS when the operator explicitly
     // accepts insecure state-file modes.
-    verify_persist_commit_integrity(path)?;
+    verify_persist_commit_integrity(path).map_err(PersistCommitUnverified::annotate)?;
     Ok((committed_metadata.generation, rejected_sessions))
 }
 

@@ -24,7 +24,10 @@ use crate::federation::registry::FederationHostIdentity;
 use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::{TestRunCausalRequest, mailbox_test_message_selector_valid};
 use crate::output::encoding::Json;
-use crate::persist::open_sqlite_state_read_connection;
+use crate::persist::{
+    PersistCommitUnverified, SQLITE_BUSY_TIMEOUT,
+    open_sqlite_state_read_connection_with_busy_timeout,
+};
 use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
 use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{
@@ -194,6 +197,18 @@ impl TestRunRegistration {
             .is_none_or(|binding| binding.execution_id() == execution_id)
     }
 
+    // A typed launch's first fence may see admission already persisted by an
+    // identical attempt. The admission fence still requires the admitted bit.
+    pub(crate) fn matches_typed_registration_snapshot(&self, expected: &Self) -> bool {
+        if self.typed_launch_admitted && !expected.typed_launch_admitted {
+            let mut admitted = expected.clone();
+            admitted.typed_launch_admitted = true;
+            self.matches_registration_snapshot(&admitted)
+        } else {
+            self.matches_registration_snapshot(expected)
+        }
+    }
+
     // A scan may append its original native terminal while an identity read
     // or registration ACK is off-lock. That append does not supersede the
     // acknowledged registration. Diagnostics may also change, but every identity
@@ -336,6 +351,13 @@ pub(crate) struct RegisterTestRunResponse {
     pub(crate) causal_binding: Option<TestRunCausalBinding>,
 }
 
+#[derive(Clone, Copy)]
+enum RegistrationWrite {
+    Dispatched(PersistDispatch),
+    ExistingAdmission,
+    RetainedPair,
+}
+
 fn deserialize_test_run_typed_launch_stamp<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Uuid>, D::Error> {
@@ -409,6 +431,18 @@ pub(crate) fn test_run_registration_remaining(
     } else {
         Ok(remaining)
     }
+}
+
+fn pending_test_run_registration(expected: &TestRunRegistration) -> ApiError {
+    ApiError::enqueued_durability_deadline(
+        "test run registration persistence is not yet acknowledged",
+        json!({
+            "runId": expected.run_id,
+            "requestDigest": expected.request_identity,
+            "ownerSessionId": expected.owning_session_id,
+        }),
+    )
+    .at_durability_boundary(DurabilityPendingOperation::TestRunRegistration)
 }
 
 pub(crate) struct TestRunRegistrationDiagnostics {
@@ -815,6 +849,22 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn register_test_run_with_prepared_custody(
+        &self,
+        session_id: &str,
+        request: RegisterTestRunRequest,
+        causal_admission: TestRunCausalAdmission,
+    ) -> Result<RegisterTestRunResponse, ApiError> {
+        self.register_test_run_reserved_with_causal(
+            session_id,
+            request,
+            TestRunRegistrationDiagnostics::new(&self.server_instance_id),
+            None,
+            causal_admission,
+        )
+    }
+
     fn register_test_run_reserved_with_causal(
         &self,
         session_id: &str,
@@ -1054,17 +1104,14 @@ impl AppState {
                         ApiError::conflict("original typed registration changed; no tests started")
                     })?
             };
-            if !expected.typed_launch_admitted || !self.read_back_typed_registration(&expected)? {
+            if !expected.typed_launch_admitted
+                || !self.read_back_typed_registration(&expected, SQLITE_BUSY_TIMEOUT)?
+            {
                 let inner = diagnostics.lock(&self.inner);
                 if current_typed_launch_turn(&inner, session_id)
                     .is_some_and(|turn| Some(turn.stamp) == typed_stamp)
                 {
-                    return Err(ApiError::enqueued_durability_deadline(
-                        "test run registration persistence is not yet acknowledged",
-                        json!({"runId": expected.run_id, "requestDigest": expected.request_identity,
-                            "ownerSessionId": expected.owning_session_id}),
-                    )
-                    .at_durability_boundary(DurabilityPendingOperation::TestRunRegistration));
+                    return Err(pending_test_run_registration(&expected));
                 }
                 return Err(ApiError::conflict(
                     "typed registration lacks its durable original launch; no tests started",
@@ -1435,13 +1482,91 @@ impl AppState {
                 .transpose()?;
             (expected, dispatch)
         };
-        self.confirm_registration_write(&expected, dispatch, clock.clone(), deadline, diagnostics)?;
+        self.confirm_registration_write(
+            &expected,
+            dispatch.map_or(
+                RegistrationWrite::RetainedPair,
+                RegistrationWrite::Dispatched,
+            ),
+            clock.clone(),
+            deadline,
+            diagnostics,
+        )?;
+        if let Some(launch) = typed_launch
+            && !expected.typed_launch_admitted
+        {
+            // A generic writer can finish the first pair after Stop or turn
+            // expiry. Record admission only when its readback and the live
+            // execution agree. A lost reply can replay this durable decision.
+            diagnostics.enter("persist_typed_admission");
+            let (admitted, admission_write) = {
+                let mut inner = diagnostics.lock(&self.inner);
+                let capture = causal_capture
+                    .as_ref()
+                    .expect("typed launch has request custody");
+                capture.validate_authority_locked(&inner, session_id)?;
+                let actual = inner
+                    .test_run_registrations
+                    .get(&request.run_id)
+                    .filter(|actual| actual.matches_typed_registration_snapshot(&expected))
+                    .ok_or_else(|| {
+                        ApiError::conflict("original typed launch changed before admission")
+                    })?;
+                if !inner
+                    .test_run_observations
+                    .get(launch.binding.execution_id())
+                    .is_some_and(|row| typed_registration_matches_observation(actual, row))
+                {
+                    return Err(ApiError::conflict(
+                        "original typed launch changed before admission",
+                    ));
+                }
+                if actual.typed_launch_admitted {
+                    // Fence the admitted pair without submitting another write.
+                    (actual.clone(), RegistrationWrite::ExistingAdmission)
+                } else {
+                    let admitted = inner
+                        .test_run_registrations
+                        .update(&request.run_id, |row| {
+                            row.typed_launch_admitted = true;
+                            row.clone()
+                        })
+                        .expect("checked original registration");
+                    let admission_dispatch = self
+                        .persist_internal_locked_with_dispatch(&inner)
+                        .map_err(|error| {
+                            diagnostics.cause = Some(format!("{error:#}"));
+                            diagnostics.writer_progress = None;
+                            if error.is::<PersistCommitUnverified>() {
+                                diagnostics.category = Some("persist_commit_unverified");
+                                return ApiError::internal(
+                                    "typed launch admission commit could not be verified",
+                                );
+                            }
+                            // Only errors before the commit attempt can undo admission.
+                            inner.test_run_registrations.update(&request.run_id, |row| {
+                                row.typed_launch_admitted = false;
+                            });
+                            diagnostics.category = Some("persist_write_failed");
+                            ApiError::internal("typed launch admission persistence failed")
+                        })?;
+                    (admitted, RegistrationWrite::Dispatched(admission_dispatch))
+                }
+            };
+            self.confirm_registration_write(
+                &admitted,
+                admission_write,
+                clock,
+                deadline,
+                diagnostics,
+            )?;
+            expected = admitted;
+        }
         diagnostics.durability_confirmed = true;
         if let Some(trace) = &diagnostics.trace {
             trace.mark("durable");
         }
-        // Replace the rescan's former identity recheck with one bounded read
-        // of this request. A mutation while its fence waited is not an ACK.
+        // Read the original request once after every required write is durable.
         diagnostics.enter("recheck_request");
         let TestRunJson::Parsed(current, _, _) =
             test_run_read_json(&run_directory.join("request.json"))
@@ -1462,49 +1587,6 @@ impl AppState {
             }
         });
         diagnostics.enter("publish_registration");
-        if let Some(launch) = typed_launch
-            && !expected.typed_launch_admitted
-        {
-            // A generic writer can finish the first pair after Stop or turn
-            // expiry. Record admission only when its readback and the live
-            // execution agree. A lost reply can replay this durable decision.
-            let dispatch = {
-                let mut inner = diagnostics.lock(&self.inner);
-                let capture = causal_capture
-                    .as_ref()
-                    .expect("typed launch has request custody");
-                capture.validate_authority_locked(&inner, session_id)?;
-                if !inner
-                    .test_run_registrations
-                    .get(&request.run_id)
-                    .is_some_and(|actual| actual.matches_registration_snapshot(&expected))
-                    || !inner
-                        .test_run_observations
-                        .get(launch.binding.execution_id())
-                        .is_some_and(|row| typed_registration_matches_observation(&expected, row))
-                {
-                    return Err(ApiError::conflict(
-                        "original typed launch changed before admission",
-                    ));
-                }
-                expected = inner
-                    .test_run_registrations
-                    .update(&request.run_id, |row| {
-                        row.typed_launch_admitted = true;
-                        row.clone()
-                    })
-                    .expect("checked original registration");
-                self.persist_internal_locked_with_dispatch(&inner)
-                    .map_err(|_| ApiError::internal("typed launch admission persistence failed"))?
-            };
-            self.confirm_registration_write(
-                &expected,
-                Some(dispatch),
-                clock,
-                deadline,
-                diagnostics,
-            )?;
-        }
         let acknowledgement = {
             let mut inner = diagnostics.lock(&self.inner);
             if typed_launch.is_some()
@@ -1578,30 +1660,59 @@ impl AppState {
     fn confirm_registration_write(
         &self,
         expected: &TestRunRegistration,
-        dispatch: Option<PersistDispatch>,
+        write: RegistrationWrite,
         clock: EngramBudgetClock,
         deadline: std::time::Instant,
         diagnostics: &mut TestRunRegistrationDiagnostics,
     ) -> Result<(), ApiError> {
-        diagnostics.writer_progress = Some(match dispatch {
-            Some(PersistDispatch::BackgroundQueued) => "background Delta queued".to_owned(),
-            Some(PersistDispatch::Synchronous) => "synchronous write confirmed".to_owned(),
-            None => "retained original pair confirmed".to_owned(),
-        });
-        let fence_target = if expected.causal_binding.is_some() {
-            PersistFenceTarget::TypedTestRunRegistration(Box::new(expected.clone()))
-        } else {
-            PersistFenceTarget::TestRunRegistration(expected.clone())
-        };
-        if matches!(dispatch, Some(PersistDispatch::BackgroundQueued)) {
+        diagnostics.writer_progress = Some(
+            match write {
+                RegistrationWrite::Dispatched(PersistDispatch::BackgroundQueued) => {
+                    "background Delta queued"
+                }
+                RegistrationWrite::Dispatched(PersistDispatch::Synchronous) => {
+                    "synchronous write confirmed"
+                }
+                RegistrationWrite::ExistingAdmission => "confirming existing admission",
+                RegistrationWrite::RetainedPair => "retained original pair confirmed",
+            }
+            .to_owned(),
+        );
+        if matches!(
+            write,
+            RegistrationWrite::Dispatched(PersistDispatch::BackgroundQueued)
+                | RegistrationWrite::ExistingAdmission
+        ) {
             diagnostics.enter("durability_fence_send");
-            let (fence, waiter) = PersistFence::new_with_clock(fence_target, deadline, clock);
-            self.persist_tx
+            let fence_target = if expected.causal_binding.is_some() {
+                PersistFenceTarget::TypedTestRunRegistration(Box::new(expected.clone()))
+            } else {
+                PersistFenceTarget::TestRunRegistration(expected.clone())
+            };
+            let (fence, waiter) =
+                PersistFence::new_with_clock(fence_target, deadline, clock.clone());
+            if self
+                .persist_tx
                 .send(PersistRequest::Fence(Box::new(fence)))
-                .map_err(|_| {
-                    diagnostics.category = Some("worker_unavailable");
-                    ApiError::internal("test run registration persistence is unavailable")
-                })?;
+                .is_err()
+            {
+                diagnostics.category = Some("worker_unavailable");
+                diagnostics.fence_error =
+                    Some("persistence worker disconnected before fence send".to_owned());
+                if matches!(write, RegistrationWrite::ExistingAdmission)
+                    && self.read_back_admission_after_worker_exit(
+                        expected,
+                        &clock,
+                        deadline,
+                        diagnostics,
+                    )?
+                {
+                    return Ok(());
+                }
+                return Err(ApiError::internal(
+                    "test run registration persistence is unavailable",
+                ));
+            }
             #[cfg(test)]
             TEST_TEST_RUN_REGISTRATION_FENCE_SENT.with(|slot| {
                 if let Some(step) = slot.borrow_mut().take() {
@@ -1621,19 +1732,26 @@ impl AppState {
                         PersistFenceError::WorkerStopped => "worker_stopped",
                         PersistFenceError::Superseded => "superseded",
                     });
-                    diagnostics.cause = Some(format!("{error:?}"));
-                    diagnostics.fence_error = Some(format!("{error:?}"));
+                    let error_detail = format!("{error:?}");
+                    diagnostics.cause = Some(error_detail.clone());
+                    diagnostics.fence_error = Some(error_detail);
                     diagnostics.writer_progress = Some(waiter.progress().describe());
-                    if matches!(error, PersistFenceError::Deadline) {
-                        return Err(ApiError::enqueued_durability_deadline(
-                            "test run registration persistence is not yet acknowledged",
-                            json!({
-                                "runId": expected.run_id,
-                                "requestDigest": expected.request_identity,
-                                "ownerSessionId": expected.owning_session_id,
-                            }),
+                    if matches!(write, RegistrationWrite::ExistingAdmission)
+                        && matches!(
+                            error,
+                            PersistFenceError::Shutdown | PersistFenceError::WorkerStopped
                         )
-                        .at_durability_boundary(DurabilityPendingOperation::TestRunRegistration));
+                        && self.read_back_admission_after_worker_exit(
+                            expected,
+                            &clock,
+                            deadline,
+                            diagnostics,
+                        )?
+                    {
+                        return Ok(());
+                    }
+                    if matches!(error, PersistFenceError::Deadline) {
+                        return Err(pending_test_run_registration(expected));
                     }
                     return Err(ApiError::internal(
                         "test run registration durability failed",
@@ -1647,8 +1765,12 @@ impl AppState {
                     ));
                 }
             }
-        } else if dispatch.is_some() && expected.causal_binding.is_some() {
-            if !self.read_back_typed_registration(expected)? {
+        } else if matches!(
+            write,
+            RegistrationWrite::Dispatched(PersistDispatch::Synchronous)
+        ) && expected.causal_binding.is_some()
+        {
+            if !self.read_back_typed_registration(expected, SQLITE_BUSY_TIMEOUT)? {
                 return Err(ApiError::conflict(
                     "typed registration lacks its durable original launch; no tests started",
                 ));
@@ -1657,12 +1779,39 @@ impl AppState {
         Ok(())
     }
 
+    fn read_back_admission_after_worker_exit(
+        &self,
+        expected: &TestRunRegistration,
+        clock: &EngramBudgetClock,
+        deadline: std::time::Instant,
+        diagnostics: &mut TestRunRegistrationDiagnostics,
+    ) -> Result<bool, ApiError> {
+        diagnostics.enter("durability_readback");
+        let remaining = test_run_registration_remaining(clock, deadline, diagnostics)
+            .map_err(|_| pending_test_run_registration(expected))?;
+        let durable =
+            self.read_back_typed_registration(expected, remaining.min(SQLITE_BUSY_TIMEOUT))?;
+        test_run_registration_remaining(clock, deadline, diagnostics)
+            .map_err(|_| pending_test_run_registration(expected))?;
+        if durable {
+            diagnostics.category = None;
+            diagnostics.cause = None;
+            diagnostics.writer_progress =
+                Some("existing admission confirmed by readback".to_owned());
+        }
+        Ok(durable)
+    }
+
     fn read_back_typed_registration(
         &self,
         expected: &TestRunRegistration,
+        busy_timeout: Duration,
     ) -> Result<bool, ApiError> {
-        let connection = open_sqlite_state_read_connection(self.persistence_path.as_path())
-            .map_err(|_| ApiError::internal("typed registration readback unavailable"))?;
+        let connection = open_sqlite_state_read_connection_with_busy_timeout(
+            self.persistence_path.as_path(),
+            busy_timeout,
+        )
+        .map_err(|_| ApiError::internal("typed registration readback unavailable"))?;
         PersistFenceTarget::TypedTestRunRegistration(Box::new(expected.clone()))
             .is_already_durable(&connection)
             .map_err(|_| ApiError::internal("typed registration readback failed"))
