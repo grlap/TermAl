@@ -1,0 +1,28 @@
+{
+  "id": "01a268f6-01d9-7bc3-a432-46301e883e57",
+  "external_ref": null,
+  "title": "Test Runs — błąd pobierania logu z poprzedniej instancji wygląda jak aktualny",
+  "outcome": "Po zmianie instancji serwera oznaczyć pochodzenie błędu niezależnie od treści zachowanego logu. Nie dodawać zapytań.",
+  "acceptance": [
+    "Jeśli pierwszy odczyt logu na A zwróci błąd po przejściu na B, komunikat jednoznacznie przypisuje błąd poprzedniej instancji także przy pustej treści.",
+    "Dopiero ręczne odświeżenie logu wykonuje odczyt na B, a sukces usuwa poprzedni błąd. Przypadek ma deterministyczny test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-runs",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

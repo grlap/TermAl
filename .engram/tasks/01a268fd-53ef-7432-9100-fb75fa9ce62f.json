@@ -1,0 +1,29 @@
+{
+  "id": "01a268fd-53ef-7432-9100-fb75fa9ce62f",
+  "external_ref": null,
+  "title": "Schowek — spóźnione kopiowanie ścieżki z Test Runs może nadpisać kod skopiowany w innym panelu",
+  "outcome": "Uchronić nowszą zawartość schowka przed spóźnioną próbą awaryjnego kopiowania z innego miejsca aplikacji.",
+  "acceptance": [
+    "W scenariuszu z kontrolowaną odmową wcześniejszego zapisu ścieżki po skopiowaniu bloku kodu schowek nadal zawiera kod, a przestarzała próba nie uruchamia kopiowania przez dokument.",
+    "Pojedyncze kopiowanie z obu miejsc nadal działa przy braku natywnego API, z obsługą błędu i zachowaniem fokusu."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "clipboard",
+    "test-runs",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
