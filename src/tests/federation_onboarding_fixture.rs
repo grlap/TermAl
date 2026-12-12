@@ -51,6 +51,25 @@ pub(super) fn image() -> FederationImageObservation {
     })
 }
 
+/// Starts the host's queued writer. From here on a federation change that
+/// queues a write waits for a real SQLite commit, and how long a commit takes
+/// on a busy host is not what these hosts are for. Unless the caller scripted
+/// the host's durability clock already, the host gets a scripted clock that
+/// nothing advances: a queued fence then ends with the writer's result and not
+/// with its budget, and a fence the writer never resolves fails the test at
+/// the shared deadlock guard. A clock the caller scripted is kept, and
+/// advancing it can still expire a fence. SQLite and the writer thread stay
+/// real.
+fn start_queued_writer(app: &mut AppState) {
+    if matches!(
+        app.test_federation_durability_clock,
+        EngramBudgetClock::Real
+    ) {
+        app.test_federation_durability_clock = EngramBudgetClock::scripted();
+    }
+    super::federation_entrypoints_writer::start_writer(app);
+}
+
 pub(super) struct Pair {
     pub(super) central: AppState,
     pub(super) satellite: AppState,
@@ -115,8 +134,8 @@ impl Pair {
             );
             // INSTALL/placement require a queued writer and a real SQLite
             // fence; the ordinary onboarding fixture uses synchronous fallback.
-            super::federation_entrypoints_writer::start_writer(&mut central);
-            super::federation_entrypoints_writer::start_writer(&mut satellite);
+            start_queued_writer(&mut central);
+            start_queued_writer(&mut satellite);
         }
         let local = central
             .inner
@@ -183,8 +202,8 @@ impl Pair {
             satellite_listener.local_addr().unwrap().port(),
             peer.endpoint.satellite_federation_port
         );
-        super::federation_entrypoints_writer::start_writer(&mut central);
-        super::federation_entrypoints_writer::start_writer(&mut satellite);
+        start_queued_writer(&mut central);
+        start_queued_writer(&mut satellite);
         Self::serve(
             central,
             satellite,
