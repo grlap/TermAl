@@ -27,12 +27,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosed and eliminated redundant periodic logical IO reads in Central termal.exe (point-keyed read_durable_native_test_run with single-pass PersistedMetadataObjectReader, four coordination.sqlite partial indexes plus ordered UNION boot recovery, and workspace_watch canonicalize memoization + root dedup) with deterministic operation/VM-step/read-count regression tests. Clean Round 3 two-vendor review (ab5ab9eb05c646dfa91015ae655829e9), eligible 6/6 FULL gate PASS (test-0d34327e-27dd-4d2f-92e4-ea2e65a66ec1, 2439110534b7465aa43d3c195f9dac8a), landed on origin/master as 21271a421f9e0dd92ced64cab31c9fcf584c4101 (11a9d301593e43f8aefe253dda81b3f5), exact binary target/release/termal.exe installed (9b0e61fa37284d77ad0cebea54c5e13b), and 3/3 independent acceptance pass (d60d9dd4465d4af8912ca72713b509a9). Greg restart HOLD preserved; post-restart live I/O comparison owned by Codex::Astra6.3 after Greg restarts TermAl.",
+    "completed_at": "2026-12-13T19:50:41.254202500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
