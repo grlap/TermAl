@@ -1,0 +1,46 @@
+{
+  "id": "01a26e84-7031-7dd1-8e55-b8f7a3d9f52a",
+  "external_ref": null,
+  "title": "tests::acp_gemini::gemini_bound_model_switch_preserves_stream_revision_order fails under FULL load with revision 6 instead of 7",
+  "outcome": "Diagnose and fix the root cause of tests::acp_gemini::gemini_bound_model_switch_preserves_stream_revision_order panicking at src/tests/acp_gemini.rs:1853 (assertion left == right failed: left: 6, right: 7) during Central FULL gate test-d815a8d3-1d9d-433b-a09e-be18d9eb4d6e. Classify with focused discriminating diagnostics whether the cause is a production ACP turn-lifecycle settlement race (src/acp/prompt.rs:222-273 clearing turn_lifecycle before note_prompt_delivery_outcome and finish_turn_ok_if_runtime_matches), a test-harness subscribe-before-snapshot race (src/tests/acp_gemini.rs:1827-1828), or both; fix the confirmed defect cleanly without weakening assertions, ignoring tests, or using wall-clock sleeps/timeouts, and add deterministic synchronization-based regression coverage.",
+  "acceptance": [
+    "Preserve raw artifacts of failed Central FULL run test-d815a8d3-1d9d-433b-a09e-be18d9eb4d6e (request.json, results.json, rust-tests.log, and retained run-10qGtR), discriminate unchanged current origin/master (70c739573) versus w-7efbf30a0e7d candidate (5f139a49), and record a confirmed root-cause classification (production turn-lifecycle ordering in src/acp/prompt.rs, test harness in src/tests/acp_gemini.rs, or both).",
+    "Fix the confirmed root cause while preserving stream-revision ordering guarantees and ACP turn-settle / Stop invariants, with no test weakening, test ignoring, or wall-clock sleep/timeout workarounds.",
+    "Add deterministic regression test coverage using explicit synchronization (no wall-clock timing assertions or stress/load tests per AGENTS.md) and pass focused Rust checks including tests::acp_gemini::gemini_bound_model_switch_preserves_stream_revision_order.",
+    "Two independent reviews are clean (zero unresolved in-scope Medium+ findings), and the exact reviewed candidate passes the required FULL landing gate and lands on master."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 3,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 4,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "acp",
+    "concurrency",
+    "gate-failure",
+    "gemini",
+    "pre-existing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

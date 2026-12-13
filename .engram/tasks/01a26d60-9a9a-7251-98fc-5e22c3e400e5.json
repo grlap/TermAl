@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "TermAl carries the shared test-discipline skill byte for byte with Engram's copy, states that local SQLite storage is not tamper-proof, and adopts the limited-impact Medium rule from the fourth review round in its landing rules (standalone candidate on the current tip only, both reviewers' explicit agreement, a separate assigned P0, never through a batch or a public test ref, explicit bans never deferred). Landed as 70c739573db6c24db3041bad229f49d752c5c655 on origin/master, an unchanged carry of the reviewed 8c0ccf70; three review rounds, the last clean; authority-text records (a) edacaba5d58e4cceb98cf57d75d2ce85 and 116fe943a2b840898ea273fd101461cb, (b) c5888db37d6d4c20b452fd422b54531f, (c) e6482d3d9e494ec4ac344663ca766891 and 0397adf93b2e4d6aaa3797ff93125759; evaluation f7cd6e523f5e4c7f9dc1ec8f6bbf7876 passed all four criteria. Left as written: the shared role file merger.md and Restart recovery step 3 do not repeat the deferred-Medium exception (two reviewer Notes).",
+    "completed_at": "2026-12-13T06:09:54.914140200Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

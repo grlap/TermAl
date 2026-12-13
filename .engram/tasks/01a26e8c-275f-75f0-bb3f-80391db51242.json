@@ -1,0 +1,35 @@
+{
+  "id": "01a26e8c-275f-75f0-bb3f-80391db51242",
+  "external_ref": null,
+  "title": "Mark Codex thread unloaded when late thread/unarchived clears reload marker after budget-exceeded restore",
+  "outcome": "When a Codex thread restore exceeds its reply budget and later succeeds via a late thread/unarchived reply (src/runtime/mod.rs around line 1315), record that the thread remains unloaded when clearing the reload marker so a compact requested before the next prompt receives TermAl's unloaded-thread explanation rather than a raw app-server error.",
+  "acceptance": [
+    "A late thread/unarchived settlement after a budget-exceeded restore records the thread as unloaded when clearing the reload marker, so a subsequent compact before the next prompt is answered with TermAl's unloaded-thread explanation instead of hitting the app-server.",
+    "Focused deterministic Rust test covers this late thread/unarchived -> compact path, independent two-vendor review is clean (0 open in-scope Medium+), and the exact candidate passes FULL and lands on master."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

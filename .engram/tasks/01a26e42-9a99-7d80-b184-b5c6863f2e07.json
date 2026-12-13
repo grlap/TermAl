@@ -1,0 +1,37 @@
+{
+  "id": "01a26e42-9a99-7d80-b184-b5c6863f2e07",
+  "external_ref": null,
+  "title": "Support report-only acceptance evaluation when a claim's sole registered committed-input run legitimately ended in FAIL",
+  "outcome": "Define and support an explicit, non-weakening committed-input evaluation admission path (coordinated with Engram's registered-evidence evaluation contract) so a report-only validation item whose sole registered run truthfully ended in FAIL can undergo independent acceptance evaluation of the report itself — preserving explicit FAIL status, zero pass/landing credit, and strict refusal on all landing and PASS-requiring items.",
+  "acceptance": [
+    "A cross-project design specification (agreed across TermAl and Engram, explicitly addressing both TermAl src/acceptance/committed_input.rs and Engram docs/features/acceptance-evaluation.md lines 113–129) defines how a report-only validation item explicitly opts into evaluating a truthful FAIL report without weakening landing gates, PASS-requiring criteria, or ordinary committed_input_no_eligible_run refusals, while keeping the failed run's FAIL outcome and zero pass credit immutable.",
+    "TermAl committed-input admission (src/acceptance/committed_input.rs) admits the designed report-only evaluation path on the clean matching committed source with settled FAIL evidence, while continuing to refuse (committed_input_no_eligible_run) non-report-only items, dirty or mismatched sources, and any item requiring passing checks.",
+    "Deterministic behavioral regression tests verify report-only FAIL evaluation admission with preserved FAIL outcome and zero pass/landing credit alongside unchanged committed_input_no_eligible_run refusals on ordinary/PASS-requiring items; required independent two-vendor review and landing gate pass on the exact candidate."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 3,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 2,
+  "labels": [
+    "acceptance-evaluation",
+    "committed-input",
+    "cross-project"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

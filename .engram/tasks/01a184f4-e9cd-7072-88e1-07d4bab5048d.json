@@ -37,7 +37,7 @@
   ],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 1,
+  "priority": 0,
   "labels": [
     "pre-existing",
     "read-only-gate",

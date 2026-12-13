@@ -1,0 +1,36 @@
+{
+  "id": "01a26e8c-27a0-7340-b323-3c5c7b85bd35",
+  "external_ref": null,
+  "title": "Close narrow window between caller-stopped-waiting check and Codex runtime request send",
+  "outcome": "Eliminate or synchronize the narrow pre-existing race window in src/codex/runtime_process.rs (around line 377) where a request passes the check for whether the caller stopped waiting and is then written to the Codex runtime right after the caller times out.",
+  "acceptance": [
+    "src/codex/runtime_process.rs eliminates or cleanly bounds the window between checking caller cancellation/timeout and dispatching the request so timed-out callers do not race with late request writes.",
+    "Focused deterministic Rust test covers the synchronized cancellation/dispatch boundary without wall-clock timing assertions, independent two-vendor review is clean (0 open in-scope Medium+), and the exact candidate passes FULL and lands on master."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "concurrency",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
