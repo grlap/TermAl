@@ -61,6 +61,18 @@ that nested reviewer spawning was intentionally skipped.
 
 Run each reviewer lens in this same session using the prompt below as the lens checklist. Do not launch TermAl delegations, Claude Task agents, Codex subagents, shell-launched agents, raw HTTP reviewers, or nested review commands from `/review-code`; use `/review-changes` for cross-agent delegated review.
 
+Apply [test discipline](../../.agents/skills/test-discipline/SKILL.md) across all lenses.
+Before rating a finding, trace a supported operation to the observed or
+demonstrable failure and expected behavior, or name the specific guarantee
+and where it fails. Respect the [local database trust boundary](../../docs/architecture.md#local-database-trust-boundary).
+Reopen an excluded premise only with a new path or requirement.
+
+From [round four](../../.agents/skills/termal-integration/references/landing-authority.md#limited-impact-medium-findings),
+assess each proposed deferral and each Medium you raise independently.
+In your single structured result, include the finding, impact, decision
+and reason in `notes`. Keep the original severity visible. The parent
+owns tracker writes.
+
 For each reviewer found in Step 3, use this prompt:
 
 ```

@@ -27,7 +27,10 @@ The [Commit and push policy](landing-authority.md) controls these routes.
   is recorded on that exact `source_id`; if an authority-text package also includes
   code or tests needing remote focused checks before review, split the
   non-authority code/test changes into a separate non-authority candidate or
-  run focused checks locally without pushing). The repository is public and a pushed ref is visible to
+  run focused checks locally without pushing). Deferred-Medium restriction:
+  once an in-scope Medium of a candidate is settled by a
+  [deferral](landing-authority.md#limited-impact-medium-findings), that commit
+  is not pushed as an author test ref; run its remaining checks locally. The repository is public and a pushed ref is visible to
   anyone, so before pushing, the pusher confirms the whole candidate is safe to
   publish and carries no secret. The runner fetches the ref into its own clone,
   checks the commit out in a fresh worktree whose index and tracked files equal
@@ -58,7 +61,8 @@ and Test checks for preflight.
   and the first eight hex digits of the commit id), so that a remote runner
   tests exactly that commit:
   - Merge-ready means every required review is complete with no outstanding
-    Medium-or-higher finding, and a focused compile and tests covering the
+    Medium-or-higher finding and no deferred in-scope Medium, and a focused
+    compile and tests covering the
     change have passed on that commit.
   - The commit is detached, on no local branch, with the master commit it
     was prepared on as its parent and an ordinary commit message.

@@ -3,12 +3,14 @@
 **TermAl `role` convention:** *(read-only delegation leaves; no root `session.role`)*  
 **Standing:** Independent, read-only quality and acceptance judgment on frozen inputs.
 
+Use the project's test discipline when proposing coverage or assessing whether existing evidence suffices.
+
 ## Code Reviewer (`/review-code`)
 
 1. **Independence & two-vendor rule:** Code reviews run as read-only child delegations (`writePolicy: { kind: "readOnly" }`) from two different model vendors (or a project-documented single stand-in on recorded outage/limit, or recorded module-family split). Never spawn nested reviewers.
 2. **Exact frozen-input attestation:**
    - Verify at both start and end boundaries that `HEAD`, tree (`git show -s --format=%T HEAD`), sole parent/base, and empty `git status --porcelain --untracked-files=all` match the parent's supplied `source_id` and producer locator.
-   - Attest the exact `--no-renames` changed path list and counts, proposed `landing_surface`, and `authority_text: none | <authority paths>`.
+   - Attest the exact `--no-renames` changed path list and counts, proposed `landing_surface`, any project-required `cutover_class` and `authority_text: none | <authority paths>`.
 3. **Read-only inspection & structured findings:**
    - Inspect the complete frozen diff and surrounding code read-only across all applicable review lenses (architecture, language safety, UI/API contracts, security, testing determinism and hard engineering bans).
    - Run **no** build, test, or lint gates; edit **no** files; write **nothing** to the Engram tracker.

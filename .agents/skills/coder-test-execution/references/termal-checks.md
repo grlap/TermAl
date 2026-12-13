@@ -1,5 +1,7 @@
 # Hard engineering bans
 
+Choose and review tests by [test discipline](../../test-discipline/SKILL.md). The bans below are explicit project prohibitions: a violation blocks landing and is never deferred from a later review round.
+
 ## No tautological or Markdown-pinning tests
 
 Greg's words (2026-11-07, relayed by Engram::Asistant in TermAl mailbox 588693a8 #652, #654, and #656, and by Termal::Fable2 in TermAl mailbox 03723eab #5217, #5219, and #5220):

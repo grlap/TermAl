@@ -878,6 +878,22 @@ single-database history exists, obsolete developer coordination databases are
 rejected with instructions to move or delete `coordination.sqlite` and reset
 local mailboxes and boards.
 
+#### Local database trust boundary
+
+TermAl does not make its local SQLite storage tamper-proof. Someone with
+independent write access to `~/.termal/` can change rows or replace a file.
+Ordinary reads need not detect every such edit.
+
+TermAl remains responsible for its own writes, races, interrupted operations,
+startup recovery, supported store migration, import and its reconciliation,
+and each restore or reset it documents, with the guarantees stated for it.
+It validates the inputs of supported API calls and remote sync, and its
+documented diagnostics report what they promise. A documented restore or
+reset is a supported path; an arbitrary replacement of a database file is
+not. SQL fixtures may exercise a state those paths can reach or a check
+TermAl documents. This list is not exhaustive: the whole in-scope list of the
+[shared test discipline](../.agents/skills/test-discipline/SKILL.md#local-database-edits) applies.
+
 ---
 
 ## Remote Architecture

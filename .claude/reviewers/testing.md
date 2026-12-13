@@ -10,6 +10,17 @@ Focus: Test coverage for changes, test quality, Vitest patterns.
 
 ## What to check
 
+Apply the [seven test decisions](../../.agents/skills/test-discipline/SKILL.md#seven-decisions-before-adding-work-to-the-suite)
+to every finding in this lens. Name the regression and the assertion that
+would catch it. Missing coverage alone is at most Low. Rate actual defects
+separately and preserve required evidence. Challenge unnecessary setup and
+oversized fixtures. For demonstrated, unjustified recurring cost, report
+Medium and show how to retain coverage more cheaply. A slow run alone cannot
+establish that finding. SQL fixtures can exercise reachable states or promised
+diagnostics under the [local database trust boundary](../../docs/architecture.md#local-database-trust-boundary).
+The bans in item 3 are explicit project prohibitions: they keep the severity
+stated there and are never deferred.
+
 1. **New functionality coverage**: Changes that add new behavior should have tests:
    - New utility functions (workspace.ts, live-updates.ts, diff-preview.ts, etc.) need unit tests
    - New API response parsing logic needs tests with sample JSON

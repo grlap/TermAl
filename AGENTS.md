@@ -18,6 +18,7 @@ Canonical skill bodies live under `.agents/skills/` (plus the portable team-buil
 | --- | --- |
 | Claims, named roots, verification credit, acceptance, or memory cleanup | [TermAl work and evidence](.agents/skills/termal-work/SKILL.md) |
 | Focused checks, failures, completion notifications, and waits | [Coder test execution](.agents/skills/coder-test-execution/SKILL.md) |
+| Choosing, reviewing or evaluating tests, assessing cost, or triaging review findings | [Test discipline](.agents/skills/test-discipline/SKILL.md) |
 | Compact READY manifests, evidence reuse, atomic criteria, and closure | [Evidence-based delivery](.agents/skills/evidence-based-delivery/SKILL.md) |
 | Candidates, reviews, exact gates, FULL queue, test refs, landing, UI assets, or task-data sync | [TermAl integration](.agents/skills/termal-integration/SKILL.md) |
 | Owned paths, retained artifacts, or cleanup | [TermAl workspace safety](.agents/skills/termal-workspace/SKILL.md) |
