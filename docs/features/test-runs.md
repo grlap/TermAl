@@ -562,20 +562,34 @@ says what a pilot colleague sees of test runs and declared commands per tier.
 
 ## Guarantees kept from the launcher
 
-These hold in every slice. TermAl relies on them and never weakens them.
+These hold in every slice; TermAl relies on them and never weakens them (host
+addition: preserving these invariants across every slice).
 
-- Success comes only from real process exits. A missing terminal result is
-  `UNKNOWN`, never a pass.
+- Success comes only from real process exits (`scripts/test-launcher.mjs:1958-1965`,
+  `2031-2039`). A missing terminal result is `UNKNOWN`, never a pass
+  (`scripts/test-launcher.mjs:212-217`, `2165-2170`, `2197-2200`).
 - Complete source_id observations are checked against the admitted request and
-  each other. Changed or unavailable input cannot produce a passing run.
-- The first failing stage stops the run; later stages stay `unrun`.
+  each other (`scripts/test-launcher.mjs:873-886`, `1886-1905`, `2015-2041`,
+  `2207-2215`). Changed or unavailable input cannot produce a passing run
+  (`scripts/test-launcher.mjs:1893-1914`, `2040-2066`).
+- The first failing stage stops the run; later stages stay `unrun`
+  (`scripts/test-launcher.mjs:794-798`, `2009`).
 - Each run owns one directory below Git's `review-runs` metadata directory:
-  `request.json`, `input.json`, `results.json` and one log per stage.
+  `request.json` and `results.json` are written up front, `input.json` is
+  recorded once source admission succeeds, and each executed stage gets its
+  own log file (a launch refused before source admission writes no
+  `input.json`, and unrun stages have no log; `scripts/test-launcher.mjs:647`,
+  `781-799`, `843-886`, `1920-1935`).
 - A run is terminal when `results.json` has `state` in `{passed, failed}`, an
-  `ended` time and an integer `exitCode`. This is the launcher's own
-  `isTerminal`.
-- `recover RUN_DIRECTORY` settles a run whose launcher died. It marks the run
-  failed with `interrupted: true` and never reruns a stage.
+  `ended` time and an integer `exitCode` — the launcher's own `isTerminal`
+  (`scripts/test-launcher.mjs:212-217`).
+- `recover RUN_DIRECTORY` settles a run once its recorded launcher PID and any
+  active command-owner PIDs are proven gone, marking the run `failed` with
+  `interrupted: true` and never rerunning a stage; it refuses when no process
+  ever took ownership (`pid` missing), while a recorded launcher or
+  command-owner PID may still be alive, or when the recorded PID was reused by
+  an unrelated process, leaving the run `UNKNOWN`
+  (`scripts/test-launcher.mjs:2419-2512`).
 
 ## Slice 1: launcher fields
 
@@ -1885,16 +1899,22 @@ and a run that has left the index shows "not indexed" and no elapsed time.
 
 ## Failure taxonomy
 
-| Event | Evidence | Shown as |
-| --- | --- | --- |
-| Stage exits non-zero | Terminal `results.json` | `failed` |
-| Launcher killed (agent session ended, TermAl restart, reboot) | Non-terminal `results.json`, responsible process gone | `unknown` until `recover`, then `failed` with `interrupted` |
-| Drift before or during the run | Terminal `results.json` with a drift error | `failed` |
-| Notification or wake lost | Terminal `results.json`, no delivery receipt | Verdict unchanged; delivery is re-derived, never rerun |
+| Event | Resulting run state | `results.json` | What the requester sees |
+| --- | --- | --- | --- |
+| Stage exits non-zero | `failed` | Terminal (`state: "failed"`, `ended`, integer `exitCode`; failing stage `failed`, later stages `unrun`) | `FAIL` verdict with first failing stage and bounded diagnostics excerpt; later stages did not run |
+| Agent session exits while run is active | `running` while the launcher/worker stays alive; `unknown` if the launcher also died, then `failed` (`interrupted: true`) after `recover` once recorded owners are proven gone (or stays `unknown` if `recover` refuses) | Live run keeps updating until terminal; killed launcher leaves non-terminal `results.json` (`state: "running"`, no `ended`, preserving the last recorded preflight and stage states — whether all `unrun`, a running stage, or completed stages before closing source capture) until `recover` settles it (or unchanged if `recover` refuses on missing owner, live owner, or reused PID) | Surviving detached run finishes in the Test Runs tab (and resumes an eligible wait, if one remains; archived or removed sessions have their waits consumed without a prompt); if the launcher died without saving terminal results, once disappearance is proven (`processGone`) an eligible wait resume prompt carries `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"`, the transcript card names the launcher's recover command, and the Test Runs tab shows `unknown` (missing terminal evidence and the run directory, without recover advice); wait for exit if an owner is still live, or if `recover` refuses on missing owner or reused PID, the run stays `UNKNOWN` and the requester starts a new run — never `PASS` |
+| TermAl host restarts while run is active | For CLI-started runs: `running` if the launcher/worker survived and is still executing, `passed` or `failed` if it finished while TermAl was down, or `unknown` if the launcher died (`failed` with `interrupted: true` after `recover` once recorded owners are proven gone; stays `unknown` if `recover` refuses); Slice 3 host-owned restart survival remains pending the decision above | Non-terminal and still updating if the surviving launcher is still running; terminal (`passed`/`failed`) if it finished while TermAl was down; non-terminal (`state: "running"`, no `ended`, preserving the last recorded preflight and stage states) if the launcher died, until `recover` settles it (or unchanged if `recover` refuses on missing owner, live owner, or reused PID) | Surviving runs stay `running` and settle on completion (for runs that finished while TermAl was down, a pending wait settles after the first full index scan on boot and an eligible idle, unlatched session resumes); killed runs that did not save terminal results show `unknown` on the Test Runs tab (missing terminal evidence and the run directory, without recover advice), the transcript card names the launcher's recover command for `processGone`, and an eligible wait resume prompt carries `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"` (if `recover` refuses on missing owner or reused PID, the run stays `UNKNOWN` and the requester starts a new run — never `PASS`) |
+| OS reboot while run is active | `unknown` once disappearance is proven (`processGone`, including a reused PID rejected by the index's creation-time check), settling to `failed` (`interrupted: true`) only if CLI `recover` succeeds; `unknown` with `resultsUnreadable` (no readable `results.json`) or `noPid` (neither `pid` nor `creatorPid` recorded); or `running` if a live reused PID cannot be disproved because creation/file time is unavailable or within the 2 s reuse margin | Missing or unreadable if interrupted before `results.json` was written; otherwise non-terminal (`state: "running"`, no `ended`, preserving the last recorded preflight and stage states — all `unrun`, a running stage, or completed stages before closing source capture). `recover` marks it `failed` with `interrupted: true` only when a recorded owner PID exists and no live process holds the recorded launcher or command-owner PIDs; when a recorded PID is occupied by a reused process or missing, `results.json` remains non-terminal | For a matching non-terminal entry that remains indexed, a host wait (`termal_resume_after_test_runs`) settles as `UNKNOWN` only on `processGone` (including creation-time PID-reuse rejection), while `resultsUnreadable`, `noPid`, and an unproved live/reused PID leave the ordinary index wait pending independently of CLI `recover`; see [Settled](#settled) for runs dropped from the index with lost, replaced, or unreadable artifacts and for settlement from a final matching verification record. For `processGone`, an eligible wait resume prompt carries `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"`, the transcript card names the launcher's recover command, and the Test Runs tab shows `unknown` (missing terminal evidence and the run directory, without recover advice); `recover` settles the run as `failed` (`interrupted: true`) without rerunning stages when recorded owners are proven gone, whereas when `recover` refuses (reused PID or missing owner) the run stays `UNKNOWN` — never `PASS` — and the requester starts a new run |
+| Drift before or during the run | `failed` | Terminal (`state: "failed"`, `ended`): on an opening or closing comparison mismatch/unavailable (`scripts/test-launcher.mjs:1893-1905`, `2037-2062`), sets `reason` (`"input-changed"` or `"input-unverified"`, keeping any already-recorded reason), sets `sourceInputReason` on unverified input and on closing-observation drift, and uses `exitCode: 1` when no stage failed while preserving a failing stage's non-zero `exitCode` and prior `error` if a stage also failed; if the opening source probe itself throws before comparison (e.g. `ENGRAM_SOURCE_UNAVAILABLE`, `scripts/test-launcher.mjs:1886-1888`, `2067-2098`), saves `error` and `exitCode: 1` without setting `reason` or `sourceInputReason` | `FAIL` verdict reporting input mismatch or unverified `source_id`; never passes or earns verification credit |
+| Notification or wake lost | Unchanged (`passed` or `failed`) | Terminal `results.json` intact on disk; for CLI `--notify`, a failed send records the failure in `notification.json` and `notification-receipt-*.json` without resending automatically (`scripts/test-launcher.mjs:2334-2352`) | Verdict unchanged, tests never rerun: a pending host run wait (`termal_resume_after_test_runs`) settles from the terminal `results.json` on host rescan/reconciliation, whereas a failed CLI `--notify` mailbox send is not resent automatically and the owner retries explicitly with `node scripts/test-launcher.mjs notify RUN_DIRECTORY` under the run's idempotency key |
 
 ## Related
 
 - [Testing](../test.md): launcher contract, `recover`, receipts.
+- [Architecture](../architecture.md): HTTP routes and system overview including
+  the test-run and test-run-wait endpoints.
+- [Feature Briefs](./README.md): index of implemented and planned feature
+  briefs.
 - [Agent Delegation Sessions](./agent-delegation-sessions.md): waits and fan-in,
   the model for the slice 2 run waits and the card.
 - [Durable Agent Mailboxes](./agent-mailboxes.md): `--notify` delivery for
