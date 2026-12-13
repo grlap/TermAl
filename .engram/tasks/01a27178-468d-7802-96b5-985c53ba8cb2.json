@@ -1,0 +1,29 @@
+{
+  "id": "01a27178-468d-7802-96b5-985c53ba8cb2",
+  "external_ref": null,
+  "title": "Windows B test-run index reported UNKNOWN for a focused run with a terminal launcher PASS",
+  "outcome": "Determine whether Windows B's indexed UNKNOWN was a stale snapshot, a durable indexing failure or an explicit refusal. Reconcile the original registered run without changing or rerunning the launcher's terminal PASS.",
+  "acceptance": [
+    "The exact original run's index chronology and terminal launcher result are reconciled, with a concrete explanation of the observed UNKNOWN.",
+    "For a correlated run with a readable terminal result, the host eventually exposes that verdict with the original run identity, or surfaces the specific reason the record cannot be reconciled."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "result-reporting",
+    "test-run-index",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
