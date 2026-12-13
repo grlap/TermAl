@@ -29,6 +29,13 @@ git diff --no-renames --name-only BASE COMMIT --           # or -- <family paths
 git diff BASE COMMIT --                                    # or -- <family paths> under a family split
 ```
 
+Use only the parent's complete `source_id` for input identity. Take its
+`git_delta.sha256` as supplied. Never compute a hash of files, patches,
+artifacts or diff output. An object ID that Git prints while it shows a
+file or a diff, such as the `index` line of a diff, is a by-product of the
+read: it is not forbidden, and it is not evidence of input identity. Report
+a missing, incomplete or mismatched record as an evidence gap.
+
 At the start and end, confirm that HEAD equals the record's commit and the
 checkout is clean. Require successful commands. Report the root, diff
 scope and both boundary checks, citing both the parent's complete `source_id`
