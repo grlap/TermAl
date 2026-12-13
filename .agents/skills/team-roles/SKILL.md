@@ -35,7 +35,8 @@ Load the reference file for your assigned role before acting:
 | **Merger** | `Merger` | [merger.md](references/merger.md) | Purely mechanical integration owner: `FULL` gate queue, immediate stale-READY pre-check on every default-branch advance, scripted clean-carry proof, exact-input gating, landing/post-push actions per project authority, and restart recovery. |
 | **Runner** | `Runner` | [runner.md](references/runner.md) | Remote or target-host check execution via native sessions and authorized Git refs; returns original terminal results and artifact locators without authoring fixes. |
 | **Reviewer / Evaluator** | *(read-only delegation leaves)* | [reviewer-evaluator.md](references/reviewer-evaluator.md) | Two-vendor read-only code review on frozen input and policy-driven independent post-landing acceptance evaluation; never edits code, runs gates, or spawns nested reviewers. |
-| **Assistant / Advisor / Consultant** | `Assistant`, `Advisor`, `Consultant`, `Architect` | [assistant-advisor.md](references/assistant-advisor.md) | Human-relay channel (`Assistant`, provenance-guarded), descriptive secondary advisory channel (`Advisor`), and non-claiming design/architecture second opinion (`Consultant` / `Architect`). |
+| **Assistant / Advisor / Consultant** | `Assistant`, `Advisor`, `Consultant` | [assistant-advisor.md](references/assistant-advisor.md) | Provenance-guarded human relay, secondary advice and non-claiming consultation. |
+| **Architect** | `Architect` | [architect.md](references/architect.md) | Design specifications, cross-project contracts, performance trade-offs and verifiable handoffs. Advisory, with no coding or execution claims. |
 
 Inspect your own session metadata from the running TermAl host when needed:
 

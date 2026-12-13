@@ -11,3 +11,4 @@ Read and follow the [canonical team-roles skill](../../../.agents/skills/team-ro
 - [Runner](../../../.agents/skills/team-roles/references/runner.md)
 - [Reviewer / Evaluator](../../../.agents/skills/team-roles/references/reviewer-evaluator.md)
 - [Assistant / Advisor / Consultant](../../../.agents/skills/team-roles/references/assistant-advisor.md)
+- [Architect](../../../.agents/skills/team-roles/references/architect.md)

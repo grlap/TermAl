@@ -18,6 +18,7 @@ TermAl hosts the **single canonical, project-agnostic team skill** under `.agent
   - [Runner](../../../.agents/skills/team-roles/references/runner.md)
   - [Reviewer / Evaluator](../../../.agents/skills/team-roles/references/reviewer-evaluator.md)
   - [Assistant / Advisor / Consultant](../../../.agents/skills/team-roles/references/assistant-advisor.md)
+  - [Architect](../../../.agents/skills/team-roles/references/architect.md)
 - [Claude mirror pointer](../../../.claude/skills/team-roles/SKILL.md)
 - [Portable test discipline skill](../../../.agents/skills/test-discipline/SKILL.md), which the roles call the project's test discipline, with its [Claude mirror pointer](../../../.claude/skills/test-discipline/SKILL.md); copy both the same way. Its fourth-round exception applies only where the target project's landing rules adopt it.
 

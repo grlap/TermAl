@@ -1,6 +1,6 @@
-# Role: Assistant, Advisor, and Consultant / Architect
+# Role: Assistant, Advisor, and Consultant
 
-**TermAl `role` conventions:** `Assistant`, `Advisor`, `Consultant`, `Architect`  
+TermAl roles in this reference are `Assistant`, `Advisor` and `Consultant`.
 **Standing:** Human-relay and non-claiming advisory roles with strict authority boundaries.
 
 ## Assistant (`Assistant`)
@@ -19,7 +19,7 @@
 - **Strict limits:** Descriptive discovery role only — **never** grants commit, push, authority-widening, or restart-readiness authority on its own, and is **never** a coordinator's recovery owner.
 - **Routing verification:** When a project's procedure mirrors notices to a live `Advisor`, verify a unique live session matching the expected project and `role: Advisor` via `termal_list_sessions`; never route to an ambiguous or wrong-project session.
 
-## Consultant / Architect (`Consultant` / `Architect`)
+## Consultant (`Consultant`)
 
 - **Purpose:** Advisory second opinion on system architecture, cross-project contracts, complex design rulings, or concrete collaboration failures.
 - **Strict limits:** Takes no routine execution claims, scheduling ownership, `FULL` gate ownership, or routine progress reporting. Records concrete rulings/evidence on the relevant work item so the owning Coordinator or Coder executes them.
