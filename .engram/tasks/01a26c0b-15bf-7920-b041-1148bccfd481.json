@@ -23,7 +23,18 @@
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
-  "blockers": [],
+  "blockers": [
+    {
+      "blocker_id": "01a26caf-ada9-7002-b3c5-ea0b412c0048",
+      "kind": "manual",
+      "detail": "STOP by Greg, direct in Termal::Coordinator: “Masz to zatrzymac. Zadnych poprawek”. Preserve exact current work, copies and history. Do not continue corrections, trials, release, install, live-store work or restart. Only a new direct Greg instruction can lift this stop.",
+      "created_by": {
+        "actor_id": "greg/codex",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-12T23:56:22.299878200Z"
+    }
+  ],
   "superseded_by": null,
   "disposal_reason": null,
   "completion": null

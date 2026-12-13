@@ -1,0 +1,32 @@
+{
+  "id": "01a26d60-9a9a-7251-98fc-5e22c3e400e5",
+  "external_ref": "engram:w-7fe3d3d027fd",
+  "title": "Adopt shared test-discipline skill, local-DB non-tamper-proof boundary, and from-R4 Medium deferral rule in TermAl",
+  "outcome": "TermAl carries the exact verbatim shared .agents/skills/test-discipline/SKILL.md (mirrored under .claude/skills/) aligned with Engram w-7fe3d3d027fd, updates its local review, test-selection, and landing-authority instructions for the seven test-discipline principles, local-DB non-tamper-proof boundary, role accountability, and guarded from-R4 Medium deferral rule, and lands cleanly on origin/master via Termal::Merger-Central without disturbing Termal::AstraUI.",
+  "acceptance": [
+    "TermAl adds the exact verbatim shared portable .agents/skills/test-discipline/SKILL.md (and .claude/skills/test-discipline/SKILL.md mirror) supplied by Codex::Astra6.3 (session-25654) for Engram w-7fe3d3d027fd, covering the seven test-discipline principles (including missing test alone <= Low and reviewer accountability for recurring test-suite cost), the local-database non-tamper-proof boundary, role accountability, and the from-R4 Medium deferral guardrails.",
+    "Local TermAl instructions (AGENTS.md and CLAUDE.md kept byte-identical, .claude/reviewers/testing.md, .claude/commands/review-changes.md, .claude/commands/review-code.md, .agents/skills/coder-test-execution/references/termal-checks.md, .agents/skills/termal-integration/references/landing-authority.md, and any other touched skill/reviewer files) are updated to reference and agree with the shared skill while keeping project-specific build/test/landing details separated and preserving existing authority boundaries.",
+    "The from-R4 Medium deferral rule applies strictly from round 4 onward solely to bounded-impact or optimization-without-significant-regression Medium findings with explicit agreement of both counting reviewers on the same frozen revision and a separately filed P0 item recording reproduction, impact, review provenance, and owner; Critical/High, data or work loss, integrity, migration, security, unmet acceptance criteria, and skipping required gates remain non-deferrable blockers, and the filed P0 retains Medium severity while counting as accounted for publication.",
+    "All authority-text governance conditions are satisfied on the clean isolated-worktree candidate commit: committed-input check-doc-links.mjs PASS with matching source_id, clean independent two-vendor review pair (0 open in-scope Medium+, no Markdown prose wording tests added), original-freeze governing-path mode/blob list and exact wording.patch, both Engram and TermAl Coordinator (a) concurrences from session-22606, condition (b) Greg notice citing exact wording/consequences and Greg's verbatim directive in session-25654/message-3157670 (replying to message-3157658), deterministic (c) exact-package verification, landing via Termal::Merger-Central (session-26322) without touching Termal::AstraUI's UI files, and final TermAl evidence reported to Codex::Astra6.3 (session-25654)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "authority-text",
+    "cross-project",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

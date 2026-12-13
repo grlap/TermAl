@@ -1,0 +1,33 @@
+{
+  "id": "01a26d8b-5461-7330-a2e1-7efbf30a0e7d",
+  "external_ref": "engram:w-39b755041d19",
+  "title": "Use supplied Engram source_id alone for input identity in review commands and acceptance evaluator prompt",
+  "outcome": "Make the existing source identity rule explicit in TermAl's /review-changes and /review-code commands and in the host-generated acceptance evaluator prompt (src/acceptance/evaluation.rs, brief around line 2091): for Engram input identity, use only the supplied complete source_id without computing file, patch, artifact, or diff hashes (e.g. sha256sum), while keeping Git inspection and acceptance-criterion verification intact, reporting missing evidence honestly, and adding no new requirement for evaluations that do not use source_id. Keep this separate from Termal::Fable's in-flight w-5e22c3e400e5 round.",
+  "acceptance": [
+    "TermAl's .claude/commands/review-changes.md instructs the parent to give each reviewer the complete producer source_id and locator with an explicit rule to use only that supplied source_id for input identity without computing hashes of files, patches, artifacts, or diff output, while preserving start/end Git checks, whole-diff inspection, and honest reporting of missing evidence.",
+    "TermAl's .claude/commands/review-code.md enforces the same source_id-only input-identity rule without hashing files, patches, artifacts, or diff output, while retaining start/end Git boundary checks, whole-diff inspection, and missing-evidence reporting.",
+    "TermAl's host-generated acceptance evaluator brief in src/acceptance/evaluation.rs (around line 2091) explicitly includes in its host Rules that for Engram input identity the evaluator uses only the supplied complete source_id without computing hashes of files, patches, artifacts, or diff output, preserves Git and workspace/criterion inspection and missing-evidence reporting, and adds no new requirement for evaluations without source_id.",
+    "Focused Rust tests cover the updated acceptance evaluator prompt output in src/acceptance/evaluation.rs (reusing or extending existing behavioral prompt tests without any Markdown prose-wording tests), scripts/check-doc-links.mjs passes on the Markdown edits, an independent review pair is clean, and the exact reviewed candidate passes the required landing gate and lands on master (without disturbing Fable's in-flight w-5e22c3e400e5 review round)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "acceptance",
+    "agent-experience",
+    "cross-project",
+    "greg-directed",
+    "review"
+  ],
+  "assigned_to": "Termal::Fable",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

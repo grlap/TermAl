@@ -1,0 +1,27 @@
+{
+  "id": "01a26d2d-56b9-7163-ac09-734fbaff7776",
+  "external_ref": null,
+  "title": "Document the amber Waiting label for delegation and test-run waits",
+  "outcome": "Keep both feature guides consistent with the delayed Waiting line once the full-width activity UI lands.",
+  "acceptance": [
+    "Both guides distinguish amber Waiting from blue Agent is working, including the existing delay and the live-tail rule. Documentation links pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "conversation",
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a26c75-1479-7b81-a6a8-f28bc6ef2341",
+  "external_ref": null,
+  "title": "Handle a missing Claude conversation without losing the session's saved queue and history",
+  "outcome": "A definitive missing-conversation failure during a Claude root resume leaves TermAl history and queued custody intact, tells the operator which supported recovery is available, and avoids repeated launches of an unavailable provider conversation. Old S3 session 6200 is the triggering incident, with its queue held and a separate live runner.",
+  "acceptance": [
+    "Identify the native TermAl resume path, recorded external conversation, original context and provenance of the definitive missing-conversation error. Distinguish missing conversation from transient provider exits and from lost mailbox delivery.",
+    "Exercise a deterministic provider fixture returning definitive not-found at resume. TermAl retains the exact transcript and queued wake, keeps its authority checks, and surfaces an actionable recovery or a precise unresolved status without restarting, deleting or auto-replaying the original prompt.",
+    "Record a safe disposition for S3 session 6200, including its retained pending mailbox wake and whether the Engram owner confirms any material remains owed. A supported recovery requires proof of the original conversation and identity; otherwise preserve history and queue, with any newly authorized residual work taking its own route through the current owner."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "claude",
+    "federation",
+    "session-recovery"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

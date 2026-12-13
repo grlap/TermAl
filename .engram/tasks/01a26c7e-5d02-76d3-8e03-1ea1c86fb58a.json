@@ -1,0 +1,27 @@
+{
+  "id": "01a26c7e-5d02-76d3-8e03-1ea1c86fb58a",
+  "external_ref": null,
+  "title": "Federation capability refusal test receives 503 after handler deadline during FULL",
+  "outcome": "Federation capability refusal test receives 503 after handler deadline during FULL",
+  "acceptance": [
+    "Identify the cause of the failed federation refusal test with discriminating evidence and repair any confirmed defect without weakening coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "gate-failure"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

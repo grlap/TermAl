@@ -17,14 +17,21 @@
     "test-infrastructure",
     "wsl-interop"
   ],
-  "assigned_to": null,
+  "assigned_to": "greg/claude",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The Linux owned-command launcher wrapper no longer passes a Windows-formatted NODE_COMPILE_CACHE to the Node process owner for a WSL-interop .exe stage. Landed on origin/master as f8d9590226ea839d7042bf76f54647f77bc59454 (Merger record 3b47a0ce6fb94985b90319e630228650: pushed and remote confirmed, pushed_at unknown, landing_surface no_install, FULL test-2e875442 PASS settled; alignment 089d6258206a41df8f4c9c52e8ba682a). No structured landing is attached because no real push time is recorded. Post-landing check in the current named root: run test-b73d2731-658d-4d11-9521-62ad9dca1ade PASS (6 passed, 0 failed, 1 skipped on Windows), record 57c07619c8414ede9c79b511442b46e3, note cb48321c8fc84b99b737554648436625. Independent acceptance evaluation delegation-37d44039-cb94-4082-a770-9062ddbf4d85 (session-26310, Codex): all 3 criteria passed.",
+    "completed_at": "2026-12-13T02:23:29.922277Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

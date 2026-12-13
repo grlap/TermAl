@@ -1,0 +1,30 @@
+{
+  "id": "01a26d1d-fbc8-7f12-af1a-faa236eb8b74",
+  "external_ref": null,
+  "title": "Extend the conversation activity glow across the pane and distinguish Waiting",
+  "outcome": "Make the glow above the composer span the entire pane. Show Waiting with a distinct color for delegated-session and test-run waits instead of showing Agent is working after the existing delay.",
+  "acceptance": [
+    "The visible glow spans the full available pane width in both themes, keeps its three-pixel layout and leaves the transcript, focus access and tooltip intact.",
+    "After the existing delay, waiting for delegations or test runs shows Waiting with a distinct color on the label, squares and strip. Working keeps its existing text and blue animation. Resuming or finishing clears the wait presentation.",
+    "Focused checks cover waiting transitions and full-width presentation with existing visibility and reduced motion behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "conversation",
+    "greg-reported",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

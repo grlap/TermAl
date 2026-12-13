@@ -1,0 +1,31 @@
+{
+  "id": "01a26c6d-c74c-72d1-8588-b18f2628d8d2",
+  "external_ref": null,
+  "title": "Connect TermAl session roles to project role guidance",
+  "outcome": "Use the existing root session.role and role notices to guide a session to the project's optional team-roles skill and a stable role-specific Engram memory reference. Keep offer and selection separate from authority. Coordinate the reader contract with Engram, prove the combined behavior on the host, and hand off normally without an operator restart for this work.",
+  "acceptance": [
+    "The existing root role-notice route emits the same current role and guidance selector on first runtime use, role change and context refresh after compaction, including the supported Claude hook route. Clearing the role explicitly clears the prior guidance; an unset or unrecognized role selects no role-specific key. No new UI field, delivery channel or extra wake is introduced.",
+    "One stable mapping for the first slice yields role-coordinator, role-coder (also for a nonempty Coder::<focus>), role-merger, role-runner, role-assistant and role-advisor. The guidance directs the session to the local project team-roles skill if supplied and the matching current memory if present. Use existing project recovery and memory reads. Do not embed memory bodies, generate keys from free-form role text, inherit an old key, or grant any permission or edit team-roster.",
+    "Verify the real host delivery paths for new role, change, clear and compaction, with recognized and unrecognized roles and a project without role guidance. Demonstrate the same optional skill hint remains usable when Engram is unavailable, while no stale or fabricated memory is selected and ordinary session work proceeds.",
+    "Record one coordinated end-to-end observation: a role set through the existing UI or its supported settings path reaches a root session, which can select the matching current entry through the Engram reader; changing and clearing the role invalidates the prior selection. Use isolated fixtures/private runtime, deterministic observable assertions and existing evidence routes. The Coder sends READY directly to the Merger and escalates only a concrete cross-project blocker."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 1,
+  "labels": [
+    "cross-project",
+    "role-guidance",
+    "session-role"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

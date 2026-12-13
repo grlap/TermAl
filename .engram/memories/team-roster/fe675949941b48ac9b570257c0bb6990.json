@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "team-roster",
+    "revision_id": "fe675949941b48ac9b570257c0bb6990",
+    "previous": "c59dfda3493a480589dfbaae75e6e8d4",
+    "body_sha256": "f7eab67efce593ec7d2fd1c2e2792c8e48f81f5dc5758884b31162f58a6ebca5",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent",
+      "actor_context": "agent=gemini;model=gemini-pro-orchestrator-neon;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-13T02:19:04.325857200Z"
+    }
+  },
+  "body": "## A. Formal authority\n\nAuthority-designated roles (changing which live session holds designated Assistant or Engram/TermAl Project Coordinator authority requires Greg's recorded word cited with its exact source below; descriptive `session.role` alone never grants authority):\n- Shared TermAl and Engram Project Coordinator (authority-text concurrence `(a)`, deterministic exact-package check `(c)` where assigned, restart coordination, and single ongoing writer of this memory): `session-22606` (`Termal::Coordinator`, Central, host `8c5466d3-f0ef-4a01-99e9-b7b60c82b896`, `project-6`, Gemini, `role: Coordinator`) — provenance: Greg's verbatim acting-session instruction in Central `session-25654/message-3155625` on `2026-12-13T02:03:03Z` (`2026-12-12 18:03:03 Pacific`) replying to `session-25654/message-3155606` (`3. Ujednolicić koordynację — jeden Termal::Coordinator dla obu projektów.`): `\"w kolejnosci / 3. to juz jest, mozesz zapisac w Engram, powien byc specialny wpis kto jest kto / 1. zgoda / 2. zgoda / i zatrzymaj sie po zmergowaniu tych zmian\"`, matching Engram `team-roster` rev 6 and verified live against `termal_list_sessions` and Central host on `2026-12-13 UTC`. Supersedes retired `session-21968` (TermAl) and `session-21331` (Engram).\n- Designated Assistant (human relay for Greg's verbatim commit/push words, escalations, and restart notices): **vacant** after retirement of `session-15908` (`Engram::Asistant`). Route all human decisions, commit/push authorizations outside standing rules, and restart notices directly to Greg until Greg records a replacement designation.\n\n## B. Operational TermAl team\n\nSingle writer: only the designated TermAl Project Coordinator, `Termal::Coordinator` `session-22606`, may update this entry (single-writer rule recorded on `w-6c356bc91150`, note `6d5aa7f46aff4c8f879b872d9b7cc9f6`). This roster is a recovery reference; for dispatch and authority checks, always verify the live exact native ID, project, and `session.role` via `termal_list_sessions`. Snapshot verified on `2026-12-13 UTC`:\n\n- Central (`8c5466d3-f0ef-4a01-99e9-b7b60c82b896`, `C:\\github\\Personal\\TermAl`, `project-6`): `Termal::Coordinator` `session-22606` (`Coordinator`, shared TermAl + Engram Coordinator), `Termal::Fable` `session-22633` (`Coder`), `Termal::AstraUI` `session-25643` (`Coder`, active UI work). Merger seat is currently **vacant** after retirement of `session-21431` (see `w-90520db13cc0`, note `02c824f0eec34a32ad475aadedb2f973`).\n- DL560 (Ubuntu, `e83d08f4-22ac-4655-a84d-941fc0eeb4f1`): `DL560::Termal` `session-248` (`Codex`, idle).\n- Windows B (`932a546b-4ab2-49a7-a5cb-499cbfac2eab`): `WinB::TermAlRegistrationAck` `session-214` (`Coder`), `WinB::TermAlTestSplit` `session-211` (`Coder`), `WinB::TermAlReleaseProof` `session-205` (`Runner`), `WinB::TermAlCleanup` `session-206` (`Coder::Cleanup`), `WinB::BuildPerf` `session-198` (`Runner`), `WinB::BuildPerf2` `session-199` (`Runner`). Verify live availability before dispatch.\n- S3 Mac (`abf8bda6-1ac7-485c-91ce-5a06ac453653`): `Termal::OpenCode-C6-Mac` `session-6210`. Verify live availability before dispatch."
+}

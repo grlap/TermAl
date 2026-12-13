@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published the working-state highlight in the existing three-pixel activity strip. It moves within the glow in both themes, pauses when hidden or offscreen and stays static under reduced motion. The transcript, full-width tooltip and keyboard interaction are preserved.",
+    "completed_at": "2026-12-12T22:39:54.518356Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
