@@ -1,0 +1,29 @@
+{
+  "id": "01a27187-8e89-7bf2-a831-6daed3abdcd5",
+  "external_ref": null,
+  "title": "Post-handoff named-root sighting did not visibly resume the owner before native fallback",
+  "outcome": "Reconcile the actual host continuation disposition after accepting the returned claim and naming generation 5793. Make the next step observable and recoverable while preserving the exact claim, source, and queue controls.",
+  "acceptance": [
+    "Recover whether generation 5793 was queued, settled, refused, or superseded, and cite the matching host evidence or the missing diagnostic.",
+    "If an eligible named-root operation is waiting for a later opening, the host supplies a single visible continuation, or reports the exact reason and supported recovery when it cannot."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "acceptance-evaluation",
+    "host-continuation",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

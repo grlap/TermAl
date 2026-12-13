@@ -29,12 +29,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Restored Engram runs can name a root after a same-store read confirms the earlier run is absent. Genuine ordinal conflicts and unresolved custody are refused before binding. Automatic disposition preserves a selected root through an in-flight replacement. Both independent code reviews cleared the contribution and the exact landed full gate passed 6/6. Six landed focused tests passed with settled verification; independent acceptance 4b89db4048324f728a8c74fc7281bda8 passed all five criteria. Binary installation is recorded in 47cf2c09f7534cf1935397081d57c40b.",
+    "completed_at": "2026-12-13T22:42:01.790345Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
