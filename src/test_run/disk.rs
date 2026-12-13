@@ -228,12 +228,21 @@ pub(crate) struct TestRunDirCache {
     /// every 2 s tick, while retrying misses, noticing recreated worktrees, and
     /// pruning closed session workdirs.
     pub(crate) workdir_review_dirs: HashMap<String, ((u64, std::time::SystemTime), PathBuf)>,
+    /// `.git/worktrees` directory stamps for which a registration-driven retry
+    /// budget was exhausted after persistent `read_dir` failures. Kept separate
+    /// from the last successful listing in `worktrees` so ordinary active ticks
+    /// reuse known entries without repeated full repository walks while periodic
+    /// sweeps, stamp changes, or fresh registrations still retry listing.
+    pub(crate) failed_worktrees_stamps: HashMap<PathBuf, Option<std::time::SystemTime>>,
 }
 
 pub(crate) struct TestRunDirectoryScan {
     pub(crate) runs: Vec<PathBuf>,
     pub(crate) changed_review_dirs: HashSet<PathBuf>,
     pub(crate) visited_review_dirs: HashSet<PathBuf>,
+    pub(crate) failed_review_dirs: HashSet<PathBuf>,
+    pub(crate) worktrees_read_failed: bool,
+    pub(crate) worktrees_stamp: Option<std::time::SystemTime>,
     pub(crate) removed_review_dirs: Vec<PathBuf>,
     pub(crate) cold_dirs_probed: usize,
     pub(crate) full_scan_performed: bool,
@@ -333,12 +342,21 @@ pub(crate) fn test_runs_directories_cached(
     let worktrees_stamp_matches = previous_worktrees
         .as_ref()
         .is_some_and(|cached| cached.stamp == worktrees_stamp);
-    let worktrees_reused = !bypass_dir_cache
+    let exhausted_same_stamp = !bypass_dir_cache
+        && !bypass_periodic_cache
+        && !full_scan_requested
+        && cold_sweep_budget == Some(0)
+        && cache
+            .failed_worktrees_stamps
+            .get(&worktrees)
+            .is_some_and(|failed_stamp| *failed_stamp == worktrees_stamp);
+    let worktrees_reused = (!bypass_dir_cache
         && !bypass_periodic_cache
         && worktrees_stamp_matches
         && previous_worktrees
             .as_ref()
-            .is_some_and(|cached| cached.settled_when_enumerated);
+            .is_some_and(|cached| cached.settled_when_enumerated))
+        || exhausted_same_stamp;
 
     let mut worktrees_read_failed = false;
     let mut newly_discovered_worktree_dirs = HashSet::<PathBuf>::new();
@@ -349,6 +367,7 @@ pub(crate) fn test_runs_directories_cached(
             .map(|cached| cached.entries.clone())
             .unwrap_or_default()
     } else if worktrees_stamp.is_none() {
+        cache.failed_worktrees_stamps.remove(&worktrees);
         if let Some(previous) = &previous_worktrees {
             for old_dir in &previous.entries {
                 removed_review_dirs.push(old_dir.clone());
@@ -371,6 +390,7 @@ pub(crate) fn test_runs_directories_cached(
         let settled_now = test_run_dir_stamp_settled(worktrees_stamp, now);
         match test_run_read_dir_complete(&worktrees, false) {
             Some(discovered) => {
+                cache.failed_worktrees_stamps.remove(&worktrees);
                 if let Some(previous) = &previous_worktrees {
                     let current_set: HashSet<&PathBuf> = discovered.iter().collect();
                     let previous_set: HashSet<&PathBuf> = previous.entries.iter().collect();
@@ -422,7 +442,7 @@ pub(crate) fn test_runs_directories_cached(
     // discovered worktree dirs.
     let full_repo_scan = full_scan_requested
         || bypass_dir_cache
-        || !worktrees_stamp_matches
+        || (!worktrees_stamp_matches && !exhausted_same_stamp)
         || worktrees_read_failed
         || cold_sweep_budget.is_none();
 
@@ -468,6 +488,7 @@ pub(crate) fn test_runs_directories_cached(
 
     let mut runs = Vec::new();
     let mut visited_review_dirs = HashSet::new();
+    let mut failed_review_dirs = HashSet::new();
     let mut all_visited = !worktrees_read_failed;
     for review_dir in &review_dirs {
         let is_main = review_dir == &main_review_dir;
@@ -553,6 +574,7 @@ pub(crate) fn test_runs_directories_cached(
                 // Failed or partial read_dir: never cache as empty or settled.
                 // Preserve any previously known entries for this pass and retry
                 // on the next scan.
+                failed_review_dirs.insert(review_dir.clone());
                 if let Some(cached) = cache.review_dirs.get_mut(review_dir) {
                     cached.settled_when_enumerated = false;
                     cached.compacted_only_at_gen = None;
@@ -567,6 +589,9 @@ pub(crate) fn test_runs_directories_cached(
         runs,
         changed_review_dirs,
         visited_review_dirs,
+        failed_review_dirs,
+        worktrees_read_failed,
+        worktrees_stamp,
         removed_review_dirs,
         cold_dirs_probed,
         full_scan_performed: full_repo_scan && !worktrees_read_failed && all_visited,

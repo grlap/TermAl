@@ -405,12 +405,18 @@ pub(crate) const TEST_RUN_COMPACTED_AUDIT_BATCH: usize = 64;
 /// `.git/worktrees`, main `review-runs`, hot/session worktrees, and pending
 /// `test-*` run directories).
 pub(crate) const TEST_RUN_IDLE_PROBE_COLD_BUDGET: usize = 16;
+/// Maximum immediate retries (active or idle ticks) for a newly registered
+/// `review-runs` directory after a transient `read_dir` failure before falling
+/// back to periodic backstop sweeps.
+pub(crate) const TEST_RUN_REGISTERED_DIR_RETRY_LIMIT: u8 = 4;
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static TEST_RUN_LOCK_COMPACTED_SCANS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     pub(crate) static TEST_RUN_LOCK_TRACKED_OPS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_RUN_REGISTRATION_DISCOVERY_VISITS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
 
@@ -577,7 +583,14 @@ pub(crate) struct TestRunTrackedRepoUpdate {
 /// - `cold_order` + `cold_cursor`: round-robin slice for bounded O(1) idle
 ///   probing in `test_run_tracked_dirs_changed`.
 /// - `dirty_probe_dirs`: cold directories noticed as changed by an idle probe
-///   so the immediately following `idle` rescan always visits them.
+///   plus `review-runs` directories noted at test-run registration
+///   (`note_registered_review_dir`) or re-queued after a transient `read_dir`
+///   failure. The next rescan always visits them and clears their cached
+///   directory settlement so equal-mtime registrations are still enumerated.
+/// - `registered_retry_remaining`: bounded per-directory retry budget for
+///   registered `review-runs` directories whose listing failed transiently so
+///   idle ticks retry discovery even with unchanged directory mtime without
+///   spinning indefinitely on permanent read errors.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TestRunTrackedDirs {
     pub(crate) by_common: BTreeMap<PathBuf, BTreeMap<PathBuf, Option<std::time::SystemTime>>>,
@@ -586,6 +599,7 @@ pub(crate) struct TestRunTrackedDirs {
     pub(crate) cold_order: Vec<(PathBuf, PathBuf)>,
     pub(crate) cold_cursor: usize,
     pub(crate) dirty_probe_dirs: HashSet<PathBuf>,
+    pub(crate) registered_retry_remaining: BTreeMap<PathBuf, u8>,
 }
 
 impl TestRunTrackedDirs {
@@ -643,6 +657,59 @@ impl TestRunTrackedDirs {
         #[cfg(test)]
         TEST_RUN_LOCK_TRACKED_OPS.with(|count| count.set(count.get() + self.pending.len()));
         self.pending.keys().cloned().collect()
+    }
+
+    pub(crate) fn note_registered_review_dir(&mut self, review_dir: PathBuf) {
+        self.dirty_probe_dirs.insert(review_dir.clone());
+        self.registered_retry_remaining
+            .insert(review_dir, TEST_RUN_REGISTERED_DIR_RETRY_LIMIT);
+    }
+
+    pub(crate) fn has_dirty_probe_dirs(&self) -> bool {
+        !self.dirty_probe_dirs.is_empty()
+    }
+
+    pub(crate) fn reconcile_registered_dir_retries(
+        &mut self,
+        active_review_dirs: &HashSet<PathBuf>,
+        visited_review_dirs: &HashSet<PathBuf>,
+        failed_review_dirs: &HashSet<PathBuf>,
+        failed_worktree_roots: &HashMap<PathBuf, Option<std::time::SystemTime>>,
+    ) -> Vec<PathBuf> {
+        if self.registered_retry_remaining.is_empty() {
+            return Vec::new();
+        }
+        let mut to_remove = Vec::new();
+        let mut exhausted_worktree_roots = HashSet::new();
+        for (dir, remaining) in &mut self.registered_retry_remaining {
+            // A concurrent registration that arrived after this scan drained
+            // `dirty_probe_dirs` has not been scanned yet; keep its budget intact.
+            if self.dirty_probe_dirs.contains(dir) {
+                continue;
+            }
+            let worktrees_dir = dir.parent().and_then(|admin| admin.parent());
+            let worktrees_failed = worktrees_dir
+                .is_some_and(|worktrees| failed_worktree_roots.contains_key(worktrees));
+            if failed_review_dirs.contains(dir)
+                || (worktrees_failed && !visited_review_dirs.contains(dir))
+            {
+                if *remaining > 0 {
+                    *remaining -= 1;
+                    self.dirty_probe_dirs.insert(dir.clone());
+                } else {
+                    if worktrees_failed && let Some(worktrees) = worktrees_dir {
+                        exhausted_worktree_roots.insert(worktrees.to_path_buf());
+                    }
+                    to_remove.push(dir.clone());
+                }
+            } else if visited_review_dirs.contains(dir) || !active_review_dirs.contains(dir) {
+                to_remove.push(dir.clone());
+            }
+        }
+        for dir in to_remove {
+            self.registered_retry_remaining.remove(&dir);
+        }
+        exhausted_worktree_roots.into_iter().collect()
     }
 
     pub(crate) fn take_dirty_probe_dirs(&mut self) -> Vec<PathBuf> {
@@ -1320,6 +1387,31 @@ impl AppState {
             }
             let compacted_cache = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
             let pending_tracked_dirs = inner.test_runs.tracked_dirs.pending_dirs();
+            // Seed bounded retry tracking once on the initial boot scan for any
+            // registrations restored from persistence; steady-state ticks stay
+            // event-driven via `note_registered_review_dir` with zero lock-held
+            // iteration over retained registrations.
+            if !inner.test_runs.scanned_once && !inner.test_run_registrations.is_empty() {
+                #[cfg(test)]
+                TEST_RUN_REGISTRATION_DISCOVERY_VISITS
+                    .with(|count| count.set(count.get() + inner.test_run_registrations.len()));
+                let startup_dirs: Vec<PathBuf> = inner
+                    .test_run_registrations
+                    .values()
+                    .filter_map(|registration| {
+                        let parent = FsPath::new(&registration.run_directory).parent()?;
+                        Some(normalize_user_facing_path(parent).components().collect())
+                    })
+                    .collect();
+                for review_dir in startup_dirs {
+                    inner
+                        .test_runs
+                        .tracked_dirs
+                        .registered_retry_remaining
+                        .entry(review_dir)
+                        .or_insert(TEST_RUN_REGISTERED_DIR_RETRY_LIMIT);
+                }
+            }
             let dirty_probe_dirs = inner.test_runs.tracked_dirs.take_dirty_probe_dirs();
             let session_workdirs: Vec<String> = inner
                 .sessions
@@ -1437,6 +1529,24 @@ impl AppState {
                         hot.insert(parent.to_path_buf());
                     }
                 } else {
+                    if let Some(cached) = dir_cache.review_dirs.get_mut(dir) {
+                        cached.settled_when_enumerated = false;
+                        cached.compacted_only_at_gen = None;
+                    }
+                    if let Some(worktrees_dir) = dir.parent().and_then(|admin| admin.parent()) {
+                        let missing_from_cache = dir_cache
+                            .worktrees
+                            .get(worktrees_dir)
+                            .is_none_or(|cached| cached.entries.binary_search(dir).is_err());
+                        if missing_from_cache {
+                            dir_cache.failed_worktrees_stamps.remove(worktrees_dir);
+                            if let Some(cached_worktrees) =
+                                dir_cache.worktrees.get_mut(worktrees_dir)
+                            {
+                                cached_worktrees.settled_when_enumerated = false;
+                            }
+                        }
+                    }
                     hot.insert(dir.clone());
                 }
             }
@@ -1591,6 +1701,9 @@ impl AppState {
         let mut current_common_dirs = HashSet::<PathBuf>::new();
         let mut active_worktree_dirs = HashSet::<PathBuf>::new();
         let mut active_review_dirs = HashSet::<PathBuf>::new();
+        let mut visited_review_dirs_all = HashSet::<PathBuf>::new();
+        let mut failed_review_dirs_all = HashSet::<PathBuf>::new();
+        let mut failed_worktree_roots = HashMap::<PathBuf, Option<std::time::SystemTime>>::new();
         let bypass_dir_cache = forced_full_scan;
         let bypass_periodic_cache = audit_compacted_due;
         let full_scan_requested = forced_full_scan || direct_directory_change;
@@ -1656,8 +1769,14 @@ impl AppState {
                 hot_tracked: dir_scan.hot_tracked,
             });
             all_common_dirs_full_scanned &= dir_scan.full_scan_performed;
+            if dir_scan.worktrees_read_failed {
+                failed_worktree_roots
+                    .insert(dir_scan.worktrees_dir.clone(), dir_scan.worktrees_stamp);
+            }
             active_worktree_dirs.insert(dir_scan.worktrees_dir);
             active_review_dirs.extend(dir_scan.active_review_dirs);
+            visited_review_dirs_all.extend(dir_scan.visited_review_dirs.iter().cloned());
+            failed_review_dirs_all.extend(dir_scan.failed_review_dirs.iter().cloned());
             for changed_dir in &dir_scan.changed_review_dirs {
                 changed_review_dir_keys
                     .insert(test_run_path_key(&test_run_display_path(changed_dir)));
@@ -1926,6 +2045,9 @@ impl AppState {
             dir_cache
                 .audit_cold_sweep_cursors
                 .retain(|dir, _| active_worktree_dirs.contains(dir));
+            dir_cache
+                .failed_worktrees_stamps
+                .retain(|dir, _| active_worktree_dirs.contains(dir));
         }
         // Audit compacted runs:
         // - Forced/direct/initial scans audit all installed compacted runs immediately.
@@ -2076,6 +2198,24 @@ impl AppState {
                 repo_tracked_updates,
                 pending_tracked_updates,
             );
+            let exhausted_worktree_roots = inner
+                .test_runs
+                .tracked_dirs
+                .reconcile_registered_dir_retries(
+                    &active_review_dirs,
+                    &visited_review_dirs_all,
+                    &failed_review_dirs_all,
+                    &failed_worktree_roots,
+                );
+            for worktrees_dir in exhausted_worktree_roots {
+                if let Some(stamp) = failed_worktree_roots.get(&worktrees_dir) {
+                    inner
+                        .test_runs
+                        .dir_cache
+                        .failed_worktrees_stamps
+                        .insert(worktrees_dir, *stamp);
+                }
+            }
             if periodic_dir_sweep_due {
                 inner.test_runs.last_full_dir_scan = Some(scan_started);
             }
@@ -2431,19 +2571,23 @@ impl AppState {
     }
 
     /// Whether a tracked directory's modification time differs from the one
-    /// the last rescan recorded: a run was created or removed in a
-    /// `review-runs` directory, or a skipped run directory got its request.
-    /// Probes every repo's `.git/worktrees`, main `review-runs`, hot/session
-    /// worktrees, pending run directories, plus a bounded round-robin slice of
-    /// cold historical worktrees (`TEST_RUN_IDLE_PROBE_COLD_BUDGET`) so both
-    /// `StateInner` lock work and filesystem stats stay O(1) bounded.
+    /// the last rescan recorded, or a registration/retry hint is already queued
+    /// in `dirty_probe_dirs`. Always probes the bounded batch (every repo's
+    /// `.git/worktrees`, main `review-runs`, hot/session worktrees, pending run
+    /// directories, plus `TEST_RUN_IDLE_PROBE_COLD_BUDGET` cold worktrees) and
+    /// merges any changed directories with pending `dirty_probe_dirs` so a
+    /// registration never suppresses same-tick discovery of a standalone run in
+    /// the current idle probe batch.
     pub(crate) fn test_run_tracked_dirs_changed(&self) -> bool {
-        let probe_batch = {
+        let (has_dirty, probe_batch) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            inner
-                .test_runs
-                .tracked_dirs
-                .next_idle_probe_batch(TEST_RUN_IDLE_PROBE_COLD_BUDGET)
+            (
+                inner.test_runs.tracked_dirs.has_dirty_probe_dirs(),
+                inner
+                    .test_runs
+                    .tracked_dirs
+                    .next_idle_probe_batch(TEST_RUN_IDLE_PROBE_COLD_BUDGET),
+            )
         };
         let changed_dirs: Vec<PathBuf> = probe_batch
             .into_iter()
@@ -2459,7 +2603,7 @@ impl AppState {
                 .extend(changed_dirs);
             return true;
         }
-        false
+        has_dirty
     }
 
     /// Starts the background rescan. It ticks every 2 s: while a run is

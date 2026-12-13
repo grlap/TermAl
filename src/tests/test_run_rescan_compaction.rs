@@ -526,6 +526,7 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
             TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(None));
             TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(None));
             TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+            TEST_HISTORY_SCAN_READY.with(|slot| *slot.borrow_mut() = None);
         }
     }
     let _guard = TestHooksGuard;
@@ -2155,4 +2156,866 @@ fn periodic_sweep_prunes_removed_worktree_separates_audit_cursor_revalidates_wor
             "duplicate run_id winner must remain deterministic when repo_sweep_cursor={cursor}"
         );
     }
+}
+
+#[test]
+fn registered_run_in_cold_linked_worktree_is_indexed_immediately_on_active_and_idle_ticks() {
+    struct ScanWindowOverrides;
+    impl Drop for ScanWindowOverrides {
+        fn drop(&mut self) {
+            TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+            TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+            TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+            TEST_HISTORY_SCAN_READY.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+
+    let fixture = RunFixture::new("rescan-cold-registered-run");
+    // Session lives in main repo workdir, NOT in any cold linked worktree.
+    let session = running_owner(&fixture, "cold-reg-owner");
+    let git_worktrees = fixture.root.join(".git").join("worktrees");
+    fs::create_dir_all(&git_worktrees).unwrap();
+
+    // Minimal cold count exceeding TEST_RUN_IDLE_PROBE_COLD_BUDGET (16) so the
+    // last cold worktree sits outside the first idle probe batch.
+    let cold_count = TEST_RUN_IDLE_PROBE_COLD_BUDGET + 2;
+    for ordinal in 0..cold_count {
+        fs::create_dir_all(git_worktrees.join(format!("wt-cold-{ordinal:02}"))).unwrap();
+    }
+    // Pre-create an empty settled review-runs directory in wt-cold-(N-2) for
+    // the coarse-mtime equal-stamp registration test below.
+    let coarse_review_dir = git_worktrees
+        .join(format!("wt-cold-{:02}", cold_count - 2))
+        .join("review-runs");
+    fs::create_dir_all(&coarse_review_dir).unwrap();
+
+    // One already-active run in wt-active keeps the scanner in fast `active` ticks.
+    let active_review_dir = git_worktrees.join("wt-active").join("review-runs");
+    fs::create_dir_all(&active_review_dir).unwrap();
+    let live_run_id = "test-live-active-peer";
+    let mut live_results = json!({
+        "runId": live_run_id,
+        "status": "running",
+        "currentStage": "tests",
+        "pid": std::process::id(),
+        "stages": []
+    });
+    live_results["updatedAt"] = json!(test_run_timestamp());
+    let live_run_dir = write_run(
+        &active_review_dir,
+        live_run_id,
+        full_request(&fixture.root, &test_run_timestamp()),
+        Some(live_results),
+    );
+
+    let _overrides = ScanWindowOverrides;
+    TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+    TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+
+    // Pin the monotonic scan clock so host scheduling pauses never trip the
+    // periodic cold sweep interval during operation-count assertions.
+    let scan_now = std::time::Instant::now();
+    let scan_with_clock = |origin: &'static str| {
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock(origin, &|| scan_now)
+    };
+
+    assert!(scan_with_clock("initial"));
+
+    let reset_counters = || {
+        TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+        TEST_RUN_DIR_STATS.with(|c| c.set(0));
+        TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    };
+    let read_counters = || {
+        (
+            TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()),
+            TEST_RUN_DIR_STATS.with(|c| c.get()),
+            TEST_RUN_FILE_STATS.with(|c| c.get()),
+        )
+    };
+    let make_owned_request = |worktree: &FsPath| {
+        let mut req = full_request(worktree, &test_run_timestamp());
+        req["owner"] = json!(session);
+        req
+    };
+
+    // 1. Active host: register a new run in a previously empty cold linked
+    // worktree (`wt-cold-(N-1)`). The very next single `active` tick must
+    // index it immediately without scanning all cold worktrees.
+    let target_cold_review_dir = git_worktrees
+        .join(format!("wt-cold-{:02}", cold_count - 1))
+        .join("review-runs");
+    fs::create_dir_all(&target_cold_review_dir).unwrap();
+    let active_reg_id = "test-cold-reg-active";
+    let active_reg_dir = write_run(
+        &target_cold_review_dir,
+        active_reg_id,
+        make_owned_request(&fixture.root),
+        Some(json!({
+            "runId": active_reg_id,
+            "status": "running",
+            "currentStage": "tests",
+            "pid": std::process::id(),
+            "updatedAt": test_run_timestamp(),
+            "stages": []
+        })),
+    );
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(active_reg_id, &active_reg_dir),
+        )
+        .expect("cold worktree registration must succeed");
+
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (dir_reads, dir_stats, _file_stats) = read_counters();
+    assert!(
+        fixture.state.test_run_entry(active_reg_id).is_some(),
+        "registered run in cold linked worktree must be indexed on the first active tick"
+    );
+    assert_eq!(fixture.summary(active_reg_id).state, TestRunState::Running);
+    assert!(
+        dir_reads <= 1,
+        "must enumerate only the registered cold review-runs dir, got {dir_reads}"
+    );
+    assert!(
+        dir_stats <= 8,
+        "must not stat all cold worktrees on active tick, got {dir_stats}"
+    );
+
+    // Terminal update on the registered cold run is observed on the next single
+    // active tick, and once cleanly terminal the cold worktree cools back down.
+    let mut reg_passed = passed_results();
+    reg_passed["runId"] = json!(active_reg_id);
+    fs::write(active_reg_dir.join("results.json"), reg_passed.to_string()).unwrap();
+    assert!(scan_with_clock("active"));
+    assert_eq!(fixture.summary(active_reg_id).state, TestRunState::Passed);
+
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (dir_reads, dir_stats, file_stats) = read_counters();
+    assert_eq!(
+        dir_reads, 0,
+        "settled terminal registered run must not keep enumerating its cold worktree"
+    );
+    assert!(
+        dir_stats <= 6,
+        "settled terminal registered run must cool down, got {dir_stats} dir stats"
+    );
+    assert!(
+        file_stats <= 4,
+        "settled terminal registered run must not re-stat its files, got {file_stats}"
+    );
+
+    // 2. Active host + settled review-runs dir whose cached mtime equals the
+    // current mtime (coarse filesystem timestamp granularity): registration
+    // invalidates the one-shot cache entry so the first active tick still
+    // enumerates and indexes the run.
+    let coarse_reg_id = "test-cold-reg-coarse";
+    let coarse_reg_dir = write_run(
+        &coarse_review_dir,
+        coarse_reg_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(coarse_reg_id);
+            res
+        }),
+    );
+    {
+        let canonical_coarse =
+            normalize_user_facing_path(&fs::canonicalize(&coarse_review_dir).unwrap());
+        let current_stamp = test_run_dir_stamp(&canonical_coarse);
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cached = inner
+            .test_runs
+            .dir_cache
+            .review_dirs
+            .get_mut(&canonical_coarse)
+            .expect("pre-created coarse review-runs dir must be cached");
+        cached.stamp = current_stamp;
+        cached.settled_when_enumerated = true;
+    }
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(coarse_reg_id, &coarse_reg_dir),
+        )
+        .expect("coarse-mtime cold registration must succeed");
+    assert!(scan_with_clock("active"));
+    assert_eq!(
+        fixture.summary(coarse_reg_id).state,
+        TestRunState::Passed,
+        "registered run must be discovered even when review-runs mtime matches the prior settled stamp"
+    );
+
+    // 3. Settled registrations retained in `test_run_registrations` must add
+    // zero recurring lock-held discovery work or directory stats on unchanged
+    // active ticks.
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_registrations
+            .contains_key(coarse_reg_id),
+        "settled registration remains retained in test_run_registrations"
+    );
+    TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.set(0));
+    TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.set(0));
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (dir_reads, dir_stats, file_stats) = read_counters();
+    let lock_ops_with_two_settled = TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get());
+    assert_eq!(
+        TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.get()),
+        0,
+        "ordinary active scan must examine zero retained registration rows for discovery"
+    );
+    assert_eq!(dir_reads, 0);
+    assert!(dir_stats <= 6, "got {dir_stats}");
+    assert!(file_stats <= 4, "got {file_stats}");
+
+    // Add a third settled registration and verify steady-state lock-held
+    // tracked-dir ops, registration discovery visits, and metadata stats stay
+    // identical.
+    let settled_extra_id = "test-cold-reg-settled-extra";
+    let settled_extra_review_dir = git_worktrees
+        .join(format!("wt-cold-{:02}", cold_count - 3))
+        .join("review-runs");
+    fs::create_dir_all(&settled_extra_review_dir).unwrap();
+    let settled_extra_dir = write_run(
+        &settled_extra_review_dir,
+        settled_extra_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(settled_extra_id);
+            res
+        }),
+    );
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(settled_extra_id, &settled_extra_dir),
+        )
+        .expect("extra settled registration must succeed");
+    assert!(scan_with_clock("active"));
+    assert_eq!(
+        fixture.summary(settled_extra_id).state,
+        TestRunState::Passed
+    );
+    TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.set(0));
+    TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.set(0));
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (dir_reads_after, dir_stats_after, file_stats_after) = read_counters();
+    let lock_ops_with_three_settled = TEST_RUN_LOCK_TRACKED_OPS.with(|c| c.get());
+    assert_eq!(
+        TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.get()),
+        0,
+        "adding a settled registration must keep registration discovery visits at zero"
+    );
+    assert_eq!(dir_reads_after, 0);
+    assert_eq!(dir_stats_after, dir_stats);
+    assert_eq!(file_stats_after, file_stats);
+    assert_eq!(
+        lock_ops_with_three_settled, lock_ops_with_two_settled,
+        "adding a settled registration must not add recurring lock-held discovery work"
+    );
+
+    // 4. Permanent `read_dir` failure while an unrelated run (`live_run_id`)
+    // remains ACTIVE: retries are bounded to `1 + TEST_RUN_REGISTERED_DIR_RETRY_LIMIT`,
+    // after which the failed directory falls back to periodic backstop discovery
+    // and stops re-enumerating or staying hot on ordinary active ticks.
+    let perm_review_dir = git_worktrees
+        .join(format!("wt-cold-{:02}", cold_count - 5))
+        .join("review-runs");
+    fs::create_dir_all(&perm_review_dir).unwrap();
+    let canonical_perm_review_dir: PathBuf =
+        normalize_user_facing_path(&fs::canonicalize(&perm_review_dir).unwrap())
+            .components()
+            .collect();
+    let perm_reg_id = "test-cold-reg-bounded-retry";
+    let perm_reg_dir = write_run(
+        &perm_review_dir,
+        perm_reg_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(perm_reg_id);
+            res
+        }),
+    );
+    fixture
+        .state
+        .register_test_run(&session, registration_request(perm_reg_id, &perm_reg_dir))
+        .expect("bounded retry registration must succeed");
+
+    TEST_RUN_READ_DIR_FAILURE_PATH
+        .with(|slot| *slot.borrow_mut() = Some(canonical_perm_review_dir.clone()));
+    for attempt in 0..=TEST_RUN_REGISTERED_DIR_RETRY_LIMIT {
+        reset_counters();
+        assert!(scan_with_clock("active"));
+        let (attempt_reads, _, _) = read_counters();
+        assert_eq!(
+            attempt_reads, 1,
+            "active retry attempt {attempt} within budget should attempt enumeration"
+        );
+    }
+    // Subsequent ordinary active ticks with the unrelated run still active must
+    // NOT enumerate or hot-stat the exhausted failed directory.
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (post_exhaust_reads, post_exhaust_stats, _) = read_counters();
+    assert_eq!(
+        post_exhaust_reads, 0,
+        "exhausted failed registered directory must stop enumerating on ordinary active ticks"
+    );
+    assert!(
+        post_exhaust_stats <= 6,
+        "exhausted failed registered directory must cool out of hot tracking, got {post_exhaust_stats}"
+    );
+    TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+
+    // 5. Idle host (`active == false`): finish the active peer, confirm the
+    // exhausted failed dir does NOT re-arm idle probes, then reset the idle
+    // cold probe cursor to 0, start a standalone unregistered run in
+    // `wt-cold-00` (within the first idle probe batch) AND register a running
+    // run in `wt-cold-(N-1)` (past the cold probe budget) before the same idle
+    // tick. The single idle tick must discover BOTH without a full repo scan.
+    let mut live_passed = passed_results();
+    live_passed["runId"] = json!(live_run_id);
+    fs::write(live_run_dir.join("results.json"), live_passed.to_string()).unwrap();
+    assert!(!scan_with_clock("active"));
+    assert!(
+        !fixture.state.test_run_tracked_dirs_changed(),
+        "exhausted failed registered directory must not trigger idle probes"
+    );
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .tracked_dirs
+        .cold_cursor = 0;
+
+    let standalone_review_dir = git_worktrees.join("wt-cold-00").join("review-runs");
+    fs::create_dir_all(&standalone_review_dir).unwrap();
+    let standalone_id = "test-cold-standalone-same-tick";
+    let _standalone_dir = write_run(
+        &standalone_review_dir,
+        standalone_id,
+        full_request(&fixture.root, &test_run_timestamp()),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(standalone_id);
+            res
+        }),
+    );
+
+    let idle_reg_id = "test-cold-reg-idle";
+    let idle_reg_dir = write_run(
+        &target_cold_review_dir,
+        idle_reg_id,
+        make_owned_request(&fixture.root),
+        Some(json!({
+            "runId": idle_reg_id,
+            "status": "running",
+            "currentStage": "tests",
+            "pid": std::process::id(),
+            "updatedAt": test_run_timestamp(),
+            "stages": []
+        })),
+    );
+    fixture
+        .state
+        .register_test_run(&session, registration_request(idle_reg_id, &idle_reg_dir))
+        .expect("idle cold registration must succeed");
+
+    assert!(
+        fixture.state.test_run_tracked_dirs_changed(),
+        "idle probe must notice both the registered cold dir and the standalone cold dir in the probe batch"
+    );
+    reset_counters();
+    assert!(scan_with_clock("directory-change"));
+    let (dir_reads, dir_stats, _file_stats) = read_counters();
+    assert_eq!(
+        fixture.summary(idle_reg_id).state,
+        TestRunState::Running,
+        "idle directory-change rescan must immediately index the registered cold run"
+    );
+    assert_eq!(
+        fixture.summary(standalone_id).state,
+        TestRunState::Passed,
+        "registration hint must not suppress same-tick discovery of a standalone run in the idle probe batch"
+    );
+    assert!(
+        dir_reads <= 2,
+        "idle discovery must only enumerate the registered dir and changed probe dir, got {dir_reads}"
+    );
+    assert!(
+        dir_stats <= 10,
+        "idle discovery must not fall back to a full repo scan, got {dir_stats}"
+    );
+
+    // Finish the idle registered run so the host returns to idle for retry checks.
+    let mut idle_passed = passed_results();
+    idle_passed["runId"] = json!(idle_reg_id);
+    fs::write(idle_reg_dir.join("results.json"), idle_passed.to_string()).unwrap();
+    assert!(!scan_with_clock("active"));
+
+    // 6. Transient `read_dir` failure on an idle registered cold worktree: the
+    // failed scan records the directory's mtime, but must retain a bounded
+    // idle retry so the next idle tick discovers the run even with unchanged
+    // directory mtime once `read_dir` succeeds.
+    let retry_review_dir = git_worktrees
+        .join(format!("wt-cold-{:02}", cold_count - 4))
+        .join("review-runs");
+    fs::create_dir_all(&retry_review_dir).unwrap();
+    let canonical_retry_review_dir: PathBuf =
+        normalize_user_facing_path(&fs::canonicalize(&retry_review_dir).unwrap())
+            .components()
+            .collect();
+    let retry_reg_id = "test-cold-reg-transient-retry";
+    let retry_reg_dir = write_run(
+        &retry_review_dir,
+        retry_reg_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(retry_reg_id);
+            res
+        }),
+    );
+    fixture
+        .state
+        .register_test_run(&session, registration_request(retry_reg_id, &retry_reg_dir))
+        .expect("retry cold registration must succeed");
+
+    TEST_RUN_READ_DIR_FAILURE_PATH
+        .with(|slot| *slot.borrow_mut() = Some(canonical_retry_review_dir));
+    assert!(fixture.state.test_run_tracked_dirs_changed());
+    assert!(!scan_with_clock("directory-change"));
+    assert!(
+        fixture.state.test_run_entry(retry_reg_id).is_none(),
+        "failed read_dir must leave the run unindexed on the failed pass"
+    );
+
+    // Clear the transient read_dir fault without changing directory mtime;
+    // the very next idle tick must still wake and index the registered run.
+    TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+    assert!(
+        fixture.state.test_run_tracked_dirs_changed(),
+        "bounded retry must re-arm idle probe after a transient registered read_dir failure"
+    );
+    assert!(!scan_with_clock("directory-change"));
+    assert_eq!(
+        fixture.summary(retry_reg_id).state,
+        TestRunState::Passed,
+        "registered run must be indexed on the next idle tick with unchanged mtime"
+    );
+
+    // 7. Transient `.git/worktrees` `read_dir` failure for a newly added linked
+    // worktree admin dir before it reaches `dir_cache.worktrees`: the failed
+    // pass records `.git/worktrees`'s new mtime and misses the run, and
+    // `failed_worktree_roots` re-arms the next idle probe and scan without any
+    // mtime change.
+    let brand_new_review_dir = git_worktrees.join("wt-brand-new-retry").join("review-runs");
+    fs::create_dir_all(&brand_new_review_dir).unwrap();
+    let canonical_worktrees_dir: PathBuf =
+        normalize_user_facing_path(&fs::canonicalize(&git_worktrees).unwrap())
+            .components()
+            .collect();
+    let wt_retry_reg_id = "test-cold-reg-worktrees-retry";
+    let wt_retry_reg_dir = write_run(
+        &brand_new_review_dir,
+        wt_retry_reg_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(wt_retry_reg_id);
+            res
+        }),
+    );
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(wt_retry_reg_id, &wt_retry_reg_dir),
+        )
+        .expect("new worktree registration must succeed");
+
+    TEST_RUN_READ_DIR_FAILURE_PATH
+        .with(|slot| *slot.borrow_mut() = Some(canonical_worktrees_dir.clone()));
+    assert!(fixture.state.test_run_tracked_dirs_changed());
+    assert!(!scan_with_clock("directory-change"));
+    assert!(
+        fixture.state.test_run_entry(wt_retry_reg_id).is_none(),
+        "failed .git/worktrees read_dir must leave the brand-new worktree run unindexed on the failed pass"
+    );
+
+    TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+    assert!(
+        fixture.state.test_run_tracked_dirs_changed(),
+        "failed_worktree_roots must re-arm idle probe without an mtime change"
+    );
+    assert!(!scan_with_clock("directory-change"));
+    assert_eq!(
+        fixture.summary(wt_retry_reg_id).state,
+        TestRunState::Passed,
+        "brand-new linked worktree run must be indexed on the next idle tick after .git/worktrees recovers"
+    );
+
+    // 8. Persistent `.git/worktrees` `read_dir` failure for a newly registered
+    // linked worktree while a peer run remains ACTIVE — cover BOTH the
+    // changed-stamp path (normal worktree creation changes `.git/worktrees`
+    // mtime) AND the equal-stamp path. After the bounded retry budget expires,
+    // ordinary active ticks must reuse known entries without re-enumerating
+    // `.git/worktrees` or walking all worktrees, while a periodic sweep still
+    // recovers once the fault clears.
+    let peer_run_id = "test-live-peer-parent-exhaust";
+    let _peer_run_dir = write_run(
+        &active_review_dir,
+        peer_run_id,
+        full_request(&fixture.root, &test_run_timestamp()),
+        Some(json!({
+            "runId": peer_run_id,
+            "status": "running",
+            "currentStage": "tests",
+            "pid": std::process::id(),
+            "updatedAt": test_run_timestamp(),
+            "stages": []
+        })),
+    );
+    assert!(scan_with_clock("direct"));
+
+    // 8a. Changed-stamp variant: `.git/worktrees` mtime differs from the last
+    // successful cached listing stamp.
+    let perm_parent_changed_review_dir = git_worktrees
+        .join("wt-perm-parent-changed")
+        .join("review-runs");
+    fs::create_dir_all(&perm_parent_changed_review_dir).unwrap();
+    let perm_parent_changed_id = "test-cold-reg-perm-parent-changed";
+    let perm_parent_changed_dir = write_run(
+        &perm_parent_changed_review_dir,
+        perm_parent_changed_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(perm_parent_changed_id);
+            res
+        }),
+    );
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cached_wt = inner
+            .test_runs
+            .dir_cache
+            .worktrees
+            .get_mut(&canonical_worktrees_dir)
+            .expect(".git/worktrees must be cached");
+        cached_wt.stamp = Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+        cached_wt.settled_when_enumerated = true;
+    }
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(perm_parent_changed_id, &perm_parent_changed_dir),
+        )
+        .expect("changed-stamp worktree registration must succeed");
+
+    TEST_RUN_READ_DIR_FAILURE_PATH
+        .with(|slot| *slot.borrow_mut() = Some(canonical_worktrees_dir.clone()));
+    for _ in 0..=TEST_RUN_REGISTERED_DIR_RETRY_LIMIT {
+        assert!(scan_with_clock("active"));
+    }
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (post_changed_reads, post_changed_stats, _) = read_counters();
+    assert_eq!(
+        post_changed_reads, 0,
+        "after changed-stamp parent retry exhaustion, ordinary active ticks must not re-enumerate .git/worktrees"
+    );
+    assert!(
+        post_changed_stats <= 6,
+        "after changed-stamp parent retry exhaustion, ordinary active ticks must not fall back to full repository walks, got {post_changed_stats}"
+    );
+    // Registering a run in an already-known cached sibling worktree while
+    // `.git/worktrees` remains unreadable must index the sibling immediately
+    // WITHOUT defeating parent backoff on subsequent ordinary active ticks.
+    let sibling_review_dir = git_worktrees.join("wt-cold-01").join("review-runs");
+    fs::create_dir_all(&sibling_review_dir).unwrap();
+    let sibling_reg_id = "test-cold-reg-known-sibling-under-backoff";
+    let sibling_reg_dir = write_run(
+        &sibling_review_dir,
+        sibling_reg_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(sibling_reg_id);
+            res
+        }),
+    );
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(sibling_reg_id, &sibling_reg_dir),
+        )
+        .expect("known-sibling registration under parent backoff must succeed");
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (sibling_reads, sibling_stats, _) = read_counters();
+    assert_eq!(
+        fixture.summary(sibling_reg_id).state,
+        TestRunState::Passed,
+        "known-sibling registration must be indexed immediately while parent backoff is active"
+    );
+    assert!(
+        sibling_reads <= 1,
+        "known-sibling hint must only enumerate its own review-runs dir, not .git/worktrees, got {sibling_reads}"
+    );
+    assert!(
+        sibling_stats <= 8,
+        "known-sibling tick must stay bounded under parent backoff, got {sibling_stats}"
+    );
+    reset_counters();
+    assert!(scan_with_clock("active"));
+    let (after_sibling_reads, after_sibling_stats, _) = read_counters();
+    assert_eq!(
+        after_sibling_reads, 0,
+        "known-sibling registration must preserve parent backoff on subsequent ordinary active ticks"
+    );
+    assert!(
+        after_sibling_stats <= 6,
+        "subsequent ordinary active ticks after known-sibling registration must stay bounded, got {after_sibling_stats}"
+    );
+    // Normal 10 s periodic discovery backstop alone (well before the 60 s
+    // compacted-audit interval) retries `.git/worktrees` and recovers once the
+    // fault clears without any mtime change.
+    TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+    let periodic_now = scan_now + Duration::from_secs(11);
+    assert!(
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| periodic_now)
+    );
+    assert_eq!(
+        fixture.summary(perm_parent_changed_id).state,
+        TestRunState::Passed,
+        "normal discovery backstop must retry .git/worktrees and discover the run after exhaustion once readable"
+    );
+
+    // 8b. Equal-stamp variant: `.git/worktrees` mtime equals the last
+    // successful settled listing stamp.
+    let perm_parent_review_dir = git_worktrees
+        .join("wt-perm-parent-fail")
+        .join("review-runs");
+    fs::create_dir_all(&perm_parent_review_dir).unwrap();
+    let perm_parent_reg_id = "test-cold-reg-perm-parent-fail";
+    let perm_parent_reg_dir = write_run(
+        &perm_parent_review_dir,
+        perm_parent_reg_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(perm_parent_reg_id);
+            res
+        }),
+    );
+    {
+        let current_wt_stamp = test_run_dir_stamp(&canonical_worktrees_dir);
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cached_wt = inner
+            .test_runs
+            .dir_cache
+            .worktrees
+            .get_mut(&canonical_worktrees_dir)
+            .expect(".git/worktrees must be cached");
+        cached_wt.stamp = current_wt_stamp;
+        cached_wt.settled_when_enumerated = true;
+    }
+    fixture
+        .state
+        .register_test_run(
+            &session,
+            registration_request(perm_parent_reg_id, &perm_parent_reg_dir),
+        )
+        .expect("new worktree registration must succeed");
+
+    // Prepare an overlapping known-sibling registration (`wt-cold-02`) to land
+    // via `TEST_HISTORY_SCAN_READY` after `dirty_probe_dirs` is drained on the
+    // final retry attempt of `perm_parent_reg_id`.
+    let overlap_sibling_review_dir = git_worktrees.join("wt-cold-02").join("review-runs");
+    fs::create_dir_all(&overlap_sibling_review_dir).unwrap();
+    let overlap_sibling_id = "test-cold-reg-overlap-known-sibling";
+    let overlap_sibling_dir = write_run(
+        &overlap_sibling_review_dir,
+        overlap_sibling_id,
+        make_owned_request(&fixture.root),
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(overlap_sibling_id);
+            res
+        }),
+    );
+
+    TEST_RUN_READ_DIR_FAILURE_PATH
+        .with(|slot| *slot.borrow_mut() = Some(canonical_worktrees_dir.clone()));
+    for attempt in 0..=TEST_RUN_REGISTERED_DIR_RETRY_LIMIT {
+        if attempt == TEST_RUN_REGISTERED_DIR_RETRY_LIMIT {
+            let state_clone = fixture.state.clone();
+            let session_clone = session.clone();
+            let dir_clone = overlap_sibling_dir.clone();
+            TEST_HISTORY_SCAN_READY.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    state_clone
+                        .register_test_run(
+                            &session_clone,
+                            registration_request(overlap_sibling_id, &dir_clone),
+                        )
+                        .expect("overlapping known-sibling registration must succeed");
+                }));
+            });
+        }
+        assert!(
+            fixture
+                .state
+                .refresh_test_runs_from_with_clock("active", &|| periodic_now)
+        );
+    }
+    // Next active tick discovers the overlapping known sibling immediately
+    // without re-enumerating `.git/worktrees`.
+    reset_counters();
+    assert!(
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| periodic_now)
+    );
+    let (overlap_reads, overlap_stats, _) = read_counters();
+    assert_eq!(
+        fixture.summary(overlap_sibling_id).state,
+        TestRunState::Passed,
+        "overlapping known-sibling registration must be indexed immediately"
+    );
+    assert!(
+        overlap_reads <= 1,
+        "overlapping known-sibling tick must only enumerate its own review-runs dir, not .git/worktrees, got {overlap_reads}"
+    );
+    assert!(
+        overlap_stats <= 8,
+        "overlapping known-sibling tick must stay bounded under parent backoff, got {overlap_stats}"
+    );
+    // Subsequent ordinary active tick keeps parent backoff intact (0 reads).
+    reset_counters();
+    assert!(
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| periodic_now)
+    );
+    let (post_parent_reads, post_parent_stats, _) = read_counters();
+    assert_eq!(
+        post_parent_reads, 0,
+        "after equal-stamp parent retry exhaustion with overlapping known sibling, ordinary active ticks must not re-enumerate .git/worktrees"
+    );
+    assert!(
+        post_parent_stats <= 6,
+        "after equal-stamp parent retry exhaustion with overlapping known sibling, ordinary active ticks must not fall back to full repository walks, got {post_parent_stats}"
+    );
+    TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+
+    // 9. Persisted registration startup retry seed: if a registration restored
+    // before the first (`initial`) scan hits a transient `read_dir` failure on
+    // its `review-runs` directory during `"initial"`, the startup seed must
+    // re-arm the next ordinary idle tick to discover it with unchanged mtime.
+    let boot_fixture = RunFixture::new("rescan-startup-seed-retry");
+    let boot_session = running_owner(&boot_fixture, "startup-seed-owner");
+    let boot_review_dir = boot_fixture
+        .root
+        .join(".git")
+        .join("worktrees")
+        .join("wt-boot-retry")
+        .join("review-runs");
+    fs::create_dir_all(&boot_review_dir).unwrap();
+    let canonical_boot_review_dir: PathBuf =
+        normalize_user_facing_path(&fs::canonicalize(&boot_review_dir).unwrap())
+            .components()
+            .collect();
+    let boot_reg_id = "test-boot-restored-retry";
+    let mut boot_req = full_request(&boot_fixture.root, &test_run_timestamp());
+    boot_req["owner"] = json!(boot_session);
+    let boot_reg_dir = write_run(
+        &boot_review_dir,
+        boot_reg_id,
+        boot_req,
+        Some({
+            let mut res = passed_results();
+            res["runId"] = json!(boot_reg_id);
+            res
+        }),
+    );
+    boot_fixture
+        .state
+        .register_test_run(
+            &boot_session,
+            registration_request(boot_reg_id, &boot_reg_dir),
+        )
+        .expect("persisted boot registration must succeed");
+    // Simulate a fresh restart where `test_run_registrations` was loaded from
+    // SQLite before the first scan (`scanned_once == false`) with empty
+    // process-local tracked-dir hints.
+    {
+        let mut inner = boot_fixture.state.inner.lock().unwrap();
+        inner.test_runs.scanned_once = false;
+        inner.test_runs.tracked_dirs = TestRunTrackedDirs::default();
+    }
+    let boot_now = std::time::Instant::now();
+    TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.set(0));
+    TEST_RUN_READ_DIR_FAILURE_PATH
+        .with(|slot| *slot.borrow_mut() = Some(canonical_boot_review_dir));
+    assert!(
+        !boot_fixture
+            .state
+            .refresh_test_runs_from_with_clock("initial", &|| boot_now)
+    );
+    assert_eq!(
+        TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.get()),
+        1,
+        "startup seed must visit persisted registrations exactly once on the initial scan"
+    );
+    assert!(
+        boot_fixture.state.test_run_entry(boot_reg_id).is_none(),
+        "initial scan with transient read_dir fault must leave the restored run unindexed"
+    );
+    TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
+    assert!(
+        boot_fixture.state.test_run_tracked_dirs_changed(),
+        "startup retry seed must re-arm the next ordinary idle tick without an mtime change"
+    );
+    TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.set(0));
+    assert!(
+        !boot_fixture
+            .state
+            .refresh_test_runs_from_with_clock("directory-change", &|| boot_now)
+    );
+    assert_eq!(
+        TEST_RUN_REGISTRATION_DISCOVERY_VISITS.with(|c| c.get()),
+        0,
+        "post-initial scans must not re-walk retained registrations for discovery"
+    );
+    assert_eq!(
+        boot_fixture.summary(boot_reg_id).state,
+        TestRunState::Passed,
+        "restored persisted registration must be indexed on the next ordinary idle tick after transient fault clears"
+    );
 }

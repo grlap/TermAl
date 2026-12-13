@@ -24,6 +24,7 @@ use crate::federation::registry::FederationHostIdentity;
 use crate::mailbox_relay::mailbox_relay_uuid;
 use crate::mailbox_test_request::{TestRunCausalRequest, mailbox_test_message_selector_valid};
 use crate::output::encoding::Json;
+use crate::paths::normalize_user_facing_path;
 use crate::persist::{
     PersistCommitUnverified, SQLITE_BUSY_TIMEOUT,
     open_sqlite_state_read_connection_with_busy_timeout,
@@ -1457,6 +1458,13 @@ impl AppState {
                 inner
                     .test_run_registrations
                     .insert(request.run_id.clone(), registration.clone());
+                if let Some(review_dir) = run_directory.parent() {
+                    inner.test_runs.tracked_dirs.note_registered_review_dir(
+                        normalize_user_facing_path(review_dir)
+                            .components()
+                            .collect(),
+                    );
+                }
                 registration
             };
             if let Some(replay) = typed_replay.as_ref()
@@ -1616,6 +1624,13 @@ impl AppState {
                 ));
             }
             inner.test_runs.registered.insert(request.run_id.clone());
+            if let Some(review_dir) = run_directory.parent() {
+                inner.test_runs.tracked_dirs.note_registered_review_dir(
+                    normalize_user_facing_path(review_dir)
+                        .components()
+                        .collect(),
+                );
+            }
             inner
                 .test_runs
                 .registration_failures
