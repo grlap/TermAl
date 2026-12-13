@@ -1,0 +1,35 @@
+{
+  "id": "01a26800-5132-7b91-89f3-48937e75fe7a",
+  "external_ref": null,
+  "title": "Continue Windows B TermAl cleanup outside the historical runner sweep",
+  "outcome": "Check remaining local TermAl disk usage and remove exact retired artifacts outside the historical .tmp/j sweep already held by another session.",
+  "acceptance": [
+    "Each removed path is inside the TermAl checkout, its associated work is closed, its required run disposition is terminal, and preflight protects active use, links, source and unique evidence.",
+    "The cleanup record identifies removed paths, measured bytes, free-space readings and concrete reasons to retain the largest checked candidates."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "cleanup",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Windows B follow-up removed four verified retired directories outside the separate .tmp/j sweep. Paired readings measured 8.69 GiB reclaimed and the final read showed 72.50 GiB free. Both acceptance criteria independently passed.",
+    "completed_at": "2026-12-12T02:11:47.835727300Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

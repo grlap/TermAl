@@ -1,0 +1,25 @@
+{
+  "id": "01a26908-4f38-7e90-a293-b3f990dedb4d",
+  "external_ref": null,
+  "title": "Preserve registration-pending response when worker-exit readback errors at the deadline",
+  "outcome": "An exact existing-admission recovery read that returns an error after the existing durability deadline produces the standard TestRunRegistration pending envelope, allowing the launcher to retry the identical request.",
+  "acceptance": [
+    "With worker-exit recovery and a controlled durability clock, a readback error at the expired deadline returns the existing registration-pending envelope with the original run, request digest and owner, and no acknowledgement.",
+    "A readback error with budget remaining remains diagnostic and withholds ACK. Exact identity and the original deadline are unchanged. Deterministic coverage uses explicit synchronization and the controlled clock."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

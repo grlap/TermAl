@@ -1,0 +1,29 @@
+{
+  "id": "01a224c5-fb49-7fd3-8d06-b656258e025d",
+  "external_ref": null,
+  "title": "Distinguish inherited Gemini effort from an explicit Provider default reset in the session picker",
+  "outcome": "A Gemini session with no explicit effort shows its inherited state accurately. Selecting the provider-default reset remains an intentional choice, even when the runtime advertises Auto.",
+  "acceptance": [
+    "An untouched Gemini session displays inherited effort behavior separately from a selected explicit Provider default reset.",
+    "Choosing the explicit provider-default reset preserves its existing behavior. A focused UI behavior check covers inherited and explicit reset states."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "review-low",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

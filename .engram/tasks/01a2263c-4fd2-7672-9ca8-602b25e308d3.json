@@ -1,0 +1,28 @@
+{
+  "id": "01a2263c-4fd2-7672-9ca8-602b25e308d3",
+  "external_ref": null,
+  "title": "Shorten Gemini’s first-prompt wait when the model offers no reasoning options",
+  "outcome": "A model-only Gemini session sends its first prompt promptly after setup and Stop remains responsive during reasoning discovery.",
+  "acceptance": [
+    "A controlled-clock ACP test covers a new and a resumed model-only session with a configured effort. Both send the first prompt before the 30-second setup deadline.",
+    "A Stop during reasoning discovery can interrupt the wait. Later scoped catalog notifications still update the available reasoning options."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "latency"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

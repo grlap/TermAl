@@ -1,0 +1,28 @@
+{
+  "id": "01a22628-8cb3-7470-99cb-4fd1c5a45f64",
+  "external_ref": null,
+  "title": "Keep a live Gemini session usable after a provider rejects a prompt configuration change",
+  "outcome": "A model or effort configuration refusal on an established Gemini ACP conversation reports the configuration error and lets the user select a supported value on the same runtime.",
+  "acceptance": [
+    "A behavioral fixture rejects a model setter on a live conversation, verifies no prompt is sent for that attempt, and sends successfully after the user selects an accepted option on the same runtime.",
+    "Actual transport loss continues to take the runtime-exit path."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "acp",
+    "gemini"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

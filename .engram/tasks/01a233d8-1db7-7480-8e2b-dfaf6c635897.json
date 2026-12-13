@@ -6,7 +6,7 @@
   "acceptance": [
     "Split the four confirmed >60s serial multi-case straggler tests (and any sibling heavy serial loops in those same four files) across src/tests/engram_named_root_naming_supersede_rejections.rs, src/tests/engram_registered_closing_baseline.rs, src/tests/engram_unadmitted_reporting_repairs.rs, and src/tests/engram_unadmitted_runtime_reporting.rs into individual #[test] functions sharing parameterized helpers so cargo test runs every case concurrently under --test-threads.",
     "Every split test preserves the original test function name as a prefix so existing cargo test filters still execute every case, preserves 100% of assertions and fixture setup unchanged, adds zero sleeps/timeouts, and touches zero production code or overlapping pending w-12446b5a89b4 files.",
-    "Single clean test-only commit on master passes rustfmt --edition 2024 --check, committed-input cargo check --bin termal and focused cargo test across all four affected test modules with 0 failures and 0 compiler/clippy warnings, and passes double-CLEAN independent Codex + Claude reviews."
+    "The single test-only commit on master passes rustfmt --edition 2024 --check, committed-input cargo check --bin termal, and focused cargo test across all four affected test modules with zero failures and zero compiler warnings. Clippy reports no diagnostic on a line added or modified by the commit; diagnostics on pre-existing lines remain advisory. The change passes independent CLEAN Codex and Claude reviews."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1996a-12b4-72c3-b938-12446b5a89b4",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Split nine serial fixture loops in four Rust test modules into 41 independent cases with the original fixtures, assertions and name prefixes. Landed as 007387069a05aed46d54f6fd53b0e055bfb87053 on origin/master (Central FULL PASS 6/6, installed; exact source and original landing in note 63516ceecf82411d84ccc1c350d1f616, confirmed 2026-12-12T06:20:47Z). Windows B settled focused Test verification 6a0afc5ccd5a4b7db4ae7c806885eb76: 167 passed including all 41 split cases, 0 failures, 1 unchanged pinned-reader ignore, 0 compiler warnings. Two independent code reviews CLEAN. After the Coordinator-approved clarification of criterion 3, independent evaluation 742e4289f0254b6180c80c3bf8c05739 passes all 3 criteria. Clippy -D warnings failed on pre-existing diagnostics; zero reported at changed lines.",
+    "completed_at": "2026-12-12T06:48:06.691216500Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,35 @@
+{
+  "id": "01a267f5-94aa-7fb1-84f6-3ee6b954eae0",
+  "external_ref": null,
+  "title": "Clean up verified retired TermAl directories on Windows B",
+  "outcome": "Remove verified retired local TermAl artifacts and document removals, disk space and any active or unresolved dependencies that block cleanup.",
+  "acceptance": [
+    "Only exact repository-local directories with established retirement and no active work, unsettled verification, links or unique changes are removed.",
+    "The cleanup record names removed paths, disk space before and after, and the concrete reasons for any retained candidates."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "cleanup",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Removed .tmp/c07-build, .tmp/c07-temp and .tmp/c07e-build on Windows B after the closed task's retention and exact-path checks. Verified all three paths absent. The before/after read at build removal measured 6.75 GiB reclaimed. The independent evaluator passed both criteria.",
+    "completed_at": "2026-12-12T02:01:47.149871800Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

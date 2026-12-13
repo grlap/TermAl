@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "winb-test-resource-reporting",
+    "revision_id": "d13be30227d8434eb7b7fa8e9974ec71",
+    "previous": null,
+    "body_sha256": "21e6c2ed9d96504bc1bbb82356c222fcea9672351549ec576a2a3fde0128f912",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-11-29T17:33:29.202830700Z"
+    }
+  },
+  "body": "For TermAl test runs on Windows B, check free disk space and FreeVirtualMemory at launch. Include other running work and reviewers when assessing available memory. Use memory and disk counters without enumerating or terminating processes.\n\nSend START and END to the assigned coordinator or owner through their native TermAl session. Record FreeVirtualMemory and committed bytes at both points. Include stage durations when investigating a slowdown. The Windows B project coordinators share actual starts and outcomes to avoid duplicate runs. These reports do not gate launch."
+}

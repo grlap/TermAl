@@ -41,12 +41,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered exact durable typed test-run registration acknowledgement at 8578d39e7bae9711b5a80fc8db88c792b52f621c on origin/master. One final publication acquisition checks original identity after the required writes. Existing authority, pending budgets and failure diagnostics preserved; identical overlap safely resolves the same admission. Final Central FULL passed, release binary was installed, and the independent WinB evaluation passed all four criteria on the landed source.",
+    "completed_at": "2026-12-12T08:48:26.674175400Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

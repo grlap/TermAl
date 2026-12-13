@@ -1,0 +1,25 @@
+{
+  "id": "01a22941-88d1-7e52-8c6f-fb7242a5dcfd",
+  "external_ref": "Central TermAl w-8176f9cd261d",
+  "title": "Windows B: pomiary i usprawnienie małych zestawów testów TermAl",
+  "outcome": "Windows B: pomiary i usprawnienie małych zestawów testów TermAl",
+  "acceptance": [
+    "Odzyskano istniejące uruchomienia i porównano każdą z trzech partii z bazą bez duplikowania przebiegów; zapisano wyniki, czasy, logi i oszczędności.",
+    "Raport zbiorczy przekazano Termal::Tests i Gregowi przez uzgodniony kanał, a dalsze poprawki i potrzebne dowody ustalono."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

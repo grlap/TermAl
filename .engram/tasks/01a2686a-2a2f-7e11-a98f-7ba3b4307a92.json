@@ -1,0 +1,35 @@
+{
+  "id": "01a2686a-2a2f-7e11-a98f-7ba3b4307a92",
+  "external_ref": null,
+  "title": "WinB: account for full TermAl checkout footprint and clean obsolete local branches and closed-task artifacts",
+  "outcome": "Greg's local follow-up after the bounded .tmp/j sweep: measure the reported 520 GB, identify dominant build artifacts outside .tmp/j and clean verified old task materials, including local refs and .evidence; respect existing holds and working copies.",
+  "acceptance": [
+    "Report measured checkout components, exact verified removals or retention reasons for the candidates inspected, and observed free space."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "cleanup",
+    "disk",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Measured 520.29 GB before cleanup. Removed 21 verified directories totalling 103,942,652,238 logical bytes and one integrated local branch. Post-cleanup scan 418,635,136,193 bytes; C: 211,637,432,320 bytes free. Retained sources, original run artifacts, diagnostic binaries and targets awaiting exact settlement/custody; per-target inventory recorded. No tracked product edits.",
+    "completed_at": "2026-12-12T04:16:13.527015500Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

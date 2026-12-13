@@ -1,0 +1,32 @@
+{
+  "id": "01a2699a-9782-7982-9f9c-24134e413b55",
+  "external_ref": null,
+  "title": "A passing causal FULL has no provider observation or native completion on Windows B",
+  "outcome": "Explain and correct why a supported, correctly addressed and captured full committed-input launch can pass on its exact input and still lose the provider observation required for native completion and causal admission.",
+  "acceptance": [
+    "Use the original host evidence to identify where provider observation or locator association was lost for the reported FULL, and record the actual launcher form and event boundary.",
+    "A behavior regression for the supported full launcher form with a retained typed causal request preserves the original provider observation and its terminal native completion without fabricating or backfilling an association.",
+    "With a valid captured request and exact source boundaries, the requester can observe settlement or an exact refusal for the original completed run."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "causal-full",
+    "check-credit",
+    "coordination",
+    "host-recording",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

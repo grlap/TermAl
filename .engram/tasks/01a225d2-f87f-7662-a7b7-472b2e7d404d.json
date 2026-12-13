@@ -1,0 +1,26 @@
+{
+  "id": "01a225d2-f87f-7662-a7b7-472b2e7d404d",
+  "external_ref": null,
+  "title": "Move Gemini-specific lifecycle policy from shared ACP dispatch into the Gemini adapter",
+  "outcome": "Move Gemini-specific lifecycle policy from shared ACP dispatch into the Gemini adapter",
+  "acceptance": [
+    "Shared ACP dispatch delegates Gemini discovery, refresh publication and durable prompt admission to the Gemini adapter while existing protocol behavior and non-Gemini dispatch are preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "gemini"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

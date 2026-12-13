@@ -1,0 +1,26 @@
+{
+  "id": "01a225d2-f84b-7572-ac03-8e5279787c77",
+  "external_ref": null,
+  "title": "Show advertised Gemini reasoning effort default as available in the session picker and Preferences",
+  "outcome": "Show advertised Gemini reasoning effort default as available in the session picker and Preferences",
+  "acceptance": [
+    "When the catalog advertises default and that effort is saved, both controls show its available selection and preserve the chosen effort on save."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

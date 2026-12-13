@@ -1,0 +1,37 @@
+{
+  "id": "01a224d3-70fd-77d2-9b94-639c3ff86f90",
+  "external_ref": null,
+  "title": "Observe a registered focused Node run through a multiline native Codex launch",
+  "outcome": "In a fresh WinB claimed and named checkout, one typed committed-input Node-only focused launch yields attributable outer command, host registration and terminal/verification/observation evidence for the existing focused launcher issue.",
+  "acceptance": [
+    "Run at most one admitted disposable probe on the recorded WinB runtime binary and exact clean commit via original native Codex command shape.",
+    "Preserve and report the original observed outer command, request, registration, terminal result and native verification disposition, including any absence of a carrying observation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "codex",
+    "probe",
+    "test-runs",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Completed the single original WinB Node witness. The exact command, typed request, registration, PASS result, and received verification with missing host provider association are preserved. Independent acceptance passed both criteria.",
+    "completed_at": "2026-11-29T02:07:52.892356900Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

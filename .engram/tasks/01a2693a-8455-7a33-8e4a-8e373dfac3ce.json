@@ -1,0 +1,32 @@
+{
+  "id": "01a2693a-8455-7a33-8e4a-8e373dfac3ce",
+  "external_ref": null,
+  "title": "Make mixed-repository worktree pruning test independent of directory mtime changes",
+  "outcome": "The mixed-repository regression deterministically covers a full scan of the changed repository while preserving unvisited worktrees in the other repository, leaving equal-stamp removal to the existing periodic backstop coverage.",
+  "acceptance": [
+    "The mixed-repository fixture explicitly makes repository A's worktrees membership scan differ from its cached state or explicitly requests that repository's scan without forcing repository B to full-scan. It proves that the removed worktree and resolved pending run are pruned, and that the untouched cold worktree in repository B remains tracked.",
+    "Existing deterministic coverage for equal directory stamps on the backstop continues to assert removal. The mixed case no longer depends on wall-clock or filesystem mtime advancement and has no sleeps."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Made mixed-repository worktree pruning deterministic. The controlled clock and explicit cache mismatch prove full scanning and pruning in A, resolution of the pending run, and retention of the untouched cold worktree in B. Existing equal-stamp periodic backstop passes. Landed 7c1fea8a and installed on Central.",
+    "completed_at": "2026-12-12T09:42:34.887245100Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

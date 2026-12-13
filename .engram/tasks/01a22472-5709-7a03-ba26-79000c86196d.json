@@ -1,0 +1,30 @@
+{
+  "id": "01a22472-5709-7a03-ba26-79000c86196d",
+  "external_ref": null,
+  "title": "Native mailbox directory and authenticated relay disagreed on the host for session-12325",
+  "outcome": "A listed exact native mailbox route agrees with the authenticated destination identity. If a route has gone stale or the recipient has moved, the system identifies the mismatch through supported reads and preserves existing send intent and authorization boundaries.",
+  "acceptance": [
+    "Reconcile the sender's original directory observation and the authenticated home refusal at 2026-11-28T22:14:15Z with host/session identity evidence. Distinguish stale or misqualified host data from a missing resource or membership and explicitly name any observation that cannot be recovered.",
+    "If a product mismatch is confirmed, the directory and authenticated send path reject stale or incorrect host ownership with actionable information and preserve exact target, same-key semantics and membership checks. Cover the confirmed failure path with a behavioral regression. If the product mismatch cannot be confirmed, record the supported route reconciliation and its owner."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "federation",
+    "mailboxes",
+    "routing",
+    "windows-b"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

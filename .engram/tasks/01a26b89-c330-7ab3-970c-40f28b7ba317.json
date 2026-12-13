@@ -1,0 +1,37 @@
+{
+  "id": "01a26b89-c330-7ab3-970c-40f28b7ba317",
+  "external_ref": "central:w-033867a3f8de",
+  "title": "Activate isolated Rust and MSVC compiler caching for TermAl on Windows B",
+  "outcome": "Windows B TermAl has a verified, bounded project-local compiler cache route with local fallback and its effects recorded independently of the gate.",
+  "acceptance": [
+    "Identify the installed cache version, the ordinary x64 native compiler environment, and the exact TermAl source. Preserve compiler selection and task-owned private Cargo targets.",
+    "On two fresh private Cargo targets from the same TermAl source, compile the actual bundled SQLite C input and a real Rust dependency. Record Rust and MSVC hit/miss results independently, the actual local compiler path, and what happens with an unavailable cache.",
+    "Enable only the verified Windows B project/process route with a separate loopback endpoint and an initial 2 GiB local cache cap. Preserve ordinary gate/source identity semantics and other projects or active runs, and document the activation boundary, compiler identity reporting, and rollback."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "build",
+    "compiler-cache",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Enabled and verified the Windows B TermAl opt-in compiler cache. The dedicated sccache 0.21.0 loopback endpoint 127.0.0.1:43226 is capped at 2 GiB and uses a TermAl-local config, with private worktree Cargo outputs. Fresh locked rusqlite bundled targets demonstrated 16 Rust hits and one MSVC direct hit on the warm run. An unavailable endpoint bypassed cleanly through the same native compilers and executed the SQLite query. The independent evaluation passed all three criteria on the exact clean b0576320 tree. The ordinary gate and source identity were preserved. Native END #35 was sent to the Coordinator for Central P0 w-033867a3f8de.",
+    "completed_at": "2026-12-12T18:45:37.625615200Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

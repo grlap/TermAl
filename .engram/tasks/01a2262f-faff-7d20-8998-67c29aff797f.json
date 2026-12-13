@@ -1,0 +1,29 @@
+{
+  "id": "01a2262f-faff-7d20-8998-67c29aff797f",
+  "external_ref": null,
+  "title": "Investigate parallel WinB projection test abort while serializing the session projectId",
+  "outcome": "Establish why the projection test enters string serialization for projectId and aborts on WinB, and correct the responsible component or document a verified environment cause.",
+  "acceptance": [
+    "Explain the original failure with evidence distinguishing fixture state, summary construction and the executing binary.",
+    "Verify the correction under the normal parallel harness or record a confirmed environment cause and its disposition; retain the original failed result."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "rust",
+    "testing",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

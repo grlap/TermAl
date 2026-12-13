@@ -1,0 +1,32 @@
+{
+  "id": "01a224c5-801f-7913-b15d-50f248a81af5",
+  "external_ref": null,
+  "title": "Distinguish inherited Gemini reasoning from an explicit provider-default reset",
+  "outcome": "The Gemini session picker represents a session that keeps the provider’s current effort separately from a session that explicitly asks the provider to reset its effort.",
+  "acceptance": [
+    "With no explicit or concrete inherited effort and a provider reporting High plus a supported reset, the picker shows that the current provider setting is kept and makes the explicit reset selectable.",
+    "Choosing the explicit reset sends the existing Auto intent, while merely opening the picker leaves the saved setting and provider behavior unchanged.",
+    "A focused UI interaction fixture covers the inherited no-op and the explicit reset action."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "preferences",
+    "reasoning-effort",
+    "ui",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": "01a220bd-69be-7692-a4be-ddddf7a8b85b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a224c5-fb49-7fd3-8d06-b656258e025d",
+  "disposal_reason": "Duplicate of the same optional R10 Low recorded by Coord26 #277. Both open items cite the same exact review result and behavioral outcome; preserve the original detailed fixture in the replacement note 5ca17ff3ff5948bf8f6b2c3b8d0cdff2.",
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a225f3-200b-7fe1-9c04-33cdfe431cfb",
+  "external_ref": null,
+  "title": "Normalize Gemini default-model aliases at session creation and in Preferences",
+  "outcome": "Normalize Gemini default-model aliases at session creation and in Preferences",
+  "acceptance": [
+    "Creating a Gemini session with AUTO preserves the same reset intent and actor context as auto.",
+    "When Preferences has a mixed-case provider-default model, its reasoning choices include the same discovered choices as for lowercase auto/default."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "gemini",
+    "preferences",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

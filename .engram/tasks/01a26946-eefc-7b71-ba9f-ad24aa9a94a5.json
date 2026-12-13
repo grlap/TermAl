@@ -1,0 +1,25 @@
+{
+  "id": "01a26946-eefc-7b71-ba9f-ad24aa9a94a5",
+  "external_ref": null,
+  "title": "Avoid duplicating SQLite commit error headlines in verbose persistence diagnostics",
+  "outcome": "Operators see the original error headline and distinct causes once for synchronous persistence errors tagged with an unverified commit.",
+  "acceptance": [
+    "Alternate and Debug rendering of a synchronous persistence failure with the unverified-commit classification displays its original headline once and retains the full underlying cause information.",
+    "Ordinary Display, typed classification and downcasts still expose the original behavior. The existing Human FIFO integrity and typed ACK fault regressions keep their current assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
