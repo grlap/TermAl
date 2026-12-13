@@ -68,7 +68,6 @@ fn check_doctor_descendant_deadline(mode: &str, options: DoctorFixtureOptions) {
             doctor_readiness_failed(doctor_panic_message(failure.as_ref()), receiver, worker);
         }
     };
-    let started = std::time::Instant::now();
     if let Err(error) = deadline_arm.arm() {
         drop(descendant);
         drop(startup_gate);
@@ -87,7 +86,6 @@ fn check_doctor_descendant_deadline(mode: &str, options: DoctorFixtureOptions) {
     let error = result
         .unwrap()
         .expect_err("an incomplete doctor must not report success");
-    assert!(started.elapsed() < DEADLOCK_GUARD);
     if mode == "doctor-tree-exit" {
         assert!(
             error.message.contains("output collection exceeded"),

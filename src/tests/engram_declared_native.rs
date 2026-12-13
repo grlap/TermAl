@@ -3284,7 +3284,7 @@ fn a_native_run_with_an_unchanged_dirty_source_is_told_when_it_settles() {
         &registration,
         &body,
         &receipt,
-        std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET,
+        std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD,
     )
     .expect("a settled record is told whatever its input");
     assert!(

@@ -6366,11 +6366,9 @@ fn other_root_notice_is_current_component_rejects_generation_work_and_connection
             let index = inner.find_session_index(&claimed.session_id).unwrap();
             EngramOtherRootNoticeRead::capture(&inner, index).unwrap()
         };
+        let now = std::time::Instant::now();
         let (held_roots, received) = captured
-            .read(
-                std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET,
-                false,
-            )
+            .read_with_clock(now + RECEIVED_NOTICE_CAPTURE_BUDGET, false, &|| now)
             .expect("the fixture's current held-claim read succeeds within the notice batch");
         assert!(received.is_empty());
         assert_eq!(held_roots.len(), 1);

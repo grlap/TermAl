@@ -1060,10 +1060,18 @@ fn durability_pending_review_old_candidate_ack_cannot_ack_rearmed_read() {
         .filter(|request| request.request["operation"] == "named_root_read")
         .count();
     let (tx, rx) = mpsc::channel();
+    let wake_tx = tx.clone();
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let root = entry.clone();
     let worker = std::thread::spawn(move || {
+        struct NotifyDone(mpsc::Sender<PersistRequest>);
+        impl Drop for NotifyDone {
+            fn drop(&mut self) {
+                let _ = self.0.send(PersistRequest::Shutdown);
+            }
+        }
+        let _notify = NotifyDone(wake_tx);
         state.release_engram_named_root(
             Some("session-operator"),
             release_request(&root, "completed original lane"),
@@ -1165,14 +1173,10 @@ fn durability_pending_review_old_candidate_ack_cannot_ack_rearmed_read() {
         &mut batch,
     )
     .unwrap();
-    let started = std::time::Instant::now();
-    while !worker.is_finished() {
-        assert!(
-            started.elapsed() < phase_sync::DEADLOCK_GUARD,
-            "release retry writer stalled"
-        );
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(request) => {
+    loop {
+        match phase_sync::receive(&rx, "release retry writer") {
+            PersistRequest::Shutdown => break,
+            request => {
                 let fence = matches!(request, PersistRequest::Fence(_));
                 batch.accept(request);
                 if fence {
@@ -1186,8 +1190,6 @@ fn durability_pending_review_old_candidate_ack_cannot_ack_rearmed_read() {
                     .unwrap();
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(error) => panic!("release retry writer disconnected: {error}"),
         }
     }
     let released = worker.join().unwrap().unwrap();

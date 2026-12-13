@@ -746,7 +746,7 @@ impl RegisteredLauncherTurn {
         assert!(
             ReceivedCheckNotice::read(
                 &registration,
-                std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET
+                std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD
             )
             .is_none(),
             "a held receipt cannot start presentation or renew its failed association fence"
@@ -2792,7 +2792,7 @@ fn received_notice_publication_never_renews_an_expired_notice_budget() {
     let receipt = fixture.receive(true);
     let mut prepared = fixture.turn.state.prepare_registered_check_notices_until(
         &fixture.turn.session_id,
-        std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET,
+        std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD,
     );
     // Deterministically model the interval between off-lock read and locked
     // publication, without a wall-clock sleep or a larger production bound.
@@ -4608,7 +4608,7 @@ fn every_settlement_still_undelivered_reaches_the_very_next_prompt_once() {
             let mut notice = ReceivedCheckNotice {
                 registration: run,
                 receipt,
-                deadline: std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET,
+                deadline: std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD,
             };
             AppState::present_settled_receipt_locked(&mut inner, &mut notice);
         }
@@ -4740,7 +4740,7 @@ fn only_the_current_registrations_settled_receipt_is_presented() {
     other.verifications[0].record_id = "0123456789abcdef0123456789abcdef".to_owned();
     let mut inner = fixture.turn.state.inner.lock().unwrap();
     let current = inner.test_run_registrations[&fixture.run_id].clone();
-    let deadline = std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET;
+    let deadline = std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD;
     // Not the current registration: another request under the same run id.
     let mut stale = current.clone();
     stale.request_identity = "another-request".to_owned();

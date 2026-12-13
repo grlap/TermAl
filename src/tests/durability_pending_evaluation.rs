@@ -54,25 +54,30 @@ fn rejected_evaluation_key_has_no_effect(schema_one: bool) {
         request.attempt_key = Some("wrong-legacy-attempt".to_owned());
     }
     let submitting = state.clone();
+    let wake_tx = state.persist_tx.clone();
     let worker = std::thread::spawn(move || {
+        struct NotifyDone(mpsc::Sender<PersistRequest>);
+        impl Drop for NotifyDone {
+            fn drop(&mut self) {
+                let _ = self.0.send(PersistRequest::Shutdown);
+            }
+        }
+        let _notify = NotifyDone(wake_tx);
         submitting.submit_acceptance_evaluation_with_runner(&child, request, runner_must_not_run)
     });
     // Drive any incorrectly admitted fence to a terminal failure, so the
     // regression fails on admission rather than leaving a blocked worker.
-    let started = std::time::Instant::now();
     let mut fences = 0;
-    while !worker.is_finished() {
-        assert!(started.elapsed() < phase_sync::DEADLOCK_GUARD);
-        match writer.rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(PersistRequest::Fence(fence)) => {
+    loop {
+        match phase_sync::receive(&writer.rx, "rejected evaluation key worker") {
+            PersistRequest::Fence(fence) => {
                 fences += 1;
                 fence.finish(Err(PersistFenceError::WriteFailed(
                     "unexpected legacy-key admission".to_owned(),
                 )));
             }
-            Ok(_) => {}
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(error) => panic!("fixture writer disconnected: {error}"),
+            PersistRequest::Shutdown => break,
+            PersistRequest::Delta => {}
         }
     }
     for request in writer.rx.try_iter() {

@@ -2909,11 +2909,32 @@ fn doctor_output_has_an_independent_limit_and_diagnostic() {
 
 #[test]
 fn doctor_output_collection_deadline_does_not_require_eof() {
-    let (_sender, receiver) = mpsc::channel();
-    let started = std::time::Instant::now();
-    let error = collect_engram_doctor_output(receiver, "stderr", started).unwrap_err();
+    let (sender, receiver) = mpsc::channel();
+    let deadline = std::time::Instant::now();
+    let (result_tx, result_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = result_tx.send(collect_engram_doctor_output(receiver, "stderr", deadline));
+    });
+    let error = match result_rx.recv_timeout(DEADLOCK_GUARD) {
+        Ok(outcome) => outcome.expect_err("an expired deadline must not return output"),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            drop(sender);
+            let _ = worker.join();
+            panic!("doctor output collection blocked waiting for EOF past an expired deadline");
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            drop(sender);
+            match worker.join() {
+                Err(payload) => std::panic::resume_unwind(payload),
+                Ok(()) => panic!("doctor output collector exited without sending a result"),
+            }
+        }
+    };
+    drop(sender);
     assert!(error.message.contains("output collection exceeded"));
-    assert!(started.elapsed() < DEADLOCK_GUARD);
+    worker
+        .join()
+        .expect("doctor output collector should finish");
 }
 
 #[path = "engram_doctor_deadline.rs"]

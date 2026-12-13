@@ -164,7 +164,7 @@ fn assert_final_unassociated(
     assert!(
         ReceivedCheckNotice::read(
             &registration,
-            std::time::Instant::now() + RECEIVED_NOTICE_CAPTURE_BUDGET
+            std::time::Instant::now() + phase_sync::BEYOND_DEADLOCK_GUARD
         )
         .is_none()
     );

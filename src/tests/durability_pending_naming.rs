@@ -818,18 +818,22 @@ async fn naming_late_intent_commit(advance_clock: bool) {
 
     // The same request is explicitly resent. Step only real fences from the
     // production route, including recovery fences, until its result arrives.
+    let wake_tx = state.persist_tx.clone();
     let worker = std::thread::spawn(move || {
+        struct NotifyDone(mpsc::Sender<PersistRequest>);
+        impl Drop for NotifyDone {
+            fn drop(&mut self) {
+                let _ = self.0.send(PersistRequest::Shutdown);
+            }
+        }
+        let _notify = NotifyDone(wake_tx);
         let result = pending_naming_request(&claimed, Some(&worktree));
         (claimed, result)
     });
-    let started = std::time::Instant::now();
-    while !worker.is_finished() {
-        assert!(
-            started.elapsed() < phase_sync::DEADLOCK_GUARD,
-            "naming retry fixture deadlocked"
-        );
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(request) => {
+    loop {
+        match phase_sync::receive(&rx, "naming retry fixture") {
+            PersistRequest::Shutdown => break,
+            request => {
                 let is_fence = matches!(request, PersistRequest::Fence(_));
                 batch.accept(request);
                 if is_fence {
@@ -843,8 +847,6 @@ async fn naming_late_intent_commit(advance_clock: bool) {
                     .unwrap();
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(error) => panic!("naming writer disconnected: {error}"),
         }
     }
     let (_claimed, named) = worker.join().unwrap();
