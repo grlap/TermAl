@@ -27,12 +27,6 @@
       "requirement": {
         "check_kind": "test"
       }
-    },
-    {
-      "criterion": 4,
-      "requirement": {
-        "check_kind": "test"
-      }
     }
   ],
   "evaluation_mode": null,

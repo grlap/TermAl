@@ -27,12 +27,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Eliminated per-tick ~6.5 MB read amplification and unchanged-metadata cloning/diffing in termal-persist (state_metadata_units ROWID conversion, fail-closed PersistFederationCache, owned-cache retained-field write_metadata_units & O(29) observation totals). Landed on origin/master 013c34dcee5bb5a3fdf9139656acf7efca7272ed after 0-finding Round 3 Codex+Claude reviews and eligible FULL test-60a52f33-dbbd-42a4-9bcc-d0c6b0e05c55 PASS; target/release/termal.exe installed (63,959,040 B); independent acceptance evaluation 179e4d73e99a4ea68e9585a30ab0529b passed 3/3.",
+    "completed_at": "2026-12-13T22:49:14.556250900Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

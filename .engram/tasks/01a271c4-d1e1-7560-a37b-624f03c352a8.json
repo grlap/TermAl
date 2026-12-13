@@ -1,0 +1,28 @@
+{
+  "id": "01a271c4-d1e1-7560-a37b-624f03c352a8",
+  "external_ref": null,
+  "title": "Test undiscovered-worktree registration clearing exhausted same-stamp parent backoff (R7 Low follow-up)",
+  "outcome": "Cover undiscovered-worktree registration clearing exhausted same-stamp .git/worktrees backoff on the next ordinary active scan and align the full_repo_scan comment.",
+  "acceptance": [
+    "A deterministic test reuses the equal-stamp parent-backoff fixture after clearing the .git/worktrees fault, registers a second run in the already-created undiscovered linked worktree without changing the parent stamp, and asserts the next ordinary active scan discovers and indexes it without waiting for the periodic sweep.",
+    "The block comment above full_repo_scan in src/test_run/disk.rs notes the exhausted_same_stamp backoff exception, and the focused rescan_compaction suite passes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-follow-up",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
