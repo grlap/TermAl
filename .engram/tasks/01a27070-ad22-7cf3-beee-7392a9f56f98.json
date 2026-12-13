@@ -1,0 +1,37 @@
+{
+  "id": "01a27070-ad22-7cf3-beee-7392a9f56f98",
+  "external_ref": null,
+  "title": "Diagnose and eliminate steady ~4,700 logical IO reads/s in live Central termal.exe",
+  "outcome": "Identify the concrete subsystems/paths causing steady ~4,692 logical IO reads/s (11.08 MB/s, ~0.89 CPU core) in Central termal.exe (comparing idle vs active sessions across SQLite, test-run index/rescan, and IPC/mailbox/SSE/watchers) and eliminate redundant read loops without changing settings, restarting, or weakening behavior.",
+  "acceptance": [
+    "Live Central read-only diagnosis attributes termal.exe logical IO reads by operation, path, and subsystem (SQLite, test-run index/rescan, IPC/mailbox/SSE/watchers), comparing idle vs active sessions without settings changes, restart, or workarounds, and identifies the concrete redundant read source(s).",
+    "Identified redundant read/query loop(s) in TermAl are removed and covered by deterministic operation/read-count regression tests (zero wall-clock timing, load, or prose-wording assertions) verifying reduced read/query counts with preserved behavior.",
+    "Independent two-vendor review has no unresolved Medium-or-higher finding and the exact TermAl landing gate passes before landing."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "io-reads",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a2705a-3dbf-7440-a8d5-581126e38c36",
+  "external_ref": null,
+  "title": "Test Runs — długie polecenie przesłania pozostałe testy, a otwarty wynik trudno powiązać z listą",
+  "outcome": "Poprawić czytelność bieżącego widoku w zakresie prezentacji. Na zrzucie Grega pierwsze polecenie Vitest zawija się na ponad 20 wierszy, a panel Active z czterema uruchomieniami pokazuje po prawej zachowany wynik spoza listy. Ułatwić rozpoznawanie uruchomień, zachować dostęp do dostępnej treści polecenia, diagnostyki i wyboru użytkownika. Wykorzystać wolne miejsce na log bez utraty dostępu w małym panelu.",
+  "acceptance": [
+    "W wąskiej kolumnie długie polecenie ma zwięzły opis. Z klawiatury można odczytać dostępną treść i rozpoznać skrócenie u źródła. Status, etap, właściciel, czas i ostrzeżenia pozostają czytelne.",
+    "Po wyjściu uruchomienia poza aktualnie widoczną listę otwarty wynik i log nadal dotyczą wybranego uruchomienia. Widać, dlaczego szczegóły mogą być inne niż wiersze listy. Zmiana filtra lub odświeżenie nie wybiera samoczynnie innego uruchomienia.",
+    "W wysokim panelu log może wykorzystać wolne miejsce. W wąskim i niskim panelu nadal można dotrzeć do listy, szczegółów i logu. Zachować ograniczony odczyt i dotychczasowe komunikaty o niepełnych danych."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "test-runs",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

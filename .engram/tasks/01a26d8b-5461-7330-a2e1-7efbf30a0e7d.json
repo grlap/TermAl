@@ -22,12 +22,19 @@
   ],
   "assigned_to": "Termal::Fable",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "The source_id-only rule for input identity is now explicit in all three places and on origin/master. Rust part (evaluator brief rule ACCEPTANCE_BRIEF_SOURCE_IDENTITY_RULE and its prompt tests) landed inside e51ea46c4e86d2c27f898f994e3db050a64dfda8, pushed 2026-12-13T15:03:43.3036345Z after FULL test-48a8856e-6259-42df-94a6-21f2aa984f73. Markdown part (.claude/commands/review-changes.md, .claude/commands/review-code.md) landed as 578f2de3cddf8b7f834634964aadd217ea627a7a, pushed 2026-12-13T16:43:45.5309177Z under the md_only rule (review pair, no FULL, no install); authority-text steps (a) 246f0116cd6749988adcb8e11593dbfe, (b) Greg notified with no objection recorded, (c) 9a98dfaba17c4953b59c07510c85d7ad. On the landed commit: link check test-2b0f63ed-c93d-4217-922b-9e6ff2819bdd PASS (0 unresolved), cargo test -- acceptance_evaluation test-c4d688b6-a2ef-4c57-8db1-bb00415784cb PASS 599/0. Independent evaluation 95bf78462c764dfb824960672febc559: 4 of 4 criteria pass. The landing below names the commit that completed the item; the Rust part's commit and push time are stated above.",
+    "completed_at": "2026-12-13T17:09:13.984838600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
