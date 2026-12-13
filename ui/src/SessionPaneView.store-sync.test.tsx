@@ -282,7 +282,8 @@ describe("SessionPaneView session-store synchronization", () => {
       mode: "all", createdAt: "2026-09-11T23:00:00Z", title: "Review",
     }]} />);
     act(() => vi.advanceTimersByTime(5000));
-    expect(slot).toHaveTextContent("Agent is working");
+    expect(slot).toHaveTextContent(/^Waiting$/);
+    expect(view.getByRole("status")).toHaveTextContent("is waiting for delegated sessions");
     view.rerender(<SessionPaneView {...props} />);
     expect(view.container.querySelector(".transcript-activity-slot")).toBe(slot);
     act(() => vi.advanceTimersByTime(4000));

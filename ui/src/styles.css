@@ -5292,18 +5292,16 @@ textarea {
   cursor: help;
 }
 
-/* Keep the full-width tooltip target. The glow uses the space beneath
-   the activity label and leaves pointer input with the transcript. */
+/* Fade vertically so both ends of the strip remain lit. The halo above
+   the three-pixel tooltip target leaves pointer input with the transcript. */
 .session-activity-strip-track {
   position: absolute;
-  inset-inline-start: 0;
-  bottom: 0;
-  width: min(100%, 19em);
+  inset: auto 0 0;
   height: var(--space-2xl);
   pointer-events: none;
-  background: radial-gradient(
-    ellipse 50% 100% at 50% 100%,
-    color-mix(in srgb, var(--activity-accent) 30%, transparent),
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--activity-accent) 22%, transparent),
     transparent
   );
   opacity: 1;
@@ -5321,7 +5319,7 @@ textarea {
       transparent
     ),
     var(--activity-accent);
-  mask-image: radial-gradient(ellipse 50% 100% at 50% 100%, black 24%, transparent);
+  mask-image: linear-gradient(to top, black 18%, transparent);
 }
 
 .session-activity-strip[data-state="idle"] .session-activity-strip-track {
@@ -5358,6 +5356,7 @@ textarea {
   100% { transform: translateX(65%); opacity: .45; }
 }
 
+.session-activity-strip[data-state="waiting"],
 .session-activity-strip[data-state="approval"] {
   --activity-accent: var(--signal-gold);
 }

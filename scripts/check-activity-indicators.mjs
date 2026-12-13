@@ -61,14 +61,16 @@ await build({
       const host = document.getElementById('root'), reactRoot = createRoot(host);
       const render = (count, status) => flushSync(() => reactRoot.render(<>
         {Array.from({length: count}, (_, i) => {
-          const sessionStatus = status === 'background' ? 'idle' : status;
+          const waiting = status === 'waiting';
+          const sessionStatus = status === 'background' || waiting ? 'idle' : status;
+          const inputs = waiting ? {delegationWaitPrompt: 'Review pending'} : {};
           const session = {id: 'session-'+i, name: 'Session', emoji: '', agent: 'Codex',
             workdir: '/fixture', model: 'fixture', status:sessionStatus, preview: '', messages: []};
           return <section key={i}>
             <span className="status-agent-badge pane-tab-agent-badge" data-status={sessionStatus}
               data-work={status === 'background' ? 'background' : undefined}>C</span>
-            <TranscriptActivityLine label={transcriptActivityLabel(session)}/>
-            <SessionActivityStrip session={session}/>
+            <TranscriptActivityLine label={transcriptActivityLabel(session, inputs)}/>
+            <SessionActivityStrip session={session} {...inputs}/>
             <RuntimeActionButton action="stop" ariaLabel="Stop agent" title="Stop agent"
               classNamePrefix="fixture-action" isPending onClick={() => {}}/>
             <span className="composer-slash-status-spinner" aria-hidden="true"/>
@@ -79,7 +81,8 @@ await build({
       </>));
       for (const theme of ['warm-light', 'dark']) {
         document.documentElement.dataset.theme = theme;
-        for (const count of [1, 6]) for (const status of ['active', 'stopping', 'background', 'idle']) {
+        let workingColors;
+        for (const count of [1, 6]) for (const status of ['active', 'waiting', 'stopping', 'background', 'idle']) {
           render(count, status);
           for (const placement of ['visible', 'offscreen', 'hidden']) {
             host.style.transform = placement === 'offscreen' ? 'translateY(2000px)' : '';
@@ -110,10 +113,11 @@ await build({
               failures.push({...observation, reason: 'Status changes the reserved three-pixel strip'});
             }
             const reduced = observation.reduced;
-            const hasDots = status === 'active' || status === 'stopping';
+            const hasDots = status === 'active' || status === 'stopping' || status === 'waiting';
             const glows = animations.filter(a => a.animationName === 'session-activity-glow');
             const expectedGlows = !reduced && placement !== 'hidden' && status === 'active' ? count : 0;
-            const expectedAnimations = reduced || placement === 'hidden' ? 0 : count * (status === 'idle' ? 3 : hasDots ? 7 : 4) + expectedGlows;
+            const badge = status === 'idle' || status === 'waiting' ? 0 : 1;
+            const expectedAnimations = reduced || placement === 'hidden' ? 0 : count * (3 + badge + (hasDots ? 3 : 0)) + expectedGlows;
             if (glows.length !== expectedGlows) {
               failures.push({...observation, reason:'Expected one glow per working pane with motion enabled'});
             }
@@ -174,10 +178,10 @@ await build({
                 failures.push({...observation, reason: 'Changing status shifts transcript geometry'});
               }
             }
-            const expected = status === 'active' ? 'working' : status === 'stopping' ? 'stopping' : null;
-            if (slots.length !== count || slots.some(slot => expected
-              ? !slot.textContent.includes('Agent is '+expected) : slot.textContent !== '')) {
-              failures.push({...observation, reason: 'Working/stopping label is lost or idle label is stale'});
+            const expected = status === 'active' ? 'working' : hasDots ? status : null;
+            const expectedLabel = status === 'waiting' ? 'Waiting' : expected ? 'Agent is '+expected : '';
+            if (slots.length !== count || slots.some(slot => slot.textContent !== expectedLabel)) {
+              failures.push({...observation, reason: 'Unexpected transcript activity label'});
             }
             const announcements = [...host.querySelectorAll('[role="status"]')];
             if (announcements.length !== count || announcements.some(a => !a.textContent.includes(
@@ -206,8 +210,17 @@ await build({
                 if (Math.abs(bar.left - left) > .5 || Math.abs(bar.right - right) > .5 || !strip.contains(atEnd)) {
                   failures.push({...observation, reason: 'Tooltip target does not span the pane'});
                 }
-                if (!accent.width || !accent.height || accent.width >= bar.width) {
-                  failures.push({...observation, reason: 'Expected a compact activity accent'});
+                if (!accent.width || !accent.height || Math.abs(accent.left - left) > .5 || Math.abs(accent.right - right) > .5) {
+                  failures.push({...observation, reason: 'Activity glow does not span the pane'});
+                }
+                if (status === 'active' || status === 'waiting') {
+                  const dot = host.querySelector('.message-activity-squares > span');
+                  const colors = [getComputedStyle(label).color, getComputedStyle(dot).backgroundColor, getComputedStyle(fill).backgroundColor];
+                  observation.colors = colors;
+                  if (status === 'active') workingColors = colors;
+                  else if (colors.some((color, i) => color === workingColors[i])) {
+                    failures.push({...observation, reason: 'Waiting still uses the working text, dots or glow color'});
+                  }
                 }
                 if (!above || strip.contains(above)) {
                   failures.push({...observation, reason: 'Activity glow blocks input above the strip'});
@@ -216,7 +229,7 @@ await build({
               const ring = host.querySelector('.status-agent-badge');
               if (expected && (getComputedStyle(fill).backgroundColor === 'rgba(0, 0, 0, 0)' ||
                   parseFloat(getComputedStyle(strip.querySelector('.session-activity-strip-track')).opacity) <= 0 ||
-                  parseFloat(getComputedStyle(ring, '::before').borderTopWidth) <= 0)) {
+                  (badge && parseFloat(getComputedStyle(ring, '::before').borderTopWidth) <= 0))) {
                 failures.push({...observation, reason: 'Static activity color or ring is invisible'});
               }
             }
@@ -243,7 +256,7 @@ await build({
 const html = join(output, 'fixture.html');
 writeFileSync(html, `<!doctype html><html><head><meta charset="utf-8">
   <link rel="stylesheet" href="${pathToFileURL(join(output, 'fixture.css')).href}">
-  <style>section{padding:12px;border:1px solid #888}#root{display:grid;grid-template-columns:repeat(3,1fr)}</style>
+  <style>section{padding:12px;border:1px solid #888}#root{display:grid;grid-template-columns:repeat(3,1fr)}section:only-child{grid-column:1/-1}</style>
   </head><body><div id="root"></div><script src="${pathToFileURL(join(output, 'fixture.js')).href}"></script></body></html>`);
 async function connect(url) {
   const socket = new WebSocket(url);
@@ -327,7 +340,7 @@ for (const reduced of [false, true]) {
     if ((await evaluate('document.getAnimations().filter(a => a instanceof CSSAnimation).some(a => a.playState === "running")'))) {
       result.failures.push({reason:'Visibility cleanup leaves motion running'});
     }
-  if (result.observations.length !== 48 || result.observations.some(o => o.reduced !== reduced)) {
+  if (result.observations.length !== 60 || result.observations.some(o => o.reduced !== reduced)) {
     result.failures.push({reason:'Browser did not exercise the requested scenarios/motion preference'});
   }
   writeFileSync(join(output, mode+'.json'), JSON.stringify(result, null, 2));

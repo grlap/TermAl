@@ -22,6 +22,11 @@
   text-transform: none;
 }
 
+.transcript-activity-slot [data-activity="waiting"] {
+  --dot-color: var(--signal-gold);
+  color: light-dark(color-mix(in srgb, var(--signal-gold) 52%, var(--ink)), var(--signal-gold));
+}
+
 .transcript-activity-slot .message-activity-squares {
   position: absolute;
   right: 0;
@@ -35,7 +40,7 @@
   width: 0.4em;
   height: 0.4em;
   border-radius: 1px;
-  background: var(--signal-blue);
+  background: var(--dot-color, var(--signal-blue));
   opacity: 0.7;
   /* 24 steps in each 800 ms leg keeps the lift at 30 updates per second. */
   animation: transcript-activity-lift 800ms steps(24) infinite alternate paused;

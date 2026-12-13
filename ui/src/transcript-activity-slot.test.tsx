@@ -38,14 +38,30 @@ it("suppresses brief send and stop states and shows a persistent delegation wait
   advanceActivity(3000);
   expect(slot).toBeEmptyDOMElement();
   view.rerender(<TranscriptActivitySlot session={idle} delegationWaitPrompt="Review pending" />);
-  advanceActivity();
-  expect(slot).toHaveTextContent("Agent is working");
+  advanceActivity(4999);
+  expect(slot).toBeEmptyDOMElement();
+  advanceActivity(1);
+  expect(slot).toHaveTextContent(/^Waiting$/);
   view.rerender(<TranscriptActivitySlot session={idle} />);
   expect(view.container.firstElementChild).toBe(slot);
   advanceActivity(3999);
-  expect(slot).toHaveTextContent("Agent is working");
+  expect(slot).toHaveTextContent(/^Waiting$/);
   advanceActivity(1);
   expect(slot).toBeEmptyDOMElement();
+});
+
+it("replaces a displayed wait immediately when work resumes, even with a pending wait record", () => {
+  vi.useFakeTimers();
+  const idle = session([], { status: "idle" });
+  const waits = { delegationWaitPrompt: "Review pending", delegationWaitIds: ["first"] };
+  const view = render(<TranscriptActivitySlot session={idle} {...waits} />);
+  const slot = view.container.firstElementChild!;
+  advanceActivity();
+  expect(slot).toHaveTextContent(/^Waiting$/);
+  const squares = slot.querySelector(".message-activity-squares");
+  view.rerender(<TranscriptActivitySlot session={session([prompt])} {...waits} />);
+  expect(slot).toHaveTextContent(/^Agent is working$/);
+  expect(slot.querySelector(".message-activity-squares")).toBe(squares);
 });
 
 it("delays the registered wait for Engram verification and holds its displayed label after settlement", () => {
@@ -72,10 +88,10 @@ it("delays the registered wait for Engram verification and holds its displayed l
   advanceActivity(1999);
   expect(slot).toBeEmptyDOMElement();
   advanceActivity(1);
-  expect(slot).toHaveTextContent("Agent is working");
+  expect(slot).toHaveTextContent(/^Waiting$/);
   rendered.rerender(view([makeTestRunWait({ sessionId: "other" })]));
   advanceActivity(3999);
-  expect(slot).toHaveTextContent("Agent is working");
+  expect(slot).toHaveTextContent(/^Waiting$/);
   advanceActivity(1);
   expect(slot).toBeEmptyDOMElement();
   rendered.rerender(view([wait], "approval"));
@@ -159,7 +175,7 @@ it("does not hold an overlapping wait that never occupied the visible slot", () 
   );
   const rendered = render(view([first]));
   advanceActivity();
-  expect(rendered.container).toHaveTextContent("Agent is working");
+  expect(rendered.container).toHaveTextContent(/^Waiting$/);
   advanceActivity(1000);
   rendered.rerender(view([first, second]));
   advanceActivity();

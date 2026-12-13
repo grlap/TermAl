@@ -14,6 +14,7 @@ type ActivityInputs = Omit<SessionActivityOptions, "session"> & {
   delegationWaitIds?: readonly string[];
 };
 type ActivitySlotProps = { session: Session | null } & ActivityInputs;
+const WAITING_LABEL = "Waiting";
 
 function transcriptActivity(session: Session | null, inputs: ActivityInputs) {
   if (!session) return null;
@@ -25,7 +26,7 @@ function transcriptActivity(session: Session | null, inputs: ActivityInputs) {
     case "queued":
       return { key: JSON.stringify(["queued", runnableQueuedPrompts(session)[0]?.id]), label: "Agent is working" };
     case "waiting":
-      return { key: "waiting", label: "Agent is working" };
+      return { key: "waiting", label: WAITING_LABEL };
     case "stopping":
       return { key: "stopping", label: "Agent is stopping" };
     default:
@@ -69,7 +70,7 @@ function TimedTranscriptActivitySlot({ session, ...inputs }: ActivitySlotProps) 
     if (notices.size === 0) notices.set(currentKey, currentLabel);
     return notices;
   }, [currentKey, currentLabel, delegationWaitIds, runWaitIds]);
-  // Sending, queueing and waiting share the label but still need the delay.
+  // Only active work appears immediately. Brief waits stay out of the transcript.
   const { displayed } = useTemporaryConversationNotices(active, {
     canDisplay: atLiveTail, limit: 1, immediateKey: "working",
   });
@@ -85,7 +86,7 @@ export function TranscriptActivityLine({ label }: { label: string | null }) {
       aria-hidden="true"
     >
       {label ? (
-        <span className="message-activity-status" data-activity="running">
+        <span className="message-activity-status" data-activity={label === WAITING_LABEL ? "waiting" : "running"}>
           <span className="message-activity-label">{label}</span>
           <span className="message-activity-squares" aria-hidden="true">
             <span />
