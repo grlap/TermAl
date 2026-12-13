@@ -83,6 +83,22 @@ pub(crate) const MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL: &str = "
       WHERE receipt_json IS NULL;
 ";
 
+// Partial indexes over unsettled relay notifications (`handed_off = 0` for
+// steady-state wake recovery, `acknowledged = 0` and typed `handed_off = 0`
+// for ordered boot reconciliation). Keeps periodic and boot scans off settled
+// history and skips ordinary unhanded notifications during typed boot scans.
+pub(crate) const MAILBOX_RELAY_NOTIFICATIONS_PENDING_INDEXES_SCHEMA_SQL: &str = "
+    CREATE INDEX mailbox_relay_notifications_unhanded
+      ON mailbox_relay_notifications(handed_off)
+      WHERE handed_off = 0;
+    CREATE INDEX mailbox_relay_notifications_unacknowledged
+      ON mailbox_relay_notifications(acknowledged)
+      WHERE acknowledged = 0;
+    CREATE INDEX mailbox_relay_notifications_typed_unhanded
+      ON mailbox_relay_notifications(handed_off)
+      WHERE handed_off = 0 AND json_extract(wake_json, '$.typedTestRequestWake') = 1;
+";
+
 pub(crate) fn initialize_mailbox_relay_schema(connection: &rusqlite::Connection) -> Result<()> {
     connection.execute_batch(MAILBOX_RELAY_SCHEMA_SQL)?;
     connection.execute(

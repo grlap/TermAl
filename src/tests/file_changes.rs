@@ -3029,3 +3029,82 @@ fn watcher_metadata_directory_hint_omits_plain_dir_while_keeping_child_and_mixed
     #[cfg(unix)]
     fs::remove_file(&link).unwrap();
 }
+
+#[test]
+fn collect_workspace_file_watch_scopes_deduplicates_canonicalization_across_shared_workdirs() {
+    let temp = TestTempRoot::create("watch-scope-canonicalize-dedup");
+    let root_a = temp.path().join("repo-a");
+    let root_b = temp.path().join("repo-b");
+    fs::create_dir_all(&root_a).unwrap();
+    fs::create_dir_all(&root_b).unwrap();
+    let canonical_a = normalize_user_facing_path(&fs::canonicalize(&root_a).unwrap());
+    let canonical_b = normalize_user_facing_path(&fs::canonicalize(&root_b).unwrap());
+
+    let state = test_app_state();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.projects.clear();
+        inner.sessions.clear();
+    }
+    let project = state
+        .create_project(CreateProjectRequest {
+            name: Some("Repo A".to_owned()),
+            root_path: root_a.to_string_lossy().into_owned(),
+            remote_id: default_local_remote_id(),
+        })
+        .unwrap();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        for i in 0..8 {
+            let workdir = if i % 2 == 0 {
+                root_a.to_string_lossy().into_owned()
+            } else {
+                format!("  {}  ", root_a.display())
+            };
+            inner.create_session(
+                Agent::Codex,
+                None,
+                workdir,
+                Some(project.project_id.clone()),
+                None,
+            );
+        }
+        for _ in 0..4 {
+            inner.create_session(
+                Agent::Codex,
+                None,
+                root_b.to_string_lossy().into_owned(),
+                None,
+                None,
+            );
+        }
+    }
+
+    TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.with(|count| count.set(0));
+    let scopes = collect_workspace_file_watch_scopes(&state);
+    let canonicalize_calls = TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.with(|count| count.get());
+
+    assert_eq!(
+        canonicalize_calls, 2,
+        "13 project/session entries across 2 distinct roots must canonicalize each unique root only once"
+    );
+    assert_eq!(
+        scopes.len(),
+        13,
+        "deduplicating canonicalization must preserve all per-project and per-session scopes"
+    );
+    assert_eq!(
+        scopes
+            .iter()
+            .filter(|scope| scope.root_path == canonical_a)
+            .count(),
+        9
+    );
+    assert_eq!(
+        scopes
+            .iter()
+            .filter(|scope| scope.root_path == canonical_b)
+            .count(),
+        4
+    );
+}

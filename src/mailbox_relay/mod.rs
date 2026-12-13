@@ -57,7 +57,8 @@ pub(crate) use self::rpc::{
     MailboxRelayRequestError, NativeMailboxRelayDescriptorError, mailbox_relay_rpc_routes,
 };
 pub(crate) use self::schema::{
-    MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL, MAILBOX_RELAY_SCHEMA_SQL,
+    MAILBOX_RELAY_INTENTS_PENDING_INDEX_SCHEMA_SQL,
+    MAILBOX_RELAY_NOTIFICATIONS_PENDING_INDEXES_SCHEMA_SQL, MAILBOX_RELAY_SCHEMA_SQL,
     MAILBOX_RELAY_WAKE_FORMAT_SCHEMA_SQL, initialize_mailbox_relay_schema, mailbox_relay_store_id,
     validate_mailbox_relay_records,
 };

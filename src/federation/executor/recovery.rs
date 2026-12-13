@@ -2,6 +2,12 @@
 // A pass only materializes proven associations; runtime hand-offs keep their
 // existing uncertainty and require separate positive settlement evidence.
 
+// Bounded scan of pending sender intents using the covering partial index.
+pub(crate) const FEDERATION_SENDER_RECOVERY_SQL: &str =
+    "SELECT owner_session_id,idempotency_key FROM federation_mailbox_intents
+ WHERE state IN ('localIntentDurable','appendOutcomeUnknown')
+ ORDER BY owner_session_id,idempotency_key LIMIT 1000";
+
 use crate::api::run_blocking_api;
 use crate::engram::host_adapter::EngramBudgetClock;
 use crate::federation::delivery::retry_retained_federation_intent;
@@ -212,21 +218,20 @@ impl FederationExecutorSenderRecovery {
         let after = self.after.clone();
         self.task = Some(tokio::spawn(async move {
             let scan = app.clone();
-            let rows =
-                run_blocking_api(move || {
-                    let connection = scan.mailbox_store.connection().map_err(mailbox_api_error)?;
-                    let rows = connection.prepare(
-                    "SELECT owner_session_id,idempotency_key FROM federation_mailbox_intents
-                     WHERE state IN ('localIntentDurable','appendOutcomeUnknown')
-                     ORDER BY owner_session_id,idempotency_key LIMIT 1000",
-                ).map_err(|_| federation_transport_unavailable())?
-                    .query_map([], |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?)))
+            let rows = run_blocking_api(move || {
+                let connection = scan.mailbox_store.connection().map_err(mailbox_api_error)?;
+                let rows = connection
+                    .prepare(FEDERATION_SENDER_RECOVERY_SQL)
+                    .map_err(|_| federation_transport_unavailable())?
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
                     .map_err(|_| federation_transport_unavailable())?
                     .collect::<rusqlite::Result<Vec<_>>>()
                     .map_err(|_| federation_transport_unavailable())?;
-                    Ok(rows)
-                })
-                .await;
+                Ok(rows)
+            })
+            .await;
             let mut next = after.clone();
             if let Ok(rows) = rows {
                 if app.federation_executor_wake_signal.is_stopping() {

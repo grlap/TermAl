@@ -70,6 +70,8 @@ pub(crate) use self::routes::federation_executor_routes;
 pub(crate) use self::schema::FEDERATION_EXECUTOR_SCHEMA_SQL;
 
 #[cfg(test)]
+pub(crate) use self::recovery::FEDERATION_SENDER_RECOVERY_SQL;
+#[cfg(test)]
 pub(crate) use self::{
     activation::*, authority::*, journal::*, mirrors::*, operation_view::*, outcomes::*, routes::*,
 };

@@ -14,6 +14,7 @@ use crate::state::AppState;
 use crate::workspace_watch::WorkspaceDirtyFact;
 #[cfg(test)]
 use crate::workspace_watch::WorkspacePendingChanges;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,8 @@ impl AppState {
         let roots = collect_workspace_file_watch_scopes(self)
             .into_iter()
             .map(|scope| scope.root_path)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>();
         let mut metadata_cache = WorkspaceBatchMetadataCache::from_batch(&batch);
         let mut publication = Vec::new();

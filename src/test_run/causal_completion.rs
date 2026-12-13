@@ -14,8 +14,8 @@ use crate::mailboxes::mailbox_api_error;
 use crate::native_test_completion;
 use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{
-    SQLITE_SCHEMA_VERSION, open_sqlite_state_read_connection, persisted_metadata_storage_version,
-    read_metadata_for_fence,
+    PersistedMetadataObjectReader, SQLITE_SCHEMA_VERSION, open_sqlite_state_read_connection,
+    persisted_metadata_storage_version,
 };
 use crate::state::AppState;
 use crate::test_run::causal_request::{test_run_causal_request, test_run_retained_registration};
@@ -204,26 +204,31 @@ impl AppState {
         let transaction = connection
             .transaction()
             .map_err(|_| ApiError::internal("native completion snapshot is unavailable"))?;
-        let metadata = read_metadata_for_fence(
-            &transaction,
-            &[
-                "testRunRegistrations",
-                "testRunCompacted",
-                "testRunObservations",
-            ],
-        )
-        .map_err(|_| ApiError::internal("native completion read-back failed"))?;
-        let Some(metadata) = metadata else {
+        let Some(reader) = PersistedMetadataObjectReader::open(&transaction)
+            .map_err(|_| ApiError::internal("native completion read-back failed"))?
+        else {
             return Ok(None);
+        };
+        let registration = reader
+            .read_entry::<TestRunRegistration>("testRunRegistrations", run)
+            .map_err(|_| ApiError::internal("native completion read-back failed"))?;
+        let compacted = reader
+            .read_entry::<TestRunCompacted>("testRunCompacted", run)
+            .map_err(|_| ApiError::internal("native completion read-back failed"))?;
+        let observation = match &expected.native_completion {
+            Some(retained) => reader
+                .read_entry::<TestRunCommandObservation>(
+                    "testRunObservations",
+                    &retained.execution_id,
+                )
+                .map_err(|_| ApiError::internal("native completion read-back failed"))?,
+            None => None,
         };
         Ok(durable_native_test_run_from_rows(
             expected,
-            metadata.test_run_registrations.get(run),
-            metadata.test_run_compacted.get(run),
-            expected
-                .native_completion
-                .as_ref()
-                .and_then(|retained| metadata.test_run_observations.get(&retained.execution_id)),
+            registration.as_ref(),
+            compacted.as_ref(),
+            observation.as_ref(),
         ))
     }
 

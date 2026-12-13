@@ -388,6 +388,10 @@ fn delegation_review_custody_index_upgrades_step_six_and_bounds_orphan_lookup() 
             "mailbox_messages_causal_pending",
             "mailbox_relay_intents_causal_pending",
             "mailbox_relay_intents_pending",
+            "mailbox_relay_notifications_unhanded",
+            "mailbox_relay_notifications_unacknowledged",
+            "mailbox_relay_notifications_typed_unhanded",
+            "federation_mailbox_intents_pending",
             "mailbox_relay_wakes",
             "remote_prompt_intents",
             "remote_prompt_receives",
@@ -561,7 +565,13 @@ fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_
     let identity = mailbox_relay_store_id(&connection).unwrap();
     // Reconstruct the exact predecessor floor (`home-wake-format-1`).
     connection
-        .execute_batch("DROP INDEX mailbox_relay_intents_pending;")
+        .execute_batch(
+            "DROP INDEX mailbox_relay_intents_pending;
+             DROP INDEX mailbox_relay_notifications_unhanded;
+             DROP INDEX mailbox_relay_notifications_unacknowledged;
+             DROP INDEX mailbox_relay_notifications_typed_unhanded;
+             DROP INDEX federation_mailbox_intents_pending;",
+        )
         .unwrap();
     connection
         .execute(
@@ -594,7 +604,7 @@ fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_
     );
     assert_eq!(coordination_schema_objects(&connection).unwrap(), before);
 
-    // Upgrade adds only `mailbox_relay_intents_pending` and preserves store identity.
+    // Upgrade adds the pending-scan partial indexes and preserves store identity.
     ensure_sqlite_coordination_schema(&connection).unwrap();
     assert_eq!(version(&connection), COORDINATION_SQLITE_SCHEMA_VERSION);
     assert_eq!(mailbox_relay_store_id(&connection).unwrap(), identity);
@@ -604,7 +614,16 @@ fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_
         .filter(|object| !before.contains(object))
         .map(|object| object.name.as_str())
         .collect::<BTreeSet<_>>();
-    assert_eq!(added, BTreeSet::from(["mailbox_relay_intents_pending"]));
+    assert_eq!(
+        added,
+        BTreeSet::from([
+            "mailbox_relay_intents_pending",
+            "mailbox_relay_notifications_unhanded",
+            "mailbox_relay_notifications_unacknowledged",
+            "mailbox_relay_notifications_typed_unhanded",
+            "federation_mailbox_intents_pending",
+        ])
+    );
     assert!(
         validate_coordination_schema_version(
             &connection,
@@ -666,4 +685,447 @@ fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_
     let altered = coordination_schema_objects(&connection).unwrap();
     assert!(ensure_sqlite_coordination_schema(&connection).is_err());
     assert_eq!(coordination_schema_objects(&connection).unwrap(), altered);
+}
+
+#[test]
+fn coordination_pending_scan_indexes_upgrade_and_bound_empty_and_tail_scans() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_sqlite_coordination_schema(&connection).unwrap();
+    let identity = mailbox_relay_store_id(&connection).unwrap();
+
+    // Reconstruct the exact predecessor floor (`relay-intents-pending-index-1`).
+    connection
+        .execute_batch(
+            "DROP INDEX mailbox_relay_notifications_unhanded;
+             DROP INDEX mailbox_relay_notifications_unacknowledged;
+             DROP INDEX mailbox_relay_notifications_typed_unhanded;
+             DROP INDEX federation_mailbox_intents_pending;",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE meta SET value=?1 WHERE key='coordination_schema_version'",
+            [COORDINATION_PENDING_SCAN_INDEXES_PREDECESSOR],
+        )
+        .unwrap();
+    validate_coordination_schema_version(
+        &connection,
+        COORDINATION_PENDING_SCAN_INDEXES_PREDECESSOR,
+    )
+    .unwrap();
+    let before = coordination_schema_objects(&connection).unwrap();
+
+    // Pre-commit failure rolls back atomically.
+    TEST_COORDINATION_UPGRADE_BEFORE_COMMIT.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(|_| {
+            bail!("injected pending-scan-indexes pre-commit failure")
+        }));
+    });
+    assert!(
+        ensure_sqlite_coordination_schema(&connection)
+            .unwrap_err()
+            .to_string()
+            .contains("pre-commit")
+    );
+    assert_eq!(
+        version(&connection),
+        COORDINATION_PENDING_SCAN_INDEXES_PREDECESSOR
+    );
+    assert_eq!(coordination_schema_objects(&connection).unwrap(), before);
+
+    // Upgrade adds only the 4 pending-scan partial indexes and preserves store identity.
+    ensure_sqlite_coordination_schema(&connection).unwrap();
+    assert_eq!(version(&connection), COORDINATION_SQLITE_SCHEMA_VERSION);
+    assert_eq!(mailbox_relay_store_id(&connection).unwrap(), identity);
+    let after = coordination_schema_objects(&connection).unwrap();
+    let added = after
+        .iter()
+        .filter(|object| !before.contains(object))
+        .map(|object| object.name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        added,
+        BTreeSet::from([
+            "mailbox_relay_notifications_unhanded",
+            "mailbox_relay_notifications_unacknowledged",
+            "mailbox_relay_notifications_typed_unhanded",
+            "federation_mailbox_intents_pending",
+        ])
+    );
+    assert!(
+        validate_coordination_schema_version(
+            &connection,
+            COORDINATION_PENDING_SCAN_INDEXES_PREDECESSOR
+        )
+        .is_err(),
+        "predecessor reader must refuse the upgraded schema"
+    );
+
+    let measure_empty_scans = |conn: &rusqlite::Connection| -> [(i32, i32); 4] {
+        let mut s1 = conn.prepare(MAILBOX_RELAY_UNHANDED_PAGE_SQL).unwrap();
+        assert!(
+            s1.query_map([0_i64], |r| Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?
+            )))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .is_empty()
+        );
+        let m1 = (
+            s1.get_status(rusqlite::StatementStatus::FullscanStep),
+            s1.get_status(rusqlite::StatementStatus::VmStep),
+        );
+
+        let mut s2 = conn.prepare(MAILBOX_RELAY_BOOT_PAGE_SQL).unwrap();
+        assert!(
+            s2.query_map([0_i64, i64::MAX], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .is_empty()
+        );
+        let m2 = (
+            s2.get_status(rusqlite::StatementStatus::FullscanStep),
+            s2.get_status(rusqlite::StatementStatus::VmStep),
+        );
+
+        let mut s3 = conn.prepare(FEDERATION_SENDER_RECOVERY_SQL).unwrap();
+        assert!(
+            s3.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .is_empty()
+        );
+        let m3 = (
+            s3.get_status(rusqlite::StatementStatus::FullscanStep),
+            s3.get_status(rusqlite::StatementStatus::VmStep),
+        );
+
+        let mut s4 = conn.prepare(FEDERATION_SENDER_CAPACITY_SQL).unwrap();
+        let cap: (i64, i64) = s4.query_row([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(cap, (0, 0));
+        let m4 = (
+            s4.get_status(rusqlite::StatementStatus::FullscanStep),
+            s4.get_status(rusqlite::StatementStatus::VmStep),
+        );
+        [m1, m2, m3, m4]
+    };
+
+    let empty_stats = measure_empty_scans(&connection);
+    for (idx, (fullscan, _)) in empty_stats.iter().enumerate() {
+        assert_eq!(*fullscan, 0, "empty query {idx} performed a fullscan");
+    }
+
+    // Seed settled historical rows in both tables; empty pending scans must
+    // execute the exact same O(1) VM steps with zero fullscan steps.
+    for i in 1_i64..=60 {
+        connection
+            .execute(
+                "INSERT INTO mailbox_relay_notifications(
+                    mailbox_id, target_key, through_sequence, record_version,
+                    wake_json, peer_json, acknowledged, handed_off, queued
+                 ) VALUES(?1, ?2, ?3, 1, '{}', '{}', 1, 1, 1)",
+                rusqlite::params![format!("mb-{i}"), "target", i],
+            )
+            .unwrap();
+        let terminal_state = match i % 3 {
+            0 => "homeCommitted",
+            1 => "refused",
+            _ => "abandoned",
+        };
+        connection
+            .execute(
+                "INSERT INTO federation_mailbox_intents(
+                    sender_session_id, idempotency_key, sender_host_id,
+                    owner_session_id, owner_creation_id, target_session_id,
+                    canonical_digest, envelope_json, state, payload, payload_bytes
+                 ) VALUES(?1, ?2, 'host-1', ?3, 'cr-1', 'target', 'dig', '{}', ?4, NULL, 128)",
+                rusqlite::params![
+                    format!("sender-{i}"),
+                    format!("key-{i:03}"),
+                    format!("owner-{i:03}"),
+                    terminal_state,
+                ],
+            )
+            .unwrap();
+    }
+
+    let settled_stats = measure_empty_scans(&connection);
+    assert_eq!(
+        settled_stats, empty_stats,
+        "settled history must not increase VM or fullscan steps on empty pending queues"
+    );
+
+    // Insert 10 pending rows in each table (including `acknowledged=1, handed_off=0`
+    // rows that must remain visible to the unhanded scan) and verify ordering,
+    // LIMIT 8 pagination, and exact COUNT/SUM behavior.
+    for i in 1_i64..=10 {
+        let wake_json = if i % 2 == 0 {
+            r#"{"typedTestRequestWake":true}"#
+        } else {
+            r#"{"typedTestRequestWake":false}"#
+        };
+        let ack = if i <= 3 { 0_i64 } else { 1_i64 };
+        connection
+            .execute(
+                "INSERT INTO mailbox_relay_notifications(
+                    mailbox_id, target_key, through_sequence, record_version,
+                    wake_json, peer_json, acknowledged, handed_off, queued
+                 ) VALUES(?1, 'target', ?2, 1, ?3, '{}', ?4, 0, 0)",
+                rusqlite::params![format!("mb-pending-{i:02}"), i, wake_json, ack],
+            )
+            .unwrap();
+        let state = if i % 2 == 0 {
+            "appendOutcomeUnknown"
+        } else {
+            "localIntentDurable"
+        };
+        connection
+            .execute(
+                "INSERT INTO federation_mailbox_intents(
+                    sender_session_id, idempotency_key, sender_host_id,
+                    owner_session_id, owner_creation_id, target_session_id,
+                    canonical_digest, envelope_json, state, payload, payload_bytes
+                 ) VALUES(?1, ?2, 'host-1', ?3, 'cr-1', 'target', 'dig', '{}', ?4, '{}', ?5)",
+                rusqlite::params![
+                    format!("pending-sender-{i:02}"),
+                    format!("k-{:02}", 11 - i),
+                    format!("owner-{:02}", (i % 3) + 1),
+                    state,
+                    i * 100,
+                ],
+            )
+            .unwrap();
+    }
+
+    let page1: Vec<i64> = connection
+        .prepare(MAILBOX_RELAY_UNHANDED_PAGE_SQL)
+        .unwrap()
+        .query_map([0_i64], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(page1, (61_i64..=68).collect::<Vec<_>>());
+    let page2: Vec<i64> = connection
+        .prepare(MAILBOX_RELAY_UNHANDED_PAGE_SQL)
+        .unwrap()
+        .query_map([*page1.last().unwrap()], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(page2, vec![69, 70]);
+
+    // Boot query returns unacknowledged rows (61, 62, 63) plus acknowledged
+    // unhanded typedTestRequestWake=1 rows (64, 66, 68, 70), ordered by rowid.
+    let boot_rows: Vec<i64> = connection
+        .prepare(MAILBOX_RELAY_BOOT_PAGE_SQL)
+        .unwrap()
+        .query_map([0_i64, 70_i64], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(boot_rows, vec![61, 62, 63, 64, 66, 68, 70]);
+
+    let pending_intents: Vec<(String, String)> = connection
+        .prepare(FEDERATION_SENDER_RECOVERY_SQL)
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(pending_intents.len(), 10);
+    let mut sorted = pending_intents.clone();
+    sorted.sort();
+    assert_eq!(pending_intents, sorted);
+
+    let (count, total_bytes): (i64, i64) = connection
+        .query_row(FEDERATION_SENDER_CAPACITY_SQL, [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((count, total_bytes), (10, 5_500));
+
+    // Grow both boot-recovery branches beyond one 8-row page, measure page-1
+    // statement work, then triple the pending backlog and verify page-1 work
+    // stays constant (no quadratic multi-index OR materialization) while full
+    // pagination visits every eligible row in strict ascending rowid order.
+    let insert_boot_backlog = |start: i64, count: i64| {
+        for offset in 0..count {
+            let seq = start + offset;
+            let (ack, handed, wake_json) = if offset % 2 == 0 {
+                (0_i64, 1_i64, r#"{"typedTestRequestWake":false}"#)
+            } else {
+                (1_i64, 0_i64, r#"{"typedTestRequestWake":true}"#)
+            };
+            connection
+                .execute(
+                    "INSERT INTO mailbox_relay_notifications(
+                        mailbox_id, target_key, through_sequence, record_version,
+                        wake_json, peer_json, acknowledged, handed_off, queued
+                     ) VALUES(?1, 'target', ?2, 1, ?3, '{}', ?4, ?5, 0)",
+                    rusqlite::params![format!("mb-boot-{seq:03}"), seq, wake_json, ack, handed],
+                )
+                .unwrap();
+        }
+    };
+    insert_boot_backlog(71, 20);
+    let measure_boot_page1 = || -> (Vec<i64>, i32, i32) {
+        let mut stmt = connection.prepare(MAILBOX_RELAY_BOOT_PAGE_SQL).unwrap();
+        let ids = stmt
+            .query_map([0_i64, i64::MAX], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        (
+            ids,
+            stmt.get_status(rusqlite::StatementStatus::FullscanStep),
+            stmt.get_status(rusqlite::StatementStatus::VmStep),
+        )
+    };
+    let (small_ids, small_fullscan, small_vm) = measure_boot_page1();
+    assert_eq!(small_ids, vec![61, 62, 63, 64, 66, 68, 70, 71]);
+    assert_eq!(small_fullscan, 0);
+
+    insert_boot_backlog(91, 60);
+    let (large_ids, large_fullscan, large_vm) = measure_boot_page1();
+    assert_eq!(large_ids, small_ids);
+    assert_eq!(large_fullscan, 0);
+    assert_eq!(
+        large_vm, small_vm,
+        "boot recovery page-1 work must stay O(1) as the pending backlog grows beyond one page"
+    );
+
+    let mut all_boot_ids = Vec::new();
+    let mut after = 0_i64;
+    let through = 150_i64;
+    loop {
+        let page: Vec<i64> = connection
+            .prepare(MAILBOX_RELAY_BOOT_PAGE_SQL)
+            .unwrap()
+            .query_map([after, through], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(page.len() <= 8);
+        if page.is_empty() {
+            break;
+        }
+        after = *page.last().unwrap();
+        all_boot_ids.extend(page);
+    }
+    let mut expected_boot_ids = vec![61, 62, 63, 64, 66, 68, 70];
+    expected_boot_ids.extend(71_i64..=150);
+    assert_eq!(all_boot_ids, expected_boot_ids);
+
+    // Verify acknowledged, unhanded *ordinary* notifications (without
+    // `typedTestRequestWake:true`) sitting before the next typed match do not
+    // increase boot-recovery page work (even when the typed branch has fewer
+    // than 8 matches remaining).
+    {
+        let tail_conn = rusqlite::Connection::open_in_memory().unwrap();
+        ensure_sqlite_coordination_schema(&tail_conn).unwrap();
+        for id in 1_i64..=10 {
+            tail_conn
+                .execute(
+                    "INSERT INTO mailbox_relay_notifications(
+                        rowid, mailbox_id, target_key, through_sequence, record_version,
+                        wake_json, peer_json, acknowledged, handed_off, queued
+                     ) VALUES(?1, ?2, 'target', ?1, 1, '{}', '{}', 0, 1, 0)",
+                    rusqlite::params![id, format!("mb-unack-{id:02}")],
+                )
+                .unwrap();
+        }
+        tail_conn
+            .execute(
+                "INSERT INTO mailbox_relay_notifications(
+                    rowid, mailbox_id, target_key, through_sequence, record_version,
+                    wake_json, peer_json, acknowledged, handed_off, queued
+                 ) VALUES(1000, 'mb-typed-end', 'target', 1000, 1, '{\"typedTestRequestWake\":true}', '{}', 1, 0, 0)",
+                [],
+            )
+            .unwrap();
+
+        let measure_tail_boot = || -> (Vec<i64>, i32, i32) {
+            let mut stmt = tail_conn.prepare(MAILBOX_RELAY_BOOT_PAGE_SQL).unwrap();
+            let ids = stmt
+                .query_map([0_i64, 2000_i64], |r| r.get::<_, i64>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            (
+                ids,
+                stmt.get_status(rusqlite::StatementStatus::FullscanStep),
+                stmt.get_status(rusqlite::StatementStatus::VmStep),
+            )
+        };
+        let (before_ids, before_fullscan, before_vm) = measure_tail_boot();
+        assert_eq!(before_ids, (1_i64..=8).collect::<Vec<_>>());
+        assert_eq!(before_fullscan, 0);
+
+        for id in 101_i64..=160 {
+            tail_conn
+                .execute(
+                    "INSERT INTO mailbox_relay_notifications(
+                        rowid, mailbox_id, target_key, through_sequence, record_version,
+                        wake_json, peer_json, acknowledged, handed_off, queued
+                     ) VALUES(?1, ?2, 'target', ?1, 1, '{}', '{}', 1, 0, 0)",
+                    rusqlite::params![id, format!("mb-ordinary-{id:03}")],
+                )
+                .unwrap();
+        }
+
+        let (after_ids, after_fullscan, after_vm) = measure_tail_boot();
+        assert_eq!(after_ids, before_ids);
+        assert_eq!(after_fullscan, 0);
+        assert_eq!(
+            after_vm, before_vm,
+            "acknowledged unhanded ordinary rows before a typed match must not increase boot page VM steps"
+        );
+
+        let mut paginated = Vec::new();
+        let mut cursor = 0_i64;
+        loop {
+            let page: Vec<i64> = tail_conn
+                .prepare(MAILBOX_RELAY_BOOT_PAGE_SQL)
+                .unwrap()
+                .query_map([cursor, 2000_i64], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert!(page.len() <= 8);
+            if page.is_empty() {
+                break;
+            }
+            cursor = *page.last().unwrap();
+            paginated.extend(page);
+        }
+        let mut expected = (1_i64..=10).collect::<Vec<_>>();
+        expected.push(1000);
+        assert_eq!(paginated, expected);
+    }
+
+    // Altering any new partial index must fail closed without repairing.
+    for index_name in [
+        "mailbox_relay_notifications_unhanded",
+        "mailbox_relay_notifications_unacknowledged",
+        "mailbox_relay_notifications_typed_unhanded",
+        "federation_mailbox_intents_pending",
+    ] {
+        let check_conn = rusqlite::Connection::open_in_memory().unwrap();
+        ensure_sqlite_coordination_schema(&check_conn).unwrap();
+        check_conn
+            .execute_batch(&format!("DROP INDEX {index_name};"))
+            .unwrap();
+        let altered = coordination_schema_objects(&check_conn).unwrap();
+        assert!(
+            ensure_sqlite_coordination_schema(&check_conn).is_err(),
+            "missing `{index_name}` must fail closed"
+        );
+        assert_eq!(coordination_schema_objects(&check_conn).unwrap(), altered);
+    }
 }

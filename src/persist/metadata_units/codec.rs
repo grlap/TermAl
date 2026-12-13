@@ -716,6 +716,107 @@ pub(crate) fn read_persisted_metadata_field(
         .and_then(|mut fields| fields.remove(field)))
 }
 
+/// Reusable validated read context for keyed lookups inside a single SQLite
+/// read transaction, validating schema version and whole-store root inventory
+/// (or parsing the legacy metadata JSON document) once across all lookups.
+pub(crate) struct PersistedMetadataObjectReader<'a> {
+    connection: &'a rusqlite::Connection,
+    backend: PersistedMetadataObjectReaderBackend,
+}
+
+enum PersistedMetadataObjectReaderBackend {
+    LegacyJson(Value),
+    Units(PersistMetadataUnits),
+}
+
+impl<'a> PersistedMetadataObjectReader<'a> {
+    /// Opens a validated keyed reader over `connection`. Returns `Ok(None)`
+    /// when metadata storage is uninitialized.
+    pub(crate) fn open(connection: &'a rusqlite::Connection) -> Result<Option<Self>> {
+        let version = persisted_metadata_storage_version(connection)?;
+        let backend = if !matches!(
+            version.as_str(),
+            SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+        ) {
+            let Some(encoded) = read_persisted_metadata_json(connection)? else {
+                return Ok(None);
+            };
+            PersistedMetadataObjectReaderBackend::LegacyJson(serde_json::from_str(&encoded)?)
+        } else {
+            let Some(inventory) = validated_metadata_unit_inventory(connection)? else {
+                return Ok(None);
+            };
+            PersistedMetadataObjectReaderBackend::Units(inventory)
+        };
+        Ok(Some(Self {
+            connection,
+            backend,
+        }))
+    }
+
+    /// Reads a single keyed entry from an object-typed metadata collection via
+    /// one primary-key lookup against the already-validated store inventory.
+    pub(crate) fn read_entry<T: serde::de::DeserializeOwned>(
+        &self,
+        field: &str,
+        key: &str,
+    ) -> Result<Option<T>> {
+        match &self.backend {
+            PersistedMetadataObjectReaderBackend::LegacyJson(value) => {
+                let entry = value
+                    .as_object()
+                    .and_then(|fields| fields.get(field))
+                    .and_then(Value::as_object)
+                    .and_then(|entries| entries.get(key));
+                entry
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(Into::into)
+            }
+            PersistedMetadataObjectReaderBackend::Units(inventory) => {
+                let Some((descriptor_kind, descriptor_encoded)) =
+                    inventory.get(&(field.to_owned(), String::new()))
+                else {
+                    return Err(anyhow!("missing required metadata descriptor `{field}`"));
+                };
+                if descriptor_kind != "object" {
+                    return Err(anyhow!("invalid metadata descriptor kind for `{field}`"));
+                }
+                let count: usize = serde_json::from_str(descriptor_encoded)
+                    .context("invalid metadata collection count")?;
+                let item_key = format!("/{key}");
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT kind,value_json FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
+                )?;
+                #[cfg(test)]
+                let before = snapshot_statement_steps(&statement);
+                let stored: Option<(String, String)> = statement
+                    .query_row(rusqlite::params![field, item_key], |row| {
+                        #[cfg(test)]
+                        count_metadata_unit_row_read();
+                        Ok((row.get(0)?, row.get(1)?))
+                    })
+                    .optional()?;
+                #[cfg(test)]
+                record_statement_step_delta(&statement, before);
+                let Some((kind, encoded)) = stored else {
+                    return Ok(None);
+                };
+                if kind != "entry" {
+                    return Err(anyhow!("invalid metadata entry kind"));
+                }
+                if count == 0 {
+                    return Err(anyhow!(
+                        "metadata collection `{field}` has missing or extra entries"
+                    ));
+                }
+                Ok(Some(serde_json::from_str(&encoded)?))
+            }
+        }
+    }
+}
+
 /// Reads a single keyed entry from an object-typed metadata collection via one
 /// primary-key lookup. Intentionally validates schema version, whole-store root
 /// inventory, the collection's `"object"` descriptor and non-zero count, and
@@ -729,66 +830,10 @@ pub(crate) fn read_persisted_metadata_object_entry<T: serde::de::DeserializeOwne
     field: &str,
     key: &str,
 ) -> Result<Option<Option<T>>> {
-    let version = persisted_metadata_storage_version(connection)?;
-    if !matches!(
-        version.as_str(),
-        SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
-    ) {
-        return read_persisted_metadata_json(connection)?
-            .map(|encoded| -> Result<Option<T>> {
-                let mut value: Value = serde_json::from_str(&encoded)?;
-                let entry = value
-                    .as_object_mut()
-                    .and_then(|fields| fields.get_mut(field))
-                    .and_then(Value::as_object_mut)
-                    .and_then(|entries| entries.remove(key));
-                entry
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(Into::into)
-            })
-            .transpose();
-    }
-    let Some(inventory) = validated_metadata_unit_inventory(connection)? else {
+    let Some(reader) = PersistedMetadataObjectReader::open(connection)? else {
         return Ok(None);
     };
-    let Some((descriptor_kind, descriptor_encoded)) =
-        inventory.get(&(field.to_owned(), String::new()))
-    else {
-        return Err(anyhow!("missing required metadata descriptor `{field}`"));
-    };
-    if descriptor_kind != "object" {
-        return Err(anyhow!("invalid metadata descriptor kind for `{field}`"));
-    }
-    let count: usize =
-        serde_json::from_str(descriptor_encoded).context("invalid metadata collection count")?;
-    let item_key = format!("/{key}");
-    let mut statement = connection.prepare_cached(
-        "SELECT kind,value_json FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
-    )?;
-    #[cfg(test)]
-    let before = snapshot_statement_steps(&statement);
-    let stored: Option<(String, String)> = statement
-        .query_row(rusqlite::params![field, item_key], |row| {
-            #[cfg(test)]
-            count_metadata_unit_row_read();
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .optional()?;
-    #[cfg(test)]
-    record_statement_step_delta(&statement, before);
-    let Some((kind, encoded)) = stored else {
-        return Ok(Some(None));
-    };
-    if kind != "entry" {
-        return Err(anyhow!("invalid metadata entry kind"));
-    }
-    if count == 0 {
-        return Err(anyhow!(
-            "metadata collection `{field}` has missing or extra entries"
-        ));
-    }
-    Ok(Some(Some(serde_json::from_str(&encoded)?)))
+    reader.read_entry(field, key).map(Some)
 }
 
 pub(crate) fn metadata_unit_generation(connection: &rusqlite::Connection) -> Result<u64> {

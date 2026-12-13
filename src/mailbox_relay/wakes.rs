@@ -1,6 +1,27 @@
 // Durable metadata-only native notifications and the joined relay wake worker.
 // Home messages/cursors stay at home; local ACK/handoff flags govern wakes only.
 
+// Ordered 8-row page of pending native relay notifications using the
+// `handed_off = 0` partial index.
+pub(crate) const MAILBOX_RELAY_UNHANDED_PAGE_SQL: &str = "SELECT rowid,wake_json FROM mailbox_relay_notifications WHERE rowid>?1 AND handed_off=0 ORDER BY rowid LIMIT 8";
+
+// Ordered 8-row page of native relay boot-recovery notifications. Each branch
+// reads at most 8 rows in ascending rowid order through its own partial index,
+// avoiding SQLite's multi-index OR materialization across an unacknowledged
+// backlog while preserving exact union/order semantics.
+pub(crate) const MAILBOX_RELAY_BOOT_PAGE_SQL: &str = "SELECT id,wake_json FROM (
+    SELECT rowid AS id,wake_json FROM mailbox_relay_notifications
+    WHERE rowid>?1 AND rowid<=?2 AND acknowledged=0
+    ORDER BY rowid LIMIT 8
+)
+UNION
+SELECT id,wake_json FROM (
+    SELECT rowid AS id,wake_json FROM mailbox_relay_notifications
+    WHERE rowid>?1 AND rowid<=?2 AND handed_off=0 AND json_extract(wake_json,'$.typedTestRequestWake')=1
+    ORDER BY rowid LIMIT 8
+)
+ORDER BY id LIMIT 8";
+
 use crate::api::{deliver_turn_dispatch, run_blocking_api};
 use crate::federation::link::{FederationLinkLease, federation_stale_link};
 use crate::federation::mailbox::{NATIVE_MAILBOX_ROUTE_MISS_LIMIT, federation_mailbox_root_locked};
@@ -1175,9 +1196,9 @@ impl AppState {
                 }).collect::<Result<Vec<_>,ApiError>>()?;
                 return Ok((through, rows));
             }
-            let mut statement = connection.prepare(
-                "SELECT rowid,wake_json FROM mailbox_relay_notifications WHERE rowid>?1 AND rowid<=?2 AND (acknowledged=0 OR (handed_off=0 AND json_extract(wake_json,'$.typedTestRequestWake')=1)) ORDER BY rowid LIMIT 8"
-            ).map_err(|error| mailbox_api_error(error.into()))?;
+            let mut statement = connection
+                .prepare(MAILBOX_RELAY_BOOT_PAGE_SQL)
+                .map_err(|error| mailbox_api_error(error.into()))?;
             let rows = statement.query_map([after, through], |row| Ok((row.get(0)?, Some(row.get::<_, String>(1)?))))
                 .map_err(|error| mailbox_api_error(error.into()))?;
             let rows = rows.collect::<std::result::Result<Vec<_>,_>>().map_err(|error| mailbox_api_error(error.into()))?;
@@ -1542,14 +1563,24 @@ impl AppState {
         TEST_MAILBOX_RELAY_HOME_SCAN_COMPLETE.with(|complete| complete.set(home_scan_complete));
         let worker = self.clone();
         let rows = run_blocking_api(move || {
-            let connection=worker.mailbox_store.connection().map_err(mailbox_api_error)?;
-            let mut statement=connection.prepare("SELECT rowid,wake_json FROM mailbox_relay_notifications WHERE rowid>?1 AND handed_off=0 ORDER BY rowid LIMIT 8")
-                .map_err(|error|mailbox_api_error(error.into()))?;
-            let rows=statement.query_map([native_after],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))
-                .map_err(|error|mailbox_api_error(error.into()))?.collect::<std::result::Result<Vec<_>,_>>()
-                .map_err(|error|mailbox_api_error(error.into()))?;
+            let connection = worker
+                .mailbox_store
+                .connection()
+                .map_err(mailbox_api_error)?;
+            let mut statement = connection
+                .prepare(MAILBOX_RELAY_UNHANDED_PAGE_SQL)
+                .map_err(|error| mailbox_api_error(error.into()))?;
+            let rows = statement
+                .query_map([native_after], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|error| mailbox_api_error(error.into()))?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|error| mailbox_api_error(error.into()))?;
             Ok(rows)
-        }).await.unwrap_or_default();
+        })
+        .await
+        .unwrap_or_default();
         let mut next = 0;
         for (id, json) in &rows {
             if self.federation_executor_wake_signal.is_stopping() {

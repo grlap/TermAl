@@ -175,6 +175,7 @@ fn populated_v4() -> (TestTempRoot, PathBuf) {
              DROP TABLE mailbox_relay_store;
              DROP TABLE mailbox_continuation_declarations;
              DROP INDEX mailbox_messages_topic_key_sender;
+             DROP INDEX federation_mailbox_intents_pending;
              UPDATE meta SET value='4' WHERE key='coordination_schema_version';
              INSERT INTO federation_mailbox_intents
               (sender_session_id,idempotency_key,sender_host_id,owner_session_id,owner_creation_id,

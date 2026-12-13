@@ -44,3 +44,12 @@ pub(crate) const FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL: &str = "
       retired_at TEXT NOT NULL
     );
 ";
+
+// Covering partial index over unsettled sender intents so periodic sender
+// recovery and write-path capacity checks stay bounded to pending rows
+// rather than scanning committed, refused, or abandoned history.
+pub(crate) const FEDERATION_MAILBOX_INTENTS_PENDING_INDEX_SCHEMA_SQL: &str = "
+    CREATE INDEX federation_mailbox_intents_pending
+      ON federation_mailbox_intents(owner_session_id, idempotency_key, payload_bytes, state)
+      WHERE state IN ('localIntentDurable', 'appendOutcomeUnknown');
+";

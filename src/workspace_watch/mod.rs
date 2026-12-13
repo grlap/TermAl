@@ -334,10 +334,26 @@ fn collect_workspace_file_watch_scopes_with_generation(
         (roots, captured_generation)
     };
 
+    // Memoize canonicalization per trimmed raw root within this pass so
+    // hundreds or thousands of sessions sharing a few workdirs only pay one
+    // filesystem `canonicalize` per distinct path while keeping the exact same
+    // per-session scope list and zero stale cross-call state.
+    let mut canonical_cache = HashMap::<String, Option<PathBuf>>::new();
     let mut scopes = roots
         .into_iter()
         .filter_map(|(root, session_id)| {
-            canonical_workspace_file_watch_root(&root).map(|root_path| WorkspaceFileWatchScope {
+            let trimmed = root.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let root_path = if let Some(cached) = canonical_cache.get(trimmed) {
+                cached.clone()
+            } else {
+                let resolved = canonical_workspace_file_watch_root(trimmed);
+                canonical_cache.insert(trimmed.to_owned(), resolved.clone());
+                resolved
+            }?;
+            Some(WorkspaceFileWatchScope {
                 root_path,
                 session_id,
             })
@@ -354,11 +370,20 @@ fn collect_workspace_file_watch_scopes_with_generation(
     (scopes, captured_generation)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn canonical_workspace_file_watch_root(root: &str) -> Option<PathBuf> {
     let trimmed = root.trim();
     if trimmed.is_empty() {
         return None;
     }
+
+    #[cfg(test)]
+    TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.with(|count| count.set(count.get() + 1));
 
     let canonical = fs::canonicalize(trimmed).ok()?;
     canonical

@@ -50,7 +50,9 @@ pub(crate) use self::routes::{
     gc_federation_intent_route, get_federation_intent_route, prepare_federation_intent_route,
     retry_federation_intent_route, retry_retained_federation_intent,
 };
-pub(crate) use self::schema::FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL;
+pub(crate) use self::schema::{
+    FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL, FEDERATION_MAILBOX_INTENTS_PENDING_INDEX_SCHEMA_SQL,
+};
 
 #[cfg(test)]
 pub(crate) use self::{identity::*, intents::*, replay::*, routes::*};

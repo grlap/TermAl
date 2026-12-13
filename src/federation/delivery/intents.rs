@@ -21,6 +21,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 const FEDERATION_INTENT_MAX_COUNT: u64 = 1000;
 const FEDERATION_INTENT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+// Aggregate capacity check over pending sender intents using the covering
+// partial index.
+pub(crate) const FEDERATION_SENDER_CAPACITY_SQL: &str =
+    "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM federation_mailbox_intents
+ WHERE state IN ('localIntentDurable','appendOutcomeUnknown')";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -284,12 +289,10 @@ impl MailboxStore {
         }
         let payload = serde_json::to_string(delivery)?;
         let bytes = payload.len() as u64;
-        let (count, total): (u64, u64) = transaction.query_row(
-            "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM federation_mailbox_intents
-             WHERE state IN ('localIntentDurable','appendOutcomeUnknown')",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (count, total): (u64, u64) =
+            transaction.query_row(FEDERATION_SENDER_CAPACITY_SQL, [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
         if count >= FEDERATION_INTENT_MAX_COUNT
             || total.saturating_add(bytes) > FEDERATION_INTENT_MAX_BYTES
         {
