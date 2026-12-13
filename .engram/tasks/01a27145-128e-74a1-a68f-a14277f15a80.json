@@ -1,0 +1,34 @@
+{
+  "id": "01a27145-128e-74a1-a68f-a14277f15a80",
+  "external_ref": null,
+  "title": "Exercise state_metadata_units index and view trigger after rowid conversion in unit test",
+  "outcome": "Exercise metadata-table-owned index and view INSTEAD OF trigger in the state_metadata_units rowid conversion test.",
+  "acceptance": [
+    "metadata_units_fresh_table_uses_rowid_and_legacy_without_rowid_converts_cleanly directly exercises the restored state_metadata_units_kind_idx index and deletes a fixture row through the metadata_unit_keys view / delete_metadata_unit_view INSTEAD OF trigger, asserting the resulting row deletion."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 1,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

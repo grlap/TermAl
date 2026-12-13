@@ -29,12 +29,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Named-root continuation follows the current focused handoff recipient at the matching claim fence and preserves earlier naming and registration provenance. Exact full integration gate passed, binary installed, landed-source focused tests passed and independent acceptance passed all five criteria.",
+    "completed_at": "2026-12-13T20:24:38.746316400Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

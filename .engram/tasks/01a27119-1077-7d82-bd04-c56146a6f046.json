@@ -1,0 +1,38 @@
+{
+  "id": "01a27119-1077-7d82-bd04-c56146a6f046",
+  "external_ref": null,
+  "title": "Eliminate per-tick ~6.5 MB read amplification and unchanged-metadata cloning/diffing in termal-persist",
+  "outcome": "Eliminate redundant ~6.36-6.60 MB (~1,750-2,200 ReadOps) per-tick SQLite read amplification and ~62 MB unchanged-metadata cloning/diffing in termal-persist on every persistence tick without weakening durability, federation-image validation, or schema invariants.",
+  "acceptance": [
+    "Isolated attribution identifies the exact per-tick SQLite read and CPU work sources behind the ~6.36-6.60 MB (~1,750-2,200 ReadOps) per-tick read amplification and unchanged-collection overhead in termal-persist (covering write_federation_host_generation, write_metadata_units, and state_metadata_units access/layout) without opening live SQLite databases or restarting TermAl.",
+    "Identified redundant per-tick SQLite reads and unchanged-metadata cloning/diffing in termal-persist are eliminated while preserving all durability, federation-image validation, and schema invariants, and are covered by deterministic operation/read-count regression tests (zero wall-clock timing, load, or prose-wording assertions).",
+    "Independent two-vendor review has no unresolved Medium-or-higher finding and the exact TermAl landing gate passes before landing."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "io-reads",
+    "p0-critical",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

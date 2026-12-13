@@ -1,0 +1,35 @@
+{
+  "id": "01a27145-1219-7722-be6d-233c971e9e02",
+  "external_ref": null,
+  "title": "Exclude runtime-only FederationState.links from PersistFederationCache equality check",
+  "outcome": "Avoid spurious PersistFederationCache misses caused solely by runtime-only FederationState.links changes without weakening durable federation validation.",
+  "acceptance": [
+    "PersistFederationCache compares durable projected federation state (or excludes runtime-only skipped `links`) so runtime channel teardown does not cause spurious full federation reads/meta writes on the next persist tick.",
+    "Deterministic operation-count test proves runtime `links` change keeps a federation cache hit while durable federation changes still miss and fail closed."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

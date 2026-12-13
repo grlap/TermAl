@@ -1,0 +1,30 @@
+{
+  "id": "01a27143-fc78-77c3-90af-fe1143798a9d",
+  "external_ref": null,
+  "title": "Give the Architect role its own portable TermAl skill reference",
+  "outcome": "Document the advisory Architect role separately from Consultant, using the shared wording adopted in Engram and preserving existing ownership and approval boundaries.",
+  "acceptance": [
+    "The canonical team roles skill, Claude pointer and remote-team-builder include the dedicated Architect reference, while Assistant, Advisor and Consultant retain their existing responsibilities.",
+    "The shared Architect reference specifies when to involve the role, design options and evidence, cross-project decision ownership and a verifiable Coder handoff without assigning implementation, execution claims, scheduling, landing or acceptance authority to the Architect.",
+    "The frozen Markdown-only package follows the published authority-text procedure for each affected project, including exact wording concurrence, notice to Greg, independent review pair and deterministic source_id/Git verification before publication."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "greg-directed",
+    "markdown"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
