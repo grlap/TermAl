@@ -434,21 +434,42 @@ async fn federation_outcome_cancelled_receiver_read_keeps_its_rpc_slot_until_it_
     let all = slots.available_permits();
     let peer = FederationAuthenticatedPeer { relay_phases: None, lease: Some(fixture.channel.current_lease().unwrap()),
         mailbox_permit: Some(Arc::new(fixture.channel.bound.try_acquire().unwrap())) };
-    // The receiver's state is held, so its blocking read cannot finish. Only
-    // observe while it is held: an assertion there would poison the state.
-    let (answered, free_while_held) = {
-        let _held = fixture.satellite.inner.lock().unwrap();
-        let cancelled = tokio::time::timeout(Duration::from_millis(50),
-            serve_federation_executor_outcome(axum::Extension(peer), Json(request))).await;
-        (cancelled.is_ok(), slots.available_permits())
-    };
-    assert!(!answered, "the held read cannot answer");
-    assert_eq!(free_while_held, all - 1, "the cancelled read still holds its slot");
-    let started = std::time::Instant::now();
-    while slots.available_permits() != all {
-        assert!(started.elapsed() < phase_sync::DEADLOCK_GUARD, "the finished read releases its slot");
-        tokio::task::yield_now().await;
-    }
+    // Hold the blocking outcome read on the test seam so cancellation happens
+    // deterministically while the blocking read is active, without wall-clock
+    // timeout races or polling sleeps.
+    let (entered, held) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    *fixture
+        .satellite
+        .federation_executor_wake_signal
+        .outcome_answer_hold
+        .lock()
+        .unwrap() = Some((entered, released));
+    let handler = tokio::spawn(serve_federation_executor_outcome(
+        axum::Extension(peer),
+        Json(request),
+    ));
+    phase_sync::receive(&held, "outcome read entered its blocking section");
+    handler.abort();
+    let join_error = tokio::time::timeout(phase_sync::DEADLOCK_GUARD, handler)
+        .await
+        .expect("aborted outcome handler must settle")
+        .err()
+        .expect("the held read cannot answer");
+    assert!(join_error.is_cancelled(), "the held read must be cancelled");
+    assert_eq!(
+        slots.available_permits(),
+        all - 1,
+        "the cancelled read still holds its slot"
+    );
+    release.send(()).unwrap();
+    let _all_slots = tokio::time::timeout(
+        phase_sync::DEADLOCK_GUARD,
+        slots.acquire_many(u32::try_from(all).unwrap()),
+    )
+    .await
+    .expect("the finished read releases its slot")
+    .unwrap();
 }
 
 /// A receiver whose outcome answer misses its handler deadline refuses the

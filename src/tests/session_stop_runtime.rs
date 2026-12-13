@@ -2576,11 +2576,9 @@ fn shared_codex_runtime_exit_clears_state_and_kills_process() {
     assert!(matches!(idle_record.runtime, SessionRuntime::None));
     drop(inner);
 
-    let _ = process.kill();
-    let _ = wait_for_shared_child_exit_timeout(
+    phase_sync::process_exit(
         &process,
-        Duration::from_secs(3),
-        "shared Codex runtime",
+        "shared Codex runtime exit should terminate the runtime process",
     );
 
     let _ = fs::remove_file(state.persistence_path.as_path());

@@ -2003,31 +2003,41 @@ fn connected_authority_settlement_failure(entry: &'static str) {
     }
     let mut state = claimed.state.clone();
     let (tx, rx) = std::sync::mpsc::channel();
+    let wake_tx = tx.clone();
     state.persist_tx = tx;
     let worker_state = state.clone();
     let session = claimed.session_id.clone();
     let work = binding.work_id.clone();
-    let task = std::thread::spawn(move || match entry {
-        "reconcile" => current_authority_read(
-            &worker_state,
-            &session,
-            Some(&binding),
-            Some(EngramNamedRootState::UnboundByRelease {
-                last_generation: 7,
-                released_at_position: 100,
-            }),
-            u64::MAX,
-            worker_state.engram_budget_clock().now() + Duration::from_secs(2),
-        )
-        .map_err(|error| error.to_string()),
-        "replay" => worker_state
-            .retire_engram_root_replay(&intent.unwrap(), &real_receipt, None)
-            .map_err(|error| error.message),
-        "cleanup" => {
-            worker_state.flush_engram_root_cleanup(&session, Duration::from_secs(2));
-            Ok(())
+    struct AuthorityWorkerWake(std::sync::mpsc::Sender<PersistRequest>);
+    impl Drop for AuthorityWorkerWake {
+        fn drop(&mut self) {
+            let _ = self.0.send(PersistRequest::Shutdown);
         }
-        _ => unreachable!(),
+    }
+    let task = std::thread::spawn(move || {
+        let _wake = AuthorityWorkerWake(wake_tx);
+        match entry {
+            "reconcile" => current_authority_read(
+                &worker_state,
+                &session,
+                Some(&binding),
+                Some(EngramNamedRootState::UnboundByRelease {
+                    last_generation: 7,
+                    released_at_position: 100,
+                }),
+                u64::MAX,
+                worker_state.engram_budget_clock().now() + Duration::from_secs(2),
+            )
+            .map_err(|error| error.to_string()),
+            "replay" => worker_state
+                .retire_engram_root_replay(&intent.unwrap(), &real_receipt, None)
+                .map_err(|error| error.message),
+            "cleanup" => {
+                worker_state.flush_engram_root_cleanup(&session, Duration::from_secs(2));
+                Ok(())
+            }
+            _ => unreachable!(),
+        }
     });
     let mut batch = PersistFenceBatch::default();
     let mut cache = SqlitePersistConnectionCache::new();
@@ -2035,17 +2045,17 @@ fn connected_authority_settlement_failure(entry: &'static str) {
     let mut failed_candidate = false;
     for _ in 0..6 {
         let mut has_fence = false;
-        for _ in 0..3000 {
-            match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(request) => {
+        loop {
+            match crate::tests::phase_sync::receive(&rx, "authority settlement persistence request")
+            {
+                PersistRequest::Shutdown => break,
+                request => {
                     has_fence = matches!(request, PersistRequest::Fence(_));
                     batch.accept(request);
                     if has_fence {
                         break;
                     }
                 }
-                Err(_) if task.is_finished() => break,
-                Err(_) => {}
             }
         }
         if !has_fence {
@@ -2305,6 +2315,7 @@ fn source_root_authority_removed_reader_requires_a_durable_pre_io_guard() {
         claimed.state.persist_internal_locked(&inner).unwrap();
     }
     let (tx, rx) = std::sync::mpsc::channel();
+    let wake_tx = tx.clone();
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let session = claimed.session_id.clone();
@@ -2314,22 +2325,29 @@ fn source_root_authority_removed_reader_requires_a_durable_pre_io_guard() {
         .iter()
         .filter(|r| r.request["operation"] == "named_root_read")
         .count();
+    struct RemovedReaderWake(std::sync::mpsc::Sender<PersistRequest>);
+    impl Drop for RemovedReaderWake {
+        fn drop(&mut self) {
+            let _ = self.0.send(PersistRequest::Shutdown);
+        }
+    }
     let task = std::thread::spawn(move || {
+        let _wake = RemovedReaderWake(wake_tx);
         state.resolve_removed_engram_roots(&session, None, Duration::from_secs(2))
     });
     let mut batch = PersistFenceBatch::default();
     let mut has_fence = false;
-    for _ in 0..3000 {
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(request) => {
+    loop {
+        match crate::tests::phase_sync::receive(&rx, "removed-reader pre-I/O recovery guard fence")
+        {
+            PersistRequest::Shutdown => break,
+            request => {
                 has_fence = matches!(request, PersistRequest::Fence(_));
                 batch.accept(request);
                 if has_fence {
                     break;
                 }
             }
-            Err(_) if task.is_finished() => break,
-            Err(_) => {}
         }
     }
     if !has_fence {
@@ -2357,17 +2375,16 @@ fn source_root_authority_removed_reader_requires_a_durable_pre_io_guard() {
     )
     .unwrap();
     let mut candidate_fence = false;
-    for _ in 0..50 {
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(request) => {
+    loop {
+        match crate::tests::phase_sync::receive(&rx, "removed-reader candidate durability fence") {
+            PersistRequest::Shutdown => break,
+            request => {
                 candidate_fence = matches!(request, PersistRequest::Fence(_));
                 batch.accept(request);
                 if candidate_fence {
                     break;
                 }
             }
-            Err(_) if task.is_finished() => break,
-            Err(_) => {}
         }
     }
     if !candidate_fence {

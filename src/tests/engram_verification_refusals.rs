@@ -615,6 +615,7 @@ fn binding_replay_rollback_preserves_scan_updates_and_recovers_unconfirmed_write
         } else {
             "verification-binding-resend-scan"
         });
+        fixture.state.select_test_scripted_engram_budget_clock();
         synchronous_persistence(&mut fixture);
         let (session, transport) = engram_session(&fixture, true);
         let mut run = record_run(
@@ -657,9 +658,10 @@ fn binding_replay_rollback_preserves_scan_updates_and_recovers_unconfirmed_write
         }
         std::thread::scope(|scope| {
             let attempt = scope.spawn(|| {
-                fixture
-                    .state
-                    .engram_verification_records_tick_within(Duration::from_secs(15), &|| false)
+                fixture.state.engram_verification_records_tick_within(
+                    ENGRAM_VERIFICATION_RECORD_TICK_BUDGET,
+                    &|| false,
+                )
             });
             let forward = next_fence();
             {

@@ -254,8 +254,12 @@ fn uncontained_capture_is_refused_before_it_can_spawn_a_descendant() {
         command.args(["-e", r#"const r=require('node:child_process').spawnSync(process.execPath,['-e',"require('node:fs').writeFileSync(process.argv[1], 'descendant-ran')",process.argv[1]],{stdio:'ignore'}); if(r.error) throw r.error; process.exit(r.status);"#]);
         command.arg(marker_arg).current_dir(directory);
         command.force_unavailable_containment();
-        let result = run_bounded_read_windows_with_setup(&mut command,
-            std::time::Instant::now() + SOURCE_READ_TIMEOUT, 4096, |_| Ok(()));
+        let result = run_bounded_read_windows_with_setup(
+            &mut command,
+            std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD,
+            4096,
+            |_| Ok(()),
+        );
         result_tx.send(result.map(|_| ()).map_err(|error| format!("{error:#}"))).unwrap();
     }).unwrap();
     let result = result_rx.recv_timeout(TEST_PHASE_DEADLOCK_GUARD).unwrap();

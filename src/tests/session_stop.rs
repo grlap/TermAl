@@ -452,11 +452,9 @@ async fn shared_codex_stdin_watchdog_times_out_stalled_writer_and_clears_runtime
         session.preview,
     );
 
-    let _ = process.kill();
-    let _ = wait_for_shared_child_exit_timeout(
+    super::phase_sync::process_exit(
         &process,
-        Duration::from_secs(3),
-        "shared Codex runtime",
+        "shared Codex stdin watchdog should terminate the stalled runtime process",
     );
 
     let _ = fs::remove_file(state.persistence_path.as_path());

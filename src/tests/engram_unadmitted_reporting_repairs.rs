@@ -957,21 +957,35 @@ fn unadmitted_review_settlement_needs_durable_removal_ack_before_delete() {
         }
         let original_writer = fixture.turn.state.persist_tx.clone();
         let (tx, rx) = mpsc::channel();
+        let wake_tx = tx.clone();
         fixture.turn.state.persist_tx = tx;
         let state = fixture.turn.state.clone();
         let session = fixture.turn.session_id.clone();
-        let deletion = std::thread::spawn(move || state.kill_session(&session));
+        struct DeletionWake(mpsc::Sender<PersistRequest>);
+        impl Drop for DeletionWake {
+            fn drop(&mut self) {
+                let _ = self.0.send(PersistRequest::Shutdown);
+            }
+        }
+        let deletion = std::thread::spawn(move || {
+            let _wake = DeletionWake(wake_tx);
+            state.kill_session(&session)
+        });
         let mut fence_seen = false;
-        while !deletion.is_finished() {
-            if let Ok(PersistRequest::Fence(fence)) = rx.recv_timeout(Duration::from_millis(20)) {
-                assert!(matches!(
-                    &fence.target,
-                    PersistFenceTarget::EngramObservationRemoval { .. }
-                ));
-                fence_seen = true;
-                fence.finish(Err(PersistFenceError::WriteFailed(
-                    "controlled missing settlement ACK".to_owned(),
-                )));
+        loop {
+            match crate::tests::phase_sync::receive(&rx, "settled observation removal fence") {
+                PersistRequest::Shutdown => break,
+                PersistRequest::Fence(fence) => {
+                    assert!(matches!(
+                        &fence.target,
+                        PersistFenceTarget::EngramObservationRemoval { .. }
+                    ));
+                    fence_seen = true;
+                    fence.finish(Err(PersistFenceError::WriteFailed(
+                        "controlled missing settlement ACK".to_owned(),
+                    )));
+                }
+                _ => {}
             }
         }
         let result = deletion.join().unwrap();
@@ -1037,20 +1051,35 @@ fn delete_without_observation_custody_needs_no_slow_writer_fence() {
     // production deadline. Empty custody must not request an observation ACK.
     let original_writer = state.persist_tx.clone();
     let (tx, rx) = mpsc::channel();
+    let wake_tx = tx.clone();
     state.persist_tx = tx;
     let deleting = state.clone();
     let selected = session.clone();
-    let deletion = std::thread::spawn(move || deleting.kill_session(&selected));
-    let guard = phase_sync::PollGuard::new();
-    let mut fence_seen = false;
-    while !deletion.is_finished() {
-        if let Ok(PersistRequest::Fence(fence)) = rx.recv_timeout(Duration::from_millis(20)) {
-            fence_seen = true;
-            fence.finish(Err(PersistFenceError::WriteFailed(
-                "controlled slow writer has not acknowledged observation removal".to_owned(),
-            )));
+    struct DeletionWake(mpsc::Sender<PersistRequest>);
+    impl Drop for DeletionWake {
+        fn drop(&mut self) {
+            let _ = self.0.send(PersistRequest::Shutdown);
         }
-        guard.wait("ordinary Delete without an observation-removal ACK");
+    }
+    let deletion = std::thread::spawn(move || {
+        let _wake = DeletionWake(wake_tx);
+        deleting.kill_session(&selected)
+    });
+    let mut fence_seen = false;
+    loop {
+        match crate::tests::phase_sync::receive(
+            &rx,
+            "ordinary Delete without an observation-removal ACK",
+        ) {
+            PersistRequest::Shutdown => break,
+            PersistRequest::Fence(fence) => {
+                fence_seen = true;
+                fence.finish(Err(PersistFenceError::WriteFailed(
+                    "controlled slow writer has not acknowledged observation removal".to_owned(),
+                )));
+            }
+            _ => {}
+        }
     }
     let result = deletion.join().unwrap();
     state.persist_tx = original_writer;
