@@ -143,32 +143,27 @@ pub(crate) fn validate_metadata_unit_inventory_for_store(
 /// The writer's rule, applied inside its writer transaction from the floor on
 /// disk, never from an in-memory flag: under the predecessor floor no journal
 /// unit may be written; under the successor floor a capture that does not
-/// carry the journal (unchanged, or taken before activation) keeps the
-/// committed journal units, so a save never drops or downgrades them.
-pub(crate) fn engram_import_reconciliation_writer_floor(
+/// carry the journal (unchanged, or taken before activation) retains the
+/// committed journal units in place, so a save never drops or downgrades them.
+/// Returns `Ok(true)` when the writer should retain committed journal units in
+/// place without copying them into `desired`.
+pub(crate) fn engram_import_reconciliation_writer_floor_retained(
     connection: &rusqlite::Connection,
-    previous: &PersistMetadataUnits,
-    desired: &mut PersistMetadataUnits,
-) -> Result<()> {
+    desired: &PersistMetadataUnits,
+) -> Result<bool> {
     let projected = desired
-        .keys()
-        .any(|(field, _)| field == ENGRAM_IMPORT_RECONCILIATION_FIELD);
+        .range((ENGRAM_IMPORT_RECONCILIATION_FIELD.to_owned(), String::new())..)
+        .next()
+        .is_some_and(|((field, _), _)| field == ENGRAM_IMPORT_RECONCILIATION_FIELD);
     if !engram_import_reconciliation_floor_is_successor(connection)? {
         if projected {
             bail!(
                 "an import-reconciliation journal cannot be written under the predecessor reader floor"
             );
         }
-        return Ok(());
+        return Ok(false);
     }
-    if !projected {
-        for ((field, key), value) in previous {
-            if field == ENGRAM_IMPORT_RECONCILIATION_FIELD {
-                desired.insert((field.clone(), key.clone()), value.clone());
-            }
-        }
-    }
-    Ok(())
+    Ok(!projected)
 }
 
 /// The journal's metadata units, one member per record.

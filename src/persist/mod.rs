@@ -68,7 +68,7 @@ pub(crate) use fence::{
 pub(crate) use import_reconciliation::{
     ENGRAM_IMPORT_RECONCILIATION_FIELD, SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION,
     deserialize_engram_import_reconciliation, engram_import_reconciliation_units,
-    engram_import_reconciliation_writer_floor, validate_metadata_unit_inventory_for_store,
+    engram_import_reconciliation_writer_floor_retained, validate_metadata_unit_inventory_for_store,
 };
 #[cfg(test)]
 pub(crate) use import_reconciliation::{
@@ -103,6 +103,7 @@ use crate::delegations::{
     delegation_inventory_hash_row, verify_delegation_inventory_source,
 };
 use crate::federation::image_identity::FederationImageFileIdentity;
+use crate::federation::registry::{FederationSettings, FederationState};
 use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
 #[cfg(all(not(windows), test))]
 use crate::test_support::temp_paths::{remove_test_directory, test_temp_dir};
@@ -1922,6 +1923,20 @@ pub(crate) struct PersistTranscriptBaseline {
     pub(crate) row_stamp: Option<PersistSessionWriteStamp>,
 }
 
+/// Verified committed federation state cached on the persistent writer
+/// connection. Reused only when `PRAGMA data_version`, `PRAGMA schema_version`,
+/// `total_changes()`, and `metadata_units_generation` all match the last
+/// verified commit on this exact connection, and both `federation` and
+/// `preferences.federation` are identical to the committed image.
+pub(crate) struct PersistFederationCache {
+    pub(crate) data_version: i64,
+    pub(crate) schema_version: i64,
+    pub(crate) total_changes: u64,
+    pub(crate) metadata_generation: u64,
+    pub(crate) federation: FederationState,
+    pub(crate) preferences_federation: FederationSettings,
+}
+
 /// Thread-local SQLite connection cache for the background persist thread.
 ///
 /// Every queued persist previously opened a fresh SQLite connection and
@@ -1942,6 +1957,8 @@ pub(crate) struct SqlitePersistConnectionCache {
     pub(crate) connection: Option<rusqlite::Connection>,
     pub(crate) metadata_units: Option<PersistMetadataUnitCache>,
     // Adopted only after COMMIT and post-commit integrity verification.
+    pub(crate) federation: Option<PersistFederationCache>,
+    // Adopted only after COMMIT and post-commit integrity verification.
     pub(crate) transcripts: HashMap<String, PersistTranscriptBaseline>,
     // Same-connection data_version sampled inside that committed transaction.
     // Any different predecessor invalidates all sparse transcript assumptions.
@@ -1954,6 +1971,7 @@ impl SqlitePersistConnectionCache {
             path: None,
             connection: None,
             metadata_units: None,
+            federation: None,
             transcripts: HashMap::new(),
             transcript_data_version: None,
         }
@@ -1971,6 +1989,7 @@ impl SqlitePersistConnectionCache {
                 path: Some(path),
                 connection: Some(connection),
                 metadata_units: None,
+                federation: None,
                 transcripts: HashMap::new(),
                 transcript_data_version: None,
             },
@@ -2000,6 +2019,7 @@ impl SqlitePersistConnectionCache {
             self.path = Some(path.to_path_buf());
             self.connection = Some(connection);
             self.metadata_units = None;
+            self.federation = None;
             if same_store {
                 self.invalidate_transcript_bodies();
             } else {
@@ -2051,6 +2071,7 @@ impl SqlitePersistConnectionCache {
     pub(crate) fn invalidate(&mut self) {
         self.connection = None;
         self.metadata_units = None;
+        self.federation = None;
         self.invalidate_transcript_bodies();
         self.transcript_data_version = None;
     }
@@ -2270,6 +2291,7 @@ fn persist_delta_via_cache_inner(
     timings.open = open_started.elapsed();
     let _ = opened?;
     let previous_metadata_units = cache.metadata_units.take();
+    let previous_federation = cache.federation.take();
     let connection = cache.connection_for(path)?;
     let write_lock = sqlite_state_write_lock(path);
     persist_observe_phase("writer_ticket");
@@ -2290,17 +2312,37 @@ fn persist_delta_via_cache_inner(
             // Another connection may commit after preparation. Never apply a
             // sparse list against that different predecessor; invalidate and
             // let the normal retry submit complete captured coverage.
-            if used_baseline
-                && Some(tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?)
-                    != predecessor_version
-            {
+            let tx_data_version =
+                tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
+            if used_baseline && Some(tx_data_version) != predecessor_version {
                 return Err(PersistTranscriptPredecessorChanged.into());
             }
-            write_federation_host_generation(&tx, &delta.metadata)?;
+            let tx_schema_version =
+                tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
+            let tx_total_changes = tx.total_changes();
+            let tx_metadata_generation = metadata_unit_generation(&tx)?;
+            let federation_cache_hit = !delta.metadata.metadata_collection_is_omitted("federation")
+                && !delta.metadata.metadata_collection_is_omitted("preferences")
+                && previous_federation.as_ref().is_some_and(|cached| {
+                    cached.data_version == tx_data_version
+                        && cached.schema_version == tx_schema_version
+                        && cached.total_changes == tx_total_changes
+                        && cached.metadata_generation == tx_metadata_generation
+                        && cached.federation == delta.metadata.federation
+                        && cached.preferences_federation == delta.metadata.preferences.federation
+                });
+            if federation_cache_hit {
+                #[cfg(test)]
+                record_test_metadata_write_stat(|stats| stats.federation_cache_hits += 1);
+            } else {
+                #[cfg(test)]
+                record_test_metadata_write_stat(|stats| stats.federation_full_checks += 1);
+                write_federation_host_generation(&tx, &delta.metadata)?;
+            }
             let committed_metadata = write_metadata_units(
                 &tx,
                 metadata_units,
-                previous_metadata_units.as_ref(),
+                previous_metadata_units,
                 &serialized_sessions,
                 Some(&delta.metadata.metadata_capture),
                 !delta.changed_sessions.is_empty()
@@ -2329,10 +2371,10 @@ fn persist_delta_via_cache_inner(
                     .collect::<Vec<_>>(),
             )
             .context("refusing incoherent checkpoint persistence cut")?;
-            Ok((tx, committed_metadata))
+            Ok((tx, committed_metadata, federation_cache_hit))
         });
     timings.statements = statements_started.elapsed();
-    let (tx, committed_metadata) = written?;
+    let (tx, committed_metadata, federation_cache_hit) = written?;
     persist_observe_phase("commit");
     let commit_started = std::time::Instant::now();
     // Anchor the body snapshot while this transaction still owns SQLite's
@@ -2341,6 +2383,9 @@ fn persist_delta_via_cache_inner(
     // does not change PRAGMA data_version on this connection.
     let committed_transcript_version =
         tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
+    let committed_schema_version =
+        tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
+    let committed_total_changes = tx.total_changes();
     let committed = persist_commit_transaction_observed(tx)
         .with_context(|| format!("failed to commit persisted state to `{}`", path.display()));
     timings.commit = commit_started.elapsed();
@@ -2370,8 +2415,32 @@ fn persist_delta_via_cache_inner(
     let verified = verify_persist_commit_integrity(path);
     timings.post_commit = post_commit_started.elapsed();
     verified?;
+    let committed_metadata_generation = committed_metadata.generation;
     cache.metadata_units = Some(committed_metadata);
     cache.transcript_data_version = Some(committed_transcript_version);
+    cache.federation = if federation_cache_hit {
+        previous_federation.map(|mut cached| {
+            cached.data_version = committed_transcript_version;
+            cached.schema_version = committed_schema_version;
+            cached.total_changes = committed_total_changes;
+            cached.metadata_generation = committed_metadata_generation;
+            cached
+        })
+    } else if delta.metadata.federation.local.is_some()
+        && !delta.metadata.metadata_collection_is_omitted("federation")
+        && !delta.metadata.metadata_collection_is_omitted("preferences")
+    {
+        Some(PersistFederationCache {
+            data_version: committed_transcript_version,
+            schema_version: committed_schema_version,
+            total_changes: committed_total_changes,
+            metadata_generation: committed_metadata_generation,
+            federation: delta.metadata.federation.clone(),
+            preferences_federation: delta.metadata.preferences.federation.clone(),
+        })
+    } else {
+        None
+    };
     persist_observe_session_rejections(&rejected_sessions);
     // Publish only snapshots whose transaction and integrity checks succeeded.
     // Weak identities prevent allocation-address ABA without retaining bodies.

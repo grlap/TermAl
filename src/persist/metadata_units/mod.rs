@@ -7,10 +7,12 @@ use crate::persist::PersistedState;
 #[cfg(test)]
 use crate::persist::prepare_sqlite_obligation_reader_floor;
 use crate::persist::{
-    PersistCheckpointMirrorIndex, SerializedPersistedSession, checkpoint_write_cut_index,
+    ENGRAM_IMPORT_RECONCILIATION_FIELD, engram_import_reconciliation_writer_floor_retained,
+    validate_metadata_unit_inventory_for_store,
 };
 use crate::persist::{
-    engram_import_reconciliation_writer_floor, validate_metadata_unit_inventory_for_store,
+    PersistCheckpointMirrorIndex, SerializedPersistedSession,
+    checkpoint_write_cut_index_with_previous, ensure_sqlite_table_rowid_storage,
 };
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
@@ -125,6 +127,9 @@ impl PersistMetadataCapture {
     }
 }
 
+// Large JSON blobs belong in a rowid table: WITHOUT ROWID stores full rows in
+// the primary-key B-tree, where even key comparisons in interior nodes can
+// allocate and read entire overflow records via uncached OS reads.
 pub(crate) const SQLITE_METADATA_UNITS_SCHEMA: &str = "
     CREATE TABLE state_metadata_units (
       field_name TEXT NOT NULL,
@@ -132,12 +137,75 @@ pub(crate) const SQLITE_METADATA_UNITS_SCHEMA: &str = "
       kind TEXT NOT NULL,
       value_json TEXT NOT NULL,
       PRIMARY KEY(field_name, item_key)
-    ) WITHOUT ROWID;
+    );
 ";
+
+pub(crate) fn ensure_sqlite_metadata_units_rowid_storage(
+    connection: &rusqlite::Connection,
+) -> Result<()> {
+    ensure_sqlite_table_rowid_storage(
+        connection,
+        "state_metadata_units",
+        "field_name, item_key, kind, value_json",
+        "metadata-units",
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PersistMetadataFieldTotals {
+    pub(crate) units: usize,
+    pub(crate) encoded_bytes: usize,
+}
+
+pub(crate) fn compute_metadata_unit_field_totals(
+    units: &PersistMetadataUnits,
+) -> BTreeMap<String, PersistMetadataFieldTotals> {
+    let mut totals = BTreeMap::<String, PersistMetadataFieldTotals>::new();
+    for ((field, _), (_, encoded)) in units {
+        let entry = totals.entry(field.clone()).or_default();
+        entry.units += 1;
+        entry.encoded_bytes = entry.encoded_bytes.saturating_add(encoded.len());
+    }
+    totals
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TestMetadataUnitWriteStats {
+    pub(crate) omitted_entries_cloned: usize,
+    pub(crate) entries_compared: usize,
+    pub(crate) observation_entries_scanned: usize,
+    pub(crate) federation_cache_hits: usize,
+    pub(crate) federation_full_checks: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_METADATA_UNIT_WRITE_STATS: std::cell::Cell<TestMetadataUnitWriteStats> =
+        const { std::cell::Cell::new(TestMetadataUnitWriteStats {
+            omitted_entries_cloned: 0,
+            entries_compared: 0,
+            observation_entries_scanned: 0,
+            federation_cache_hits: 0,
+            federation_full_checks: 0,
+        }) };
+}
+
+#[cfg(test)]
+pub(crate) fn record_test_metadata_write_stat(
+    update: impl FnOnce(&mut TestMetadataUnitWriteStats),
+) {
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| {
+        let mut stats = cell.get();
+        update(&mut stats);
+        cell.set(stats);
+    });
+}
 
 pub(crate) struct PersistMetadataUnitCache {
     pub(crate) generation: u64,
     pub(crate) units: PersistMetadataUnits,
+    pub(crate) field_totals: BTreeMap<String, PersistMetadataFieldTotals>,
     // Derived from the exact encoded ledger unit, never an authority source.
     pub(crate) checkpoint_index: Option<Arc<PersistCheckpointMirrorIndex>>,
     pub(crate) changed_checkpoint_owners: BTreeSet<String>,
@@ -185,7 +253,7 @@ pub(crate) fn reserve_metadata_identity(
 pub(crate) fn write_metadata_units(
     connection: &rusqlite::Connection,
     mut desired: PersistMetadataUnits,
-    cached: Option<&PersistMetadataUnitCache>,
+    cached: Option<PersistMetadataUnitCache>,
     sessions: &[SerializedPersistedSession],
     capture: Option<&PersistMetadataCapture>,
     coupled_changes: bool,
@@ -194,43 +262,71 @@ pub(crate) fn write_metadata_units(
     if let Some(capture) = capture {
         capture.verify(generation)?;
     }
-    let loaded;
-    let previous = if let Some(cache) = cached.filter(|cache| cache.generation == generation) {
-        &cache.units
-    } else {
-        loaded = read_metadata_units_unchecked(connection)?;
-        if capture.is_some() && loaded.is_empty() && !metadata_units_are_uninitialized(connection)?
-        {
-            return Err(anyhow!(
-                "missing metadata authority in an initialized store"
-            ));
-        }
-        if capture.is_some() && (!loaded.is_empty() || generation != 0) {
-            validate_metadata_unit_inventory_for_store(connection, &loaded)?;
-            metadata_units_to_value(&loaded)?;
-        }
-        &loaded
-    };
-    engram_import_reconciliation_writer_floor(connection, previous, &mut desired)?;
+    let (mut previous_units, previous_field_totals, previous_checkpoint_index, has_warm_cache) =
+        if let Some(cache) = cached.filter(|cache| cache.generation == generation) {
+            (
+                cache.units,
+                cache.field_totals,
+                cache.checkpoint_index,
+                true,
+            )
+        } else {
+            let loaded = read_metadata_units_unchecked(connection)?;
+            if capture.is_some()
+                && loaded.is_empty()
+                && !metadata_units_are_uninitialized(connection)?
+            {
+                return Err(anyhow!(
+                    "missing metadata authority in an initialized store"
+                ));
+            }
+            if capture.is_some() && (!loaded.is_empty() || generation != 0) {
+                validate_metadata_unit_inventory_for_store(connection, &loaded)?;
+                metadata_units_to_value(&loaded)?;
+            }
+            let totals = compute_metadata_unit_field_totals(&loaded);
+            (loaded, totals, None, false)
+        };
+    let retain_import_reconciliation =
+        engram_import_reconciliation_writer_floor_retained(connection, &desired)?;
+    let mut retained_fields = BTreeSet::<String>::new();
+    if retain_import_reconciliation {
+        retained_fields.insert(ENGRAM_IMPORT_RECONCILIATION_FIELD.to_owned());
+    }
     if let Some(collections) = capture.and_then(|capture| capture.collections.as_ref()) {
-        let omitted = collections
-            .omitted
-            .iter()
-            .copied()
-            .filter(|field| !desired.contains_key(&(field.to_string(), String::new())))
-            .collect::<BTreeSet<_>>();
-        // Reuse only the exact verified durable predecessor. These encoded
-        // units stay in the existing writer cache, outside StateInner.
-        for ((field, key), value) in previous {
-            if omitted.contains(field.as_str()) {
-                desired.insert((field.clone(), key.clone()), value.clone());
+        for &field in &collections.omitted {
+            if !desired.contains_key(&(field.to_owned(), String::new())) {
+                retained_fields.insert(field.to_owned());
+            }
+        }
+    }
+    // Retained omitted fields with zero keys in `desired` stay untouched in
+    // place inside `previous_units` without cloning, scanning, or diffing.
+    // If a caller supplied stray keys under a retained field without its root
+    // descriptor, preserve the exact prior merge behavior for that field only.
+    let mut untouched_retained = BTreeSet::<String>::new();
+    for field in retained_fields {
+        let has_desired_keys = desired
+            .range((field.clone(), String::new())..)
+            .next()
+            .is_some_and(|((name, _), _)| name == &field);
+        if !has_desired_keys {
+            untouched_retained.insert(field);
+        } else {
+            for ((prev_field, key), value) in previous_units
+                .range((field.clone(), String::new())..)
+                .take_while(|((name, _), _)| name == &field)
+            {
+                #[cfg(test)]
+                record_test_metadata_write_stat(|stats| stats.omitted_entries_cloned += 1);
+                desired.insert((prev_field.clone(), key.clone()), value.clone());
             }
         }
     }
     // Preserve consumed identities even when a full snapshot was captured
     // before a newer record was materialized, or a session has been deleted.
     for name in ["revision", "nextSessionNumber", "nextMessageNumber"] {
-        let next = metadata_counter(&desired, name)?.max(metadata_counter(previous, name)?);
+        let next = metadata_counter(&desired, name)?.max(metadata_counter(&previous_units, name)?);
         desired.insert(
             (name.to_owned(), String::new()),
             ("value".into(), next.to_string()),
@@ -255,37 +351,128 @@ pub(crate) fn write_metadata_units(
             )?;
         }
     }
+    let (checkpoint_index, changed_checkpoint_owners) = checkpoint_write_cut_index_with_previous(
+        &previous_units,
+        &desired,
+        previous_checkpoint_index.as_ref(),
+        has_warm_cache,
+    )?;
+
+    let mut non_retained_fields = BTreeSet::<String>::new();
+    for field in previous_field_totals.keys() {
+        if !untouched_retained.contains(field) {
+            non_retained_fields.insert(field.clone());
+        }
+    }
+    {
+        let mut last_field: Option<&str> = None;
+        for (field, _) in desired.keys() {
+            if last_field == Some(field.as_str()) {
+                continue;
+            }
+            last_field = Some(field.as_str());
+            non_retained_fields.insert(field.clone());
+        }
+    }
+
+    let mut next_field_totals = previous_field_totals;
+    for field in &non_retained_fields {
+        let mut totals = PersistMetadataFieldTotals::default();
+        for (_, (_, encoded)) in desired
+            .range((field.clone(), String::new())..)
+            .take_while(|((name, _), _)| name == field)
+        {
+            #[cfg(test)]
+            record_test_metadata_write_stat(|stats| stats.observation_entries_scanned += 1);
+            totals.units += 1;
+            totals.encoded_bytes = totals.encoded_bytes.saturating_add(encoded.len());
+        }
+        if totals.units == 0 {
+            next_field_totals.remove(field);
+        } else {
+            next_field_totals.insert(field.clone(), totals);
+        }
+    }
+
+    let mut to_delete = Vec::<PersistMetadataUnitKey>::new();
+    let mut to_upsert = Vec::<PersistMetadataUnitKey>::new();
+    for field in &non_retained_fields {
+        let mut prev_iter = previous_units
+            .range((field.clone(), String::new())..)
+            .take_while(|((name, _), _)| name == field)
+            .peekable();
+        let mut des_iter = desired
+            .range((field.clone(), String::new())..)
+            .take_while(|((name, _), _)| name == field)
+            .peekable();
+        loop {
+            match (prev_iter.peek(), des_iter.peek()) {
+                (Some(((_, prev_key), _)), Some(((_, des_key), _))) => {
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
+                    match prev_key.cmp(des_key) {
+                        std::cmp::Ordering::Less => {
+                            let ((f, k), _) = prev_iter.next().expect("peeked previous entry");
+                            to_delete.push((f.clone(), k.clone()));
+                        }
+                        std::cmp::Ordering::Equal => {
+                            let (_, prev_val) = prev_iter.next().expect("peeked previous entry");
+                            let ((f, k), des_val) = des_iter.next().expect("peeked desired entry");
+                            if prev_val != des_val {
+                                to_upsert.push((f.clone(), k.clone()));
+                            }
+                        }
+                        std::cmp::Ordering::Greater => {
+                            let ((f, k), _) = des_iter.next().expect("peeked desired entry");
+                            to_upsert.push((f.clone(), k.clone()));
+                        }
+                    }
+                }
+                (Some(_), None) => {
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
+                    let ((f, k), _) = prev_iter.next().expect("peeked previous entry");
+                    to_delete.push((f.clone(), k.clone()));
+                }
+                (None, Some(_)) => {
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
+                    let ((f, k), _) = des_iter.next().expect("peeked desired entry");
+                    to_upsert.push((f.clone(), k.clone()));
+                }
+                (None, None) => break,
+            }
+        }
+    }
+
     let mut changed = false;
-    let mut observation = PersistMetadataUnitObservation::new(&desired);
-    for (field, key) in previous.keys() {
-        if !desired.contains_key(&(field.clone(), key.clone())) {
-            observation.delete(field);
-            connection.execute(
-                "DELETE FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
-                rusqlite::params![field, key],
-            )?;
+    let mut observation = PersistMetadataUnitObservation::from_field_totals(&next_field_totals);
+    if !to_delete.is_empty() {
+        let mut delete_stmt = connection.prepare_cached(
+            "DELETE FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
+        )?;
+        for key in to_delete {
+            observation.delete(&key.0);
+            delete_stmt.execute(rusqlite::params![&key.0, &key.1])?;
+            previous_units.remove(&key);
             changed = true;
         }
     }
-    for ((field, key), (kind, encoded)) in &desired {
-        if previous
-            .get(&(field.clone(), key.clone()))
-            .is_some_and(|(old_kind, old_encoded)| old_kind == kind && old_encoded == encoded)
-        {
-            continue;
-        }
-        observation.upsert(field, encoded.len());
-        connection.execute(
+    if !to_upsert.is_empty() {
+        let mut upsert_stmt = connection.prepare_cached(
             "INSERT INTO state_metadata_units(field_name,item_key,kind,value_json) VALUES(?1,?2,?3,?4)
              ON CONFLICT(field_name,item_key) DO UPDATE SET kind=excluded.kind,value_json=excluded.value_json",
-            rusqlite::params![field, key, kind, encoded])?;
-        changed = true;
+        )?;
+        for key in to_upsert {
+            let value = desired
+                .remove(&key)
+                .expect("upserted metadata unit must exist in desired");
+            observation.upsert(&key.0, value.1.len());
+            upsert_stmt.execute(rusqlite::params![&key.0, &key.1, &value.0, &value.1])?;
+            previous_units.insert(key, value);
+            changed = true;
+        }
     }
-    let (checkpoint_index, changed_checkpoint_owners) = checkpoint_write_cut_index(
-        previous,
-        &desired,
-        cached.filter(|cache| cache.generation == generation),
-    )?;
     let generation = if changed || coupled_changes {
         let next = generation
             .checked_add(1)
@@ -301,7 +488,8 @@ pub(crate) fn write_metadata_units(
     };
     Ok(PersistMetadataUnitCache {
         generation,
-        units: desired,
+        units: previous_units,
+        field_totals: next_field_totals,
         checkpoint_index,
         changed_checkpoint_owners,
     })

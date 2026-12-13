@@ -17,9 +17,10 @@ use crate::persist::PersistedState;
 use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{
     SQLITE_METADATA_UNITS_SCHEMA, ensure_sqlite_message_overview_columns,
-    ensure_sqlite_message_rowid_storage, is_sqlite_obligation_predecessor,
-    metadata_unit_generation, prepare_sqlite_obligation_reader_floor, project_metadata_units,
-    read_persisted_metadata_json, validate_sqlite_checkpoint_mirrors, write_metadata_units,
+    ensure_sqlite_message_rowid_storage, ensure_sqlite_metadata_units_rowid_storage,
+    is_sqlite_obligation_predecessor, metadata_unit_generation,
+    prepare_sqlite_obligation_reader_floor, project_metadata_units, read_persisted_metadata_json,
+    validate_sqlite_checkpoint_mirrors, write_metadata_units,
 };
 use crate::persist::{
     ensure_federation_host_identity, seed_federation_host_identity,
@@ -622,6 +623,7 @@ fn finish_existing_sqlite_state_schema_setup(connection: &rusqlite::Connection) 
     configure_sqlite_state_connection(connection)?;
     ensure_sqlite_message_overview_columns(connection)?;
     ensure_sqlite_message_rowid_storage(connection)?;
+    ensure_sqlite_metadata_units_rowid_storage(connection)?;
     ensure_sqlite_response_board_schema(connection)?;
     validate_sqlite_state_table_columns(connection, CURRENT_SQLITE_STATE_TABLE_COLUMNS, false)?;
     ensure_federation_host_identity(connection)?;

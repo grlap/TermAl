@@ -196,7 +196,7 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
     field!("codex", &metadata.codex);
     // Only an activated journal is projected, and only when the capture
     // carries it: an unchanged journal is omitted and serializes nothing.
-    // The writer applies the store's floor (engram_import_reconciliation_writer_floor).
+    // The writer applies the store's floor (engram_import_reconciliation_writer_floor_retained).
     if let EngramImportReconciliationState::Activated(journal) =
         &*metadata.engram_import_reconciliation
         && !metadata.metadata_collection_is_omitted(ENGRAM_IMPORT_RECONCILIATION_FIELD)
@@ -575,10 +575,11 @@ fn record_statement_step_delta(statement: &rusqlite::Statement<'_>, before: (i32
 }
 
 /// Reads every distinct `field_name` root descriptor (`item_key = ''`) via a
-/// loose index scan over `PRIMARY KEY(field_name, item_key) WITHOUT ROWID`.
-/// Each step performs one primary-key seek to the next distinct `field_name`,
-/// avoiding a full multi-megabyte table scan of `state_metadata_units` while
-/// still catching missing required descriptors and unknown/unsupported fields.
+/// loose index scan over `PRIMARY KEY(field_name, item_key)`.
+/// Each step performs one primary-key index seek to the next distinct
+/// `field_name`, avoiding a full multi-megabyte table scan of
+/// `state_metadata_units` while still catching missing required descriptors and
+/// unknown/unsupported fields.
 fn read_metadata_unit_root_inventory(
     connection: &rusqlite::Connection,
 ) -> Result<PersistMetadataUnits> {

@@ -888,3 +888,363 @@ fn metadata_units_offline_rollback_materializes_current_counters_and_collections
         serde_json::to_value(expected).unwrap()
     );
 }
+
+fn metadata_units_without_rowid(connection: &rusqlite::Connection) -> bool {
+    connection
+        .query_row(
+            "SELECT wr FROM pragma_table_list('state_metadata_units') WHERE schema = 'main'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn metadata_units_fresh_table_uses_rowid_and_legacy_without_rowid_converts_cleanly() {
+    const LEGACY_WITHOUT_ROWID_DDL: &str = "
+        CREATE TABLE state_metadata_units (
+          field_name TEXT NOT NULL,
+          item_key TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          value_json TEXT NOT NULL,
+          PRIMARY KEY(field_name, item_key)
+        ) WITHOUT ROWID;";
+
+    let root = TestTempRoot::create("metadata-units-rowid-conversion");
+    let db_path = root.database_path();
+    let connection = open_sqlite_state_connection(&db_path).unwrap();
+    ensure_sqlite_state_schema(&connection).unwrap();
+    assert!(
+        !metadata_units_without_rowid(&connection),
+        "fresh state_metadata_units must use a rowid table"
+    );
+
+    // Replace with the legacy WITHOUT ROWID layout containing multi-KiB blobs,
+    // an index, a view, an INSTEAD OF trigger, and an unrelated view/trigger.
+    let seeded = read_metadata_units_unchecked(&connection).unwrap();
+    connection
+        .execute_batch("DROP TABLE state_metadata_units;")
+        .unwrap();
+    connection.execute_batch(LEGACY_WITHOUT_ROWID_DDL).unwrap();
+    assert!(metadata_units_without_rowid(&connection));
+    let large_payload = serde_json::json!({ "blob": "x".repeat(24 * 1024) }).to_string();
+    for ((field, key), (kind, value_json)) in &seeded {
+        connection
+            .execute(
+                "INSERT INTO state_metadata_units(field_name,item_key,kind,value_json) VALUES(?1,?2,?3,?4)",
+                rusqlite::params![field, key, kind, value_json],
+            )
+            .unwrap();
+    }
+    connection
+        .execute(
+            "UPDATE state_metadata_units SET value_json = '2' WHERE field_name = 'testRunObservations' AND item_key = ''",
+            [],
+        )
+        .unwrap();
+    for idx in 0..2 {
+        connection
+            .execute(
+                "INSERT INTO state_metadata_units(field_name,item_key,kind,value_json) VALUES('testRunObservations',?1,'entry',?2)",
+                rusqlite::params![format!("/obs-{idx}"), &large_payload],
+            )
+            .unwrap();
+    }
+    connection
+        .execute_batch(
+            "CREATE INDEX state_metadata_units_kind_idx ON state_metadata_units(kind);
+             CREATE VIEW metadata_unit_keys AS SELECT field_name, item_key FROM state_metadata_units;
+             CREATE TRIGGER delete_metadata_unit_view INSTEAD OF DELETE ON metadata_unit_keys BEGIN
+               DELETE FROM state_metadata_units WHERE field_name = old.field_name AND item_key = old.item_key;
+             END;
+             CREATE TABLE unrelated_rows(value TEXT);
+             INSERT INTO unrelated_rows VALUES('kept');
+             CREATE VIEW unrelated_view AS SELECT value FROM unrelated_rows;
+             CREATE TRIGGER delete_unrelated_view INSTEAD OF DELETE ON unrelated_view BEGIN
+               DELETE FROM unrelated_rows WHERE value = old.value;
+             END;",
+        )
+        .unwrap();
+
+    let before = read_metadata_units_unchecked(&connection).unwrap();
+
+    // A rejected startup schema version must fail closed before converting
+    // `state_metadata_units` out of its existing WITHOUT ROWID layout.
+    let saved_version = required_state_meta_value(&connection, "schema_version").unwrap();
+    connection
+        .execute(
+            "UPDATE meta SET value = 'unsupported-future-version' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    assert!(ensure_sqlite_state_schema(&connection).is_err());
+    assert!(
+        metadata_units_without_rowid(&connection),
+        "rejected schema must not convert state_metadata_units"
+    );
+    connection
+        .execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            [&saved_version],
+        )
+        .unwrap();
+
+    ensure_sqlite_state_schema(&connection).unwrap();
+    assert!(
+        !metadata_units_without_rowid(&connection),
+        "legacy WITHOUT ROWID state_metadata_units must convert to rowid layout"
+    );
+    assert_eq!(read_metadata_units_unchecked(&connection).unwrap(), before);
+    assert!(
+        !connection
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+
+    // Re-running schema setup on an already-converted rowid table is a no-op.
+    let changes_before = connection.total_changes();
+    ensure_sqlite_state_schema(&connection).unwrap();
+    assert_eq!(connection.total_changes(), changes_before);
+
+    // Restored views and INSTEAD OF triggers remain operational.
+    connection
+        .execute_batch("DELETE FROM unrelated_view WHERE value = 'kept';")
+        .unwrap();
+    assert_eq!(
+        connection
+            .query_row("SELECT count(*) FROM unrelated_rows", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_ticks() {
+    let run_fixture = |omitted_count: usize| -> (
+        TestMetadataUnitQueryStats,
+        TestMetadataUnitWriteStats,
+        u64,
+        PersistObservedTick,
+    ) {
+        let mut fixture = FenceFixture::new();
+        let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+        {
+            let mut inner = fixture.inner.lock().unwrap();
+            inner.federation.local = Some(host_id);
+            inner.federation.version = 3;
+            inner.federation.store_binding = "C:/example/termal.sqlite".into();
+            inner.ignored_discovered_codex_thread_ids = (0..omitted_count)
+                .map(|index| format!("unchanged-thread-{index:04}"))
+                .collect();
+            inner.pending_coordination_scope_deletions = (0..omitted_count)
+                .map(|index| format!("unchanged-scope-{index:04}"))
+                .collect();
+        }
+        // Tick 1 warms cache.metadata_units and cache.federation.
+        TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+        fixture.write(&fixture.collect()).unwrap();
+        let tick1_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        assert_eq!(tick1_stats.federation_full_checks, 1);
+        assert_eq!(tick1_stats.federation_cache_hits, 0);
+
+        // Tick 2 changes only revision while federation and omitted collections stay unchanged.
+        fixture.inner.lock().unwrap().revision += 1;
+        let delta = fixture.collect();
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.set(TestMetadataUnitQueryStats::default()));
+        TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+        let changes_before = metadata_units_connection(&fixture).total_changes();
+        fixture.write(&delta).unwrap();
+        let changes_delta = metadata_units_connection(&fixture).total_changes() - changes_before;
+        let query_stats = TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get());
+        let write_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        scope.finish(true, &PersistTickTimings::default());
+        let tick = observer.snapshot_at(std::time::Instant::now()).recent[0].clone();
+
+        // Durable store and cached metadata remain identical to the full snapshot.
+        let full = project_metadata_units(&PersistedState::metadata_from_inner(
+            &fixture.inner.lock().unwrap(),
+        ))
+        .unwrap();
+        let stored = read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap();
+        assert_eq!(stored, full);
+        assert_eq!(fixture.cache.metadata_units.as_ref().unwrap().units, full);
+        assert_eq!(
+            fixture.cache.metadata_units.as_ref().unwrap().field_totals,
+            compute_metadata_unit_field_totals(&full)
+        );
+        verify_federation_write(metadata_units_connection(&fixture), &delta.metadata).unwrap();
+
+        // Changing an unrelated preference (theme) still hits the federation cache.
+        {
+            let mut inner = fixture.inner.lock().unwrap();
+            inner.preferences.default_codex_model = "gpt-5.4-test".into();
+        }
+        let pref_delta = fixture.collect();
+        TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.set(TestMetadataUnitQueryStats::default()));
+        TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+        fixture.write(&pref_delta).unwrap();
+        let pref_query_stats = TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get());
+        let pref_write_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        assert_eq!(pref_query_stats.rows_decoded, 0);
+        assert_eq!(pref_write_stats.federation_cache_hits, 1);
+        assert_eq!(pref_write_stats.federation_full_checks, 0);
+        verify_federation_write(metadata_units_connection(&fixture), &pref_delta.metadata).unwrap();
+
+        (query_stats, write_stats, changes_delta, tick)
+    };
+
+    let (small_query, small_write, small_changes, _) = run_fixture(1);
+    let (large_query, large_write, large_changes, large_tick) = run_fixture(2);
+
+    for (label, query, write, changes) in [
+        ("one-member", small_query, small_write, small_changes),
+        ("two-member", large_query, large_write, large_changes),
+    ] {
+        assert_eq!(query.rows_decoded, 0, "{label}: no metadata-unit reads");
+        assert_eq!(query.fullscan_steps, 0, "{label}: no fullscan steps");
+        assert_eq!(query.vm_steps, 0, "{label}: no metadata-unit VM steps");
+        assert_eq!(write.federation_cache_hits, 1, "{label}: federation hit");
+        assert_eq!(write.federation_full_checks, 0, "{label}: no full check");
+        assert_eq!(
+            write.omitted_entries_cloned, 0,
+            "{label}: zero omitted entries cloned"
+        );
+        // Only the changed `revision` row + `metadata_units_generation` row write.
+        assert_eq!(changes, 2, "{label}: no redundant meta writes");
+    }
+
+    assert_eq!(
+        large_write.entries_compared, small_write.entries_compared,
+        "diff work must be independent of omitted collection size"
+    );
+    assert_eq!(
+        large_write.observation_entries_scanned, small_write.observation_entries_scanned,
+        "observation totals must not rescan omitted collections"
+    );
+    let ignored_obs = large_tick
+        .counts
+        .metadata_fields
+        .iter()
+        .find(|row| row.field == "ignoredDiscoveredCodexThreadIds")
+        .expect("ignoredDiscoveredCodexThreadIds observation");
+    assert_eq!(ignored_obs.units, 3);
+    assert!(ignored_obs.encoded_bytes > 0);
+    assert_eq!(ignored_obs.attempted_upserts, 0);
+    let revision_obs = large_tick
+        .counts
+        .metadata_fields
+        .iter()
+        .find(|row| row.field == "revision")
+        .expect("revision observation");
+    assert_eq!(revision_obs.attempted_upserts, 1);
+}
+
+#[test]
+fn persist_federation_cache_fails_closed_on_payload_external_and_same_connection_mutations() {
+    // 1. Legitimate federation version bump misses cache and persists the new version.
+    let mut fixture = FenceFixture::new();
+    let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(host_id);
+        inner.federation.version = 2;
+        inner.federation.store_binding = "C:/example/termal.sqlite".into();
+    }
+    fixture.write(&fixture.collect()).unwrap();
+
+    fixture.inner.lock().unwrap().federation.version = 3;
+    let bump_delta = fixture.collect();
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    fixture.write(&bump_delta).unwrap();
+    let bump_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(bump_stats.federation_full_checks, 1);
+    assert_eq!(bump_stats.federation_cache_hits, 0);
+    assert_eq!(
+        federation_meta_version(metadata_units_connection(&fixture)).unwrap(),
+        3
+    );
+    verify_federation_write(metadata_units_connection(&fixture), &bump_delta.metadata).unwrap();
+
+    // 2. Same-version in-memory federation tamper misses cache and fails closed.
+    let mut tampered_delta = fixture.collect();
+    tampered_delta.metadata.federation.store_binding = "C:/tampered/termal.sqlite".into();
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    let stale_err = fixture.write(&tampered_delta).unwrap_err();
+    assert!(
+        format!("{stale_err:#}").contains("stale federation content"),
+        "unexpected error: {stale_err:#}"
+    );
+    assert_eq!(
+        TEST_METADATA_UNIT_WRITE_STATS
+            .with(|cell| cell.get())
+            .federation_full_checks,
+        1
+    );
+
+    // Re-warm cache after error-driven invalidation.
+    fixture.write(&fixture.collect()).unwrap();
+
+    // 3. External connection tampering with meta.federation_image_digest invalidates
+    // via PRAGMA data_version and fails closed.
+    {
+        let external = rusqlite::Connection::open(fixture.root.database_path()).unwrap();
+        external
+            .execute(
+                "UPDATE meta SET value = 'tampered-external' WHERE key = 'federation_image_digest'",
+                [],
+            )
+            .unwrap();
+    }
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    let external_err = fixture.write(&fixture.collect()).unwrap_err();
+    assert!(
+        format!("{external_err:#}").contains("federation committed content marker mismatch"),
+        "unexpected external tamper error: {external_err:#}"
+    );
+    assert_eq!(
+        TEST_METADATA_UNIT_WRITE_STATS
+            .with(|cell| cell.get())
+            .federation_full_checks,
+        1
+    );
+
+    // 4. Direct same-connection tampering invalidates via total_changes() and fails closed.
+    let mut same_conn_fixture = FenceFixture::new();
+    let host_id =
+        read_federation_host_identity(metadata_units_connection(&same_conn_fixture)).unwrap();
+    {
+        let mut inner = same_conn_fixture.inner.lock().unwrap();
+        inner.federation.local = Some(host_id);
+        inner.federation.version = 2;
+        inner.federation.store_binding = "C:/example/termal.sqlite".into();
+    }
+    same_conn_fixture
+        .write(&same_conn_fixture.collect())
+        .unwrap();
+    metadata_units_connection(&same_conn_fixture)
+        .execute(
+            "UPDATE meta SET value = 'tampered-same-conn' WHERE key = 'federation_image_digest'",
+            [],
+        )
+        .unwrap();
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    let same_conn_err = same_conn_fixture
+        .write(&same_conn_fixture.collect())
+        .unwrap_err();
+    assert!(
+        format!("{same_conn_err:#}").contains("federation committed content marker mismatch"),
+        "unexpected same-connection tamper error: {same_conn_err:#}"
+    );
+    assert_eq!(
+        TEST_METADATA_UNIT_WRITE_STATS
+            .with(|cell| cell.get())
+            .federation_full_checks,
+        1
+    );
+}

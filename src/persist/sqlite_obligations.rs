@@ -159,10 +159,25 @@ pub(crate) fn checkpoint_index_from_units(
     Ok(Some(Arc::new(index)))
 }
 
+#[cfg(test)]
 pub(crate) fn checkpoint_write_cut_index(
     previous: &PersistMetadataUnits,
     desired: &PersistMetadataUnits,
     cached: Option<&PersistMetadataUnitCache>,
+) -> Result<(Option<Arc<PersistCheckpointMirrorIndex>>, BTreeSet<String>)> {
+    checkpoint_write_cut_index_with_previous(
+        previous,
+        desired,
+        cached.and_then(|cache| cache.checkpoint_index.as_ref()),
+        cached.is_some(),
+    )
+}
+
+pub(crate) fn checkpoint_write_cut_index_with_previous(
+    previous: &PersistMetadataUnits,
+    desired: &PersistMetadataUnits,
+    cached_previous_index: Option<&Arc<PersistCheckpointMirrorIndex>>,
+    has_warm_cache: bool,
 ) -> Result<(Option<Arc<PersistCheckpointMirrorIndex>>, BTreeSet<String>)> {
     let field = "engramSessionObligations";
     let old_units = previous
@@ -171,8 +186,8 @@ pub(crate) fn checkpoint_write_cut_index(
     let new_units = desired
         .range((field.to_owned(), String::new())..)
         .take_while(|((name, _), _)| name == field);
-    let previous_index = if let Some(cache) = cached {
-        cache.checkpoint_index.clone()
+    let previous_index = if has_warm_cache {
+        cached_previous_index.cloned()
     } else {
         checkpoint_index_from_units(previous)?
     };

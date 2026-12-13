@@ -135,6 +135,7 @@ impl CutRow {
         let metadata = PersistMetadataUnitCache {
             generation: 0,
             checkpoint_index: checkpoint_index_from_units(&units).unwrap(),
+            field_totals: compute_metadata_unit_field_totals(&units),
             units,
             changed_checkpoint_owners: match route {
                 Route::LedgerOwner => BTreeSet::from([self.row_id.clone()]),

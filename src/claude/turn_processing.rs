@@ -12,7 +12,8 @@
 // Also holds the read-only gate's decision, which requests it allows
 // (`read_only_claude_permission_decision`,
 // `claude_bash_command_is_read_only` and the Git checks).
-// `read_only_git.rs` holds the bounded Git queries among them and
+// `read_only_git.rs` holds the bounded Git queries among them,
+// `sed_script.rs` the reading of a `sed` script and
 // `read_only_refusal.rs` the text of a denial.
 //
 // Extracted from turns.rs, which keeps the helpers shared across agents
@@ -26,6 +27,7 @@ use crate::claude::read_only_git::{
     claude_git_rev_list_formats_are_data,
 };
 use crate::claude::read_only_refusal::read_only_claude_denial;
+use crate::claude::sed_script::claude_sed_script_is_read_only;
 use crate::codex::{CompletedTextUpdate, next_completed_codex_text_update};
 use crate::delegation_mcp::delegation_control_plane_capability_for_claude_tool_name;
 use crate::delegations::truncate_chars;
@@ -687,17 +689,36 @@ mod claude_read_only_tool_permission {
 }
 
 /// `command` without its stderr discards: each `2>/dev/null` or
-/// `2> /dev/null` that stands as a word of its own, at the start or after
-/// unescaped whitespace, and before the end, whitespace, `|` or `&`. Any other
-/// occurrence returns `None`. Removing it as text would join its neighbours,
-/// so `\2>/dev/null'` would leave `\'`: an escaped quote to the splitter
-/// while bash reads a real one, hiding a real separator inside a quote.
+/// `2> /dev/null` outside quotes that stands as a word of its own, at the
+/// start or after unescaped whitespace, and before the end, whitespace, `|`
+/// or `&`. Any other occurrence outside quotes returns `None`. Removing it
+/// as text would join its neighbours, so `\2>/dev/null'` would leave `\'`:
+/// an escaped quote to the splitter while bash reads a real one, hiding a
+/// real separator inside a quote. One inside quotes is text bash hands to
+/// the command, so it is left where it is, for the caller to judge the
+/// command with it.
 fn claude_bash_strip_stderr_discard(command: &str) -> Option<String> {
     const FORMS: [&str; 2] = ["2> /dev/null", "2>/dev/null"];
     let mut stripped = String::with_capacity(command.len());
     let mut copied = 0;
-    for (index, _) in command.char_indices() {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, character) in command.char_indices() {
         if index < copied {
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, character) {
+            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => escaped = true,
+            (None, '\'' | '"') => quote = Some(character),
+            _ => {}
+        }
+        if quote.is_some() || escaped || matches!(character, '\'' | '"') {
             continue;
         }
         let Some(form) = FORMS
@@ -890,7 +911,7 @@ fn claude_bash_command_is_read_only_with_git_policy(
         // parenthesized write, giving a read-only reviewer an arbitrary-path write
         // primitive. `runs_git` already follows this rule; the `cd`/`pwd` heads
         // must do the same.
-        let Some(tokens) = claude_bash_segment_tokens(segment) else {
+        let Some(tokens) = claude_bash_segment_command_words(segment) else {
             return false;
         };
         let tokens = tokens.iter().map(String::as_str).collect::<Vec<_>>();
@@ -962,7 +983,11 @@ fn claude_bash_literal_for_loop_is_read_only(
         return false;
     }
 
-    let Some(header_tokens) = claude_bash_segment_tokens(&clauses[0]) else {
+    // The header keeps its empty quoted words. Bash runs the body once for
+    // `''` too, and a value that expands to nothing takes a word out of the
+    // body's command, so a pass that is not checked could run another
+    // command than the ones that are. An empty value is refused below.
+    let Some(header_tokens) = claude_bash_segment_words(&clauses[0], true) else {
         return false;
     };
     if header_tokens.len() < 4 || header_tokens[0] != "for" || header_tokens[2] != "in" {
@@ -1286,12 +1311,19 @@ fn claude_bash_strip_keyword<'a>(clause: &'a str, keyword: &str) -> Option<&'a s
         .then(|| rest.trim_start())
 }
 
+/// Whether a literal loop may assign `identifier`: a name in lower case.
+/// Bash reads its own variables, and a command the environment's, by names
+/// in upper case, so a loop over `IFS` splits the body's words elsewhere
+/// than the body is read here, and one over `PATH` or `LC_ALL` runs another
+/// program or reads a script by other bytes. `_` is bash's own too.
 fn claude_bash_loop_identifier_is_safe(identifier: &str) -> bool {
     let mut characters = identifier.chars();
     characters
         .next()
-        .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
-        && characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
+        .is_some_and(|character| character.is_ascii_lowercase())
+        && characters.all(|character| {
+            character == '_' || character.is_ascii_lowercase() || character.is_ascii_digit()
+        })
 }
 
 fn claude_bash_loop_literal_is_safe(value: &str) -> bool {
@@ -1571,9 +1603,31 @@ fn claude_engram_source_is_read_only(tokens: &[&str], cwd: &str) -> bool {
 }
 
 pub(crate) fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
+    claude_bash_segment_words(segment, false)
+}
+
+/// The words of `segment` for the check of the command it runs: the tokens,
+/// and for `sed` its empty quoted arguments too. Bash passes `''` on as an
+/// argument, and where it stands decides which word `sed` takes as its
+/// script. Every other check reads its words without them, as before.
+pub(crate) fn claude_bash_segment_command_words(segment: &str) -> Option<Vec<String>> {
+    let mut words = claude_bash_segment_words(segment, true)?;
+    if words.first().map(String::as_str) != Some("sed") {
+        words.retain(|word| !word.is_empty());
+    }
+    Some(words)
+}
+
+/// The words bash splits `segment` into, or `None` where it holds syntax this
+/// check does not read. `keep_empty` keeps a word that is only quotes (`''`,
+/// `""`), which bash passes on as an empty argument.
+fn claude_bash_segment_words(segment: &str, keep_empty: bool) -> Option<Vec<String>> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
+    // Whether the word being read has had a quote in it, so that it is a
+    // word even while it is empty.
+    let mut quoted = false;
 
     // The permission checker MUST tokenize the way bash will, including backslash
     // escaping. Otherwise a reviewer command like `git diff --out\put=/x`
@@ -1617,7 +1671,10 @@ pub(crate) fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
                 Some(next) => current.push(next),
                 None => return None,
             },
-            '\'' | '"' => quote = Some(character),
+            '\'' | '"' => {
+                quote = Some(character);
+                quoted = keep_empty;
+            }
             // Shell expansion / subshell / glob syntax the checker does not
             // emulate: `$'\x2d'` (ANSI-C), `$VAR`/`${..}`/`$(..)` expansion,
             // backtick command substitution, `{a,b}` brace expansion, `(` /
@@ -1652,11 +1709,18 @@ pub(crate) fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
                 current.push('}');
             }
             '$' | '`' | '(' | '*' | '?' | '[' => return None,
-            character if character.is_whitespace() => {
-                if !current.is_empty() {
+            ' ' | '\t' | '\n' => {
+                if !current.is_empty() || quoted {
                     tokens.push(std::mem::take(&mut current));
                 }
+                quoted = false;
             }
+            // Bash ends a word only at a space, a tab or a newline. Any
+            // other whitespace character stays inside the word there, so a
+            // word split at one here would not be a word bash runs: a `--`
+            // read off the end of a file name would hide the options after
+            // it. Fail closed instead.
+            character if character.is_whitespace() => return None,
             _ => current.push(character),
         }
     }
@@ -1664,7 +1728,7 @@ pub(crate) fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
     if quote.is_some() {
         return None;
     }
-    if !current.is_empty() {
+    if !current.is_empty() || quoted {
         tokens.push(current);
     }
     Some(tokens)
@@ -1701,54 +1765,143 @@ fn claude_find_tokens_are_read_only(tokens: &[&str]) -> bool {
     })
 }
 
-/// The `sed` reading for a writable session's carried checks: what counted
-/// as a read before the gate's `sed` check was narrowed. It is not a
-/// permission. The gate refuses option spellings it cannot read; here an
-/// unread option must not turn a plain read into a possible write, because
-/// that would fence a check for no change to its source.
+/// The `sed` reading for a writable session's carried checks. It is not a
+/// permission. The gate refuses every option spelling it does not read; here
+/// an option that cannot change a file does not turn a read into a possible
+/// write, because that would fence a check for no change to its source. What
+/// can change a file is read in every spelling `sed` takes: an in-place edit
+/// or a script file, alone, inside a cluster of short options or as an
+/// abbreviated long option, and every script, each sent through the same
+/// reading as the gate's. Where implementations of `sed` take the words of a
+/// line differently, the line is a read only when it is one for each of
+/// them (`claude_sed_carried_line_length_follows`).
 fn claude_sed_tokens_preserve_carried_checks(tokens: &[&str]) -> bool {
     let mut saw_script_option = false;
     let mut positional_script_checked = false;
+    let mut options_ended = false;
+    let mut index = 1;
 
-    for (index, token) in tokens.iter().enumerate().skip(1) {
-        if *token == "-i"
-            || *token == "--in-place"
-            || token.starts_with("-i")
-            || token.starts_with("--in-place=")
-            || *token == "-f"
-            || *token == "--file"
-            || token.starts_with("-f")
-            || token.starts_with("--file=")
-        {
-            return false;
+    while let Some(&token) = tokens.get(index) {
+        index += 1;
+        if !options_ended && token == "--" {
+            options_ended = true;
+            continue;
+        }
+        if options_ended || token == "-" || !token.starts_with('-') {
+            // The first word that is not an option is the script, unless a
+            // script option came before it.
+            if !saw_script_option && !positional_script_checked {
+                positional_script_checked = true;
+                if !claude_sed_script_is_read_only(token) {
+                    return false;
+                }
+            }
+            continue;
         }
 
-        if let Some(script) = token.strip_prefix("-e") {
-            saw_script_option = true;
-            let script = if script.is_empty() {
-                tokens.get(index + 1).copied().unwrap_or_default()
-            } else {
-                script
+        if let Some(long) = token.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
             };
-            if claude_sed_script_can_write(script) {
+            if claude_sed_long_option_abbreviates(name, "in-place")
+                || claude_sed_long_option_abbreviates(name, "file")
+            {
+                return false;
+            }
+            if claude_sed_long_option_abbreviates(name, "expression") {
+                saw_script_option = true;
+                let script = match value {
+                    Some(script) => script,
+                    None => claude_sed_carried_separate_argument(tokens, &mut index),
+                };
+                if !claude_sed_script_is_read_only(script) {
+                    return false;
+                }
+            } else if value.is_none()
+                && claude_sed_long_option_abbreviates(name, "line-length")
+                && !claude_sed_carried_line_length_follows(tokens, &mut index)
+            {
                 return false;
             }
             continue;
         }
 
-        if token.starts_with('-') {
-            continue;
-        }
-
-        if !saw_script_option && !positional_script_checked {
-            positional_script_checked = true;
-            if claude_sed_script_can_write(token) {
-                return false;
+        // A cluster of short options. `e` takes the rest of the cluster, or
+        // else the next word, as its script. `i` edits in place, as BSD
+        // `sed`'s `I` does, and `f` names a script file.
+        let cluster = &token[1..];
+        for (at, option) in cluster.char_indices() {
+            let rest = &cluster[at + option.len_utf8()..];
+            match option {
+                'i' | 'I' | 'f' => return false,
+                'e' => {
+                    saw_script_option = true;
+                    let script = if rest.is_empty() {
+                        claude_sed_carried_separate_argument(tokens, &mut index)
+                    } else {
+                        rest
+                    };
+                    if !claude_sed_script_is_read_only(script) {
+                        return false;
+                    }
+                    break;
+                }
+                // GNU `sed` takes the rest of the cluster, or else the next
+                // word, as a line length. BSD `sed`'s `l` takes nothing: it
+                // reads the rest as more options and the next word as what
+                // it otherwise is. Only a number is the same read for both.
+                'l' => {
+                    let number_follows = if rest.is_empty() {
+                        claude_sed_carried_line_length_follows(tokens, &mut index)
+                    } else {
+                        rest.chars().all(|digit| digit.is_ascii_digit())
+                    };
+                    if !number_follows {
+                        return false;
+                    }
+                    break;
+                }
+                _ => {}
             }
         }
     }
 
     true
+}
+
+/// Whether the word after an option that may take a line length leaves the
+/// line one that every `sed` reads the same way, stepping `index` past a
+/// number. GNU `sed` takes that word as the length whatever it is; BSD
+/// `sed`'s `-l` takes no argument. A number is the length, or else a file,
+/// or a script no `sed` runs. Any other word, an empty one too, is a script
+/// for one reading and not for another, so the line is not read as a read.
+/// No word at all leaves nothing to take.
+fn claude_sed_carried_line_length_follows(tokens: &[&str], index: &mut usize) -> bool {
+    match tokens.get(*index) {
+        None => true,
+        Some(word) if !word.is_empty() && word.chars().all(|digit| digit.is_ascii_digit()) => {
+            *index += 1;
+            true
+        }
+        Some(_) => false,
+    }
+}
+
+/// The script an option of `sed` takes as the next word, whatever that word
+/// is, stepping `index` past it. No word leaves the script empty.
+fn claude_sed_carried_separate_argument<'a>(tokens: &[&'a str], index: &mut usize) -> &'a str {
+    let argument = tokens.get(*index).copied().unwrap_or("");
+    *index += 1;
+    argument
+}
+
+/// Whether `name`, a long option of `sed` without its dashes and value, is
+/// `option` or a spelling `sed` may take for it: GNU `sed` accepts any
+/// prefix of a long option's name. A prefix shared with another option is
+/// counted for `option` too.
+fn claude_sed_long_option_abbreviates(name: &str, option: &str) -> bool {
+    !name.is_empty() && option.starts_with(name)
 }
 
 /// Options of `sed` that take no argument and change no file. Any other
@@ -1797,7 +1950,7 @@ fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
         if !options_ended {
             if let Some(script) = token.strip_prefix("--expression=") {
                 saw_script_option = true;
-                if claude_sed_script_can_write(script) {
+                if !claude_sed_script_is_read_only(script) {
                     return false;
                 }
                 continue;
@@ -1805,8 +1958,7 @@ fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
             if *token == "--expression" {
                 saw_script_option = true;
                 match tokens.get(index + 1).copied() {
-                    Some(next) if claude_sed_is_expression_option(next) => continue,
-                    Some(script) if claude_sed_separate_script_is_read_only(script) => {
+                    Some(script) if claude_sed_script_is_read_only(script) => {
                         script_follows = true;
                         continue;
                     }
@@ -1814,14 +1966,17 @@ fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
                 }
             }
         }
-        if *token == "-i"
-            || *token == "--in-place"
-            || token.starts_with("-i")
-            || token.starts_with("--in-place=")
-            || *token == "-f"
-            || *token == "--file"
-            || token.starts_with("-f")
-            || token.starts_with("--file=")
+        // After `--` every word is the script or a file, even one spelled
+        // like an option.
+        if !options_ended
+            && (*token == "-i"
+                || *token == "--in-place"
+                || token.starts_with("-i")
+                || token.starts_with("--in-place=")
+                || *token == "-f"
+                || *token == "--file"
+                || token.starts_with("-f")
+                || token.starts_with("--file="))
         {
             return false;
         }
@@ -1831,20 +1986,16 @@ fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
         if !options_ended && let Some(script) = claude_sed_expression_option(token) {
             saw_script_option = true;
             if script.is_empty() {
+                // The next word is the script, whatever it is.
                 match tokens.get(index + 1).copied() {
-                    // An empty script was dropped from the line as it is
-                    // read here, and the next expression option follows it.
-                    // The empty script does nothing; that option is read in
-                    // its own turn.
-                    Some(next) if claude_sed_is_expression_option(next) => continue,
-                    Some(script) if claude_sed_separate_script_is_read_only(script) => {
+                    Some(script) if claude_sed_script_is_read_only(script) => {
                         script_follows = true;
                         continue;
                     }
                     _ => return false,
                 }
             }
-            if claude_sed_script_can_write(script) {
+            if !claude_sed_script_is_read_only(script) {
                 return false;
             }
             continue;
@@ -1859,29 +2010,13 @@ fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
 
         if !saw_script_option && !positional_script_checked {
             positional_script_checked = true;
-            if claude_sed_script_can_write(token) {
+            if !claude_sed_script_is_read_only(token) {
                 return false;
             }
         }
     }
 
     true
-}
-
-/// A script given as the argument after `-e` or `--expression`. The
-/// tokenizer drops an empty quoted argument, so the token read here may be
-/// the option that followed an empty script. No `sed` command begins with
-/// `-`, so such a token is refused, not skipped as a script.
-fn claude_sed_separate_script_is_read_only(script: &str) -> bool {
-    !script.starts_with('-') && !claude_sed_script_can_write(script)
-}
-
-/// Whether `token` is `-e` or `--expression` in one of the spellings the
-/// gate reads.
-fn claude_sed_is_expression_option(token: &str) -> bool {
-    token == "--expression"
-        || token.starts_with("--expression=")
-        || claude_sed_expression_option(token).is_some()
 }
 
 /// A short option of `sed` that takes no argument.
@@ -1904,137 +2039,6 @@ fn claude_sed_expression_option(token: &str) -> Option<&str> {
     let letters = token.strip_prefix('-')?;
     let (plain, script) = letters.split_once('e')?;
     (!plain.starts_with('-') && plain.chars().all(claude_sed_plain_letter)).then_some(script)
-}
-
-fn claude_sed_script_can_write(script: &str) -> bool {
-    let mut command_start = true;
-    let mut escaped = false;
-    let mut characters = script.chars().peekable();
-
-    while let Some(character) = characters.next() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if character == '\\' {
-            escaped = true;
-            continue;
-        }
-        if character.is_whitespace() && command_start {
-            continue;
-        }
-        if character == ';' || character == '\n' {
-            command_start = true;
-            continue;
-        }
-
-        if !command_start {
-            continue;
-        }
-
-        match character {
-            'w' | 'W' | 'e' => return true,
-            '0'..='9' | ',' | '$' => continue,
-            '/' => {
-                if !claude_skip_sed_address_regex(&mut characters, '/') {
-                    return false;
-                }
-                continue;
-            }
-            's' | 'y' => {
-                let Some(delimiter) = characters.next() else {
-                    return false;
-                };
-                if delimiter == '\\' || delimiter == '\n' {
-                    return false;
-                }
-                let separator_count = if character == 's' { 2 } else { 1 };
-                if claude_skip_sed_delimited_sections(&mut characters, delimiter, separator_count)
-                    && character == 's'
-                    && claude_sed_substitution_flags_can_write(&mut characters)
-                {
-                    return true;
-                }
-                command_start = false;
-            }
-            _ => command_start = false,
-        }
-    }
-
-    false
-}
-
-fn claude_skip_sed_address_regex<I>(
-    characters: &mut std::iter::Peekable<I>,
-    delimiter: char,
-) -> bool
-where
-    I: Iterator<Item = char>,
-{
-    let mut escaped = false;
-    for character in characters.by_ref() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if character == '\\' {
-            escaped = true;
-            continue;
-        }
-        if character == delimiter {
-            return true;
-        }
-    }
-    false
-}
-
-fn claude_skip_sed_delimited_sections<I>(
-    characters: &mut std::iter::Peekable<I>,
-    delimiter: char,
-    separator_count: usize,
-) -> bool
-where
-    I: Iterator<Item = char>,
-{
-    let mut escaped = false;
-    let mut seen_separators = 0;
-    for character in characters.by_ref() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if character == '\\' {
-            escaped = true;
-            continue;
-        }
-        if character == delimiter {
-            seen_separators += 1;
-            if seen_separators == separator_count {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn claude_sed_substitution_flags_can_write<I>(characters: &mut std::iter::Peekable<I>) -> bool
-where
-    I: Iterator<Item = char>,
-{
-    while let Some(character) = characters.peek().copied() {
-        if character == ';' || character == '\n' {
-            return false;
-        }
-        if character.is_whitespace() {
-            characters.next();
-            continue;
-        }
-        if matches!(character, 'w' | 'W' | 'e') {
-            return true;
-        }
-        characters.next();
-    }
-    false
 }
 
 pub(crate) fn claude_git_tokens_are_read_only(tokens: &[&str]) -> bool {

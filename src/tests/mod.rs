@@ -262,6 +262,7 @@ mod queue_delivery_history;
 mod queued_prompt_durability;
 mod read_only_quoted_separators;
 mod read_only_refusal_rules;
+mod read_only_sed;
 mod remote;
 mod remote_authority_races;
 mod remote_delta_replay;

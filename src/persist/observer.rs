@@ -7,7 +7,8 @@
 use crate::output::encoding::Json;
 use crate::persist::PersistTickTimings;
 use crate::persist::{
-    METADATA_UNIT_FIELDS, PersistMetadataUnits, PersistSessionRejection, SerializedPersistedSession,
+    METADATA_UNIT_FIELDS, PersistMetadataFieldTotals, PersistSessionRejection,
+    SerializedPersistedSession,
 };
 use crate::state::{AppState, PersistDelta, StateInner, StateMutex};
 use axum::extract::State;
@@ -119,20 +120,21 @@ pub(crate) struct PersistMetadataFieldObservation {
 pub(crate) struct PersistMetadataUnitObservation(pub(crate) Vec<PersistMetadataFieldObservation>);
 
 impl PersistMetadataUnitObservation {
-    pub(crate) fn new(units: &PersistMetadataUnits) -> Self {
-        let mut rows: Vec<_> = METADATA_UNIT_FIELDS
+    pub(crate) fn from_field_totals(
+        totals: &std::collections::BTreeMap<String, PersistMetadataFieldTotals>,
+    ) -> Self {
+        let rows: Vec<_> = METADATA_UNIT_FIELDS
             .iter()
-            .map(|field| PersistMetadataFieldObservation {
-                field,
-                ..Default::default()
+            .map(|field| {
+                let total = totals.get(*field).copied().unwrap_or_default();
+                PersistMetadataFieldObservation {
+                    field,
+                    units: total.units,
+                    encoded_bytes: total.encoded_bytes,
+                    ..Default::default()
+                }
             })
             .collect();
-        for ((field, _), (_, encoded)) in units {
-            if let Some(row) = rows.iter_mut().find(|row| row.field == field.as_str()) {
-                row.units += 1;
-                row.encoded_bytes = row.encoded_bytes.saturating_add(encoded.len());
-            }
-        }
         Self(rows)
     }
 

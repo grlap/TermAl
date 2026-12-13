@@ -6,29 +6,43 @@ use crate::persist::SerializedPersistedSession;
 use anyhow::{Context, Result, bail};
 
 pub(super) fn ensure_sqlite_message_rowid_storage(connection: &rusqlite::Connection) -> Result<()> {
+    ensure_sqlite_table_rowid_storage(
+        connection,
+        "messages",
+        "session_id, position, message_id, value_json, overview_kind, is_user",
+        "transcript",
+    )
+}
+
+pub(crate) fn ensure_sqlite_table_rowid_storage(
+    connection: &rusqlite::Connection,
+    table_name: &'static str,
+    columns: &'static str,
+    label: &'static str,
+) -> Result<()> {
+    let without_rowid_sql =
+        format!("SELECT wr FROM pragma_table_list('{table_name}') WHERE schema = 'main'");
     let without_rowid: bool = connection
-        .query_row(
-            "SELECT wr FROM pragma_table_list('messages') WHERE schema = 'main'",
-            [],
-            |row| row.get(0),
-        )
-        .context("failed to inspect SQLite transcript storage layout")?;
+        .query_row(&without_rowid_sql, [], |row| row.get(0))
+        .with_context(|| format!("failed to inspect SQLite {label} storage layout"))?;
     if !without_rowid {
         return Ok(());
     }
     if !connection.is_autocommit() {
-        bail!("transcript storage conversion requires a connection outside a transaction");
+        bail!("{label} storage conversion requires a connection outside a transaction");
     }
 
     // Follow SQLite's table-rebuild procedure. Disable foreign keys before
-    // BEGIN so DROP cannot cascade into tables referencing messages; validate
+    // BEGIN so DROP cannot cascade into tables referencing this table; validate
     // the rebuilt relationships before COMMIT and restore enforcement on errors.
     let foreign_keys: bool = connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
     connection.pragma_update(None, "foreign_keys", false)?;
-    let result = rebuild_sqlite_message_rowid_storage(connection);
+    let result = rebuild_sqlite_table_rowid_storage(connection, table_name, columns, label);
     let restored = connection
         .pragma_update(None, "foreign_keys", foreign_keys)
-        .context("failed to restore foreign key enforcement after transcript storage conversion");
+        .with_context(|| {
+            format!("failed to restore foreign key enforcement after {label} storage conversion")
+        });
     match (result, restored) {
         (Ok(()), restored) => restored,
         (Err(error), Ok(())) => Err(error),
@@ -36,34 +50,37 @@ pub(super) fn ensure_sqlite_message_rowid_storage(connection: &rusqlite::Connect
     }
 }
 
-fn rebuild_sqlite_message_rowid_storage(connection: &rusqlite::Connection) -> Result<()> {
+fn rebuild_sqlite_table_rowid_storage(
+    connection: &rusqlite::Connection,
+    table_name: &'static str,
+    columns: &'static str,
+    label: &'static str,
+) -> Result<()> {
     let started = std::time::Instant::now();
-    eprintln!("persist> transcript rowid conversion: waiting for writer lock");
+    eprintln!("persist> {label} rowid conversion: waiting for writer lock");
     let tx =
         rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)
-            .context("failed to begin transcript storage conversion")?;
+            .with_context(|| format!("failed to begin {label} storage conversion"))?;
     // Recheck after taking the writer lock: another connection may have already
     // completed the same maintenance while this connection waited for BEGIN.
-    let without_rowid: bool = tx.query_row(
-        "SELECT wr FROM pragma_table_list('messages') WHERE schema = 'main'",
-        [],
-        |row| row.get(0),
-    )?;
+    let without_rowid_sql =
+        format!("SELECT wr FROM pragma_table_list('{table_name}') WHERE schema = 'main'");
+    let without_rowid: bool = tx.query_row(&without_rowid_sql, [], |row| row.get(0))?;
     if !without_rowid {
         tx.commit()?;
         return Ok(());
     }
     let sql: String = tx.query_row(
-        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'messages'",
-        [],
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+        [table_name],
         |row| row.get(0),
     )?;
     let open = sql
         .find('(')
-        .context("missing transcript table column definition")?;
+        .with_context(|| format!("missing {label} table column definition"))?;
     let close = sql
         .rfind(')')
-        .context("missing transcript table definition terminator")?;
+        .with_context(|| format!("missing {label} table definition terminator"))?;
     let suffix = sql[close + 1..]
         .trim()
         .trim_end_matches(';')
@@ -71,20 +88,21 @@ fn rebuild_sqlite_message_rowid_storage(connection: &rusqlite::Connection) -> Re
         .collect::<Vec<_>>()
         .join(" ");
     if close < open || !suffix.eq_ignore_ascii_case("WITHOUT ROWID") {
-        bail!("unsupported transcript table options for rowid storage conversion");
+        bail!("unsupported {label} table options for rowid storage conversion");
     }
     // Retain the existing column definitions, constraints, and collations.
     // This is a physical layout change, not a reinterpretation of stored JSON.
-    let create = format!("CREATE TABLE messages_rowid_rebuild {}", &sql[open..=close]);
+    let rebuild_table = format!("{table_name}_rowid_rebuild");
+    let create = format!("CREATE TABLE {rebuild_table} {}", &sql[open..=close]);
     let objects = {
         let mut statement = tx.prepare(
             "SELECT type, name, sql FROM sqlite_schema
              WHERE sql IS NOT NULL AND
-               ((type = 'index' AND tbl_name = 'messages') OR type IN ('trigger', 'view'))
+               ((type = 'index' AND tbl_name = ?1) OR type IN ('trigger', 'view'))
              ORDER BY type, name",
         )?;
         statement
-            .query_map([], |row| {
+            .query_map([table_name], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -93,7 +111,7 @@ fn rebuild_sqlite_message_rowid_storage(connection: &rusqlite::Connection) -> Re
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    // Views and triggers on other tables may also reference messages. Remove
+    // Views and triggers on other tables may also reference this table. Remove
     // them transactionally during the rebuild so RENAME sees a valid schema,
     // and so copying data cannot fire application triggers.
     for (kind, name, _) in &objects {
@@ -101,47 +119,45 @@ fn rebuild_sqlite_message_rowid_storage(connection: &rusqlite::Connection) -> Re
             tx.execute_batch(&format!("DROP {} \"{}\"", kind, name.replace('"', "\"\"")))?;
         }
     }
-    eprintln!(
-        "persist> converting transcript storage to rowid layout; preserving all message records"
-    );
+    eprintln!("persist> converting {label} storage to rowid layout; preserving all records");
     tx.execute_batch(&create)
-        .context("failed to create rowid transcript storage")?;
-    let copied_rows = tx.execute(
-        "INSERT INTO messages_rowid_rebuild(session_id, position, message_id, value_json, overview_kind, is_user)
-         SELECT session_id, position, message_id, value_json, overview_kind, is_user FROM messages",
-        [],
-    ).context("failed to copy transcript records into rowid storage")?;
+        .with_context(|| format!("failed to create rowid {label} storage"))?;
+    let copy_sql =
+        format!("INSERT INTO {rebuild_table}({columns}) SELECT {columns} FROM {table_name}");
+    let copied_rows = tx
+        .execute(&copy_sql, [])
+        .with_context(|| format!("failed to copy {label} records into rowid storage"))?;
     eprintln!(
-        "persist> transcript rowid conversion: copied {copied_rows} rows in {}ms; restoring schema and validating foreign keys",
+        "persist> {label} rowid conversion: copied {copied_rows} rows in {}ms; restoring schema and validating foreign keys",
         started.elapsed().as_millis()
     );
-    tx.execute_batch(
-        "DROP TABLE messages;
-         ALTER TABLE messages_rowid_rebuild RENAME TO messages;",
-    )
-    .context("failed to replace transcript storage after copying records")?;
+    tx.execute_batch(&format!(
+        "DROP TABLE {table_name};
+         ALTER TABLE {rebuild_table} RENAME TO {table_name};"
+    ))
+    .with_context(|| format!("failed to replace {label} storage after copying records"))?;
     // A view-owned INSTEAD OF trigger requires its target to exist. Restore
-    // every view first, including views unrelated to the transcript table.
+    // every view first, including views unrelated to the rebuilt table.
     for kind in ["index", "view", "trigger"] {
         for (_, _, sql) in objects
             .iter()
             .filter(|(object_kind, _, _)| object_kind == kind)
         {
             tx.execute_batch(sql)
-                .context("failed to restore transcript schema objects")?;
+                .with_context(|| format!("failed to restore {label} schema objects"))?;
         }
     }
     let violation = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
     if violation {
         bail!(
-            "foreign key validation failed during transcript storage conversion; original tables preserved"
+            "foreign key validation failed during {label} storage conversion; original tables preserved"
         );
     }
     tx.commit()
-        .context("failed to commit transcript storage conversion")?;
+        .with_context(|| format!("failed to commit {label} storage conversion"))?;
     connection.flush_prepared_statement_cache();
     eprintln!(
-        "persist> transcript rowid storage conversion complete: {copied_rows} rows, elapsed={}ms",
+        "persist> {label} rowid storage conversion complete: {copied_rows} rows, elapsed={}ms",
         started.elapsed().as_millis()
     );
     Ok(())

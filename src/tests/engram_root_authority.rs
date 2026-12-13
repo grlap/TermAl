@@ -11,6 +11,9 @@ mod naming_supersede;
 #[path = "engram_named_root_naming_supersede_bounds.rs"]
 mod naming_supersede_bounds;
 
+#[path = "engram_named_root_restored_ordinal.rs"]
+mod restored_ordinal;
+
 fn assert_source_root_authority_read_separates_root_owner(mode: &'static str) {
     let label = format!("ordinary-owner-{mode}");
     let claimed = EOCheckedTurn::start(&label, true);

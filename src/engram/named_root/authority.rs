@@ -796,6 +796,17 @@ impl EngramNamedRootReadResponse {
     }
 }
 
+impl EngramWorkNamingHistory {
+    fn conflicting_run_ordinal(
+        &self,
+        read: &EngramNamedRootReadResponse,
+    ) -> Option<&EngramNamingFrontier> {
+        self.frontier.as_ref().filter(|frontier| {
+            frontier.run_id != read.run_id && frontier.run_generation >= read.run.generation
+        })
+    }
+}
+
 /// The event position orders only this run; the run ordinal orders only this
 /// work/store. Neither is the local historical invalidation revision.
 /// What a new proof of `binding`'s run must keep of the one already acknowledged.
@@ -1178,6 +1189,11 @@ impl AppState {
             .ok_or_else(|| {
                 ApiError::conflict("canonical proof has no retained recovery association")
             })?;
+        if history.run_is_retired(&binding) {
+            return Err(ApiError::conflict(
+                "a retired run cannot update canonical naming history",
+            ));
+        }
         proof.validate_authority(store, &binding)?;
         engram_proof_keeps_acknowledged_history(history, &binding, proof)?;
         engram_learn_canonical_history(history, proof)?;
@@ -2066,6 +2082,147 @@ impl AppState {
     ) -> Result<EngramNamedRootReadResponse, ApiError> {
         self.read_engram_authority_fact_classified_until(target, binding, deadline)
             .map_err(EngramAuthorityReadFailure::into_api)
+    }
+
+    /// A planning restore can recreate the work with a new run at an older
+    /// ordinal. Before sending a bind, require a definitive read of the old
+    /// frontier's run from the very store that returned the new run.
+    pub(crate) fn reconcile_naming_run_ordinal_until(
+        &self,
+        target: &EngramBindingTarget,
+        guard: &EngramAcknowledgedRootGuard,
+        current: &EngramNamedRootReadResponse,
+        deadline: std::time::Instant,
+    ) -> Result<(), ApiError> {
+        let store = &guard.store;
+        let work = &guard.owner.binding.work_id;
+        let (original, previous) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let Some((history, frontier)) = inner
+                .engram_work_naming_history
+                .iter()
+                .find(|history| &history.store == store && &history.work_id == work)
+                .and_then(|history| {
+                    history
+                        .conflicting_run_ordinal(current)
+                        .map(|frontier| (history, frontier))
+                })
+            else {
+                return Ok(());
+            };
+            if !guard.still_withholding(&inner) {
+                return Err(ApiError::conflict(
+                    "the canonical naming owner changed before binding; retry naming",
+                ));
+            }
+            let previous = history
+                .proofs
+                .iter()
+                .find(|proof| {
+                    proof.binding.run_id == frontier.run_id
+                        && proof.binding.claim_id == frontier.claim_id
+                        && proof.read.run.generation == frontier.run_generation
+                })
+                .ok_or_else(|| {
+                    ApiError::conflict(
+                        "Engram returned a conflicting run ordinal, but TermAl has no retained association to verify the earlier run. Nothing was named; recover the earlier naming history before retrying.",
+                    )
+                })?;
+            (
+                EngramAuthorityImage::capture(&inner, store, work)?,
+                previous.binding.clone(),
+            )
+        };
+        let refusal = match self
+            .read_engram_authority_fact_classified_until(target, &previous, deadline)
+        {
+            Err(EngramAuthorityReadFailure::Refused(
+                EngramNamedRootReadRefusal::RunUnknown,
+                error,
+            )) => error,
+            Ok(_) => {
+                return Err(ApiError::conflict(format!(
+                    "Engram returned a conflicting run ordinal for work {work}: earlier run {} still exists. Nothing was named; verify the Engram run history before retrying.",
+                    previous.run_id,
+                )));
+            }
+            Err(error) => {
+                return Err(ApiError::conflict(format!(
+                    "Engram returned a conflicting run ordinal for work {work}: the earlier run's absence is unconfirmed ({}). Nothing was named; resolve the canonical read before retrying.",
+                    error.into_api().message,
+                )));
+            }
+        };
+        let image = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let reader_current =
+                Self::engram_source_root_target_locked(&inner, &target.connection.session_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|reader| {
+                        reader.connection == guard.connection
+                            && reader.settings.same_work_service_settings(&guard.settings)
+                            && reader.work_binding == target.work_binding
+                            && reader.runtime_snapshot == guard.runtime
+                    });
+            if !reader_current || !original.still_owned(&inner) {
+                return Err(ApiError::conflict(
+                    "the store, session or naming history changed during the ordinal check; retry naming",
+                ));
+            }
+            if engram_recovery_run_held_locked(&inner, &previous)
+                || !engram_refused_run_journals_settle_locked(&inner, store, &previous, &[])
+            {
+                return Err(ApiError::conflict(format!(
+                    "Engram no longer has earlier run {}, but TermAl still retains a session binding or an unsettled root intent for it. Nothing was named; settle that custody before retrying.",
+                    previous.run_id,
+                )));
+            }
+            let history = inner
+                .engram_work_naming_history
+                .iter_mut()
+                .find(|history| &history.store == store && &history.work_id == work)
+                .expect("checked authority history");
+            history.revision = history
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| ApiError::internal("named-root history revision exhausted"))?;
+            // Preserve the canonical receipts, proof, and generation floor.
+            // Only the ordinal frontier belongs to the removed execution.
+            history.frontier = None;
+            history.retire_recovery_run(
+                &previous,
+                EngramNamedRootReadRefusal::RunUnknown,
+                store,
+                &refusal.message,
+            );
+            engram_settle_refused_run_journals_locked(
+                &mut inner,
+                store,
+                &previous,
+                EngramNamedRootReadRefusal::RunUnknown,
+                &target.connection.session_id,
+            );
+            EngramAuthorityImage::capture(&inner, store, work)?
+        };
+        self.confirm_engram_authority_image_until(&image, deadline)
+    }
+
+    pub(crate) fn ensure_naming_run_ordinal_current_locked(
+        inner: &StateInner,
+        store: &EngramAuthorityStoreKey,
+        read: &EngramNamedRootReadResponse,
+    ) -> Result<(), ApiError> {
+        if inner.engram_work_naming_history.iter().any(|history| {
+            &history.store == store
+                && history.work_id == read.work_id
+                && history.conflicting_run_ordinal(read).is_some()
+        }) {
+            return Err(ApiError::conflict(
+                "a conflicting run ordinal appeared before the named-root binding; nothing was named. Retry the naming against the current history.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn read_engram_authority_fact_classified_until(

@@ -70,7 +70,7 @@ CREATE TABLE state_metadata_units (
   kind TEXT NOT NULL,
   value_json TEXT NOT NULL,
   PRIMARY KEY(field_name, item_key)
-) WITHOUT ROWID;
+);
 
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,
@@ -407,15 +407,16 @@ The normalized transcript schema and bounded HTTP reads are implemented:
 - The current normalized schema stores transcript messages in indexed `messages` rows.
   Version 1 databases are rejected with `termal.sqlite` reset guidance rather
   than migrated or read through a compatibility path.
-- `messages` is an ordinary rowid table with
-  `PRIMARY KEY(session_id, position)` for ordered range pages and
-  `UNIQUE(session_id, message_id)` for stable cursor resolution.
-  Its small key indexes stay separate from large message bodies. Existing
-  current-schema databases using `WITHOUT ROWID` are converted once, after
-  startup authority validation, by an atomic copy/rebuild that preserves rows,
-  constraints, indexes, triggers, views, and foreign-key relationships. The
-  transcript layout does not change the logical reader floor; unsupported
-  logical schemas still reject.
+- `messages` and `state_metadata_units` are ordinary rowid tables (`messages`
+  with `PRIMARY KEY(session_id, position)` for ordered range pages and
+  `UNIQUE(session_id, message_id)` for stable cursor resolution;
+  `state_metadata_units` with `PRIMARY KEY(field_name, item_key)`).
+  Their small key indexes stay separate from large JSON bodies. Existing
+  current-schema databases using `WITHOUT ROWID` on either table are converted
+  once, after startup authority validation, by an atomic copy/rebuild that
+  preserves rows, constraints, indexes, triggers, views, and foreign-key
+  relationships without altering metadata authority. The physical layout does
+  not change the logical reader floor; unsupported logical schemas still reject.
 - Saving a changed session upserts only new or changed message contents and
   deletes only truncated or replaced identities. Unchanged retained messages
   and the cold transcript prefix keep their rows, including during metadata-only

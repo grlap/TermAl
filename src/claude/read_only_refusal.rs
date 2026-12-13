@@ -11,7 +11,8 @@
 use crate::claude::turn_processing::{
     CLAUDE_OPTION_CHECKED_BASH_COMMANDS, CLAUDE_READ_ONLY_BASH_COMMANDS,
     ClaudeToolPermissionRequest, claude_bash_command_has_background_separator,
-    claude_bash_segment_tokens, claude_bash_tokens_are_read_only, claude_cd_segment_targets_cwd,
+    claude_bash_segment_command_words, claude_bash_segment_tokens,
+    claude_bash_tokens_are_read_only, claude_cd_segment_targets_cwd,
     claude_git_long_option_abbreviates, claude_git_tokens_are_read_only,
     claude_segment_invokes_git,
 };
@@ -210,7 +211,7 @@ fn claude_bash_refusal_rule(command: &str, cwd: &str) -> String {
         if segment == "true" || segment == ":" {
             continue;
         }
-        let Some(tokens) = claude_bash_segment_tokens(segment) else {
+        let Some(tokens) = claude_bash_segment_command_words(segment) else {
             return "this shell syntax is refused: variables, globs, subshells, braces and \
                     unbalanced quotes cannot be checked."
                 .to_owned();

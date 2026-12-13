@@ -166,9 +166,17 @@ pub(crate) fn engram_named_root_session_present(inner: &StateInner, session_id: 
 
 /// Whether no automatic disposition may touch `root` now, whatever its path
 /// or item: a session holds a binding for its claim, its naming session was
-/// kept aside at restore, or a naming event of its claim is pending. Checked
-/// before any tracker read, so a blocked root costs none.
+/// kept aside at restore, its naming event is pending, or a naming call for
+/// that store and work may still compare against the current selection.
 fn engram_named_root_disposition_blocked(inner: &StateInner, root: &EngramWorkSourceRoot) -> bool {
+    // Naming retains the old selection through the remote bind and local
+    // installation, regardless of what made the old root eligible for release.
+    if inner
+        .engram_naming_in_flight
+        .contains_key(&(root.store.clone(), root.work_id.clone()))
+    {
+        return true;
+    }
     // A naming session kept aside at restore may load again, and its binding
     // and activity cannot be read meanwhile: the operator route refuses it
     // for the same reason.
@@ -189,7 +197,7 @@ fn engram_named_root_disposition_blocked(inner: &StateInner, root: &EngramWorkSo
 /// is completed or cancelled, or whose naming session is gone with no
 /// session holding its claim; or any root whose claim Engram refused as no
 /// longer its run's. Never a root a session holds a binding for, nor one with
-/// a pending naming event.
+/// a pending naming event or a naming call in flight for its work.
 pub(crate) fn engram_named_root_automatic_disposition(
     inner: &StateInner,
     root: &EngramWorkSourceRoot,
@@ -232,7 +240,7 @@ pub(crate) fn engram_named_root_disposition_text(
 ) -> String {
     if engram_named_root_disposition_blocked(inner, root) {
         return "skipped: no retained canonical run association; kept while a session holds its \
-                claim, its naming session is kept aside at restore, or a naming event is pending"
+                claim, its naming session is kept aside at restore, or a naming operation is active"
             .to_owned();
     }
     if let Some((_, until)) = inner

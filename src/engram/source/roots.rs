@@ -2631,25 +2631,35 @@ impl AppState {
         // A held row alone cannot distinguish recovery from release.
         let root_read_fence =
             EngramRootReadFence::capture(&self.inner.lock().expect("state mutex poisoned"));
-        let remote_root =
+        let authoritative_read =
             engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
                 let phase_deadline = (clock.now() + budget).min(deadline);
-                self.guard_engram_root_read_for_naming_classified_until(
+                let guard = self
+                    .guard_engram_root_read_for_naming_classified_until(
+                        &target,
+                        Some(&association.binding),
+                        phase_deadline,
+                    )
+                    .map_err(|error| match error {
+                        EngramRootReconcileFailure::Infrastructure(error)
+                            if error.is_enqueued_durability_deadline() =>
+                        {
+                            error
+                        }
+                        other => ApiError::bad_gateway(other.into_transport().to_string()),
+                    })?;
+                let read = self.read_engram_authority_fact_until(
                     &target,
-                    Some(&association.binding),
+                    &association.binding,
                     phase_deadline,
-                )
-                .map_err(|error| match error {
-                    EngramRootReconcileFailure::Infrastructure(error)
-                        if error.is_enqueued_durability_deadline() =>
-                    {
-                        error
-                    }
-                    other => ApiError::bad_gateway(other.into_transport().to_string()),
+                )?;
+                let guard = guard.ok_or_else(|| {
+                    ApiError::conflict("the claimed naming has no acknowledged authority guard")
                 })?;
-                self.read_engram_authority_fact_until(&target, &association.binding, phase_deadline)
-                    .map(|read| Some(read.named_root))
+                self.reconcile_naming_run_ordinal_until(&target, &guard, &read, phase_deadline)?;
+                Ok(read)
             })?;
+        let remote_root = Some(authoritative_read.named_root.clone());
         if let Some(intent) = self.engram_orphaned_root_intent(&store, &claim.claim_id) {
             if !target
                 .work_binding
@@ -2986,6 +2996,7 @@ impl AppState {
                 .map_err(ApiError::conflict)?;
             // Reserve the immutable intent before releasing the lock. No
             // filesystem capture or control transport runs under this lock.
+            Self::ensure_naming_run_ordinal_current_locked(&inner, &store, &authoritative_read)?;
             self.stage_engram_root_event_locked(&mut inner, &event, Some(&association.binding))?;
             drop(inner);
             let receipt =

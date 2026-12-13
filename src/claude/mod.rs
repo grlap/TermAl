@@ -27,11 +27,13 @@
 // - read_only_git: bounded Git object/ancestry queries and the read-only
 //   Git environment;
 // - read_only_refusal: the text of the refusal a read-only Claude child
-//   gets.
+//   gets;
+// - sed_script: whether a `sed` script only reads.
 //
-// The eleven are private. This module re-exports by name what production
+// The twelve are private. This module re-exports by name what production
 // code in the rest of termal takes from them and, under cfg(test), ten of
-// them whole; tests take nothing more from read_only_git.
+// them whole; tests take nothing more from read_only_git, and from
+// sed_script its one function.
 //
 // Does not own: the TurnRecorder abstraction (src/turn/recorders.rs), the
 // helpers shared across agents (src/turns.rs), the dispatch of a prompt's
@@ -52,6 +54,7 @@ mod outstanding_work;
 mod read_only_git;
 mod read_only_refusal;
 mod runtime_turns;
+mod sed_script;
 mod spawn;
 mod turn_ownership;
 mod turn_processing;
@@ -76,6 +79,8 @@ pub(crate) use self::turn_processing::{
     claude_bash_command_preserves_carried_checks,
 };
 
+#[cfg(test)]
+pub(crate) use self::sed_script::claude_sed_script_is_read_only;
 #[cfg(test)]
 pub(crate) use self::{
     args::*, compact_hook::*, frame_application::*, frame_router::*, outstanding_work::*,
