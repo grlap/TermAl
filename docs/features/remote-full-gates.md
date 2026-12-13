@@ -51,12 +51,8 @@ Related:
      and keeps complete logs and an atomic terminal result under Git metadata,
      as on any host.
 
-   For an authorized Markdown-only candidate, run the exact committed-input
-   link gate and report its terminal result:
-
-   ```bash
-   node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs
-   ```
+   A Markdown-only candidate needs no landing gate, so no remote run is
+   requested for one.
 
 4. **The runner returns the evidence** through the existing channels, never by
    pushing to Git: by mailbox to the coordinator and a note on the item. The
@@ -67,9 +63,8 @@ Related:
 
 The repository's [Integration test refs](../../.agents/skills/termal-integration/references/test-refs.md#integration-test-refs) govern this route. In short:
 
-- Ordinary focused runs on a test ref are evidence only. For a Markdown-only
-  candidate on an integration test ref, the exact link check above is the
-  applicable landing gate. Other candidates use the full gate.
+- Ordinary focused runs on a test ref are evidence only. A Markdown-only
+  candidate needs no landing gate. Other candidates use the full gate.
 - A passing applicable gate on the exact integration test ref counts when
   `request.sourceId`, `results.sourceIdBefore` and `results.sourceIdAfter`
   all equal the complete Engram `source_id` recorded by the integration owner.

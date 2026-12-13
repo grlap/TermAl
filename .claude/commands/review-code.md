@@ -38,6 +38,29 @@ record, candidate or diff cannot be read, report the coverage gap. If the
 selected committed diff is empty, report that and stop. Where correctness
 depends on raw bytes, report what the parent needs to verify directly.
 
+Review the affected instructions and links in Markdown and the website,
+including in mixed changes. Resolve new or changed repository links and
+fragments against the frozen tree, including website URLs that point to
+`master`. Check relative links after moves. For path or anchor changes,
+look up incoming references across the frozen tree, including unchanged
+files. Check removed paths even when the only change is deleting an asset.
+Adding a duplicate heading can redirect a working link to the wrong
+section, so check the intended destination and any numbered suffixes. Flag
+broken or misdirected links and conflicting guidance in the review.
+Reviewers still run no gates.
+
+For every contribution touching [a link source](../../.agents/skills/termal-integration/references/review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry),
+record two lists of repository-relative paths in the structured result
+`notes` array and in `Coverage`. `link_targets` holds the affected link
+targets, including non-Markdown targets. `heading_anchor_edits` holds the
+files where the contribution adds, moves, renames or removes a heading or
+anchor, including a change to a generated anchor. Give both paths for a
+move. In a family split, report both lists for your assigned paths. Write
+`[]` for an empty list. A deleted path, a new link source or a heading or
+anchor edit can affect incoming links even if the frozen tree holds none.
+These lists let the Merger check whether the review still applies after a
+carry.
+
 On Windows, a read-only Codex reviewer reads source this way (TermAl also appends it to such a delegated child's prompt):
 
 Windows read-only Codex inspection: use the default shell; do not request bash or change sandbox, policy, or encoding settings. Read source through direct native Git or rg output, one inspection command per call, without piping that output through PowerShell cmdlets. For a candidate blob use git --no-pager -C <worktree> show COMMIT:path. This reads the recorded committed input. For a current file use git --no-pager -C <worktree> diff --no-index --no-ext-diff --no-textconv --color=never -- NUL <absolute-file>, or rg --encoding utf-8 --line-number --context 12 -e <pattern> -- <absolute-file>. Quote paths and patterns for the default shell. A no-index diff normally exits 1 when it displays the file; rg exits 1 for no match. Inspect stderr and coverage instead of equating these statuses with a read failure. Do not use Get-Content (including -Encoding UTF8), Select-Object, Out-String or other PowerShell pipeline rendering to inspect source whose exact text matters. ConstrainedLanguage may refuse .NET constructors, static methods and Console.OutputEncoding assignments; nonterminating errors can still leave exit code 0, and a swallowed encoding error may be invisible. Re-read affected text with a native form. If exact text or complete coverage cannot be obtained, report inspection unavailable rather than a clean review.
@@ -151,6 +174,7 @@ read-only Git checks at both boundaries.
 ## Coverage
 - How the diff was seen (Git commands run), parent `source_id` record locator, root, diff scope, and start/end read-only Git boundary checks.
 - Explicit agreement with the parent's proposed `landing_surface`, declared `--no-renames` in-scope path list, and `authority_text: none | <authority paths>` (also stated in TermAl's structured result `notes` array), or any discrepancy filed as a finding.
+- For a contribution touching a link source, both lists, `link_targets` and `heading_anchor_edits` (also stated in the `notes` array), with `[]` for an empty list.
 
 ## Actionable
 [Findings that require code changes, grouped by severity: Critical → High → Medium → Low]

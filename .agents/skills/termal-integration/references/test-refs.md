@@ -44,8 +44,9 @@ The [Commit and push policy](landing-authority.md) controls these routes.
 
 ## Integration test refs
 
-Use the local exact committed-input link gate for new Markdown-only
-candidates. Already authorized integration refs keep their publication,
+A new Markdown-only candidate needs no landing gate and takes no
+integration test ref; review alone never authorizes publishing one.
+Already authorized integration refs keep their publication,
 preflight and deterministic exact-package verification requirements. On a
 supported host, an acknowledged passing Lint-only record on the current clean
 named commit can admit evaluation or satisfy a bound Lint criterion under the
@@ -77,10 +78,9 @@ and Test checks for preflight.
     or remote, a force-push, rebase or merge.
   - The runner checks the commit out in a fresh, clean worktree, runs the
     standard launcher and pushes nothing back.
-  - Ordinary focused runs are evidence only. For an already authorized
-    Markdown-only integration ref, the applicable landing gate is the exact
-    committed-input link check
-    `node scripts/test-launcher.mjs focused --input commit -- node scripts/check-doc-links.mjs`.
+  - Ordinary focused runs are evidence only, including a link check on an
+    already authorized Markdown-only integration ref: a Markdown-only
+    candidate has no landing gate.
     Other candidates use the full gate. A passing applicable gate on an
     integration test ref counts for that commit on any host, with equal weight, when
     `request.sourceId`, `results.sourceIdBefore` and `results.sourceIdAfter`

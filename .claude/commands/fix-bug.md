@@ -60,7 +60,7 @@ Implement the fix (for valid no-code/no-landing outcomes that satisfy their acce
 
 ## Step 4: Verify the fix
 
-For fixes that change repository files, run these checks sequentially (for no-code/no-landing outcomes that satisfy their acceptance criteria without repository edits, run only the observations or registered checks required by the item's acceptance criteria/policy and proceed directly to Step 6 item 2):
+For fixes that change repository files, run these checks sequentially (a fix whose `landing_surface` is `md_only`, classified as in [landing authority](../../.agents/skills/termal-integration/references/landing-authority.md#standing-approval-applies-to-engram-and-termal) condition 3, requires none of them and proceeds to Step 5; for no-code/no-landing outcomes that satisfy their acceptance criteria without repository edits, run only the observations or registered checks required by the item's acceptance criteria/policy and proceed directly to Step 6 item 2):
 
 1. `cargo check` — if errors appear, fix them and re-run
 2. `cd ui && npx tsc --noEmit` — if TypeScript errors appear, fix them and re-run
