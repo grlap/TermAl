@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Regular Markdown-only changes now land on the independent two-vendor review pair alone, with no FULL and no link-check gate; only regular .md files qualify (a symlink, gitlink, binary content or mode change under a Markdown name takes the full gate). Exact commit, tree and source_id identity, the symlink and gitlink guards, the clean-carry proof and the authority-text procedure stay. Link coverage is kept by the reviewers' two lists and a mechanical guard at carry, the same rules as the sister project. Landed unchanged as 6076a0e94c81423478b5f3590c7fc64b3b87b1d1 by the Merger (its record 26d620dbb3fd4b60ad07631eb917e03e); acceptance evaluation 6e04cbc35fcb4d069db1ef5b508f6b25 passed all three criteria. Left open elsewhere: w-201bc038663b (flow.md diagram order).",
+    "completed_at": "2026-12-13T09:12:42.704829600Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

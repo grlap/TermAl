@@ -1,0 +1,31 @@
+{
+  "id": "01a26fdd-e5bb-72c1-8684-8dd35935d018",
+  "external_ref": null,
+  "title": "Document TermAl local-SQLite trust boundary and resolve remaining SQLite audit clarify items",
+  "outcome": "Document TermAl's local-SQLite trust boundary for termal.sqlite and coordination.sqlite aligned with Engram's docs/features/security-and-trust.md, and record explicit keep or change decisions for all remaining clarify items from the TermAl SQLite audit.",
+  "acceptance": [
+    "Document the agreed local-SQLite trust boundary in TermAl docs/ (local SQLite is not tamper-proof against independent write access; TermAl guards its own writes, races, interrupted operations, migrations, external/remote protocols, and symlink/file-swap safety).",
+    "Record explicit keep-or-change decisions for meta.federation_image_digest (T-RW-01c / federation_upgrade.rs:50-57, 70-81), per-read SHA-256 checks in remote_prompt_read_row (T-RW-03b) and executor/journal.rs (T-RW-03c), double before+after path-redirection stats on cached ticks (T-RW-04), folding validate_no_legacy_embedded_state into boot session load (T-SC-04a), and eventual retirement of causal_pending_custody_digest (T-SC-01 / docs/features/test-runs.md:217-221).",
+    "File concrete follow-up implementation tasks only for clarify items explicitly approved to change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 2,
+  "labels": [
+    "docs",
+    "greg-directed",
+    "sqlite",
+    "sqlite-audit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -17,12 +17,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a26df4-521d-7e52-af7e-17da58774380",
+  "disposal_reason": "Original flow.md:11-12 local-check conditioning scope was fixed and landed in w-17da58774380 commit 6076a0e94c81423478b5f3590c7fc64b3b87b1d1 (done 2026-12-13T09:12:42Z, seal ba9e1d6dd2a242d693cd90921a7d298c, acceptance evaluation 6e04cbc35fcb4d069db1ef5b508f6b25 3/3). Separate Round 7 flow.md:15 diagram ordering Low remains open on dedicated item w-201bc038663b.",
   "completion": null
 }

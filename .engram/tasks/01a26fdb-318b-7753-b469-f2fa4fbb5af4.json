@@ -1,0 +1,31 @@
+{
+  "id": "01a26fdb-318b-7753-b469-f2fa4fbb5af4",
+  "external_ref": null,
+  "title": "A graceful Stop can durably mark an acknowledged ACP prompt delivery as Ambiguous",
+  "outcome": "When an ACP agent has answered session/prompt successfully, the prompt's delivery receipt ends Accepted even if a graceful Stop of the session (Kimi, OpenCode) runs right after the in-flight flag clears. A positive acknowledgement that was observed is never retired as Ambiguous.",
+  "acceptance": [
+    "With the reply thread held between clearing the in-flight flag and recording the delivery outcome, a graceful Stop of a receipted Kimi or OpenCode prompt whose session/prompt reply was successful leaves the receipt Accepted, shown by a deterministic test that uses explicit synchronization and no elapsed-time expectation.",
+    "The stop fence and the runtime-token condition on ending the turn keep their present behaviour: a stopped runtime's late reply thread still cannot end a turn of a newer runtime, and the existing stop and prompt-delivery tests pass.",
+    "Tests that pin today's order of the flag and the end of the turn (gemini_prompt_reply_thread_changes_state_after_clearing_the_in_flight_flag and its park point in src/acp/prompt.rs) are rewritten or removed to match the corrected order, with the Gemini fixture's wait for the reply thread kept or simplified accordingly."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acp",
+    "pre-existing",
+    "prompt-delivery",
+    "review-finding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

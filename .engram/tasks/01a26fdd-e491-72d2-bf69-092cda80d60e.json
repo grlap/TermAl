@@ -1,0 +1,32 @@
+{
+  "id": "01a26fdd-e491-72d2-bf69-092cda80d60e",
+  "external_ref": null,
+  "title": "Bound coordination.sqlite boot validation, fix N+1 loops, and deduplicate legacy-quarantine scans",
+  "outcome": "Eliminate N+1 queries in validate_mailbox_relay_records and validate_remote_prompt_journals, narrow ordinary coordination.sqlite boot JSON decoding to unsettled rows while preserving detached-scope refusal, and deduplicate causal_pending_legacy_quarantine boot scans.",
+  "acceptance": [
+    "Hoist mailbox_relay_store_id out of the per-row loop at src/mailbox_relay/schema.rs:166 and fix the N+1 remote_prompt_read_row loop in validate_remote_prompt_journals (src/remote_prompt/journal.rs:312).",
+    "Restrict ordinary boot JSON decoding across mailbox_relay and test_request tables to unsettled rows (delivered=0, acknowledged=0, receipt_json IS NULL, test_request_pending_json IS NOT NULL) alongside a zero-JSON-decode detached-scope SQL check (test_request_scope_json IS NOT NULL AND test_request_json IS NULL), preserving docs/features/test-runs.md:219-220, pending.rs:158-212, relay_test_request.rs:321-447, and mailbox_test_request.rs:421-470, while retaining full validation on schema-upgrade transitions.",
+    "Compute causal_pending_legacy_quarantine once per coordination DB open instead of 4x across 2 tables x 2 validators (preserving 100% of docs/features/test-runs.md:207-221), verified with deterministic focused tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "greg-directed",
+    "perf",
+    "sqlite",
+    "sqlite-audit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

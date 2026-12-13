@@ -1,0 +1,32 @@
+{
+  "id": "01a26fdd-e3c5-7063-9790-36779928d1f8",
+  "external_ref": null,
+  "title": "Fast-path write_federation_host_generation via cache.units and remove post-commit verify_federation_write",
+  "outcome": "Skip state_metadata_units readback, root-inventory re-scan, JSON normalization, 2x SHA-256, and redundant meta DML in write_federation_host_generation on unchanged warm-cache persist ticks, and remove synchronous post-commit verify_federation_write while preserving all supported federation invariants and PersistCommitUnverified recovery.",
+  "acceptance": [
+    "Fast-path write_federation_host_generation (src/persist/federation.rs:94-141) when cache.generation == generation and neither federation nor preferences units differ from cache.units, preserving the stale-snapshot guard, same-version content guard (federation.rs:107-111), and FederationBindingsFence::is_already_durable (protocol.rs:51-81), while keeping read_federation_persist_image inventory/count checks on cold/changed writes, fences, reference publication, and boot.",
+    "Remove synchronous post-commit verify_federation_write from persist_state_parts_via_connection (src/persist/mod.rs:1895) and persist_detected_federation_quarantine (src/persist/federation.rs:231) while keeping PersistCommitUnverified::annotate on tx.commit() and verify_persist_commit_integrity (preserving test_run/registration.rs:1535-1551 and test_run_causal_request.rs:944-1003) and keeping federation_committed_image_matches for async durability fences.",
+    "Cover unchanged warm-cache persist ticks, changed federation/preferences ticks, same-version content refusal, PersistCommitUnverified recovery, and durability fences with deterministic focused tests (no wall-clock timing tests)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "perf",
+    "persist",
+    "sqlite",
+    "sqlite-audit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

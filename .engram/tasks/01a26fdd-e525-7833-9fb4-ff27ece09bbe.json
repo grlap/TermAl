@@ -1,0 +1,31 @@
+{
+  "id": "01a26fdd-e525-7833-9fb4-ff27ece09bbe",
+  "external_ref": null,
+  "title": "Remove redundant retained_bytes check in remote_prompt_read_row and simplify mailbox_relay_notification revalidation",
+  "outcome": "Remove redundant retained_bytes recomputation duplicating SQLite CHECK in remote_prompt_read_row and drop redundant per-read stored-row revalidations and duplicate validate_mailbox_relay_wake_peer in MailboxStore::mailbox_relay_notification.",
+  "acceptance": [
+    "Remove retained_bytes recomputation at src/remote_prompt/journal.rs:345 (already enforced by exact SQLite CHECK at src/remote_prompt/storage_schema.rs:24-32) while preserving JSON decode and existing error behavior.",
+    "Drop redundant wake.validate(), wake.target != *actor (duplicated by SHA-256 participant_key()), and duplicate validate_mailbox_relay_wake_peer from MailboxStore::mailbox_relay_notification (src/mailbox_relay/wakes.rs:236-244, duplicated at dispatch.rs:502), while keeping wake_json/peer_json decode, write-time validation, unsettled-row boot checks, and live dispatch authority verification.",
+    "Verify remote_prompt journal and mailbox_relay notification/dispatch/revalidation paths with focused tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "greg-directed",
+    "perf",
+    "sqlite",
+    "sqlite-audit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

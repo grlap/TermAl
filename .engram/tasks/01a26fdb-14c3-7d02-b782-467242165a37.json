@@ -1,0 +1,28 @@
+{
+  "id": "01a26fdb-14c3-7d02-b782-467242165a37",
+  "external_ref": null,
+  "title": "Preserve the accepted ACP prompt receipt when graceful Stop overlaps reply handling",
+  "outcome": "A graceful Stop of a Kimi or OpenCode session preserves the correct durable prompt receipt outcome when it overlaps handling a provider reply.",
+  "acceptance": [
+    "Use a deterministic test with explicit synchronization for the Stop and reply ordering where a provider reply is already observed.",
+    "The receipt records Accepted when the provider reply establishes acceptance. Preserve the existing outcome when acceptance is genuinely unknown."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acp",
+    "concurrency"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a26fdb-318b-7753-b469-f2fa4fbb5af4",
+  "disposal_reason": "Duplicate filing of the pre-existing ACP Stop/Ambiguous receipt race created concurrently during Coordinator queue pause (see Merger note a3d1f49de17c4dcfb9eb501487ba9fb2 and mailbox #47). Canonical item w-f2fa4fbb5af4 carries full Round 1/2 provenance and deterministic acceptance criteria.",
+  "completion": null
+}
