@@ -21,12 +21,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": "01a26a9f-25ca-7b03-be8b-c31e1d6640e9",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a27034-c3b2-7441-b0e7-742d0bb5807f",
+  "disposal_reason": "Parent w-c31e1d6640e9 completed on b0576320; detach optional follow-up as independent P3 work.",
   "completion": null
 }

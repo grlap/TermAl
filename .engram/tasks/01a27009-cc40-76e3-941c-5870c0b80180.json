@@ -1,0 +1,40 @@
+{
+  "id": "01a27009-cc40-76e3-941c-5870c0b80180",
+  "external_ref": null,
+  "title": "termal_name_source_root returns 502 'equal run ordinals identify different canonical runs' after Engram store restore while persisting the bind in Engram",
+  "outcome": "Diagnose and resolve the mismatch where TermAl's engram_learn_canonical_history (src/engram/named_root/authority.rs:860-865) rejects a canonical named-root proof with 502 Bad Gateway ('equal run ordinals identify different canonical runs') for a work item whose Engram store was restored from backup, leaving Engram with a newly persisted named-root generation while TermAl omits/rejects the local binding. Ensure TermAl either scopes/reconciles canonical naming history safely across a verified Engram store restore (or refuses/surfaces an actionable non-split-brain error before mutating Engram when run-ordinal provenance conflicts) without weakening duplicate-ordinal protection within an unrestored store incarnation.",
+  "acceptance": [
+    "Root cause of the 502 'equal run ordinals identify different canonical runs' (src/engram/named_root/authority.rs:860-865) on restored Engram items (such as Engram w-dd205a1454a3, claim 01a27000-006d-7901-a31e-8ec398c26852, generation 5769) is confirmed against both TermAl naming-history state and Engram's restored store run/generation semantics, with any Engram-side contract gap explicitly documented if present.",
+    "Naming a source root for a claimed item after a legitimate Engram store restore neither returns 502 'equal run ordinals identify different canonical runs' nor leaves a split-brain state where Engram records a new named-root generation while TermAl omits/rejects the binding and continuation.",
+    "Within an unrestored store incarnation, engram_learn_canonical_history still rejects genuinely conflicting canonical runs that share the same run ordinal (existing integrity tests in src/tests/engram_root_authority.rs remain intact).",
+    "Deterministic Rust regression tests (no wall-clock timing or load assertions) reproduce the pre-restore vs post-restore canonical-run ordinal case and verify clean naming/recovery without split-brain, while existing src/tests/engram_root_authority.rs tests remain green.",
+    "Independent two-vendor review has no unresolved Medium or higher finding and the full TermAl landing gate passes on the exact candidate before landing."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 4,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "cross-project",
+    "engram-host",
+    "named-root",
+    "restore"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

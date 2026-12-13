@@ -1,0 +1,40 @@
+{
+  "id": "01a27005-084e-7333-b541-c50cef02743c",
+  "external_ref": null,
+  "title": "Named-root continuation skipped after claim handoff when new holder adopts existing named source root",
+  "outcome": "When a session adopts an existing named source root after an Engram claim handoff (same claim_id, root, and generation at a newer claim_fence), TermAl keeps historical naming provenance and existing registrations immutable while treating the current authorized claim holder (at the matching claim_fence and live focus/binding) as eligible for automatic one-shot named-root opening/sighting continuation and pending-turn tracking — starting the recipient's next turn in the named root exactly once without human prompt, without waking or authorizing the former holder, and without bypassing Stop/pause or stale-owner guards.",
+  "acceptance": [
+    "When an authorized handoff recipient holds a focused claim at a newer claim_fence and calls termal_name_source_root on the worktree already bound to that claim (kept generation/named_at), TermAl records the adopting holder's turn/opening state and queues exactly one OpenNamedRoot continuation for that recipient with the normal queued-continuation notice, while leaving immutable naming provenance (named_by_session, engram_work_naming_history) and prior test_run_registrations unchanged.",
+    "Named-root continuation queueing, validation, opening-binding promotion, and pending-turn sighting checks (src/acceptance/named_root_sighting/named_root_continuation.rs, src/acceptance/named_root_sighting.rs, src/engram/source/roots.rs) authorize by current live claim holder and claim_fence rather than requiring entry.named_by_session == session_id, so the adopting holder automatically enters the named root once and settles sighting without looping, while an unfocused claim, mismatched claim_fence, or former holder never receives a continuation.",
+    "Before delivering or promoting a queued named-root continuation, TermAl revalidates current holder ownership and claim_fence: if ownership or fence changes before delivery (e.g., another handoff or release), the stale continuation is pruned/refused without waking the superseded holder, and existing Stop/pause/queue-barrier protections remain intact.",
+    "Deterministic Rust regression tests (without wall-clock timing or load assertions) cover: (a) cross-session claim handoff where Session B adopts Session A's named root (kept generation, newer fence) and automatically receives one OpenNamedRoot turn in the named root with normal notice while Session A's provenance/registrations remain intact and Session A is not woken, (b) ownership/fence change before delivery cancels/drops the stale continuation without waking the old holder, (c) Stop/pause guards still block automatic delivery until explicitly resumed, and (d) existing fixtures (including src/tests/acceptance_named_root_continuation.rs and src/tests/test_run_registration_handoff.rs) remain green.",
+    "Independent two-vendor review has no unresolved Medium or higher finding and the full TermAl landing gate passes on the exact candidate before landing."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 4,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "continuation",
+    "handoff",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

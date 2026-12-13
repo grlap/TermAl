@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Queue-handoff incident recorded with the point where the handoff stopped (closeout-to-dispatch transition; the underlying wake source stays unobserved and is said so), a queued READY observed proceeding after a publication released the slot, and the agreed clean-carry / one-final-FULL authority text published as b05763207ccf1f6cbfe353d7cdd2398608d53a71 on origin/master (md_only, no install). Engram wording matched; the remaining TermAl/Engram differences (b)-(d) accepted by Greg in session-22633 message-3175030 (note 4196ecc9e4e64e8592d359bbc7095e45). Independent evaluation 2163673325544f1894bf2dff3a2fcc13 (delegation-e7582f4c-d094-4b9b-bfd6-c230b9e2897b): 3 of 3 pass. Link gate on the landed commit in the named root: test-447c5b2e-3a7d-4508-bb1a-d494ebb0c5dd PASS, record c8b378522e1544f4a6a4a607f3913c42. pushed_at is the time of the Merger's landing record d0c8dd958dd04b8fb1b6184f99175a6d; the push itself happened between the gate note at 18:34:01Z and that record, and its exact clock value was not recorded. Optional child w-6124cef6dbef stays open as independent work.",
+    "completed_at": "2026-12-13T16:10:44.568838500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
