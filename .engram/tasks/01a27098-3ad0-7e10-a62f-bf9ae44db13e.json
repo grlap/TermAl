@@ -1,0 +1,24 @@
+{
+  "id": "01a27098-3ad0-7e10-a62f-bf9ae44db13e",
+  "external_ref": null,
+  "title": "Test that provider enqueue clears a resumed named-root continuation pause",
+  "outcome": "Cover the successful provider handoff of a Resume-promoted named-root continuation with a deterministic fixture.",
+  "acceptance": [
+    "A deterministic host fixture proves the pause remains during promotion and clears after provider enqueue with the same pause epoch."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
