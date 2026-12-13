@@ -45,11 +45,16 @@ async fn two_process_all_operations_use_c_and_outage_never_creates_satellite_mai
     let peer = central
         .federation_peer_snapshot(&record.identity.host_id)
         .unwrap();
-    let channel = FederationChannel::for_app(
+    let mut channel = FederationChannel::for_app(
         peer.clone(),
         FederationPairCapability::new("a".repeat(64)).unwrap(),
         central.clone(),
     );
+    // The handler and sender budgets, the RPC client timer and the heartbeat
+    // timers measure a clock this test never advances, as in the satellite
+    // child. The keyed read keeps its wall-clock budget. The outage below is
+    // a stopped listener, not a timeout.
+    channel.control.clock = FederationControlClock::scripted_io();
     let _handles = DiscoveryHandleCleanup(central.clone());
     let rpc_check = channel.clone();
     central.federation_peer_handles.lock().unwrap().insert(

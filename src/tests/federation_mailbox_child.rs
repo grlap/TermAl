@@ -52,11 +52,15 @@ fn satellite_child() {
     let snapshot = app
         .federation_peer_snapshot(&config.central.host_id)
         .unwrap();
-    let channel = FederationChannel::for_app(
+    let mut channel = FederationChannel::for_app(
         snapshot,
         FederationPairCapability::new("a".repeat(64)).unwrap(),
         app.clone(),
     );
+    // The handler and sender budgets, the RPC client timer and the heartbeat
+    // timers measure a clock no test advances, as on the central side of this
+    // fixture: its tests assert outcomes, not host scheduling.
+    channel.control.clock = FederationControlClock::scripted_io();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

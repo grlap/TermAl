@@ -240,7 +240,92 @@ impl SessionRoleNoticeState {
     }
 }
 
-/// Concise host-context role line delivered on the first turn of a runtime (when
+/// Only these project memory keys are offered by the role-notice protocol.
+/// A role selects a key only by its exact spelling, case included; any other
+/// spelling selects none.
+fn session_role_memory_key(role: &str) -> Option<&'static str> {
+    if let Some(focus) = role.strip_prefix("Coder::") {
+        return (!focus.trim().is_empty()).then_some("role-coder");
+    }
+    match role {
+        "Coordinator" => Some("role-coordinator"),
+        "Coder" => Some("role-coder"),
+        "Merger" => Some("role-merger"),
+        "Runner" => Some("role-runner"),
+        "Assistant" => Some("role-assistant"),
+        "Advisor" => Some("role-advisor"),
+        _ => None,
+    }
+}
+
+pub(crate) const PROJECT_ROLE_SKILL_HINT: &str =
+    "If this project supplies .agents/skills/team-roles/SKILL.md, consult it for the current role.";
+pub(crate) const PROJECT_ROLE_MEMORY_HINT: &str = "Use only the key below for this role. Check the project's unfiltered Engram memory list from recovery through its last page. \
+     If that exact key is present, read its current entry in full. \
+     If absent or Engram is unavailable, continue without a role memory.";
+pub(crate) const NO_ROLE_MEMORY_HINT: &str =
+    "Clear any previous role guidance selection. No role memory key applies.";
+
+/// The marker that opens a host notice line.
+const HOST_NOTICE_MARKER: &str = "[TermAl]";
+
+/// A role label is free text from session settings. Inside a notice it stays
+/// one line of readable data. Printable text is kept as written, in any
+/// script. Written as escapes are the characters that end a line for some
+/// reader (controls and the line and paragraph separators), the listed
+/// characters that hide or reorder text, a backslash, and the bracket that
+/// would open the host marker. A label can therefore neither start a notice
+/// line nor spell a selector, and an escape never reads the same as text
+/// typed into a label.
+fn session_role_notice_label(role: &str) -> String {
+    let mut label = String::with_capacity(role.len());
+    let mut rest = role;
+    while let Some(ch) = rest.chars().next() {
+        let opens_host_marker = rest
+            .as_bytes()
+            .get(..HOST_NOTICE_MARKER.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(HOST_NOTICE_MARKER.as_bytes()));
+        if ch.is_control() || is_hidden_format_char(ch) || ch == '\\' || opens_host_marker {
+            label.extend(ch.escape_unicode());
+        } else {
+            label.push(ch);
+        }
+        rest = &rest[ch.len_utf8()..];
+    }
+    label
+}
+
+/// Line and paragraph separators, and characters that draw nothing or reorder
+/// what is drawn: direction marks, embeddings, overrides and isolates,
+/// zero-width spaces, fillers, invisible operators, annotation anchors,
+/// format controls of several scripts and notations, tag characters and the
+/// supplementary variation selectors. This is a fixed list, not a Unicode
+/// property lookup. The joiners and variation selectors that scripts and
+/// emoji sequences need are not on it.
+fn is_hidden_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{200e}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// Host-context role notice delivered on the first turn of a runtime (when
 /// a role is set), on the next turn after a live role set, update, or clear,
 /// and after context compaction when a role is set.
 /// Emits nothing when no role is set at startup or when the role has not changed
@@ -250,19 +335,38 @@ pub(crate) fn format_session_role_notice(
     current: Option<&str>,
     compaction_refresh_pending: bool,
 ) -> Option<String> {
-    match (delivered, current) {
+    let label = session_role_notice_label;
+    let mut notice = match (delivered, current) {
         (None, None) => None,
-        (None, Some(role)) => Some(format!("[TermAl] Session role: {role}")),
+        (None, Some(role)) => Some(format!("[TermAl] Session role: {}", label(role))),
         (Some(prev), curr) if prev.as_deref() == curr => compaction_refresh_pending
-            .then(|| curr.map(|role| format!("[TermAl] Session role: {role}")))
+            .then(|| curr.map(|role| format!("[TermAl] Session role: {}", label(role))))
             .flatten(),
-        (Some(None), Some(role)) => Some(format!("[TermAl] Session role updated: {role}")),
+        (Some(None), Some(role)) => Some(format!("[TermAl] Session role updated: {}", label(role))),
         (Some(Some(prev)), Some(role)) => Some(format!(
-            "[TermAl] Session role updated: {role} (was: {prev})"
+            "[TermAl] Session role updated: {} (was: {})",
+            label(role),
+            label(prev)
         )),
-        (Some(Some(prev)), None) => Some(format!("[TermAl] Session role cleared (was: {prev})")),
+        (Some(Some(prev)), None) => Some(format!(
+            "[TermAl] Session role cleared (was: {})",
+            label(prev)
+        )),
         (Some(None), None) => None,
+    }?;
+    if current.is_some() {
+        notice.push('\n');
+        notice.push_str(PROJECT_ROLE_SKILL_HINT);
     }
+    notice.push('\n');
+    if let Some(key) = current.and_then(session_role_memory_key) {
+        notice.push_str(PROJECT_ROLE_MEMORY_HINT);
+        notice.push_str("\n[TermAl] Role memory key: ");
+        notice.push_str(key);
+    } else {
+        notice.push_str(NO_ROLE_MEMORY_HINT);
+    }
+    Some(notice)
 }
 
 impl AppState {

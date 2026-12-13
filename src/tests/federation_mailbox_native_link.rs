@@ -17,11 +17,19 @@ pub(super) fn channel(
     let peer = central
         .federation_peer_snapshot(&native.host.host_id)
         .unwrap();
-    let channel = FederationChannel::for_app(
+    let mut channel = FederationChannel::for_app(
         peer,
         FederationPairCapability::new("a".repeat(64)).unwrap(),
         central.clone(),
     );
+    // These fixtures prove delivery outcomes, not host scheduling. The
+    // request handler budget, the sender budget, the RPC client timer and
+    // the heartbeat timers measure a clock no test advances, so none of them
+    // expires while a handler is slow on a loaded host; the satellite child
+    // opts in the same way. Every budget the product reads from the wall
+    // clock keeps it: the keyed read, the exact retry and the store's writer
+    // admission are three of them. A hang still ends at the deadlock guard.
+    channel.control.clock = FederationControlClock::scripted_io();
     (record, channel)
 }
 
