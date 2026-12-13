@@ -1,0 +1,28 @@
+{
+  "id": "01a27160-f513-7fd3-b700-e403669461e6",
+  "external_ref": null,
+  "title": "Polish OS reboot row cross-reference and recover notification wording in docs/features/test-runs.md",
+  "outcome": "Polish two Low documentation wording details in the OS reboot row of docs/features/test-runs.md: (1) point the final matching verification-record settlement clause to [Resume prompt](#resume-prompt) (lines 1692-1705) instead of [Settled](#settled); (2) tie the persisted failed (interrupted: true) verdict to recover writing terminal results.json (scripts/test-launcher.mjs:2501-2511) rather than CLI recover exiting zero, noting notification delivery as a subsequent step (2531, 2349-2350, 2894-2897).",
+  "acceptance": [
+    "In docs/features/test-runs.md (Failure taxonomy, OS reboot row), link final matching verification-record wait settlement to [Resume prompt](#resume-prompt) while keeping [Settled](#settled) for runs dropped from the index with lost, replaced, or unreadable artifacts",
+    "In docs/features/test-runs.md (Failure taxonomy, OS reboot row), tie the persisted failed (interrupted: true) verdict to recover writing terminal results.json rather than CLI recover exiting zero, noting that notification delivery is a subsequent step that can fail after settlement"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "review-follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

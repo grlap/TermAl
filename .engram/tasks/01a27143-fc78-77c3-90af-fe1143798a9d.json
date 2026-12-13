@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered portable advisory Architect role reference (.agents/skills/team-roles/references/architect.md) and linked it from .agents/skills/team-roles/SKILL.md, .claude/skills/team-roles/SKILL.md, and docs/skills/remote-team-builder/SKILL.md while preserving Assistant, Advisor, and Consultant boundaries in assistant-advisor.md. Landed standalone md_only on origin/master as 438acbc1751fabd173bfe26a4d3a5fea9e93958d (tree d48474c69d4c4367f8bc475e413e0a7050fb09fa, pushed_at 2026-12-13T21:37:37.5956595Z, engram-data synced a01c9c4a6, install none) following full authority-text procedure ((a) 3df9b3b80d7c4d0e964a0deb6df4212e, (b) e41825b7f9f84311af2ca30aeea94c65 / 13ae10df026e4b66832f4edcf65dbc83, clean independent Codex+Claude review pair 1a0971807f4a44d19f2025798a751088, Merger review-only carry comparison c9de004cf9f348f5a5da1e01ec407a8b, operative Coordinator (c) f6a7cc35fd70411e9159cc179387aefa, and passing independent post-landing acceptance evaluation).",
+    "completed_at": "2026-12-13T21:49:43.228661400Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

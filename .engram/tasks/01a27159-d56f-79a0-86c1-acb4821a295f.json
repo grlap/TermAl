@@ -1,0 +1,27 @@
+{
+  "id": "01a27159-d56f-79a0-86c1-acb4821a295f",
+  "external_ref": null,
+  "title": "Correct the Claude sed test comment about empty quoted script arguments",
+  "outcome": "Keep the existing Claude sed test's explanation in src/tests/claude.rs aligned with the behavior it covers: an empty quoted script argument is preserved as its own word.",
+  "acceptance": [
+    "The explanatory comment matches the test and current empty-script argument preservation behavior. Test cases and permission behavior remain unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "read-only-gate",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

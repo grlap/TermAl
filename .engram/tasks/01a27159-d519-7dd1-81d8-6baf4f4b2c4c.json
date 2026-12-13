@@ -1,0 +1,27 @@
+{
+  "id": "01a27159-d519-7dd1-81d8-6baf4f4b2c4c",
+  "external_ref": null,
+  "title": "Explain unsupported whitespace in a Claude read-only command refusal",
+  "outcome": "Make the explanatory diagnostic identify an unsupported whitespace character when the existing read-only command parser refuses it, instead of attributing the refusal to an unrelated syntax class.",
+  "acceptance": [
+    "A refusal caused by unsupported whitespace is reported as such in the Claude read-only diagnostic. Enforcement decisions and existing supported syntax stay unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "read-only-gate",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

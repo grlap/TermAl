@@ -1,0 +1,30 @@
+{
+  "id": "01a27174-b932-7932-8159-621506377c3b",
+  "external_ref": null,
+  "title": "Post-landing acceptance cannot cite the Merger's passing exact-source FULL from the author's named worktree",
+  "outcome": "Resolve the conflict between the published post-landing workflow and evaluator evidence eligibility when the original host-recorded landing FULL passed on identical complete source_id in the Merger worktree. Determine the supported handoff across the workspace boundary and keep unrelated work, inputs and verification ineligible.",
+  "acceptance": [
+    "The published post-landing sequence provides a supported evaluation route on which the already-settled exact-input Merger landing FULL can substantiate an existing criterion that explicitly requires that gate.",
+    "The evaluation path preserves the original landing run, host record, source identity and work association, and continues to reject evidence for a stale source or an unrelated item.",
+    "The documentation names the supported root and evidence route for an existing landing-gate criterion and distinguishes landing provenance from new behavioral acceptance criteria."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acceptance-evaluation",
+    "check-credit",
+    "post-landing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

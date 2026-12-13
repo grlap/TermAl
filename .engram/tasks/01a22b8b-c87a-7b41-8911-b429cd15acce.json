@@ -15,12 +15,19 @@
   "labels": [],
   "assigned_to": "greg/claude",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered and accepted. The fix landed on origin/master inside e51ea46c4e86d2c27f898f994e3db050a64dfda8 and runs in the installed host. Live evidence: a Codex root changed model and effort between two turns and its next real turn carried the new actor context in both the shell and the Engram MCP call, on the same session and external thread, with no restart (note e60a1f01928c4558ae85f583b91b09a9). Focused run test-6e05bef6-4047-4b02-86fa-321dd7c226fd passed 2890/0 on the landed commit in the named root (note 827e5e6dc73d47d6a6d798a8e74caff4). Independent evaluation attempt 2 by delegation-1783cd04-fc08-4539-9a43-4f207ab389d4 passed all three criteria after the added reasoning for criterion 2 (note b6f6be9b091d485e8e0eda8073ff562c). Known limit recorded there: the live enable transition of a project was not exercised; that trigger is covered by the deterministic test and the shared reload mechanism.",
+    "completed_at": "2026-12-13T21:49:01.810831400Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
