@@ -93,6 +93,7 @@ mod sqlite_message_storage_tests {
             snapshot: MessageSequence::default(),
             prompt_history_value_json: None,
             value_json: "{}".into(),
+            checkpoint_mirror: None,
             messages: (0..count)
                 .map(|position| SerializedPersistedMessage {
                     position,

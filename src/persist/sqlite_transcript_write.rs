@@ -11,6 +11,7 @@ use crate::persist::{PersistedSessionRecord, validate_remote_proxy_identity};
 use crate::wire::Message;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
 pub(crate) struct SerializedPersistedMessage {
@@ -52,6 +53,10 @@ pub(crate) struct SerializedPersistedSession {
     pub(crate) snapshot: MessageSequence,
     pub(crate) prompt_history_value_json: Option<String>,
     pub(crate) value_json: String,
+    // The passive checkpoint mirror inside `value_json`, as a reader of the
+    // stored row decodes it. Lets the write cut check a row it has just
+    // written without reading it back.
+    pub(crate) checkpoint_mirror: Option<Value>,
     pub(crate) messages: Vec<SerializedPersistedMessage>,
 }
 
@@ -127,6 +132,15 @@ pub(super) fn serialize_persisted_session_since(
 
     let value_json = serde_json::to_string(&metadata)
         .context("failed to serialize persisted session metadata")?;
+    // Taken through its stored text, not copied: the ledger comparison is over
+    // what the row decodes to, and a number need not decode to the value that
+    // wrote it. Only the mirror is decoded, never the row.
+    let checkpoint_mirror = metadata
+        .historical_control
+        .get("engramCheckpointOperation")
+        .filter(|mirror| !mirror.is_null())
+        .and_then(|mirror| serde_json::to_vec(mirror).ok())
+        .and_then(|stored| serde_json::from_slice::<Value>(&stored).ok());
     let messages = record
         .session
         .messages
@@ -178,6 +192,7 @@ pub(super) fn serialize_persisted_session_since(
         snapshot: record.session.messages.clone(),
         prompt_history_value_json,
         value_json,
+        checkpoint_mirror,
         messages,
     })
 }

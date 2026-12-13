@@ -1,6 +1,9 @@
 //! Nonzero-watermark SQLite cuts retain exact passive mirrors and ledger units.
 use super::*;
 
+#[path = "engram_project_containment_checkpoint_cut_readback.rs"]
+mod cut_readback;
+
 struct CheckpointDeltaWriter {
     _rx: mpsc::Receiver<PersistRequest>,
     inner: Arc<StateMutex<StateInner>>,
@@ -324,8 +327,15 @@ fn project_containment_checkpoint_review_cut_full_writer_rejects_mixed_snapshot(
     let mut snapshot = PersistedState::from_inner(&turn.state.inner.lock().unwrap());
     accepted_history(&mut operation);
     snapshot.engram_session_obligations.checkpoint_operations = vec![operation];
+    TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.set((0, 0)));
     let error = persist_persisted_state_to_sqlite(turn.state.persistence_path.as_path(), &snapshot)
         .unwrap_err();
+    assert!(error.is::<PersistCheckpointMirrorLedgerMismatch>());
+    assert_eq!(
+        TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.get()).1,
+        0,
+        "the full writer refuses a row it has just written without reading it back"
+    );
     assert!(
         error
             .to_string()
@@ -358,6 +368,8 @@ fn project_containment_checkpoint_review_cut_full_writer_rejects_mixed_snapshot(
 fn project_containment_checkpoint_review_cut_work_ignores_unrelated_rows() {
     for unrelated in [0, 1000] {
         let (mut turn, _) = passive_checkpoint_turn("checkpoint-unrelated-rows");
+        let plain =
+            create_test_project_session(&turn.state, Agent::Codex, &turn.project, &turn.root);
         let mut writer = CheckpointDeltaWriter::attach(&mut turn.state);
         let baseline_count = load_state(&writer.path).unwrap().unwrap().sessions.len();
         let mut historical = turn.record(PersistedSessionRecord::from_record);
@@ -379,13 +391,18 @@ fn project_containment_checkpoint_review_cut_work_ignores_unrelated_rows() {
                 .unwrap();
         }
         transaction.commit().unwrap();
-        turn.edit(|record| record.session.preview = "only selected row".into());
+        {
+            let mut inner = turn.state.inner.lock().unwrap();
+            inner.session_mut(&turn.session).unwrap().session.preview = "selected row".into();
+            inner.session_mut(&plain).unwrap().session.preview = "selected plain row".into();
+            turn.state.commit_locked(&mut inner).unwrap();
+        }
         TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.set((0, 0)));
         writer.write();
         assert_eq!(
             TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.get()),
-            (0, 1),
-            "a warm unchanged ledger probes only its changed row at population {unrelated}"
+            (0, 0),
+            "a warm unchanged ledger reads back neither row it wrote at population {unrelated}"
         );
         assert_checkpoint_row_matches_ledger(&turn);
         assert_eq!(
@@ -424,7 +441,8 @@ fn project_containment_checkpoint_review_cut_sync_writer_invalidates_cached_inde
     writer.write();
     assert_eq!(
         TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.get()),
-        (1, 1)
+        (1, 0),
+        "the index is rebuilt once, and the row written under it is not read back"
     );
     assert_eq!(
         previous_index.as_ref(),

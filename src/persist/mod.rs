@@ -1842,6 +1842,7 @@ fn persist_state_parts_via_connection(
         remove_missing_persisted_sessions(&tx, &retained_session_ids, quarantined_session_ids)
             .with_context(|| format!("failed to replace sessions in `{}`", path.display()))?;
     }
+    let mut committed_session_ids = HashSet::new();
     for session in &serialized_sessions {
         let rejected =
             write_serialized_persisted_session_isolated(&tx, session).with_context(|| {
@@ -1849,6 +1850,8 @@ fn persist_state_parts_via_connection(
             })?;
         if let Some(rejected) = rejected {
             rejected_sessions.push(rejected);
+        } else {
+            committed_session_ids.insert(session.session_id.as_str());
         }
     }
     if replace_delegations {
@@ -1877,8 +1880,13 @@ fn persist_state_parts_via_connection(
             )
         })?;
     }
-    validate_sqlite_checkpoint_write_cut(&tx, &committed_metadata, &serialized_sessions)
-        .context("refusing incoherent checkpoint persistence cut")?;
+    validate_sqlite_checkpoint_write_cut(
+        &tx,
+        &committed_metadata,
+        &serialized_sessions,
+        &committed_session_ids,
+    )
+    .context("refusing incoherent checkpoint persistence cut")?;
     tx.commit()
         .with_context(|| format!("failed to commit persisted state to `{}`", path.display()))
         .map_err(PersistCommitUnverified::annotate)?;
@@ -2311,8 +2319,13 @@ fn persist_delta_via_cache_inner(
                 serialized_delegations,
                 &mut rejected_sessions,
             )?;
-            validate_sqlite_checkpoint_write_cut(&tx, &committed_metadata, &serialized_sessions)
-                .context("refusing incoherent checkpoint persistence cut")?;
+            validate_sqlite_checkpoint_write_cut(
+                &tx,
+                &committed_metadata,
+                &serialized_sessions,
+                &persisted_session_ids.iter().map(String::as_str).collect(),
+            )
+            .context("refusing incoherent checkpoint persistence cut")?;
             Ok((tx, committed_metadata))
         });
     timings.statements = statements_started.elapsed();

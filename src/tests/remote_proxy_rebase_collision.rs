@@ -163,6 +163,7 @@ fn window(
         snapshot: peer_messages(ids),
         prompt_history_value_json: None,
         value_json: "{}".into(),
+        checkpoint_mirror: None,
         messages: ids
             .iter()
             .enumerate()

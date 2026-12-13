@@ -140,7 +140,7 @@ pub(crate) struct PersistMetadataUnitCache {
     pub(crate) units: PersistMetadataUnits,
     // Derived from the exact encoded ledger unit, never an authority source.
     pub(crate) checkpoint_index: Option<Arc<PersistCheckpointMirrorIndex>>,
-    pub(super) changed_checkpoint_owners: BTreeSet<String>,
+    pub(crate) changed_checkpoint_owners: BTreeSet<String>,
 }
 
 mod codec;
