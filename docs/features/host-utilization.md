@@ -180,5 +180,6 @@ See [Central control plane](central-control-plane.md),
 [native mailbox relay](native-mailbox-relay.md), and
 [remote full gates](remote-full-gates.md) for the existing authority and runner
 workflow. Telemetry supplies information to that workflow and changes none of
-its gates or permissions. The proposed [resource queue](resource-queue.md)
-admits runs from declared capacity and does not read these measurements.
+its gates or permissions. The proposed
+[federated test requests](federated-test-requests.md) do not read these
+measurements; deciding when a host has room for a run stays outside TermAl.

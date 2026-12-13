@@ -25,6 +25,8 @@ placement, enrolls no session in a mailbox domain and moves no local history.
 satellite and to deliver its completion. The enrolled pair comes from
 [satellite onboarding](satellite-onboarding.md). See
 [project status](project-status.md) for what runs across real hosts today.
+The proposed [federated test requests](federated-test-requests.md) would use
+the same relay; nothing of that proposal is implemented.
 
 [Host utilization](host-utilization.md) uses the same authenticated pair for
 read-only cached metrics. It remains independent of mailbox wake and peer

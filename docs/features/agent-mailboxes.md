@@ -52,6 +52,9 @@ sender. Ordinary messages still omit their key. The host-private mapping never
 appears in relay traffic, mailbox responses, CLI/MCP output or Debug output.
 Typed custody does not itself execute a command, grant executor placement or
 create verification credit. Completion association is a separate consumer.
+The proposed [federated test requests](federated-test-requests.md) would let
+the receiving host start such a request and let its requester wait on it;
+nothing of that proposal is implemented.
 
 `termal_send_to_session` accepts a peer session id or name, a message body, and
 a required sender-supplied `idempotencyKey`.

@@ -134,9 +134,10 @@ after it exits. Focused commands retain their existing dependency requirements.
 
 To run the full gate on a satellite host and report it to the central
 coordinator, see [remote full gates](features/remote-full-gates.md).
-A proposed per-host queue for requested heavy runs is described in
-[resource queue](features/resource-queue.md); it is not implemented and
-changes nothing in this guide.
+A proposed start of a requested run on the receiving host, without a runner's
+turn, is described in
+[federated test requests](features/federated-test-requests.md); it is not
+implemented and changes nothing in this guide.
 
 The launcher's minimum Git capability for locating run artifacts is
 `git rev-parse --absolute-git-dir`, already documented in

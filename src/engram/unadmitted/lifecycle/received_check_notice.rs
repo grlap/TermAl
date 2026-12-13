@@ -45,11 +45,14 @@ pub(crate) enum ReceivedNoticeSourceUnavailable {
     Read,
 }
 
+/// The step timeout as of `now`: the time left to `deadline`, capped at
+/// `maximum`. The caller supplies the clock reading.
 pub(crate) fn received_notice_step_timeout(
+    now: std::time::Instant,
     deadline: std::time::Instant,
     maximum: Duration,
 ) -> Duration {
-    maximum.min(deadline.saturating_duration_since(std::time::Instant::now()))
+    maximum.min(deadline.saturating_duration_since(now))
 }
 
 #[cfg(test)]
@@ -584,7 +587,26 @@ impl EngramOtherRootNoticeRead {
         ),
         ReceivedNoticeSourceUnavailable,
     > {
+        self.read_with_clock(deadline, shared, &std::time::Instant::now)
+    }
+
+    /// `read` with the clock supplied. `now` is asked once before the
+    /// held-claim read, to size its timeout, and once after it, to decide
+    /// whether the deadline passed meanwhile.
+    pub(crate) fn read_with_clock(
+        &self,
+        deadline: std::time::Instant,
+        shared: bool,
+        now: &dyn Fn() -> std::time::Instant,
+    ) -> Result<
+        (
+            Vec<EngramWorkSourceRoot>,
+            Vec<(EngramWorkSourceRoot, ReceivedCheckNotice)>,
+        ),
+        ReceivedNoticeSourceUnavailable,
+    > {
         let timeout = received_notice_step_timeout(
+            now(),
             deadline,
             self.target
                 .settings
@@ -598,14 +620,15 @@ impl EngramOtherRootNoticeRead {
             .target
             .adapter
             .read_held_claims(&self.target.connection, timeout);
+        let expired = now() >= deadline;
         let held = held.map_err(|_| {
-            if std::time::Instant::now() >= deadline {
+            if expired {
                 ReceivedNoticeSourceUnavailable::Deadline
             } else {
                 ReceivedNoticeSourceUnavailable::Read
             }
         })?;
-        if std::time::Instant::now() >= deadline {
+        if expired {
             return Err(ReceivedNoticeSourceUnavailable::Deadline);
         }
         let roots = self

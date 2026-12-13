@@ -55,7 +55,7 @@ next, see [Project Status](./project-status.md).
 - [WhatsApp Integration](./whatsapp-integration.md)
 - [Engram Host Adapter](./engram-host-adapter.md)
 - [Test Runs](./test-runs.md)
-- [Resource Queue](./resource-queue.md): a per-host queue that starts a requested heavy run when declared capacity is free (proposed).
+- [Federated Test Requests](./federated-test-requests.md): a test requested on another host is started there without a runner's turn, with one wait from request to result (proposed).
 - [Declared Test Commands](declared-test-commands.md): declare a repository's test commands and have TermAl judge them from TRX or JUnit result files (planned).
 - [Supervised Pilot Onboarding](./supervised-pilot-onboarding.md): the operating guide for the first supervised one-colleague pilot of Engram + TermAl on Windows (install, connect Engram, declare dotnet tests, daily workflow, stuck states, risk boundaries, evidence before inviting).
 - [Host Architecture](./host-architecture.md)

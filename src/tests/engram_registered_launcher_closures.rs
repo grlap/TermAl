@@ -2811,18 +2811,27 @@ fn received_notice_publication_never_renews_an_expired_notice_budget() {
 #[test]
 fn received_notice_authority_steps_share_the_remaining_batch_time() {
     let maximum = ENGRAM_WORK_BINDING_COMMAND_TIMEOUT;
-    let short = std::time::Instant::now() + Duration::from_secs(1);
-    let remaining = received_notice_step_timeout(short, maximum);
-    assert!(remaining > Duration::ZERO && remaining <= Duration::from_secs(1));
+    let second = Duration::from_secs(1);
+    // One clock reading, used only as a fixed point: every case below hands
+    // the step its own `now`, so no result depends on how long the test runs.
+    let now = std::time::Instant::now();
+    // A deadline nearer than the maximum bounds the step.
     assert_eq!(
-        received_notice_step_timeout(std::time::Instant::now() - Duration::from_secs(1), maximum),
+        received_notice_step_timeout(now, now + second, maximum),
+        second
+    );
+    // A deadline that is reached or passed leaves nothing.
+    assert_eq!(
+        received_notice_step_timeout(now, now, maximum),
         Duration::ZERO
     );
     assert_eq!(
-        received_notice_step_timeout(
-            std::time::Instant::now() + maximum + Duration::from_secs(20),
-            maximum
-        ),
+        received_notice_step_timeout(now + second, now, maximum),
+        Duration::ZERO
+    );
+    // A deadline farther than the maximum is cut to the maximum.
+    assert_eq!(
+        received_notice_step_timeout(now, now + maximum + second, maximum),
         maximum
     );
 }
@@ -2840,9 +2849,13 @@ fn received_notice_other_root_read_cannot_restart_its_authority_deadline() {
         let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
         EngramOtherRootNoticeRead::capture(&inner, index).unwrap()
     };
+    // One clock reading, used only as a fixed point. Each read below gets a
+    // clock this test controls, so no outcome depends on how long it runs.
+    let start = std::time::Instant::now();
+    let second = Duration::from_secs(1);
     let before = fixture.turn.transport.held_claim_reads();
     assert!(matches!(
-        read.read(std::time::Instant::now() - Duration::from_secs(1), false),
+        read.read_with_clock(start, false, &|| start),
         Err(ReceivedNoticeSourceUnavailable::Deadline)
     ));
     assert_eq!(
@@ -2871,11 +2884,37 @@ fn received_notice_other_root_read_cannot_restart_its_authority_deadline() {
             );
             seen.store(true, std::sync::atomic::Ordering::SeqCst);
         });
+    // A live deadline lets the read start. Its remaining second is below the
+    // minimum call timeout, so the hook above also shows that the read is
+    // given that minimum and not the shorter remainder.
+    assert!(second < ENGRAM_MIN_CALL_TIMEOUT);
     assert!(
-        read.read(std::time::Instant::now() + Duration::from_secs(1), false)
+        read.read_with_clock(start + second, false, &|| start)
             .is_ok()
     );
     assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(fixture.turn.transport.held_claim_reads(), before + 1);
+    // A deadline that passes while the held claims are read ends the read as
+    // a deadline, even though the transport answered. The transport moves the
+    // clock when it is asked, so a reading taken before the held claims are
+    // read still lies ahead of the deadline and cannot produce this outcome.
+    let transport_asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = transport_asked.clone();
+    fixture.turn.transport.on_next_held_claim_read(move |_| {
+        asked.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let passes_during_read = || {
+        if transport_asked.load(std::sync::atomic::Ordering::SeqCst) {
+            start + second
+        } else {
+            start
+        }
+    };
+    assert!(matches!(
+        read.read_with_clock(start + second, false, &passes_during_read),
+        Err(ReceivedNoticeSourceUnavailable::Deadline)
+    ));
+    assert_eq!(fixture.turn.transport.held_claim_reads(), before + 2);
     fixture
         .turn
         .state

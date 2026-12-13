@@ -128,11 +128,17 @@ pub(crate) fn test_engram_diagnostic_launch_expired(home: &FsPath) -> bool {
 /// After an expired launch is terminated, wait for its direct child to exit,
 /// so a fixture started in a test temp root holds nothing there (its working
 /// directory included) when the test removes the root. The real expiry branch
-/// reaps in the background instead; this wait is test-only and bounded, a
-/// guard against a hang rather than a timing assertion.
+/// reaps in the background instead; this wait is test-only and bounded by the
+/// shared deadlock guard, a guard against a hang rather than a timing
+/// assertion. A child still running at the guard fails the test here, so a
+/// stuck child cannot pass as the ordinary expiry its caller reports next.
 pub(crate) fn wait_for_test_engram_expired_child(process: &SharedChild) {
-    let guard = std::time::Instant::now() + Duration::from_secs(30);
-    while matches!(process.try_wait(), Ok(None)) && std::time::Instant::now() < guard {
+    let guard = std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
+    while matches!(process.try_wait(), Ok(None)) {
+        assert!(
+            std::time::Instant::now() < guard,
+            "a terminated Engram diagnostic child was still running at the shared deadlock guard"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }
