@@ -9,21 +9,25 @@ use super::acceptance_named_root_turn_pending_locked;
 use crate::acceptance::evaluation::AcceptanceEvaluationTask;
 use crate::engram::host_adapter::EngramHeldClaim;
 use crate::engram::host_adapter::{
-    EngramAuthorityStoreKey, EngramControlWorkBinding, engram_project_for_session_locked,
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramConnectionConfig, EngramControlWorkBinding,
+    EngramTransportError, engram_project_for_session_locked,
 };
 use crate::engram::named_root::engram_authority_work_unresolved_reason;
-use crate::engram::named_root::{EngramNamedRootState, engram_root_capture_explained_locked};
+use crate::engram::named_root::{
+    EngramNamedRootState, engram_root_capture_explained_locked, engram_same_recovery_run,
+};
 use crate::engram::source::{
     AcceptanceEvaluationSourceRoot, EngramPendingNamingSelection, EngramWorkSourceRoot,
     engram_named_root_selection_applicable_locked, engram_source_root_display,
     engram_work_source_root_for_claim,
 };
 use crate::engram::unadmitted::ordinary_runtime_observation_enabled;
-use crate::messages::push_message_on_record;
+use crate::messages::{clear_active_turn_file_change_tracking, push_message_on_record};
 use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::{
-    PromptDelivery, QUEUE_REMOVAL_UNSENT_REASON, handing_off_head,
-    queue_receipted_orchestrator_prompt_on_record, settle_removed_handing_off_head,
+    PromotedPromptReceiptOwner, PromptDelivery, PromptDeliveryOutcome, QUEUE_REMOVAL_UNSENT_REASON,
+    apply_prompt_delivery_outcome, handing_off_head, queue_receipted_orchestrator_prompt_on_record,
+    settle_removed_handing_off_head,
 };
 use crate::prompt_queue::{QueuedPromptDurabilityHold, queued_prompt_held_for_durability};
 use crate::prompt_queue::{
@@ -36,7 +40,7 @@ use crate::session::{
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turn::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_dispatch_is_held};
 use crate::turns::stamp_now;
-use crate::wire::{Author, Message, PendingPrompt, SessionStatus};
+use crate::wire::{ApiError, Author, Message, PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -86,6 +90,66 @@ impl EngramNamedRootContinuation {
         }
     }
 
+    fn sighting_settled(&self, inner: &StateInner) -> bool {
+        self.kind == EngramNamedRootContinuationKind::SettleSighting
+            && inner.sessions.iter().any(|record| {
+                record
+                    .engram
+                    .settled_named_root_continuations
+                    .iter()
+                    .any(|key| {
+                        key.store == self.store
+                            && key.claim_id == self.claim_id
+                            && key.generation == self.generation
+                    })
+            })
+    }
+
+    fn root_matches(&self, inner: &StateInner) -> bool {
+        engram_work_source_root_for_claim(
+            &inner.engram_work_source_roots,
+            &self.store,
+            &self.work_id,
+            &self.claim_id,
+        )
+        .is_some_and(|entry| {
+            entry.generation == self.generation
+                && entry.root == self.root
+                && entry.claim_fence == self.claim_fence
+        })
+    }
+
+    fn matches_binding(&self, binding: &EngramControlWorkBinding) -> bool {
+        binding_matches_continuation(binding, &self.work_id, &self.claim_id, self.claim_fence)
+    }
+
+    fn read_focused_binding(
+        &self,
+        target: &EngramBindingTarget,
+    ) -> Result<Option<EngramControlWorkBinding>, EngramTransportError> {
+        let held = target
+            .adapter
+            .read_held_claims(&target.connection, target.settings.call_timeout())?;
+        if held
+            .items
+            .iter()
+            .any(|claim| claim.focused && claim.claim_id != self.claim_id)
+        {
+            return Ok(None);
+        }
+        Ok(held
+            .items
+            .into_iter()
+            .find(|claim| {
+                claim.focused
+                    && claim.work_id == self.work_id
+                    && claim.claim_id == self.claim_id
+                    && claim.claim_fence == self.claim_fence
+            })
+            .and_then(|claim| claim.control_binding)
+            .filter(|binding| self.matches_binding(binding)))
+    }
+
     fn same_request_key(&self, other: &Self) -> bool {
         let same_scope = self.store == other.store
             && self.work_id == other.work_id
@@ -109,14 +173,12 @@ impl EngramNamedRootContinuation {
 pub(crate) fn prune_obsolete_settled_named_root_continuations_locked(
     settled: &mut Vec<EngramNamedRootSettledKey>,
     active_roots: &[EngramWorkSourceRoot],
-    session_id: &str,
 ) {
     settled.retain(|key| {
         active_roots.iter().any(|entry| {
             entry.store == key.store
                 && entry.claim_id == key.claim_id
                 && entry.generation == key.generation
-                && entry.named_by_session == session_id
         })
     });
 }
@@ -128,10 +190,9 @@ pub(crate) fn prune_obsolete_settled_named_root_continuations_locked(
 pub(crate) fn record_settled_named_root_continuation(
     settled: &mut Vec<EngramNamedRootSettledKey>,
     active_roots: &[EngramWorkSourceRoot],
-    session_id: &str,
     key: EngramNamedRootSettledKey,
 ) {
-    prune_obsolete_settled_named_root_continuations_locked(settled, active_roots, session_id);
+    prune_obsolete_settled_named_root_continuations_locked(settled, active_roots);
     if !settled.contains(&key) {
         settled.push(key);
     }
@@ -172,6 +233,38 @@ pub(crate) enum NamedRootContinuationDispatchCheck {
     DropStale,
     DropUnverified(String),
     DropStagedNameDiscarded,
+}
+
+fn named_root_continuation_expired() -> ApiError {
+    ApiError::conflict(
+        "The named-root continuation expired before delivery because its focused work binding or source root changed.",
+    )
+}
+
+pub(crate) fn check_named_root_continuation_handoff_locked(
+    inner: &StateInner,
+    record: &SessionRecord,
+    continuation: &EngramNamedRootContinuation,
+    prepared_binding: Option<&EngramControlWorkBinding>,
+    connection: &EngramConnectionConfig,
+    live_binding: &EngramControlWorkBinding,
+) -> Result<(), ApiError> {
+    if prepared_binding == Some(live_binding)
+        && record.engram.active_cached_work_binding() == Some(live_binding)
+        && continuation.root_matches(inner)
+        && !engram_named_root_continuation_authority_unresolved_locked(inner, continuation)
+        && AppState::engram_source_root_target_locked(inner, &record.session.id)
+            .ok()
+            .flatten()
+            .is_some_and(|target| {
+                target.connection == *connection
+                    && target.settings.authority_store_key.as_ref() == Some(&continuation.store)
+            })
+    {
+        Ok(())
+    } else {
+        Err(named_root_continuation_expired())
+    }
 }
 
 pub(crate) fn engram_turn_observation_delivery_pending(
@@ -296,14 +389,6 @@ pub(crate) fn engram_named_root_continuation_matches_local_locked(
     {
         return false;
     }
-    if continuation.kind == EngramNamedRootContinuationKind::SettleSighting
-        && record
-            .engram
-            .settled_named_root_continuations
-            .contains(&continuation.settled_key())
-    {
-        return false;
-    }
     let store_matches = engram_project_for_session_locked(inner, session_id)
         .and_then(|project| project.engram.as_ref())
         .is_some_and(|settings| {
@@ -313,19 +398,7 @@ pub(crate) fn engram_named_root_continuation_matches_local_locked(
     if !store_matches {
         return false;
     }
-    let root_matches = engram_work_source_root_for_claim(
-        &inner.engram_work_source_roots,
-        &continuation.store,
-        &continuation.work_id,
-        &continuation.claim_id,
-    )
-    .is_some_and(|entry| {
-        entry.named_by_session == session_id
-            && entry.generation == continuation.generation
-            && entry.root == continuation.root
-            && entry.claim_fence == continuation.claim_fence
-    });
-    if !root_matches {
+    if !continuation.root_matches(inner) || continuation.sighting_settled(inner) {
         return false;
     }
     let matches_binding = record.engram.work_binding.as_ref().is_some_and(|binding| {
@@ -576,11 +649,17 @@ fn named_root_continuation_selection_opens_locked(
     engram_named_root_selection_applicable_locked(inner, index, selection)
 }
 
-/// Restores a reloaded session's runtime `work_binding` and `named_root` right
-/// before promoting a validated named-root continuation so `EngramHost::turn_started`
-/// opens the turn in the exact verified claim and named root. Requires settled
-/// work authority and a confirmed root capture (`engram_root_capture_explained_locked`),
-/// rolling back any tentative assignment and returning `false` otherwise.
+fn opening_binding_can_use_held_revision(
+    opening: &EngramControlWorkBinding,
+    held: &EngramControlWorkBinding,
+) -> bool {
+    opening.claim_fence == held.claim_fence
+        && opening.work_revision <= held.work_revision
+        && engram_same_recovery_run(opening, held)
+}
+
+/// Prepares the cached or staged selection before the opening is frozen.
+/// Only the same run and fence can advance to the held work revision.
 pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
     inner: &mut StateInner,
     index: usize,
@@ -598,8 +677,7 @@ pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
         &continuation.claim_id,
     )
     .filter(|entry| {
-        entry.named_by_session == session_id
-            && entry.generation == continuation.generation
+        entry.generation == continuation.generation
             && entry.root == continuation.root
             && entry.claim_fence == continuation.claim_fence
     })
@@ -623,7 +701,7 @@ pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
         // applies, and discards it otherwise: the turn would then open under
         // the binding the naming replaced while its prompt says the named
         // root is in effect.
-        return pending_selection_matches_continuation(
+        if !pending_selection_matches_continuation(
             selection,
             &continuation.store,
             &continuation.work_id,
@@ -631,42 +709,48 @@ pub(crate) fn ensure_named_root_continuation_opening_binding_locked(
             continuation.claim_fence,
             &continuation.root,
             continuation.generation,
-        ) && named_root_continuation_selection_opens_locked(inner, index, selection);
+        ) || !named_root_continuation_selection_opens_locked(inner, index, selection)
+            || !opening_binding_can_use_held_revision(&selection.binding, validated_binding)
+        {
+            return false;
+        }
+        let already_applied = selection.applied_in_generation.is_some();
+        let engram = &mut inner.sessions[index].engram;
+        engram
+            .pending_naming_selection
+            .as_mut()
+            .expect("checked staged selection")
+            .binding = validated_binding.clone();
+        if already_applied {
+            engram.set_confirmed_work_binding(validated_binding.clone());
+        }
+        return true;
     }
     let previous_binding = inner.sessions[index].engram.work_binding.clone();
     let previous_root = inner.sessions[index].engram.named_root.clone();
     let previous_unheld = inner.sessions[index].engram.unheld_work_binding.clone();
-    if inner.sessions[index].engram.work_binding.is_none() {
-        inner.sessions[index]
-            .engram
-            .set_confirmed_work_binding(validated_binding.clone());
+    if previous_binding
+        .as_ref()
+        .is_some_and(|binding| !opening_binding_can_use_held_revision(binding, validated_binding))
+    {
+        return false;
+    }
+    inner.sessions[index]
+        .engram
+        .set_confirmed_work_binding(validated_binding.clone());
+    if previous_binding.is_none() {
         inner.sessions[index].engram.named_root = Some(EngramNamedRootState::Bound {
             workspace_id: entry.root,
             generation: entry.generation as i64,
             named_at: entry.named_at,
         });
     }
-    let matches_binding = inner.sessions[index]
-        .engram
-        .work_binding
-        .as_ref()
-        .is_some_and(|binding| {
-            binding_matches_continuation(
-                binding,
-                &continuation.work_id,
-                &continuation.claim_id,
-                continuation.claim_fence,
-            )
-        });
-    if !matches_binding || engram_root_capture_explained_locked(inner, &session_id).is_err() {
+    if engram_root_capture_explained_locked(inner, &session_id).is_err() {
         inner.sessions[index].engram.work_binding = previous_binding;
         inner.sessions[index].engram.named_root = previous_root;
         inner.sessions[index].engram.unheld_work_binding = previous_unheld;
         return false;
     }
-    inner.sessions[index]
-        .engram
-        .clear_unheld_work_binding_matching(validated_binding);
     true
 }
 
@@ -970,6 +1054,96 @@ pub(crate) fn engram_named_root_naming_continuation_notice(
 }
 
 impl AppState {
+    /// Retire a promoted continuation while the final enqueue still owns its
+    /// unsent carrier. With no provider turn there is no closing observation.
+    pub(crate) fn retire_unsent_named_root_promotion_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        reason: &str,
+    ) -> Result<Option<String>, ApiError> {
+        let record = &inner.sessions[index];
+        let Some(owner) = PromotedPromptReceiptOwner::capture(record).filter(|owner| {
+            record
+                .engram
+                .non_requeueable_named_root_receipts
+                .contains(&owner.prompt_id)
+                && record
+                    .provider_handoff_observations
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|prepared| {
+                        prepared.prompt_id == owner.prompt_id
+                            && prepared.turn_generation == owner.active_turn_generation
+                    })
+        }) else {
+            return Ok(None);
+        };
+        let id = inner.next_message_id();
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("checked promotion");
+        let session_id = record.session.id.clone();
+        let generation = owner.active_turn_generation;
+        // Settling the receipt can prune the marker that owns this trace.
+        record.discard_unsent_named_root_observation();
+        apply_prompt_delivery_outcome(
+            record,
+            generation,
+            PromptDeliveryOutcome::Rejected(reason.to_owned()),
+        );
+        record.provider_handoff_observations.prepared = None;
+        record.rollback_session_role_notice_for_unsent_turn(generation);
+        clear_active_turn_file_change_tracking(record);
+        record.session.status = SessionStatus::Idle;
+        record.session.live_activity = None;
+        record.session.preview = reason.to_owned();
+        push_message_on_record(
+            record,
+            Message::Text {
+                attachments: Vec::new(),
+                id,
+                timestamp: stamp_now(),
+                author: Author::System,
+                text: reason.to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        self.commit_session_locked(inner, &session_id)
+            .map_err(|error| {
+                ApiError::internal(format!(
+                    "{reason} Failed to persist the unsent continuation retirement: {error:#}"
+                ))
+            })?;
+        Ok(Some(owner.prompt_id))
+    }
+
+    /// Recheck the holder after provider preparation, which can outlast the
+    /// queue's admission read. The final enqueue rechecks local authority
+    /// under the state lock.
+    pub(crate) fn revalidate_named_root_continuation_for_handoff(
+        &self,
+        session_id: &str,
+        continuation: &EngramNamedRootContinuation,
+    ) -> Result<(EngramConnectionConfig, EngramControlWorkBinding), ApiError> {
+        let target = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            Self::engram_source_root_target_locked(&inner, session_id)
+                .map_err(ApiError::conflict)?
+                .filter(|target| {
+                    target.settings.authority_store_key.as_ref() == Some(&continuation.store)
+                })
+                .ok_or_else(named_root_continuation_expired)?
+        };
+        let binding = continuation.read_focused_binding(&target)
+            .map_err(|error| ApiError::conflict(format!(
+                "TermAl could not verify the named-root continuation's focused claim before delivery: {error}"
+            )))?
+            .ok_or_else(named_root_continuation_expired)?;
+        Ok((target.connection, binding))
+    }
+
     pub(crate) fn queue_named_root_acceptance_continuation(
         &self,
         parent_session_id: &str,
@@ -997,9 +1171,9 @@ impl AppState {
         )
     }
 
-    /// Queues the continuation that opens a turn of the naming session in the
-    /// root it named during its running turn, when that turn did not open in
-    /// it. `claim` is the claim the naming's own held read listed,
+    /// Queues the continuation that opens a turn for a holder that named or
+    /// adopted its root during a turn that did not open there. `claim` is
+    /// the claim the naming's own held read listed,
     /// `another_held_focused` whether that read listed another focused claim
     /// (the same positive focus an evaluation request needs, so a name given
     /// for an unfocused claim queues nothing), and `generation` the root
@@ -1024,7 +1198,9 @@ impl AppState {
                 &claim.work_id,
                 &claim.claim_id,
             )
-            .filter(|entry| entry.named_by_session == session_id && entry.generation == generation)
+            .filter(|entry| {
+                entry.generation == generation && entry.claim_fence == claim.claim_fence
+            })
             .map(AcceptanceEvaluationSourceRoot::from_entry) else {
                 return EngramNamedRootContinuationQueueOutcome::NotEligible;
             };
@@ -1064,8 +1240,7 @@ impl AppState {
             &root.claim_id,
         )
         .filter(|entry| {
-            entry.named_by_session == parent_session_id
-                && entry.generation == root.generation
+            entry.generation == root.generation
                 && entry.root == root.root
                 && entry.claim_fence == claim_fence
         })
@@ -1107,7 +1282,13 @@ impl AppState {
         // prompt: a turn that opened in the root since the caller looked
         // needs no turn opened for it.
         if kind == EngramNamedRootContinuationKind::OpenNamedRoot
-            && !acceptance_named_root_turn_pending_locked(&inner, store, root)
+            && !acceptance_named_root_turn_pending_locked(
+                &inner,
+                parent_session_id,
+                store,
+                claim_fence,
+                root,
+            )
         {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
         }
@@ -1212,13 +1393,7 @@ impl AppState {
         if already_queued {
             return EngramNamedRootContinuationQueueOutcome::AlreadyQueued { paused };
         }
-        let settle_fence_key = continuation.settled_key();
-        if kind == EngramNamedRootContinuationKind::SettleSighting
-            && record
-                .engram
-                .settled_named_root_continuations
-                .contains(&settle_fence_key)
-        {
+        if continuation.sighting_settled(&inner) {
             return EngramNamedRootContinuationQueueOutcome::NotEligible;
         }
 
@@ -1352,39 +1527,12 @@ impl AppState {
             }
             (target, continuation)
         };
-        let timeout = target.settings.call_timeout();
-        let held = match target.adapter.read_held_claims(&target.connection, timeout) {
-            Ok(held) => held,
+        let live_binding = match continuation.read_focused_binding(&target) {
+            Ok(Some(binding)) => binding,
+            Ok(None) => return NamedRootContinuationDispatchCheck::DropStale,
             Err(error) => {
                 return NamedRootContinuationDispatchCheck::DropUnverified(error.to_string());
             }
-        };
-        let exact_claim = held.items.iter().find(|claim| {
-            claim.work_id == continuation.work_id
-                && claim.claim_id == continuation.claim_id
-                && claim.claim_fence == continuation.claim_fence
-        });
-        let Some(exact_claim) = exact_claim else {
-            return NamedRootContinuationDispatchCheck::DropStale;
-        };
-        // Require positive focus on this exact held claim; if focus moved to an
-        // unclaimed item or another held claim, drop the stale continuation.
-        let another_focused = held
-            .items
-            .iter()
-            .any(|claim| claim.focused && claim.claim_id != continuation.claim_id);
-        if !exact_claim.focused || another_focused {
-            return NamedRootContinuationDispatchCheck::DropStale;
-        }
-        let Some(live_binding) = exact_claim.control_binding.as_ref().filter(|binding| {
-            binding_matches_continuation(
-                binding,
-                &continuation.work_id,
-                &continuation.claim_id,
-                continuation.claim_fence,
-            )
-        }) else {
-            return NamedRootContinuationDispatchCheck::DropStale;
         };
         // Verify prospective post-reload capture confirmation before returning
         // Ready so an unconfirmed capture drops cleanly with a transcript
@@ -1400,6 +1548,21 @@ impl AppState {
                     NamedRootContinuationAuthorityState::Unresolved(reason) => {
                         return NamedRootContinuationDispatchCheck::DropUnverified(reason);
                     }
+                }
+                // The held read is scoped to this session. Recheck the queue
+                // entry, root, and fence under lock before using its answer.
+                if inner.sessions[index]
+                    .engram
+                    .named_root_continuations
+                    .get(prompt_id)
+                    != Some(&continuation)
+                    || !engram_named_root_continuation_matches_local_locked(
+                        &inner,
+                        session_id,
+                        &continuation,
+                    )
+                {
+                    return NamedRootContinuationDispatchCheck::DropStale;
                 }
                 // A staged selection the next opening would discard cannot
                 // open this turn in the named root: retire the head with a
@@ -1424,6 +1587,20 @@ impl AppState {
                 if staged_cannot_open {
                     return NamedRootContinuationDispatchCheck::DropStagedNameDiscarded;
                 }
+                let engram = &inner.sessions[index].engram;
+                let opening_binding = engram
+                    .pending_naming_selection
+                    .as_ref()
+                    .map(|selection| &selection.binding)
+                    .or(engram.work_binding.as_ref());
+                if opening_binding.is_some_and(|opening| {
+                    !opening_binding_can_use_held_revision(opening, &live_binding)
+                }) {
+                    return NamedRootContinuationDispatchCheck::DropUnverified(
+                        "named-root opening work binding no longer matches the held binding"
+                            .to_owned(),
+                    );
+                }
                 if inner.sessions[index]
                     .engram
                     .pending_naming_selection
@@ -1437,7 +1614,7 @@ impl AppState {
                         &mut inner,
                         index,
                         &continuation,
-                        live_binding,
+                        &live_binding,
                     );
                     inner.sessions[index].engram.work_binding = prev_binding;
                     inner.sessions[index].engram.named_root = prev_root;
@@ -1448,9 +1625,11 @@ impl AppState {
                         );
                     }
                 }
+            } else {
+                return NamedRootContinuationDispatchCheck::DropStale;
             }
         }
-        NamedRootContinuationDispatchCheck::Ready(live_binding.clone())
+        NamedRootContinuationDispatchCheck::Ready(live_binding)
     }
 
     pub(crate) fn drop_stale_named_root_continuation_locked(

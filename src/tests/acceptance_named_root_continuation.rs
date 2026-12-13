@@ -2618,7 +2618,6 @@ fn settled_sighting_fences_retain_all_live_roots_past_32_and_retire_on_invalidat
         record_settled_named_root_continuation(
             &mut settled,
             &active_roots,
-            session_id,
             EngramNamedRootSettledKey {
                 store: store.clone(),
                 claim_id,
@@ -2641,7 +2640,6 @@ fn settled_sighting_fences_retain_all_live_roots_past_32_and_retire_on_invalidat
     record_settled_named_root_continuation(
         &mut settled,
         &active_roots,
-        session_id,
         EngramNamedRootSettledKey {
             store: store.clone(),
             claim_id: "claim-2".to_owned(),
@@ -3044,23 +3042,37 @@ fn boot_gives_continuation_single_startup_owner_so_human_successor_never_strands
 fn promote_the_queued_continuation_unsent(
     fixture: &ContinuationFixture,
 ) -> (String, StartedQueuedTurn) {
-    let cont_prompt_id = fixture.turn.record_mut(|record| {
+    use crate::prompt_queue::PromptDeliveryResume;
+
+    let (cont_prompt_id, paused) = fixture.turn.record_mut(|record| {
         let id = record.queued_prompts[0].pending_prompt.id.clone();
         record.session.status = SessionStatus::Idle;
         record.engram.unadmitted_active_turn = None;
         for cont in record.engram.named_root_continuations.values_mut() {
             cont.wait_for_turn_ref = None;
         }
-        for delivery in record.prompt_deliveries.values_mut() {
-            delivery.disposition = PromptDeliveryDisposition::HandingOff;
-            delivery.write_ahead_acknowledged = true;
+        let delivery = record.prompt_deliveries.get_mut(&id).unwrap();
+        delivery.disposition = PromptDeliveryDisposition::HandingOff;
+        delivery.write_ahead_acknowledged = true;
+        let paused = record.orchestrator_auto_dispatch_blocked;
+        if paused {
+            delivery.resume = Some(PromptDeliveryResume {
+                capacity_nonce: None,
+                active_turn_generation: record.active_turn_generation,
+                promoted_message_index: record.queued_prompts[0].promoted_message_index,
+                attempt: delivery.attempt,
+                intent: receipted_prompt_intent(&record.queued_prompts[0]),
+                write_ahead: delivery.write_ahead.clone(),
+                stop_generation: record.runtime_stop_generation,
+                pause_epoch: record.auto_dispatch_pause_epoch,
+            });
         }
-        id
+        (id, paused)
     });
     let started = fixture
         .turn
         .state
-        .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, false)
+        .dispatch_next_queued_turn_with_prompt(&fixture.turn.session_id, paused)
         .unwrap()
         .expect("continuation promotes after acknowledged write-ahead");
     assert!(started.is_named_root_continuation);
@@ -3347,6 +3359,591 @@ fn a_root_named_during_a_turn_opens_the_next_turn_in_it_without_a_prompt_or_a_wa
             .turn
             .record(|record| record.queued_prompts.is_empty())
     );
+}
+
+fn handoff_adopter(
+    label: &str,
+) -> (
+    ContinuationFixture,
+    EOCheckedTurn,
+    PathBuf,
+    EngramSourceRootResponse,
+) {
+    let mut fixture = ContinuationFixture::new(label);
+    let tree = fixture.add_clean_worktree("wt-handoff-adopter");
+    let original = fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    let project = fixture
+        .turn
+        .record(|record| record.session.project_id.clone().unwrap());
+    let successor = create_test_project_session(
+        &fixture.turn.state,
+        Agent::Codex,
+        &project,
+        &fixture.turn.root,
+    );
+    let mut recipient = EOCheckedTurn::from_session(
+        fixture.turn.state.clone(),
+        successor,
+        fixture.turn.root.clone(),
+        fixture.turn.transport.clone(),
+        fixture.turn._runtime_rx.clone(),
+        fixture.turn.sources.clone(),
+    );
+    recipient.host = fixture.turn.host.clone();
+    let former = std::mem::replace(&mut fixture.turn, recipient);
+    serve_handoff_work_session(&fixture, &fixture.turn.session_id);
+
+    // This turn opened before the recipient acquired the claim.
+    fixture.set_held_claims(Vec::new());
+    fixture.turn.transport.set_current_work_binding(None);
+    fixture
+        .turn
+        .begin("Accept the handoff and adopt the existing source root.");
+    fixture.binding.claim_fence += 1;
+    let binding = &fixture.binding;
+    fixture
+        .turn
+        .transport
+        .enable_named_roots(&fixture.turn.session_id, binding);
+    fixture.set_held_claims(vec![fixture.focused_claim()]);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(binding.clone()));
+    (fixture, former, tree, original)
+}
+
+fn serve_handoff_work_session(fixture: &ContinuationFixture, session_id: &str) {
+    fixture
+        .turn
+        .transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .work_session_read_reply = Some(Ok(json!({
+        "project_id": fixture.project_id,
+        "session_id": session_id,
+        "work_session": true,
+        "capabilities": ["host_work_v1"],
+    })));
+}
+
+#[test]
+fn handoff_adopter_opens_the_kept_root_once() {
+    let (fixture, former, tree, original) = handoff_adopter("handoff-adopter-opens");
+    let binding = &fixture.binding;
+    let root = original.root.as_ref().unwrap();
+    let project = fixture
+        .turn
+        .record(|record| record.session.project_id.clone().unwrap());
+    let earlier_adopter = create_test_project_session(
+        &fixture.turn.state,
+        Agent::Codex,
+        &project,
+        &fixture.turn.root,
+    );
+    let settled = EngramNamedRootSettledKey {
+        store: fixture.store_key(),
+        claim_id: binding.claim_id.clone(),
+        generation: original.generation,
+    };
+    let (historical_name, historical_journal) = {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        // A previous holder consumed its one-shot settlement. Engram may
+        // still report absence, so the successor has to honor that receipt.
+        inner
+            .session_mut(&earlier_adopter)
+            .unwrap()
+            .engram
+            .settled_named_root_continuations
+            .push(settled.clone());
+        let entry = inner.engram_work_source_roots[0].clone();
+        let journal = engram_root_journal(
+            &inner.engram_named_root_journal,
+            &entry.store,
+            &entry.claim_id,
+        )
+        .unwrap();
+        (entry, journal.confirmed.clone())
+    };
+
+    let adopted = fixture.name_root(&binding.work_id, Some(&tree));
+    assert_eq!(adopted.generation, original.generation);
+    assert_eq!(adopted.root.as_ref(), Some(root));
+    assert!(
+        adopted
+            .notice
+            .contains("queued a one-shot host continuation"),
+        "{}",
+        adopted.notice
+    );
+    let repeated = fixture.name_root(&binding.work_id, Some(&tree));
+    assert!(
+        repeated.notice.contains("already queued"),
+        "{}",
+        repeated.notice
+    );
+    let held = ContinuationFixture::held_json_for(&[fixture.focused_claim()]);
+    let refusal = fixture.refuse_evaluation(
+        &fixture.work_ref,
+        binding,
+        held,
+        "adopting turn must still await the named-root opening",
+    );
+    assert_eq!(
+        refusal.kind,
+        Some(ApiErrorKind::AcceptanceEvaluationNamedRootTurnPending)
+    );
+    assert_eq!(fixture.sighting_read_count(), 0);
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        let cont = record
+            .engram
+            .named_root_continuations
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(cont.kind, EngramNamedRootContinuationKind::OpenNamedRoot);
+        assert_eq!(cont.claim_fence, binding.claim_fence);
+    });
+    {
+        let inner = fixture.turn.state.inner.lock().unwrap();
+        let mut selection = inner.engram_work_source_roots[0].clone();
+        assert_eq!(selection.claim_fence, binding.claim_fence);
+        selection.claim_fence = historical_name.claim_fence;
+        assert_eq!(selection, historical_name);
+        let journal = engram_root_journal(
+            &inner.engram_named_root_journal,
+            &selection.store,
+            &selection.claim_id,
+        )
+        .unwrap();
+        assert_eq!(journal.confirmed, historical_journal);
+    }
+    fixture.assert_no_provider_prompt_dispatched();
+
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.end();
+    let prompt = fixture.receive_next_prompt("the recipient's only named-root continuation");
+    assert!(prompt.prompt.contains("is in effect"), "{}", prompt.prompt);
+    fixture.turn.record(|record| {
+        let opening = record.engram.observed_opening().expect("recipient opening");
+        assert_eq!(&opening.binding, binding);
+        let source_root = opening.source_root.as_ref().expect("named opening");
+        assert_eq!(&source_root.root, root);
+        assert_eq!(source_root.generation, original.generation);
+        assert!(record.queued_prompts.is_empty());
+    });
+    former.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Idle);
+        assert!(record.queued_prompts.is_empty());
+    });
+
+    let require_no_settlement_wake = || {
+        fixture
+            .turn
+            .transport
+            .script_sighting_reads([Ok(fixture.sighting_reply(
+                binding,
+                root,
+                original.generation,
+                json!({"state": "absent"}),
+            ))]);
+        let err = fixture.refuse_evaluation(
+            &fixture.work_ref,
+            binding,
+            ContinuationFixture::held_json_for(&[fixture.focused_claim()]),
+            "a prior holder already consumed settlement for this generation",
+        );
+        assert_eq!(
+            err.kind,
+            Some(ApiErrorKind::AcceptanceEvaluationNamedRootSightingUnavailable)
+        );
+        fixture
+            .turn
+            .record(|record| assert!(record.queued_prompts.is_empty()));
+    };
+    require_no_settlement_wake();
+    {
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&earlier_adopter).unwrap();
+        assert!(inner.remove_session_at(index).is_some());
+    }
+    former.record(|record| {
+        assert!(
+            record
+                .engram
+                .settled_named_root_continuations
+                .contains(&settled)
+        )
+    });
+    require_no_settlement_wake();
+
+    let kept = fixture.name_root(&binding.work_id, Some(&tree));
+    assert!(
+        !kept.notice.contains("host continuation"),
+        "{}",
+        kept.notice
+    );
+    let opened = observed_turn_ref(&fixture.turn);
+    fixture.turn.end();
+    let observed = fixture.wait_for_turn_report_settled(&opened);
+    assert!(observed.iter().any(|request| {
+        let basis = &request["occurrence"]["source_basis"];
+        basis["workspace_id"] == root.as_str()
+            && basis["source_root_generation"] == original.generation
+            && basis["source_root_state"] == "named"
+    }));
+    fixture.wait_for_idle_worker();
+    fixture.assert_no_provider_prompt_dispatched();
+
+    let mut inner = fixture.turn.state.inner.lock().unwrap();
+    let index = inner.find_session_index(&former.session_id).unwrap();
+    assert!(inner.remove_session_at(index).is_some());
+    assert!(
+        inner
+            .engram_work_source_roots
+            .iter()
+            .all(|root| root.generation != original.generation),
+        "deleting the original namer retires even an adopted root generation"
+    );
+}
+
+#[test]
+fn handoff_adopter_loses_the_queued_opening_after_handoff_while_paused() {
+    let (fixture, former, tree, original) = handoff_adopter("handoff-adopter-transfers");
+    fixture
+        .turn
+        .record_mut(|record| record.set_auto_dispatch_blocked(true));
+    let adopted = fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    assert_eq!(adopted.generation, original.generation);
+    assert!(
+        adopted.notice.contains("behind your paused queue"),
+        "{}",
+        adopted.notice
+    );
+    fixture.wait_for_queued_durability_settled();
+    let adopting_turn = observed_turn_ref(&fixture.turn);
+    fixture.turn.end();
+    fixture.wait_for_turn_report_settled(&adopting_turn);
+    fixture.wait_for_idle_worker();
+    fixture.assert_no_provider_prompt_dispatched();
+    fixture
+        .turn
+        .record(|record| assert_eq!(record.queued_prompts.len(), 1));
+
+    // Engram transfers the claim back to the former holder before Resume.
+    // The root still carries the recipient's fence until the holder adopts it.
+    fixture.set_held_claims(Vec::new());
+    fixture.turn.transport.set_current_work_binding(None);
+    fixture
+        .turn
+        .record_mut(|record| record.set_auto_dispatch_blocked(false));
+    let resumed = fixture
+        .turn
+        .state
+        .dispatch_next_queued_turn(&fixture.turn.session_id, false)
+        .expect("stale continuation retirement");
+    assert!(resumed.is_none());
+    fixture.turn.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Idle);
+        assert!(record.queued_prompts.is_empty());
+        assert!(record.engram.named_root_continuations.is_empty());
+    });
+    let kept = adopt_root_after_handoff_back(&fixture, &former, &tree);
+    assert_eq!(kept.generation, adopted.generation);
+    former.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Idle);
+        assert!(record.queued_prompts.is_empty());
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+fn adopt_root_after_handoff_back(
+    fixture: &ContinuationFixture,
+    former: &EOCheckedTurn,
+    tree: &FsPath,
+) -> EngramSourceRootResponse {
+    let mut returned = fixture.focused_claim();
+    returned.claim_fence += 1;
+    let returned_binding = returned.control_binding.as_mut().unwrap();
+    returned_binding.claim_fence = returned.claim_fence;
+    serve_handoff_work_session(fixture, &former.session_id);
+    fixture
+        .turn
+        .transport
+        .enable_named_roots(&former.session_id, returned_binding);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(returned_binding.clone()));
+    fixture.set_held_claims(vec![returned]);
+    former
+        .state
+        .name_engram_source_root(
+            &former.session_id,
+            EngramSourceRootRequest {
+                work: fixture.binding.work_id.clone(),
+                path: Some(Some(tree.to_string_lossy().into_owned())),
+            },
+        )
+        .expect("the new holder can keep the same root")
+}
+
+#[test]
+fn handoff_adopter_loses_a_promoted_opening_before_provider_delivery() {
+    let (fixture, former, tree, original) = handoff_adopter("handoff-after-promotion");
+    let adopted = fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    assert_eq!(adopted.generation, original.generation);
+    fixture.wait_for_queued_durability_settled();
+    let (prompt_id, started) = promote_the_queued_continuation_unsent(&fixture);
+    let kept = adopt_root_after_handoff_back(&fixture, &former, &tree);
+    assert_eq!(kept.generation, adopted.generation);
+    // Even if the provider preparation has the earlier held answer, the
+    // final locked validation sees the already acknowledged newer fence.
+    fixture.set_held_claims(vec![fixture.focused_claim()]);
+    let outcome = fixture.turn.state.deliver_queued_turn_dispatch(started);
+    assert!(
+        matches!(outcome, TurnDispatchDeliveryOutcome::Rejected(error)
+        if error.message.contains("named-root continuation expired before delivery"))
+    );
+    fixture.turn.record(|record| {
+        let delivery = &record.prompt_deliveries[&prompt_id];
+        assert_eq!(delivery.disposition, PromptDeliveryDisposition::Rejected);
+        assert!(delivery.entry.is_none());
+        assert!(record.queued_prompts.is_empty());
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+}
+
+#[test]
+fn promoted_opening_uses_the_held_revision_when_it_freezes_the_observation() {
+    let (fixture, _former, tree, original) = handoff_adopter("handoff-revision-before-promotion");
+    let adopted = fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    assert_eq!(adopted.generation, original.generation);
+    fixture.wait_for_queued_durability_settled();
+
+    let mut claim = fixture.focused_claim();
+    let mut newer = fixture.binding.clone();
+    newer.work_revision += 1;
+    claim.control_binding = Some(newer.clone());
+    fixture.set_held_claims(vec![claim]);
+
+    let (_, started) = promote_the_queued_continuation_unsent(&fixture);
+    fixture.turn.record(|record| {
+        let opening = record.engram.observed_opening().expect("named opening");
+        assert_eq!(opening.binding, newer);
+        assert_eq!(
+            opening.source_root.as_ref().unwrap().generation,
+            original.generation
+        );
+    });
+    let outcome = fixture.turn.state.deliver_queued_turn_dispatch(started);
+    assert!(matches!(outcome, TurnDispatchDeliveryOutcome::Delivered));
+    let prompt = fixture.receive_next_prompt("the verified named-root opening");
+    assert!(prompt.prompt.contains("is in effect"), "{}", prompt.prompt);
+}
+
+#[test]
+fn promoted_opening_retires_if_the_final_held_binding_has_a_new_revision() {
+    let (fixture, _former, tree, original) = handoff_adopter("handoff-revision-after-promotion");
+    let adopted = fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    assert_eq!(adopted.generation, original.generation);
+    fixture.wait_for_queued_durability_settled();
+    let (prompt_id, started) = promote_the_queued_continuation_unsent(&fixture);
+    let turn_ref = observed_turn_ref(&fixture.turn);
+    let runtime = started.dispatch.runtime_token().clone();
+
+    let mut claim = fixture.focused_claim();
+    claim.control_binding.as_mut().unwrap().work_revision += 1;
+    fixture.set_held_claims(vec![claim]);
+
+    let outcome = fixture.turn.state.deliver_queued_turn_dispatch(started);
+    assert!(
+        matches!(outcome, TurnDispatchDeliveryOutcome::Rejected(error)
+        if error.message.contains("named-root continuation expired before delivery"))
+    );
+    fixture.assert_no_provider_prompt_dispatched();
+    fixture.turn.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Idle);
+        assert!(record.runtime.matches_runtime_token(&runtime));
+        assert_eq!(
+            record.prompt_deliveries[&prompt_id].disposition,
+            PromptDeliveryDisposition::Rejected
+        );
+        assert!(record.engram.unadmitted_active_turn.is_none());
+        assert!(
+            record
+                .engram
+                .unadmitted_closing_jobs
+                .iter()
+                .all(|job| job.trace.host_turn_ref != turn_ref)
+        );
+    });
+}
+
+#[test]
+fn unfocused_promoted_opening_retires_without_sighting_and_drains_the_queue() {
+    assert_unfocused_promoted_opening_retires(false);
+}
+
+#[test]
+fn unfocused_resumed_opening_keeps_the_pause_and_does_not_overlap_a_check() {
+    assert_unfocused_promoted_opening_retires(true);
+}
+
+fn assert_unfocused_promoted_opening_retires(paused: bool) {
+    let fixture = ContinuationFixture::new(if paused {
+        "unsent-resumed-named-opening"
+    } else {
+        "unsent-named-opening"
+    });
+    fixture.turn.begin("Name the root before changing focus.");
+    let tree = fixture.add_clean_worktree("wt-unsent-opening");
+    if paused {
+        fixture
+            .turn
+            .record_mut(|record| record.pause_queue_for_operator_stop());
+    }
+    let pause_reason = fixture
+        .turn
+        .record(|record| record.queue_pause_reason.clone());
+    fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    fixture.wait_for_queued_durability_settled();
+    let other = test_session_id(&fixture.turn.state, Agent::Codex);
+    let pending = Arc::new(EngramBasisCapture::default());
+    {
+        let mut check = super::super::turn_checks::finished_check(0, pending.clone());
+        check.target.root = engram_worktree_root_path(&tree);
+        check.target.directory = check.target.root.clone();
+        let mut inner = fixture.turn.state.inner.lock().unwrap();
+        inner
+            .session_mut(&other)
+            .unwrap()
+            .engram
+            .active_turn_checks
+            .push(check);
+    }
+    let overlapped = || {
+        let inner = fixture.turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&other).unwrap();
+        inner.sessions[index].engram.active_turn_checks[0].overlapped
+    };
+    let (prompt_id, started) = promote_the_queued_continuation_unsent(&fixture);
+    assert!(!overlapped());
+    let refused_turn = observed_turn_ref(&fixture.turn);
+    let runtime = started.dispatch.runtime_token().clone();
+    let queued = fixture
+        .turn
+        .state
+        .dispatch_turn(
+            &fixture.turn.session_id,
+            SendMessageRequest {
+                text: "The next ordinary prompt after an unsent continuation.".to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source_session_id: None,
+                source_mailbox: None,
+            },
+        )
+        .expect("ordinary successor queues behind promotion");
+    assert!(matches!(queued, DispatchTurnResult::Queued));
+
+    let mut claim = fixture.focused_claim();
+    claim.focused = false;
+    fixture.set_held_claims(vec![claim]);
+    let outcome = fixture.turn.state.deliver_queued_turn_dispatch(started);
+    assert!(
+        matches!(outcome, TurnDispatchDeliveryOutcome::Rejected(error)
+        if error.message.contains("named-root continuation expired before delivery"))
+    );
+    if paused {
+        fixture.assert_no_provider_prompt_dispatched();
+        assert!(
+            !overlapped(),
+            "the unsent continuation never overlapped the other check"
+        );
+    } else {
+        let next = fixture.receive_next_prompt("the ordinary successor drains");
+        assert!(
+            next.prompt
+                .contains("The next ordinary prompt after an unsent continuation.")
+        );
+        assert!(!next.prompt.contains("Host-owned continuation"));
+    }
+    fixture.turn.record(|record| {
+        assert!(record.runtime.matches_runtime_token(&runtime));
+        assert_eq!(
+            record.prompt_deliveries[&prompt_id].disposition,
+            PromptDeliveryDisposition::Rejected
+        );
+        assert_eq!(record.queued_prompts.len(), usize::from(paused));
+        assert_eq!(record.orchestrator_auto_dispatch_blocked, paused);
+        assert_eq!(record.queue_pause_reason, pause_reason);
+        assert!(
+            record
+                .engram
+                .unadmitted_closing_jobs
+                .iter()
+                .all(|job| job.trace.host_turn_ref != refused_turn)
+        );
+        assert!(
+            record
+                .engram
+                .unadmitted_reports
+                .iter()
+                .all(|report| report.host_turn_ref != refused_turn)
+        );
+    });
+    fixture.wait_for_idle_worker();
+    assert!(fixture.turn.transport.requests().iter().all(|request| {
+        request.request["occurrence"]["host_turn_ref"] != refused_turn.as_str()
+    }));
+    pending.finish(None);
+}
+
+#[path = "acceptance_named_root_continuation/delete.rs"]
+mod delete;
+
+#[test]
+fn stop_of_an_unsent_named_root_opening_does_not_record_a_sighting() {
+    let fixture = ContinuationFixture::new("stop-unsent-named-opening");
+    fixture
+        .turn
+        .begin("Name the root before stopping its continuation.");
+    let tree = fixture.add_clean_worktree("wt-stop-unsent-opening");
+    fixture.name_root(&fixture.binding.work_id, Some(&tree));
+    fixture.wait_for_queued_durability_settled();
+    let (prompt_id, started) = promote_the_queued_continuation_unsent(&fixture);
+    let stopped_turn = observed_turn_ref(&fixture.turn);
+    fixture
+        .turn
+        .state
+        .stop_session(&fixture.turn.session_id)
+        .expect("operator Stop");
+    let _ = fixture.turn.state.deliver_queued_turn_dispatch(started);
+    fixture.assert_no_provider_prompt_dispatched();
+    fixture.wait_for_idle_worker();
+    fixture.turn.record(|record| {
+        assert!(record.orchestrator_auto_dispatch_blocked);
+        assert_eq!(
+            record.prompt_deliveries[&prompt_id].disposition,
+            PromptDeliveryDisposition::Rejected
+        );
+        assert!(record.engram.unadmitted_active_turn.is_none());
+        assert!(
+            record
+                .engram
+                .unadmitted_reports
+                .iter()
+                .all(|report| report.host_turn_ref != stopped_turn)
+        );
+    });
+    assert!(fixture.turn.transport.requests().iter().all(|request| {
+        request.request["occurrence"]["host_turn_ref"] != stopped_turn.as_str()
+    }));
 }
 
 // Between turns there is no running turn to wait out: whatever starts the

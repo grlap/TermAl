@@ -1100,13 +1100,14 @@ pub(crate) fn engram_other_writer_cause(
     })
 }
 
-/// Whether the session in `record` is in a turn: running, awaiting approval
-/// or stopping.
+/// Whether the session is running, awaiting approval, or stopping a turn.
+/// A named-root continuation waiting for its first provider enqueue is provisional.
 fn engram_session_in_turn(record: &SessionRecord) -> bool {
-    matches!(
-        record.session.status,
-        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
-    )
+    !record.named_root_continuation_pending_provider()
+        && matches!(
+            record.session.status,
+            SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+        )
 }
 
 /// Why the session at `other` may write in the worktree with key `root`,
@@ -1236,6 +1237,11 @@ pub(crate) fn engram_mark_checks_overlapped_by(
     writer: usize,
     act: EngramWriterAct<'_>,
 ) {
+    if matches!(act, EngramWriterAct::Presence)
+        && inner.sessions[writer].named_root_continuation_pending_provider()
+    {
+        return;
+    }
     if engram_session_may_write(inner, writer) {
         let worktrees = engram_writer_worktrees(inner, writer);
         // Why the writer matched each worktree an open check runs in, named

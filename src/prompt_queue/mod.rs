@@ -67,6 +67,8 @@ pub(crate) use self::prompt_delivery::{
     settle_prompt_deliveries_after_load, settle_removed_handing_off_head,
     settle_retired_runtime_attempt, sync_prompt_delivery_view,
 };
+#[cfg(test)]
+pub(crate) use self::prompt_delivery::{PROMPT_DELIVERY_SETTLED_LIMIT, PromptDeliveryResume};
 pub(crate) use self::provider_capacity_retry::{
     ProviderCapacityRetry, RuntimeRetrySlot, RuntimeRetrySlots, clear_provider_capacity_retry,
     is_typed_provider_capacity, provider_capacity_resume_owned,

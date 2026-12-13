@@ -272,6 +272,7 @@ fn reset_engram_session_associations_locked(
             .cloned()
             .collect();
         record.engram = EngramSessionState {
+            settled_named_root_continuations: old.settled_named_root_continuations.clone(),
             non_requeueable_named_root_receipts: one_shot_receipts,
             historical_control: old.historical_control.clone(),
             observation_delete_requested: old.observation_delete_requested,

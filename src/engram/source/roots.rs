@@ -14,7 +14,8 @@
 // New file.
 
 use crate::acceptance::{
-    EngramNamingWorkInFlightGuard, engram_named_root_naming_continuation_notice,
+    EngramNamedRootContinuation, EngramNamingWorkInFlightGuard,
+    engram_named_root_naming_continuation_notice,
     prune_invalid_named_root_continuations_for_work_locked, record_engram_root_named_in_turn,
 };
 use crate::api::{api_json_rejection, run_blocking_api};
@@ -28,8 +29,8 @@ use crate::engram::check::{engram_one_call_offered_up_front, engram_one_call_rea
 use crate::engram::host_adapter::EngramBudgetClock;
 use crate::engram::host_adapter::{
     ENGRAM_MAX_CALL_TIMEOUT_MS, ENGRAM_MIN_CALL_TIMEOUT, ENGRAM_WORK_BINDING_COMMAND_TIMEOUT,
-    EngramAuthorityStoreKey, EngramBindingTarget, EngramExecutionSourceBasis, EngramSessionState,
-    engram_project_for_session_locked,
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramControlWorkBinding,
+    EngramExecutionSourceBasis, EngramSessionState, engram_project_for_session_locked,
 };
 use crate::engram::named_root::EngramUnconfirmedRootReason;
 use crate::engram::named_root::engram_retained_runs_notice_locked;
@@ -225,6 +226,11 @@ const ENGRAM_SOURCE_ROOT_PENDING_LINES: usize = 4;
 
 pub(crate) struct EngramOpeningPrompt {
     pub(crate) base: String,
+    pub(crate) named_root_continuation: Option<(
+        EngramNamedRootContinuation,
+        Option<EngramControlWorkBinding>,
+    )>,
+    pub(crate) resume_pause_epoch: Option<u64>,
 }
 
 /// Current status, separate from historical naming/check messages. Runtime
@@ -436,23 +442,7 @@ pub(crate) fn refresh_engram_source_root_prompt_locked(
     if record.active_turn_generation != dispatch.active_turn_generation() {
         return;
     }
-    let (prompt, slot) = match dispatch {
-        TurnDispatch::PersistentClaude {
-            command,
-            opening_prompt,
-            ..
-        } => (&mut command.text, opening_prompt),
-        TurnDispatch::PersistentCodex {
-            command,
-            opening_prompt,
-            ..
-        } => (&mut command.prompt, opening_prompt),
-        TurnDispatch::PersistentAcp {
-            command,
-            opening_prompt,
-            ..
-        } => (&mut command.prompt, opening_prompt),
-    };
+    let (prompt, slot) = dispatch.engram_opening_prompt_mut();
     let native_notice = declared_run_opening_notice(record);
     if notices.is_empty()
         && opening_unconfirmed.is_none()
@@ -464,6 +454,8 @@ pub(crate) fn refresh_engram_source_root_prompt_locked(
     let base = &slot
         .get_or_insert_with(|| EngramOpeningPrompt {
             base: prompt.clone(),
+            named_root_continuation: None,
+            resume_pause_epoch: None,
         })
         .base;
     let mut lines: Vec<_> = notices
@@ -3130,6 +3122,10 @@ impl AppState {
                 "named source-root capacity remains retained; any producer intent is preserved for its existing owner",
             ));
         }
+        let adopted = entry
+            .as_ref()
+            .filter(|entry| kept.is_some_and(|previous| previous.claim_fence < entry.claim_fence))
+            .cloned();
         if let Err(error) = engram_set_work_source_root(
             &mut inner.engram_work_source_roots,
             &store,
@@ -3157,11 +3153,22 @@ impl AppState {
         // below restores the marks with the selection. A turn admitted later
         // is not taken for the naming turn; one admitted earlier may still
         // capture the new root, and the evaluation check then sees that
-        // turn's root and defers to Engram. A kept name changes nothing.
-        if let Some((event, _)) = &transition {
+        // turn's root and defers to Engram. A kept name marks the adopting
+        // turn when the held claim advances to a new fence.
+        let turn_selection = transition
+            .as_ref()
+            .map(|(event, _)| (&event.root, event.kind))
+            .or_else(|| {
+                adopted
+                    .as_ref()
+                    .map(|root| (root, EngramNamedRootKind::Bound))
+            });
+        if let Some((root, kind)) = turn_selection {
             let engram = &mut inner.sessions[index].engram;
             let naming_turn = engram.observed_turn_ref().map(str::to_owned);
-            record_engram_root_named_in_turn(engram, &store, event, naming_turn);
+            record_engram_root_named_in_turn(engram, root, kind, naming_turn);
+        }
+        if transition.is_some() {
             // Until this call returns, the new name is installed and not
             // yet published. It is known by the generation of the root just
             // installed, so a later name of this claim is not taken for it.

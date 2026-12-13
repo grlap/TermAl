@@ -494,6 +494,10 @@ impl AppState {
                 inner.sessions[index].engram.work_binding.clone(),
                 inner.sessions[index].engram.named_root.clone(),
                 inner.sessions[index].engram.unheld_work_binding.clone(),
+                inner.sessions[index]
+                    .engram
+                    .pending_naming_selection
+                    .clone(),
             );
             if !ensure_named_root_continuation_opening_binding_locked(inner, index, cont, binding) {
                 return Ok(None);
@@ -506,6 +510,9 @@ impl AppState {
         let project_environment = project_environment_for_session_locked(inner, &session_id);
         let expanded_prompt =
             worker_queued_followup_expanded_text(inner, &session_id, &queued.pending_prompt);
+        let resume_pause_epoch = inner.sessions[index]
+            .orchestrator_auto_dispatch_blocked
+            .then_some(inner.sessions[index].auto_dispatch_pause_epoch);
         let mut started = match self.start_turn_on_record_with_environment(
             inner
                 .session_mut_by_index(index)
@@ -522,12 +529,17 @@ impl AppState {
         ) {
             Ok(started) => started,
             Err(error) => {
-                if let Some((previous_binding, previous_root, previous_unheld)) =
-                    previous_continuation_opening
+                if let Some((
+                    previous_binding,
+                    previous_root,
+                    previous_unheld,
+                    previous_selection,
+                )) = previous_continuation_opening
                 {
                     inner.sessions[index].engram.work_binding = previous_binding;
                     inner.sessions[index].engram.named_root = previous_root;
                     inner.sessions[index].engram.unheld_work_binding = previous_unheld;
+                    inner.sessions[index].engram.pending_naming_selection = previous_selection;
                 }
                 return Err(annotate_queued_followup_start_failure(
                     inner,
@@ -537,6 +549,12 @@ impl AppState {
             }
         };
         drop(host_shutdown);
+        if continuation.is_some() {
+            inner.sessions[index]
+                .engram
+                .non_requeueable_named_root_receipts
+                .insert(queued.pending_prompt.id.clone());
+        }
         EngramHost::turn_started(inner, index);
         inner.stamp_session_at_index(index);
         let active_roots = &inner.engram_work_source_roots;
@@ -561,15 +579,31 @@ impl AppState {
         } else {
             record.queued_prompts.remove(position);
         }
-        if let Some(cont) = &continuation
-            && cont.kind == EngramNamedRootContinuationKind::SettleSighting
-        {
-            record_settled_named_root_continuation(
-                &mut record.engram.settled_named_root_continuations,
-                active_roots,
-                &session_id,
-                cont.settled_key(),
-            );
+        if let (Some(cont), Some(binding)) = (continuation, validated_continuation_binding) {
+            if cont.kind == EngramNamedRootContinuationKind::SettleSighting {
+                record_settled_named_root_continuation(
+                    &mut record.engram.settled_named_root_continuations,
+                    active_roots,
+                    cont.settled_key(),
+                );
+            }
+            // Save what actually opened under this lock, before naming or
+            // provider preparation can refresh the session binding again.
+            // With runtime observations off, there is only the opening's
+            // installed binding.
+            let opening_binding = record
+                .engram
+                .unadmitted_active_turn
+                .as_ref()
+                .filter(|trace| trace.generation == record.active_turn_generation)
+                .and_then(|trace| trace.opening_root.as_ref())
+                .map(|opening| &opening.binding)
+                .or_else(|| record.engram.active_cached_work_binding())
+                .filter(|opening| *opening == binding)
+                .cloned();
+            started
+                .dispatch
+                .set_named_root_continuation(cont, opening_binding, resume_pause_epoch);
         }
         sync_pending_prompts(record);
         started.message_delta.session_mutation_stamp = record.mutation_stamp;
@@ -1117,7 +1151,15 @@ impl AppState {
                 hook_turn.delivery.compaction_epoch = record.session_role_notice.compaction_epoch;
                 hook_turn
             });
-        record.set_auto_dispatch_blocked(false);
+        // A continuation promoted by Resume keeps the selected pause until
+        // its provider enqueue succeeds.
+        if !record
+            .engram
+            .named_root_continuations
+            .contains_key(&message_id)
+        {
+            record.set_auto_dispatch_blocked(false);
+        }
         record.active_turn_file_changes.clear();
         record.active_turn_file_change_grace_deadline = None;
         let observation_source = record

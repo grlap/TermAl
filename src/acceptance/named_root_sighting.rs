@@ -15,14 +15,14 @@ use crate::acceptance::evaluation_api::{
 };
 use crate::engram::host_adapter::{
     ENGRAM_DEFAULT_CALL_TIMEOUT_MS, EngramAuthorityStoreKey, EngramConnectionConfig,
-    EngramControlRequest, EngramProjectSettings, EngramSessionState,
-    engram_project_for_session_locked,
+    EngramControlRequest, EngramSessionState, engram_project_for_session_locked,
 };
-use crate::engram::named_root::{EngramNamedRootEvent, EngramNamedRootKind};
+use crate::engram::named_root::EngramNamedRootKind;
 use crate::engram::source::{
     AcceptanceEvaluationSourceRoot, ENGRAM_NAMED_ROOT_SIGHTING_PRECONDITION,
-    EngramSourceRootEvaluationNotice, engram_source_id_oid, engram_source_root_display,
-    engram_source_root_evaluation_notice_locked, engram_work_source_root_for_claim,
+    EngramSourceRootEvaluationNotice, EngramWorkSourceRoot, engram_source_id_oid,
+    engram_source_root_display, engram_source_root_evaluation_notice_locked,
+    engram_work_source_root_for_claim,
 };
 use crate::state::{AppState, StateInner};
 use crate::wire::{ApiError, ApiErrorKind};
@@ -350,56 +350,49 @@ pub(crate) fn acceptance_sighting_decision(
 pub(crate) struct EngramRootNamedInTurn {
     pub(crate) store: EngramAuthorityStoreKey,
     pub(crate) claim_id: String,
+    pub(crate) claim_fence: i64,
     pub(crate) generation: u64,
     pub(crate) host_turn_ref: String,
 }
 
-/// Records a named-root transition of the naming session on its marks. Each
-/// claim keeps its own mark, replaced or removed by that claim's next
-/// transition, so naming or clearing another claim's root leaves it; marks of
-/// a turn that has ended are dropped. A Bound transition is marked with the
-/// current observed host turn's identity. The naming path captures that
-/// identity as it installs the selection under the same state lock; other
-/// callers must still identify that same running turn.
+/// Marks the turn in which a holder named, adopted, or cleared its root.
+/// Each claim keeps its own mark. A clear removes it, and a later turn
+/// discards expired marks. The naming path records the observed host turn
+/// under the same lock that installs the selection.
 pub(crate) fn record_engram_root_named_in_turn(
     engram: &mut EngramSessionState,
-    store: &EngramAuthorityStoreKey,
-    event: &EngramNamedRootEvent,
+    root: &EngramWorkSourceRoot,
+    kind: EngramNamedRootKind,
     naming_host_turn_ref: Option<String>,
 ) {
     let active = engram.observed_turn_ref().map(str::to_owned);
     engram.roots_named_in_turn.retain(|named| {
         active.as_ref() == Some(&named.host_turn_ref)
-            && !(named.store == *store && named.claim_id == event.root.claim_id)
+            && !(named.store == root.store && named.claim_id == root.claim_id)
     });
-    if event.kind != EngramNamedRootKind::Bound {
+    if kind != EngramNamedRootKind::Bound {
         return;
     }
     if let Some(host_turn_ref) = naming_host_turn_ref.filter(|turn| active.as_ref() == Some(turn)) {
         engram.roots_named_in_turn.push(EngramRootNamedInTurn {
-            store: store.clone(),
-            claim_id: event.root.claim_id.clone(),
-            generation: event.root.generation,
+            store: root.store.clone(),
+            claim_id: root.claim_id.clone(),
+            claim_fence: root.claim_fence,
+            generation: root.generation,
             host_turn_ref,
         });
     }
 }
 
-/// Whether no turn has opened in `root` since it was named: it was named
-/// during its naming session's turn that is still that session's turn, and
-/// that turn did not open in it. A named root takes effect at the session's
-/// next turn (`engram/source/roots/named_root_selection.rs`), and Engram's
-/// sighting of it is the capture taken when such a turn opens. The observed
-/// host-turn identity recorded when naming committed decides this, never
-/// clock order. A turn whose opening capture took the new root is left to
-/// Engram's sighting read, as is every other case: a
-/// name given between turns, any later turn whatever its focus, and a name the
-/// host no longer remembers after a restart. Only the naming session's turns
-/// open in its claim's root: a turn selects the root by the claim it is bound
-/// to, and a claim is bound by the one session that holds it.
+/// Whether the current holder named or adopted this root during its still
+/// running turn, and that turn did not open under this claim fence in the root.
+/// The caller supplies the fence from its live claim read. Other cases defer
+/// to Engram's sighting read.
 fn acceptance_named_root_turn_pending_locked(
     inner: &StateInner,
+    session_id: &str,
     store: &EngramAuthorityStoreKey,
+    claim_fence: i64,
     root: &AcceptanceEvaluationSourceRoot,
 ) -> bool {
     let Some(entry) = engram_work_source_root_for_claim(
@@ -408,28 +401,41 @@ fn acceptance_named_root_turn_pending_locked(
         &root.work_id,
         &root.claim_id,
     )
-    .filter(|entry| entry.generation == root.generation && entry.root == root.root) else {
+    .filter(|entry| {
+        entry.generation == root.generation
+            && entry.root == root.root
+            && entry.claim_fence == claim_fence
+    }) else {
         return false;
     };
-    let enabled = engram_project_for_session_locked(inner, &entry.named_by_session)
+    let enabled = engram_project_for_session_locked(inner, session_id)
         .and_then(|project| project.engram.as_ref())
-        .is_some_and(EngramProjectSettings::is_base_enabled);
-    let Some(index) = inner.find_session_index(&entry.named_by_session) else {
+        .is_some_and(|settings| {
+            settings.is_base_enabled() && settings.authority_store_key.as_ref() == Some(store)
+        });
+    let Some(index) = inner.find_session_index(session_id) else {
         return false;
     };
     if !enabled {
         return false;
     }
     let engram = &inner.sessions[index].engram;
-    let opened_in_root = engram.observed_source_root().is_some_and(|turn| {
-        turn.root == entry.root
-            && turn.claim_id == entry.claim_id
-            && turn.generation == entry.generation
+    let opened_in_root = engram.observed_opening().is_some_and(|opening| {
+        opening.store == *store
+            && opening.binding.work_id == entry.work_id
+            && opening.binding.claim_id == entry.claim_id
+            && opening.binding.claim_fence == claim_fence
+            && opening.source_root.as_ref().is_some_and(|turn| {
+                turn.root == entry.root
+                    && turn.claim_id == entry.claim_id
+                    && turn.generation == entry.generation
+            })
     });
     !opened_in_root
         && engram.roots_named_in_turn.iter().any(|named| {
             named.store == *store
                 && named.claim_id == entry.claim_id
+                && named.claim_fence == claim_fence
                 && named.generation == entry.generation
                 && engram.observed_turn_ref() == Some(named.host_turn_ref.as_str())
         })
@@ -451,8 +457,8 @@ fn acceptance_named_root_turn_pending(
         EngramNamedRootContinuationKind::OpenNamedRoot,
     );
     ApiError::conflict(format!(
-        "`{}`'s {} was named during a turn of the naming session, and no turn has opened in \
-         it since, so Engram has not sighted it; no evaluator was started \
+        "`{}`'s {} was named or adopted during the current holder's turn, and no turn has \
+         opened in it since, so Engram has not sighted it; no evaluator was started \
          ({ACCEPTANCE_NAMED_ROOT_TURN_PENDING_CODE}). A named root takes effect at that \
          session's next turn, and Engram sights it when that turn opens in it. Request the \
          evaluation from that next turn or a later one, not from the turn the root was named in.{suffix}",
@@ -522,10 +528,17 @@ impl AppState {
                     ACCEPTANCE_EVALUATION_STORE_CHANGED_ERROR,
                 ));
             }
-            // Known locally, before the read: a root named during the naming
-            // session's current turn has no opening Engram could have sighted.
-            if let Some(root) =
-                root.filter(|root| acceptance_named_root_turn_pending_locked(&inner, store, root))
+            // A root named or adopted during this holder's current turn
+            // has no opening Engram could have sighted for it yet.
+            if let (Some(root), Some(claim)) = (root, task.current_claim.as_ref())
+                && claim.claim_id == root.claim_id
+                && acceptance_named_root_turn_pending_locked(
+                    &inner,
+                    parent_session_id,
+                    store,
+                    claim.claim_fence,
+                    root,
+                )
             {
                 drop(inner);
                 let continuation = if allow_continuation {

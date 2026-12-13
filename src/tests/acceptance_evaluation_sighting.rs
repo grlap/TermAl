@@ -960,19 +960,6 @@ fn ordinary_naming_trace(
     trace
 }
 
-fn ordinary_naming_event(
-    root: &EngramWorkSourceRoot,
-    reporter: &str,
-    kind: EngramNamedRootKind,
-) -> EngramNamedRootEvent {
-    EngramNamedRootEvent {
-        root: root.clone(),
-        reporter: reporter.to_owned(),
-        kind,
-        end_reason: None,
-    }
-}
-
 fn install_ordinary_naming_turn(state: &AppState, parent: &str, trace: EngramRuntimeObservedTurn) {
     let mut inner = state.inner.lock().unwrap();
     let entry = inner.engram_work_source_roots[0].clone();
@@ -982,12 +969,7 @@ fn install_ordinary_naming_turn(state: &AppState, parent: &str, trace: EngramRun
     // The public naming path calls this same owner with the current observed
     // turn identity when it installs the selection, under the same state lock.
     let naming_turn = engram.observed_turn_ref().map(str::to_owned);
-    record_engram_root_named_in_turn(
-        engram,
-        &entry.store,
-        &ordinary_naming_event(&entry, parent, EngramNamedRootKind::Bound),
-        naming_turn,
-    );
+    record_engram_root_named_in_turn(engram, &entry, EngramNamedRootKind::Bound, naming_turn);
 }
 
 #[test]
@@ -1070,7 +1052,7 @@ fn acceptance_request_after_the_next_turn_opens_in_the_named_root_proceeds_past_
 
 #[test]
 fn acceptance_request_keeps_the_refusal_after_another_claim_is_named_in_the_same_turn() {
-    let (state, parent, store, named_root) = named_root_parent();
+    let (state, parent, _store, named_root) = named_root_parent();
     let transport = install_sighting_transport(&state, &named_root, 1, json!({"state":"absent"}));
     let trace = ordinary_naming_trace(&state, &parent, false);
     install_ordinary_naming_turn(&state, &parent, trace);
@@ -1085,12 +1067,7 @@ fn acceptance_request_keeps_the_refusal_after_another_claim_is_named_in_the_same
         let index = inner.find_session_index(&parent).unwrap();
         let engram = &mut inner.sessions[index].engram;
         let naming_turn = engram.observed_turn_ref().map(str::to_owned);
-        record_engram_root_named_in_turn(
-            engram,
-            &store,
-            &ordinary_naming_event(&other, &parent, EngramNamedRootKind::Bound),
-            naming_turn,
-        );
+        record_engram_root_named_in_turn(engram, &other, EngramNamedRootKind::Bound, naming_turn);
     }
     let response = state.request_acceptance_evaluation_with_runner(
         &parent,
@@ -1111,7 +1088,7 @@ fn acceptance_request_keeps_the_refusal_after_another_claim_is_named_in_the_same
 
 #[test]
 fn naming_marks_are_kept_per_claim_and_only_for_the_running_turn() {
-    let (state, parent, store, _named_root) = named_root_parent();
+    let (state, parent, _store, _named_root) = named_root_parent();
     let first = state.inner.lock().unwrap().engram_work_source_roots[0].clone();
     let second = EngramWorkSourceRoot {
         work_id: "01a0b6c5-4b4f-7b41-9e32-0000000000b2".to_owned(),
@@ -1142,12 +1119,7 @@ fn naming_marks_are_kept_per_claim_and_only_for_the_running_turn() {
                   root: &EngramWorkSourceRoot,
                   kind: EngramNamedRootKind,
                   turn: &str| {
-        record_engram_root_named_in_turn(
-            engram,
-            &store,
-            &ordinary_naming_event(root, &parent, kind),
-            Some(turn.to_owned()),
-        )
+        record_engram_root_named_in_turn(engram, root, kind, Some(turn.to_owned()))
     };
     record(
         &mut engram,

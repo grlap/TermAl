@@ -17,6 +17,7 @@ the rest of the backend can work with one message model.
 
 pub(crate) mod process_tree;
 
+use crate::acceptance::EngramNamedRootContinuation;
 use crate::acp::AcpConfigRefreshReply;
 use crate::claude::{ClaudeHookResponse, ClaudeRetryTicket, EngramObservationProvenance};
 use crate::codex::{
@@ -24,6 +25,7 @@ use crate::codex::{
     DeferredCodexTerminal, SharedCodexTerminalIdentity, SharedCodexTurnStartedWatchdogConfig,
     spawn_shared_codex_completed_turn_cleanup_worker,
 };
+use crate::engram::host_adapter::EngramControlWorkBinding;
 use crate::engram::source::EngramOpeningPrompt;
 use crate::federation::executor::FederationExecutorHandoffIdentity;
 use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
@@ -701,6 +703,68 @@ pub(crate) enum TurnDispatch {
 }
 
 impl TurnDispatch {
+    pub(crate) fn engram_opening_prompt_mut(
+        &mut self,
+    ) -> (&mut String, &mut Option<EngramOpeningPrompt>) {
+        match self {
+            Self::PersistentClaude {
+                command,
+                opening_prompt,
+                ..
+            } => (&mut command.text, opening_prompt),
+            Self::PersistentCodex {
+                command,
+                opening_prompt,
+                ..
+            } => (&mut command.prompt, opening_prompt),
+            Self::PersistentAcp {
+                command,
+                opening_prompt,
+                ..
+            } => (&mut command.prompt, opening_prompt),
+        }
+    }
+
+    fn engram_opening_prompt(&self) -> Option<&EngramOpeningPrompt> {
+        match self {
+            Self::PersistentClaude { opening_prompt, .. }
+            | Self::PersistentCodex { opening_prompt, .. }
+            | Self::PersistentAcp { opening_prompt, .. } => opening_prompt.as_ref(),
+        }
+    }
+
+    pub(crate) fn named_root_continuation(
+        &self,
+    ) -> Option<(
+        &EngramNamedRootContinuation,
+        Option<&EngramControlWorkBinding>,
+    )> {
+        self.engram_opening_prompt()?
+            .named_root_continuation
+            .as_ref()
+            .map(|(continuation, binding)| (continuation, binding.as_ref()))
+    }
+
+    pub(crate) fn resumed_pause_epoch(&self) -> Option<u64> {
+        self.engram_opening_prompt()?.resume_pause_epoch
+    }
+
+    pub(crate) fn set_named_root_continuation(
+        &mut self,
+        continuation: EngramNamedRootContinuation,
+        binding: Option<EngramControlWorkBinding>,
+        resume_pause_epoch: Option<u64>,
+    ) {
+        let (prompt, slot) = self.engram_opening_prompt_mut();
+        let opening = slot.get_or_insert_with(|| EngramOpeningPrompt {
+            base: prompt.clone(),
+            named_root_continuation: None,
+            resume_pause_epoch: None,
+        });
+        opening.named_root_continuation = Some((continuation, binding));
+        opening.resume_pause_epoch = resume_pause_epoch;
+    }
+
     pub(crate) fn human_prompt_id(&self) -> Option<&str> {
         match self {
             Self::PersistentClaude {

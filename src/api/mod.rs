@@ -51,6 +51,7 @@ pub(crate) use sse::{
     state_snapshot_payload_for_sse,
 };
 
+use crate::acceptance::check_named_root_continuation_handoff_locked;
 use crate::acp::set_acp_turn_active;
 use crate::engram::named_root::{
     acknowledge_engram_root_retirements_locked, engram_turn_root_capture_explained_locked,
@@ -60,6 +61,7 @@ use crate::engram::source::{
     acknowledge_engram_source_root_notices_locked, refresh_engram_source_root_notices_locked,
     refresh_engram_source_root_prompt_locked,
 };
+use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::mark_runtime_observation_source_uncertain;
 use crate::federation::executor::{
     FederationExecutorHandoffIdentity, federation_executor_target_locked,
@@ -600,6 +602,11 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         Ok(request) => request,
         Err(error) => return reject_federation(error),
     };
+    let named_root_authority = dispatch.named_root_continuation().map(|(continuation, _)| {
+        state.revalidate_named_root_continuation_for_handoff(&session_id, continuation)
+    });
+    let is_named_root_continuation = named_root_authority.is_some();
+    let resumed_pause_epoch = dispatch.resumed_pause_epoch();
     let admission = match relay_handoff
         .as_ref()
         .map(|authority| authority.lock())
@@ -655,11 +662,12 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         };
     }
     let index = inner.find_session_index(&session_id);
-    if index.is_some_and(|index| {
+    let resource_held = index.is_some_and(|index| {
         let record = &inner.sessions[index];
         record.engram.observation_delete_requested
             || session_resource_reset_in_progress(&inner, record)
-    }) {
+    });
+    if resource_held && !is_named_root_continuation {
         drop(inner);
         drop(relay_link);
         note_held_before_hand_off(
@@ -693,6 +701,46 @@ pub(crate) fn handoff_prepared_turn_dispatch(
             }
         }
         if record.session.status != SessionStatus::Active {
+            return Ok(HandoffPreparedTurnDispatchOutcome::Superseded);
+        }
+        let named_root_refusal = if resource_held {
+            Some(ApiError::conflict(
+                "Session removal or resource reset held the named-root continuation before delivery.",
+            ))
+        } else {
+            dispatch
+                .named_root_continuation()
+                .zip(named_root_authority)
+                .and_then(|((continuation, prepared_binding), authority)| {
+                    authority
+                        .and_then(|(connection, live_binding)| {
+                            check_named_root_continuation_handoff_locked(
+                                &inner,
+                                &inner.sessions[index],
+                                continuation,
+                                prepared_binding,
+                                &connection,
+                                &live_binding,
+                            )
+                        })
+                        .err()
+                })
+        };
+        if let Some(error) = named_root_refusal {
+            let retired = state.retire_unsent_named_root_promotion_locked(
+                &mut inner,
+                index,
+                &error.message,
+            )?;
+            drop(inner);
+            drop(relay_link);
+            if let Some(prompt_id) = retired {
+                if resource_held {
+                    return Ok(HandoffPreparedTurnDispatchOutcome::HeldBeforeSend);
+                }
+                state.dispatch_released_queued_prompt(&session_id, &prompt_id);
+                return Err(error);
+            }
             return Ok(HandoffPreparedTurnDispatchOutcome::Superseded);
         }
         {
@@ -791,11 +839,30 @@ pub(crate) fn handoff_prepared_turn_dispatch(
     };
     drop(host_shutdown);
     if let Some(index) = index {
+        if is_named_root_continuation && sent.is_err() {
+            inner.sessions[index].discard_unsent_named_root_observation();
+        }
         observe_provider_handoff(
             &mut inner.sessions[index],
             active_turn_generation,
             sent.is_ok(),
         );
+        if is_named_root_continuation && sent.is_ok() {
+            EngramHost::turn_running_beside(&mut inner, index);
+            if resumed_pause_epoch == Some(inner.sessions[index].auto_dispatch_pause_epoch)
+                && inner.sessions[index].orchestrator_auto_dispatch_blocked
+            {
+                inner
+                    .session_mut_by_index(index)
+                    .expect("current continuation")
+                    .set_auto_dispatch_blocked(false);
+                if let Err(error) = state.commit_session_locked(&mut inner, &session_id) {
+                    eprintln!(
+                        "named-root continuation> failed to persist the resumed pause for `{session_id}`: {error:#}"
+                    );
+                }
+            }
+        }
     }
     if sent.is_ok() {
         if let Some(index) = index {

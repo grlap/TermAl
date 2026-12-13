@@ -447,6 +447,37 @@ impl SessionRecord {
             .rollback_for_unsent_turn(turn_generation);
     }
 
+    /// A prepared prompt owns the current named-root turn until provider enqueue.
+    pub(crate) fn named_root_continuation_pending_provider(&self) -> bool {
+        self.provider_handoff_observations
+            .prepared
+            .as_ref()
+            .is_some_and(|prompt| {
+                prompt.turn_generation == self.active_turn_generation
+                    && self
+                        .engram
+                        .non_requeueable_named_root_receipts
+                        .contains(&prompt.prompt_id)
+            })
+    }
+
+    /// Clears the active-generation trace when its named-root prompt is proven
+    /// unsent. Returns whether that provisional prompt owned the turn.
+    pub(crate) fn discard_unsent_named_root_observation(&mut self) -> bool {
+        if !self.named_root_continuation_pending_provider() {
+            return false;
+        }
+        if self
+            .engram
+            .unadmitted_active_turn
+            .as_ref()
+            .is_some_and(|trace| trace.generation == self.active_turn_generation)
+        {
+            self.engram.unadmitted_active_turn = None;
+        }
+        true
+    }
+
     pub(crate) fn clear_runtime(&mut self) {
         self.pending_launcher_outputs.clear();
         self.codex_terminal_identity_unresolved = false;

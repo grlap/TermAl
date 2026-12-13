@@ -27,7 +27,9 @@ use crate::engram::unadmitted::closing::{
 };
 use crate::file_event_attribution::freeze_active_turn_file_change_scope;
 use crate::messages::{push_message_on_record, session_message_count};
-use crate::prompt_queue::session_resource_reset_in_progress;
+use crate::prompt_queue::{
+    PromptDeliveryOutcome, apply_prompt_delivery_outcome, session_resource_reset_in_progress,
+};
 use crate::session::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::clear_finished_unclassified_test_commands_locked;
@@ -370,6 +372,21 @@ impl AppState {
         outcome: EngramObservedTurnOutcome,
         registered: &[RegisteredCheckNotice],
     ) {
+        let record = &mut inner.sessions[index];
+        if record.discard_unsent_named_root_observation() {
+            // A Stop or another terminal owner can win before the enqueue
+            // lock. This exact prepared prompt never reached the provider.
+            let generation = record.active_turn_generation;
+            apply_prompt_delivery_outcome(
+                record,
+                generation,
+                PromptDeliveryOutcome::Rejected(
+                    "the named-root continuation ended before provider enqueue".to_owned(),
+                ),
+            );
+            record.provider_handoff_observations.prepared = None;
+            return;
+        }
         // Retained work can become hazardous without a fresh frame callback.
         // Freeze the source-attribution decision under this same close lock.
         engram_reconcile_claude_consumer(inner, index);

@@ -35,6 +35,7 @@
 // gate here lets the shared helper stay one definition.
 
 use crate::MessageSequence;
+use crate::acceptance::{EngramNamedRootSettledKey, record_settled_named_root_continuation};
 use crate::claude::ClaudeOutstandingWork;
 use crate::codex::codex_discovery_scope_contains;
 use crate::coordination::instructions::SessionRoleNoticeState;
@@ -730,12 +731,48 @@ impl StateInner {
             return None;
         }
         let record = self.sessions.remove(index);
+        self.retain_named_root_sighting_settlements(
+            record
+                .engram
+                .settled_named_root_continuations
+                .iter()
+                .cloned(),
+        );
         // Its outstanding Claude work outlives it, in the same section.
         self.orphan_claude_work(&record.session.id, &record.claude_outstanding);
         EngramHost::reconcile_orphaned_claude_work(self, &record.session.id);
         let id = record.session.id.clone();
         self.record_removed_session(id);
         Some(record)
+    }
+
+    /// Keep a consumed settlement with its live root when an adopting
+    /// session is removed. The original naming session keeps the receipt
+    /// until the root is retired, including across a restart.
+    fn retain_named_root_sighting_settlements(
+        &mut self,
+        keys: impl IntoIterator<Item = EngramNamedRootSettledKey>,
+    ) {
+        for key in keys {
+            let Some(index) = self
+                .engram_work_source_roots
+                .iter()
+                .find(|root| {
+                    root.store == key.store
+                        && root.claim_id == key.claim_id
+                        && root.generation == key.generation
+                })
+                .and_then(|root| self.find_session_index(&root.named_by_session))
+            else {
+                continue;
+            };
+            self.stamp_session_at_index(index);
+            record_settled_named_root_continuation(
+                &mut self.sessions[index].engram.settled_named_root_continuations,
+                &self.engram_work_source_roots,
+                key,
+            );
+        }
     }
 
     /// `Vec::retain`-style filter that records every dropped session id
@@ -759,17 +796,26 @@ impl StateInner {
         }
         let mut removed_ids: Vec<String> = Vec::new();
         let mut orphaned: Vec<(String, ClaudeOutstandingWork)> = Vec::new();
+        let mut settled_sightings = Vec::new();
         self.sessions.retain(|record| {
             let retained =
                 !requested.contains(&record.session.id) || deferred.contains(&record.session.id);
             if !retained {
                 removed_ids.push(record.session.id.clone());
+                settled_sightings.extend(
+                    record
+                        .engram
+                        .settled_named_root_continuations
+                        .iter()
+                        .cloned(),
+                );
                 if record.claude_outstanding.any() {
                     orphaned.push((record.session.id.clone(), record.claude_outstanding.clone()));
                 }
             }
             retained
         });
+        self.retain_named_root_sighting_settlements(settled_sightings);
         // Their outstanding Claude work outlives them, in the same section.
         for (session_id, work) in &orphaned {
             self.orphan_claude_work(session_id, work);

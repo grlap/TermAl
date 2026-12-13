@@ -70,6 +70,7 @@ pub(crate) use self::named_root_sighting::{
     NamedRootContinuationDrainContext, NamedRootContinuationDropCause,
     NamedRootContinuationDropOutcome, NamedRootContinuationLockedGate,
     NamedRootContinuationOffLockStep, RetiredNamedRootContinuationQueue,
+    check_named_root_continuation_handoff_locked,
     engram_has_ready_named_root_continuation_for_boot,
     engram_has_settled_named_root_continuation_wait,
     engram_named_root_continuation_authority_unresolved_locked,
