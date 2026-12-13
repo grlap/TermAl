@@ -240,6 +240,100 @@ detaches the logical TermAl session from its bound thread setup; the next turn
 resumes the same external thread with freshly composed thread-scoped
 configuration while the shared app-server process remains alive.
 
+The app-server keeps a thread in memory after TermAl detaches from it, and a
+`thread/resume` of a thread it still holds joins that thread and ignores the
+`config` sent with the request. TermAl therefore remembers, for each app-server
+process, the thread-level configuration every thread was last started or loaded
+with. When a resume carries a different configuration for such a thread, TermAl
+first sends `thread/archive`, which unloads the thread, then `thread/unarchive`,
+which restores it, and then the unchanged `thread/resume`, which loads the
+thread with the configuration it carries. This covers a model or reasoning
+change, enabling Engram or changing its connection for the project, and any
+other change to the merged tables. The external thread, the TermAl session and
+the shared app-server process are kept. A resume with the same configuration,
+or of a thread this process never loaded, is sent directly. A thread made by
+`thread/fork` is loaded with none of this configuration, so the first turn of
+the forked session reloads it. TermAl stops remembering a thread's
+configuration when the thread is archived or its rollout is lost, because the
+app-server no longer holds it.
+
+The app-server announces the archive and the unarchive of a reload with the
+same `thread/archived` and `thread/unarchived` notifications as any other.
+TermAl ignores them for a thread it is reloading, so the session does not
+appear archived and keeps accepting prompts.
+
+One load of a thread runs at a time on an app-server, where a load is a
+`thread/resume`, the reload before one, or the restore described below. What
+a resume must send depends on
+how the load before it ended: a resume sent beside a reload could find the
+thread neither loaded nor archived, and a resume sent while the thread is
+still loading would join it with the configuration of the earlier request. A
+prompt that arrives for a thread whose load is in flight, which happens after
+a stop, therefore keeps its place and sends nothing until that load has ended.
+TermAl then decides for it again whether the thread needs a reload. A
+`thread/resume` that gets no reply within its limit says nothing of the
+thread: the app-server may still load it with that request's configuration.
+TermAl records that it does not know what the thread holds, so the next resume
+that carries configuration reloads the thread.
+
+A reload request that the app-server refuses says something about the thread
+and does not end the reload. The archive is followed by the unarchive whether
+it succeeded, was refused or got no reply within its 30-second limit, because
+a reload that stopped half way leaves the thread archived and an unanswered
+archive may have taken effect. The resume is sent only after the unarchive
+succeeds, which shows that the thread was out of the app-server's memory. If
+neither request is confirmed, the turn fails with what became of both and no
+resume is sent, because the resume could join the thread with the
+configuration it already had. The exception is the pair of answers that the
+thread store holds the thread neither live nor archived. A lost thread gives
+them, and so does a thread that an earlier restore put back between the two
+requests, so the pair proves no loss: the resume is sent, a restored thread
+loads with its configuration, and a thread that is really lost is refused
+there and its prompt starts a fresh thread, as any resume of a lost thread
+does. If the thread was archived and
+cannot be restored, or the unarchive gets no reply within its limit, only the
+owning turn fails. In each of these cases the next prompt repeats the reload.
+A stop at any point of the reload still restores an archived thread. The
+reload then finishes the load for nobody: the resume is sent with the stopped
+prompt's configuration, binds no session and starts no turn. A stop used to
+leave the thread in the app-server's memory, and an idle session's compact
+needs a loaded thread. That resume waits as long as any other resume does.
+If it gets no reply, TermAl records that it does not know what the thread
+holds. A compact asked for while a load of its thread is in flight is held
+with the prompts waiting for that load and sent when the load has settled,
+so it does not reach a thread that is still being loaded. A request whose
+caller has stopped waiting is dropped instead of sent, whether it was still
+in the writer's queue or held for a load, so a compaction does not start
+after its failure was reported. Undoing a late archive leaves the thread out
+of memory until the session's next prompt loads it. From then until a load of
+the thread begins, a compact for it is answered with that reason and not
+sent; once a prompt's load is in flight, a compact waits for it as above.
+
+An archive that got no reply may take effect after its reload gave up on it.
+When the app-server announces the archive of a thread such a reload left
+marked, TermAl restores the thread with one `thread/unarchive`, and the
+session does not appear archived in between. The restore is the thread's one
+load while it runs. If the announcement arrives while another load of the
+thread is in flight, nothing is sent beside that load: a reload restores the
+thread itself, and a thread still announced archived when the load ends is
+restored then. One restore is tried for each announcement. If it fails, the
+thread stays marked and its next prompt reloads it. An archive or unarchive
+that a user or a delegation release asks for takes the thread over from a
+reload: its announcement is that request's, shows as the thread's state and
+is not undone. That holds after the reload has ended and while a reload or a
+restore is still in flight, which then sends no further archive, unarchive
+or resume. A reload whose turn is still running stops the same way, and that
+turn fails with the reason. A refusal of a stopped resume because the thread
+was archived
+does not show the session's thread as archived: only the resume that owns
+the session does that.
+
+The record of a reload lives with
+the app-server process in TermAl: if either exits between the two requests, the
+thread stays archived. TermAl then shows the session's thread as archived, at
+startup or when the app-server refuses the next resume for that reason, and
+the session's unarchive action restores it.
+
 Ineligible sessions receive the TermAl coordination identity but no
 thread-level Engram shell-policy overlay. The shared process cannot leak an
 inherited per-session identity because its own environment is scrubbed, while

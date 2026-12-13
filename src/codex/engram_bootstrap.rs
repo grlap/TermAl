@@ -240,6 +240,7 @@ pub(crate) fn handle_shared_codex_start_thread_after_config(
             request_id,
             "thread/start",
             params,
+            None,
         ),
     )
 }

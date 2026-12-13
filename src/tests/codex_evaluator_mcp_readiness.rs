@@ -98,6 +98,7 @@ fn evaluator_observes_exact_thread_bridge_before_model_work() {
         params,
         timeout,
         response_tx,
+        ..
     } = next_command(&fixture)
     else {
         panic!("starting evaluator must recheck before model work");

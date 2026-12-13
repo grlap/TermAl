@@ -249,6 +249,7 @@ pub(crate) fn spawn_codex_reviewer_mcp_observation(
                         params: codex_reviewer_mcp_params(&scope, cursor.as_deref()),
                         timeout: remaining,
                         response_tx: tx,
+                        caller_gave_up: Default::default(),
                     })
                     .is_err()
                 {

@@ -1166,9 +1166,14 @@ impl GeminiConfigFixture {
         )
     }
 
+    /// Runs one prompt to its end. The reply thread clears the in-flight
+    /// flag before it ends the turn, and ending the turn changes the state,
+    /// so this waits for the thread itself: what the caller does next must
+    /// not run beside that change.
     fn prompt(&self, model: &str, on_request: impl FnMut(&Value)) -> Result<()> {
         let mut command = self.command(model);
         command.resume_session_id = self.durable_id();
+        let reply_done = crate::acp::register_acp_prompt_reply_done(&self.handle.turn_lifecycle);
         handle_acp_prompt_command(
             &mut GeminiConfigWriter {
                 frame: Vec::new(),
@@ -1188,12 +1193,14 @@ impl GeminiConfigFixture {
             &self.handle.turn_lifecycle,
             crate::TEST_PHASE_DEADLOCK_GUARD,
         ));
+        phase_sync::receive(reply_done.finished(), "the prompt reply thread finished");
         Ok(())
     }
 
     fn prompt_until_settled(&self, model: &str, on_request: impl FnMut(&Value)) -> Result<()> {
         let mut command = self.command(model);
         command.resume_session_id = self.durable_id();
+        let reply_done = crate::acp::register_acp_prompt_reply_done(&self.handle.turn_lifecycle);
         handle_acp_prompt_command(
             &mut GeminiConfigWriter {
                 frame: Vec::new(),
@@ -1224,9 +1231,12 @@ impl GeminiConfigFixture {
         let active = active_lock
             .lock()
             .expect("ACP turn lifecycle mutex poisoned");
-        let _active = condvar
+        let active = condvar
             .wait_while(active, |active| *active)
             .expect("ACP turn lifecycle mutex poisoned while waiting");
+        drop(active);
+        // The flag clears before the thread ends the turn; see `prompt`.
+        phase_sync::receive(reply_done.finished(), "the prompt reply thread finished");
         Ok(())
     }
 
@@ -1803,6 +1813,106 @@ fn gemini_fixture_with_bound_conversation() -> GeminiConfigFixture {
         .update_settings(json!({"model":"gemini-flash"}))
         .unwrap();
     fixture
+}
+
+// The reply thread of a prompt clears the in-flight flag, which a graceful
+// stop waits on, before it records the delivery and ends the turn. Those are
+// changes of state. So a clear flag does not mean that thread is done, and a
+// test that goes on from the flag alone runs beside those changes.
+#[test]
+fn gemini_prompt_reply_thread_changes_state_after_clearing_the_in_flight_flag() {
+    let fixture = GeminiConfigFixture::new("auto");
+    let lifecycle = &fixture.handle.turn_lifecycle;
+    let hold = crate::acp::hold_acp_prompt_reply_before_turn_end(lifecycle);
+    let reply_done = crate::acp::register_acp_prompt_reply_done(lifecycle);
+    handle_acp_prompt_command(
+        &mut GeminiConfigWriter {
+            frame: Vec::new(),
+            on_request: |request: &Value| match request["method"].as_str().unwrap() {
+                "session/new" => {
+                    fixture.reply(request, gemini_reasoning_fixture("gemini-pro", None))
+                }
+                "session/prompt" => fixture.reply(request, json!({"stopReason":"end_turn"})),
+                method => panic!("unexpected request: {method}"),
+            },
+        },
+        &fixture.pending,
+        &fixture.state,
+        &fixture.session_id,
+        &fixture.runtime,
+        lifecycle,
+        &RuntimeToken::Acp(fixture.handle.runtime_id.clone()),
+        None,
+        AcpAgent::Gemini,
+        fixture.command("gemini-pro"),
+    )
+    .unwrap();
+
+    // The thread is parked between the two steps. The flag is clear already,
+    // read here without waiting for it; the state has not changed yet, and
+    // the thread has not finished.
+    phase_sync::receive(hold.parked(), "the reply thread parked after the flag");
+    assert!(
+        !*lifecycle.0.lock().unwrap(),
+        "the in-flight flag is clear when the thread parks"
+    );
+    let parked_at = fixture.state.inner.lock().unwrap().revision;
+    assert!(matches!(
+        reply_done.finished().try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+
+    // Refuses a thread that gave up waiting, so the readings above stand.
+    hold.release();
+    phase_sync::receive(reply_done.finished(), "the prompt reply thread finished");
+    assert!(
+        fixture.state.inner.lock().unwrap().revision > parked_at,
+        "the reply thread changes the state after it cleared the flag"
+    );
+}
+
+// A prompt that fails before its reply thread starts leaves no signal
+// registered: the next prompt on the same lifecycle is neither parked nor
+// answered for it.
+#[test]
+fn gemini_prompt_that_fails_early_leaves_no_reply_signal_behind() {
+    let fixture = GeminiConfigFixture::new("auto");
+    let lifecycle = &fixture.handle.turn_lifecycle;
+    let hold = crate::acp::hold_acp_prompt_reply_before_turn_end(lifecycle);
+    let reply_done = crate::acp::register_acp_prompt_reply_done(lifecycle);
+    let failed = handle_acp_prompt_command(
+        &mut GeminiConfigWriter {
+            frame: Vec::new(),
+            on_request: |request: &Value| {
+                assert_eq!(request["method"], "session/new");
+                fixture.read(json!({"jsonrpc":"2.0","id":request["id"],"error":{
+                    "code":-32000,"message":"the agent refused the session"
+                }}));
+            },
+        },
+        &fixture.pending,
+        &fixture.state,
+        &fixture.session_id,
+        &fixture.runtime,
+        lifecycle,
+        &RuntimeToken::Acp(fixture.handle.runtime_id.clone()),
+        None,
+        AcpAgent::Gemini,
+        fixture.command("gemini-pro"),
+    );
+    assert!(
+        failed.is_err(),
+        "the prompt should fail before it is written"
+    );
+    // The failed prompt took both signals with it and dropped them.
+    assert!(matches!(
+        reply_done.finished().try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(matches!(
+        hold.parked().try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
 }
 
 #[test]

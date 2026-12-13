@@ -398,6 +398,28 @@ pub(crate) fn handle_shared_codex_app_server_message(
     }
 
     let message_thread_id = shared_codex_session_thread_id(method, message);
+    if let Some(thread_id) = message_thread_id {
+        // An archived thread is no longer in the app-server's memory.
+        if method == "thread/archived" {
+            sessions.forget_thread_config(thread_id);
+        }
+        // The archive and unarchive of a reload are steps of a resume, not
+        // a change of the thread's state (thread_reload.rs). A reload that
+        // gave up on its archive before the app-server carried it out leaves
+        // nothing else to restore the thread until its next prompt.
+        if matches!(method, "thread/archived" | "thread/unarchived") {
+            let archived = method == "thread/archived";
+            if let Some(restore) = sessions.note_reload_announcement(thread_id, archived) {
+                if restore {
+                    // The writer decides: a load may begin before it gets there.
+                    let _ = input_tx.send(CodexRuntimeCommand::RestoreThreadAfterReload {
+                        thread_id: thread_id.to_owned(),
+                    });
+                }
+                return Ok(());
+            }
+        }
+    }
     let event_turn_id = shared_codex_event_turn_id(message);
     trace_shared_codex_event(
         "recv",

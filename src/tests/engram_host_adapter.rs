@@ -5384,7 +5384,7 @@ fn ordinary_rotation_preserves_healthy_runtimes_when_quarantine_clears_during_va
 }
 
 #[test]
-fn enabling_engram_warns_that_a_loaded_shared_codex_thread_needs_a_cold_resume() {
+fn enabling_engram_tells_each_live_codex_session_it_applies_on_the_next_send() {
     let state = test_app_state();
     let root = state
         .test_temp_root
@@ -5477,33 +5477,36 @@ fn enabling_engram_warns_that_a_loaded_shared_codex_thread_needs_a_cold_resume()
         .unwrap();
 
     let inner = state.inner.lock().unwrap();
+    let notices = |id: &String| {
+        inner.sessions[inner.find_session_index(id).unwrap()]
+            .session
+            .messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Text { text, .. } if text.contains("Engram connection changed") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // A loaded thread is reloaded by its next resume, so a session with one
+    // is told what every other live session is told.
+    for id in [&attached, &unloaded] {
+        let notices = notices(id);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("on the next send"));
+    }
     let stopped_record = &inner.sessions[inner.find_session_index(&stopped).unwrap()];
     assert!(matches!(stopped_record.runtime, SessionRuntime::None));
+    assert!(
+        notices(&stopped).is_empty(),
+        "a stopped session has no runtime to refresh"
+    );
     for (id, expected_thread) in [(&attached, attached_thread), (&stopped, stopped_thread)] {
         let record = &inner.sessions[inner.find_session_index(id).unwrap()];
         assert_eq!(record.external_session_id.as_deref(), Some(expected_thread));
-        assert!(
-            record.session.messages.iter().any(|message| matches!(
-                message,
-                Message::Text { text, .. } if text.contains("Engram")
-                    && text.contains("cold resume") && text.contains("new Codex session")
-            )),
-            "the operator must see the cold-resume advice and workaround for {expected_thread}"
-        );
-        assert!(!record.session.messages.iter().any(|message| matches!(
-            message,
-            Message::Text { text, .. } if text.contains("Engram") && text.contains("on the next send")
-        )));
     }
-    let unloaded = &inner.sessions[inner.find_session_index(&unloaded).unwrap()];
-    assert!(unloaded.session.messages.iter().any(|message| matches!(
-        message,
-        Message::Text { text, .. } if text.contains("Engram") && text.contains("on the next send")
-    )));
-    assert!(!unloaded.session.messages.iter().any(|message| matches!(
-        message,
-        Message::Text { text, .. } if text.contains("cold resume")
-    )));
     assert!(matches!(
         input_rx.try_recv(),
         Err(mpsc::TryRecvError::Empty)

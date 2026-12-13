@@ -65,7 +65,6 @@ use crate::paths::{
     resolve_project_root_path, resolve_session_workdir,
 };
 use crate::response_board::convert_deleted_project_response_board_tab;
-use crate::session::interaction::record_has_archived_codex_thread;
 use crate::session::runtime::{SessionRuntime, shutdown_stopped_runtime};
 use crate::state::app_boot::{
     process_pending_coordination_scope_deletions,
@@ -540,7 +539,6 @@ fn append_engram_mcp_rotation_notices_locked(
     session_ids: &[String],
 ) -> Vec<(String, usize)> {
     const NEXT_SEND: &str = "Engram connection changed. This runtime will use the current configuration on the next send.";
-    const COLD_RESUME: &str = "Engram connection changed. If this Codex thread is still loaded, it needs a cold resume to pick up the new settings. Open a new Codex session in this project to use Engram now.";
     let mut previous_message_lengths = Vec::new();
     for session_id in session_ids {
         let Some(index) = inner.find_session_index(session_id) else {
@@ -550,22 +548,12 @@ fn append_engram_mcp_rotation_notices_locked(
         if !record.is_local_session() {
             continue;
         }
-        let resumable_root_codex = record.session.agent == Agent::Codex
-            && record.session.parent_delegation_id.is_none()
-            && record.external_session_id.is_some()
-            && !record_has_archived_codex_thread(record);
-        // Stop clears TermAl's attachment but can leave the provider thread
-        // loaded in the shared app-server, where a warm resume ignores config.
-        let notice = match &record.runtime {
-            SessionRuntime::None if resumable_root_codex => COLD_RESUME,
-            SessionRuntime::None => continue,
-            SessionRuntime::Codex(handle)
-                if resumable_root_codex && handle.shared_session.is_some() =>
-            {
-                COLD_RESUME
-            }
-            _ => NEXT_SEND,
-        };
+        // A stopped session has nothing to refresh. A Codex thread it left
+        // loaded in the shared app-server is reloaded by the resume that next
+        // carries other configuration (codex/thread_reload.rs).
+        if matches!(record.runtime, SessionRuntime::None) {
+            continue;
+        }
         previous_message_lengths.push((session_id.clone(), record.session.messages.len()));
         let message_id = inner.next_message_id();
         let record = inner
@@ -578,7 +566,7 @@ fn append_engram_mcp_rotation_notices_locked(
                 id: message_id,
                 timestamp: stamp_now(),
                 author: Author::Assistant,
-                text: notice.to_owned(),
+                text: NEXT_SEND.to_owned(),
                 expanded_text: None,
                 source: None,
             },

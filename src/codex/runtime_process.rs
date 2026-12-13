@@ -12,6 +12,7 @@
 use crate::codex::account::CodexAccountWire;
 use crate::codex::engram_bootstrap::handle_shared_codex_start_thread_after_config;
 use crate::codex::events::handle_shared_codex_app_server_message;
+use crate::codex::handle_shared_codex_continue_thread_setup;
 use crate::codex::home::{
     format_runtime_stderr_prefix, runtime_stderr_timestamp, should_forward_runtime_stderr_line,
 };
@@ -36,6 +37,12 @@ use crate::codex::stdin_watchdog::{
     SharedCodexStdinActivityState, SharedCodexWatchedWriter, spawn_shared_codex_stdin_watchdog,
 };
 use crate::codex::thread_recovery::handle_shared_codex_lost_thread_recovery;
+use crate::codex::thread_reload::{
+    handle_shared_codex_restore_thread_after_reload,
+    handle_shared_codex_resume_thread_after_reload,
+    handle_shared_codex_unarchive_thread_for_reload,
+    note_shared_codex_thread_request_outside_reload, shared_codex_command_ready_for_writer,
+};
 use crate::codex::turn_cleanup::{
     read_capped_child_stdout_line, shared_codex_app_server_error_is_stale_session,
     shared_codex_bad_json_streak_failure_detail, truncate_child_stdout_log_line,
@@ -171,6 +178,12 @@ pub(super) fn start_codex_runtime_process(
             }
 
             while let Ok(command) = input_rx.recv() {
+                // Held with the load of its thread, to come back when it settles.
+                let Some(command) =
+                    shared_codex_command_ready_for_writer(&writer_sessions, command)
+                else {
+                    continue;
+                };
                 stdin.set_command_budget(&command);
                 let command_result = match command {
                     CodexRuntimeCommand::ServerExited => break,
@@ -216,6 +229,72 @@ pub(super) fn start_codex_runtime_process(
                         &session_id,
                         request_id,
                         params,
+                    ),
+                    CodexRuntimeCommand::ContinueThreadSetup {
+                        session_id,
+                        request_id,
+                        params,
+                    } => handle_shared_codex_continue_thread_setup(
+                        &mut stdin,
+                        &writer_pending_requests,
+                        &writer_state,
+                        &writer_runtime_id,
+                        &writer_sessions,
+                        &writer_thread_sessions,
+                        &writer_input_tx,
+                        Some(&writer_context),
+                        &session_id,
+                        request_id,
+                        params,
+                    ),
+                    CodexRuntimeCommand::UnarchiveThreadForReload {
+                        session_id,
+                        request_id,
+                        archive,
+                        resume_params,
+                        load,
+                    } => handle_shared_codex_unarchive_thread_for_reload(
+                        &mut stdin,
+                        &writer_pending_requests,
+                        &writer_state,
+                        &writer_runtime_id,
+                        &writer_sessions,
+                        &writer_input_tx,
+                        Some(&writer_context),
+                        &session_id,
+                        request_id,
+                        archive,
+                        resume_params,
+                        load,
+                    ),
+                    CodexRuntimeCommand::RestoreThreadAfterReload { thread_id } => {
+                        handle_shared_codex_restore_thread_after_reload(
+                            &mut stdin,
+                            &writer_pending_requests,
+                            &writer_sessions,
+                            &writer_input_tx,
+                            Some(&writer_context),
+                            thread_id,
+                        )
+                    }
+                    CodexRuntimeCommand::ResumeThreadAfterReload {
+                        session_id,
+                        request_id,
+                        resume_params,
+                        load,
+                    } => handle_shared_codex_resume_thread_after_reload(
+                        &mut stdin,
+                        &writer_pending_requests,
+                        &writer_state,
+                        &writer_runtime_id,
+                        &writer_sessions,
+                        &writer_thread_sessions,
+                        &writer_input_tx,
+                        Some(&writer_context),
+                        &session_id,
+                        request_id,
+                        resume_params,
+                        load,
                     ),
                     CodexRuntimeCommand::StartTurnAfterSetup {
                         session_id,
@@ -295,10 +374,16 @@ pub(super) fn start_codex_runtime_process(
                         params,
                         timeout,
                         response_tx,
+                        caller_gave_up: _,
                     } => {
                         stdin.set_activity_context(format!(
                             "command=JsonRpcRequest method={method}"
                         ));
+                        note_shared_codex_thread_request_outside_reload(
+                            &writer_sessions,
+                            &method,
+                            &params,
+                        );
                         let request_id = Uuid::new_v4().to_string();
                         stdin.set_activity_context(format!(
                             "jsonrpc_request method={method} id={request_id}"

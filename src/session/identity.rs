@@ -552,4 +552,45 @@ impl AppState {
         self.commit_locked(&mut inner)?;
         Ok(())
     }
+
+    /// Shows the session's thread as archived on the word of a refused
+    /// resume, while the turn that sent that resume still owns the session
+    /// and `thread_id` is still its thread. Both are checked under the lock
+    /// that writes the state: a stop, a restore and a new prompt may have
+    /// come since the refusal was read.
+    pub(crate) fn mark_codex_thread_archived_for_turn(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        thread_id: &str,
+        active_turn_generation: u64,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(session_id)
+            .ok_or_else(|| anyhow!("session `{session_id}` not found"))?;
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        if !record.runtime.matches_runtime_token(token)
+            || record.runtime_stop_in_progress
+            || record.active_turn_generation != active_turn_generation
+            || record.external_session_id.as_deref() != Some(thread_id)
+        {
+            return Ok(());
+        }
+
+        let next_state = normalized_codex_thread_state(
+            record.session.agent,
+            record.external_session_id.as_deref(),
+            Some(CodexThreadState::Archived),
+        );
+        if record.session.codex_thread_state == next_state {
+            return Ok(());
+        }
+
+        record.session.codex_thread_state = next_state;
+        self.commit_locked(&mut inner)?;
+        Ok(())
+    }
 }

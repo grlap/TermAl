@@ -61,6 +61,7 @@ mod capture_lifetime;
 mod capture_shutdown_regressions;
 mod codex_terminal_reset;
 mod codex_thread_recovery;
+mod codex_thread_reload;
 mod codex_threads;
 mod codex_token_usage;
 mod conversation_markers;

@@ -3,7 +3,9 @@
 // configuration, writing it (after the Engram config read where that
 // applies), and the waiter that binds the thread, disowns one it cannot
 // bind, hands the parked prompt back to the writer or starts lost-rollout
-// recovery. Does not own the slot's transitions (setup_slot.rs).
+// recovery. A resume waits here for another load of its thread to end, and
+// is reloaded first when the thread is held with other configuration
+// (thread_reload.rs). Does not own the slot's transitions (setup_slot.rs).
 // New file, split from codex.rs.
 
 use crate::codex::approval_sandbox::codex_native_approval_policy;
@@ -11,6 +13,7 @@ use crate::codex::engram_bootstrap::start_shared_codex_engram_config_read;
 use crate::codex::failures::{
     fail_shared_codex_turn_after_start_error, fail_shared_codex_turn_without_runtime_exit,
 };
+use crate::codex::prompt::handle_shared_codex_prompt_command_result;
 use crate::codex::responses::{
     SHARED_CODEX_RESPONSE_MAX_WAIT_WHILE_ACTIVE, SHARED_CODEX_RESPONSE_POLL_SLICE,
     wait_for_shared_codex_response_while_server_active,
@@ -23,11 +26,17 @@ use crate::codex::setup_slot::{
     shared_codex_thread_setup_is_current,
 };
 use crate::codex::stdin_watchdog::{SharedCodexStdinContextState, set_shared_codex_writer_context};
-use crate::codex::thread_recovery::is_lost_codex_rollout_error;
+use crate::codex::thread_recovery::{
+    is_archived_codex_thread_refusal, is_lost_codex_rollout_error,
+};
+use crate::codex::thread_reload::{
+    current_shared_codex_setup_generation, start_shared_codex_thread_reload,
+};
 use crate::codex::thread_routing::forget_shared_codex_thread;
 use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::runtime::{
-    CodexPendingRequestMap, CodexRuntimeCommand, SharedCodexSessionMap, SharedCodexThreadMap,
+    CodexPendingRequestMap, CodexResponseError, CodexRuntimeCommand, SharedCodexSessionMap,
+    SharedCodexSessions, SharedCodexThreadLoad, SharedCodexThreadMap,
 };
 use crate::session::RuntimeToken;
 use crate::state::{AppState, RuntimeMatchOutcome};
@@ -36,6 +45,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path as FsPath;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -131,8 +141,23 @@ pub(crate) fn start_shared_codex_thread_setup_request(
         return Ok(());
     }
 
-    // Transfer ownership synchronously to the unchanged thread-setup handshake.
     setup_guard.disarm();
+    if method == "thread/resume" {
+        return continue_shared_codex_thread_resume(
+            writer,
+            pending_requests,
+            state,
+            runtime_id,
+            sessions,
+            thread_sessions,
+            input_tx,
+            writer_context,
+            session_id,
+            request_id,
+            params,
+        );
+    }
+    // Transfer ownership synchronously to the unchanged thread-setup handshake.
     finish_shared_codex_thread_setup(
         writer,
         pending_requests,
@@ -146,11 +171,124 @@ pub(crate) fn start_shared_codex_thread_setup_request(
         request_id,
         method,
         params,
+        None,
+    )
+}
+
+/// Decides what the resume in `params` must send, once no other load of its
+/// thread is in flight. The app-server ignores the configuration of a resume
+/// for a thread it still holds in memory, so a resume that carries
+/// configuration the thread was not loaded with first unloads the thread.
+/// Whether it does is known only when the load before it has settled: until
+/// then the setup keeps its slot and waits.
+fn continue_shared_codex_thread_resume(
+    writer: &mut impl Write,
+    pending_requests: &CodexPendingRequestMap,
+    state: &AppState,
+    runtime_id: &str,
+    sessions: &SharedCodexSessionMap,
+    thread_sessions: &SharedCodexThreadMap,
+    input_tx: &Sender<CodexRuntimeCommand>,
+    writer_context: Option<&SharedCodexStdinContextState>,
+    session_id: &str,
+    request_id: String,
+    params: Value,
+) -> Result<()> {
+    if !shared_codex_thread_setup_is_current(sessions, session_id, &request_id) {
+        return Ok(());
+    }
+    let setup_guard = PendingCodexThreadSetupGuard::new(sessions, session_id, &request_id)
+        .rejecting_unsent_prompt(state, runtime_id);
+    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+    let Some(load) = SharedCodexSessions::begin_thread_load(sessions, input_tx, &thread_id, || {
+        CodexRuntimeCommand::ContinueThreadSetup {
+            session_id: session_id.to_owned(),
+            request_id: request_id.clone(),
+            params: params.clone(),
+        }
+    }) else {
+        setup_guard.disarm();
+        return Ok(());
+    };
+    if sessions.thread_needs_reload(&thread_id, &params["config"]) {
+        start_shared_codex_thread_reload(
+            writer,
+            pending_requests,
+            state,
+            runtime_id,
+            sessions,
+            input_tx,
+            writer_context,
+            session_id,
+            &request_id,
+            params,
+            load,
+        )?;
+        setup_guard.disarm();
+        return Ok(());
+    }
+    setup_guard.disarm();
+    finish_shared_codex_thread_setup(
+        writer,
+        pending_requests,
+        state,
+        runtime_id,
+        sessions,
+        thread_sessions,
+        input_tx,
+        writer_context,
+        session_id,
+        request_id,
+        "thread/resume",
+        params,
+        Some(load),
+    )
+}
+
+/// The writer's half of a resume that waited for another load of its thread:
+/// that load has settled. A stop or detach may have taken the setup since.
+pub(crate) fn handle_shared_codex_continue_thread_setup(
+    writer: &mut impl Write,
+    pending_requests: &CodexPendingRequestMap,
+    state: &AppState,
+    runtime_id: &str,
+    sessions: &SharedCodexSessionMap,
+    thread_sessions: &SharedCodexThreadMap,
+    input_tx: &Sender<CodexRuntimeCommand>,
+    writer_context: Option<&SharedCodexStdinContextState>,
+    session_id: &str,
+    request_id: String,
+    params: Value,
+) -> Result<()> {
+    let Some(generation) = current_shared_codex_setup_generation(sessions, session_id, &request_id)
+    else {
+        return Ok(());
+    };
+    handle_shared_codex_prompt_command_result(
+        state,
+        session_id,
+        &RuntimeToken::Codex(runtime_id.to_owned()),
+        generation,
+        continue_shared_codex_thread_resume(
+            writer,
+            pending_requests,
+            state,
+            runtime_id,
+            sessions,
+            thread_sessions,
+            input_tx,
+            writer_context,
+            session_id,
+            request_id,
+            params,
+        ),
     )
 }
 
 /// The config waiter returns to the writer through a command. Recheck the slot
 /// here: stop/detach may have happened after the config response was queued.
+/// The request must be one whose configuration the thread takes: a start, or
+/// a resume of a thread the app-server does not hold with another one.
 pub(crate) fn finish_shared_codex_thread_setup(
     writer: &mut impl Write,
     pending_requests: &CodexPendingRequestMap,
@@ -164,10 +302,49 @@ pub(crate) fn finish_shared_codex_thread_setup(
     request_id: String,
     method: &str,
     params: Value,
+    load: Option<Arc<SharedCodexThreadLoad>>,
 ) -> Result<()> {
+    finish_shared_codex_thread_setup_or_return_load(
+        writer,
+        pending_requests,
+        state,
+        runtime_id,
+        sessions,
+        thread_sessions,
+        input_tx,
+        writer_context,
+        session_id,
+        request_id,
+        method,
+        params,
+        load,
+    )
+    .map(|_| ())
+}
+
+/// [`finish_shared_codex_thread_setup`], telling the caller when nothing was
+/// sent: a setup that no longer owns its session sends no request, and its
+/// parameters and the thread's load come back so the caller can still decide
+/// what becomes of a thread it has unloaded.
+pub(crate) fn finish_shared_codex_thread_setup_or_return_load(
+    writer: &mut impl Write,
+    pending_requests: &CodexPendingRequestMap,
+    state: &AppState,
+    runtime_id: &str,
+    sessions: &SharedCodexSessionMap,
+    thread_sessions: &SharedCodexThreadMap,
+    input_tx: &Sender<CodexRuntimeCommand>,
+    writer_context: Option<&SharedCodexStdinContextState>,
+    session_id: &str,
+    request_id: String,
+    method: &str,
+    params: Value,
+    load: Option<Arc<SharedCodexThreadLoad>>,
+) -> Result<Option<(Value, Arc<SharedCodexThreadLoad>)>> {
     if !shared_codex_thread_setup_is_current(sessions, session_id, &request_id) {
-        return Ok(());
+        return Ok(load.map(|load| (params, load)));
     }
+    let taken_config = params.get("config").cloned();
     let setup_guard = PendingCodexThreadSetupGuard::new(sessions, session_id, &request_id)
         .rejecting_unsent_prompt(state, runtime_id);
     // Bind recovery to the thread in this RPC, not a later parked command.
@@ -206,6 +383,9 @@ pub(crate) fn finish_shared_codex_thread_setup(
     let waiter_input_tx = input_tx.clone();
     let waiter_method = method.to_owned();
     std::thread::spawn(move || {
+        // The load of a resumed thread settles once what the reply says of
+        // the thread is recorded: the setups waiting for it decide on that.
+        let load = load;
         // Liveness-scaled wait: a resume replaying a large rollout behind a
         // busy sibling turn may legitimately outlast the flat window. See the
         // helper's docs for the exact extend/give-up rules.
@@ -264,6 +444,15 @@ pub(crate) fn finish_shared_codex_thread_setup(
 
         match result {
             Ok(setup_result) => {
+                // The app-server holds the thread with this configuration
+                // whoever owns the session by now.
+                if let (Some(config), Some(thread_id)) = (
+                    taken_config,
+                    setup_result.pointer("/thread/id").and_then(Value::as_str),
+                ) {
+                    waiter_sessions.note_thread_config(thread_id, config);
+                }
+                drop(load);
                 // Peek WITHOUT clearing. The in-flight marker has to survive until
                 // the thread is actually bound below: clearing it here left the
                 // session in a `{no thread, no setup}` limbo across the persist
@@ -471,10 +660,46 @@ pub(crate) fn finish_shared_codex_thread_setup(
                 }
             }
             Err(err) => {
+                // No reply says nothing of the thread: the app-server may yet
+                // load it with this request's configuration, or have done so.
+                // What it holds is unknown, so the next resume that carries
+                // configuration reloads it and does not join it as it is.
+                if let (
+                    Some(thread_id),
+                    CodexResponseError::Timeout(_) | CodexResponseError::Transport(_),
+                ) = (resumed_thread_id.as_deref(), &err)
+                {
+                    waiter_sessions.note_thread_config(thread_id, Value::Null);
+                }
+                // Nothing told TermAl of this archive (a reload cut short by
+                // an app-server exit, or another client). Showing it lets the
+                // session unarchive its thread.
+                // Only for the setup that still owns the session: a stopped
+                // resume's refusal says nothing of a thread restored since.
+                if let Some(thread_id) = resumed_thread_id
+                    .as_deref()
+                    .filter(|thread_id| is_archived_codex_thread_refusal(&err, thread_id))
+                    && let Some(generation) = current_shared_codex_setup_generation(
+                        &waiter_sessions,
+                        &waiter_session_id,
+                        &request_id,
+                    )
+                {
+                    // The turn and the thread are checked again where the
+                    // state is written.
+                    let _ = waiter_state.mark_codex_thread_archived_for_turn(
+                        &waiter_session_id,
+                        &RuntimeToken::Codex(waiter_runtime_id.clone()),
+                        thread_id,
+                        generation,
+                    );
+                }
                 if let Some(thread_id) = resumed_thread_id.filter(|thread_id| {
                     is_lost_codex_rollout_error(&err)
                         && waiter_state.lost_codex_thread_may_restart(&waiter_session_id, thread_id)
                 }) {
+                    // A thread the store cannot read is not in memory either.
+                    waiter_sessions.forget_thread_config(&thread_id);
                     if !shared_codex_thread_setup_is_current(
                         &waiter_sessions,
                         &waiter_session_id,
@@ -504,7 +729,7 @@ pub(crate) fn finish_shared_codex_thread_setup(
             }
         }
     });
-    Ok(())
+    Ok(None)
 }
 
 /// The parameters of the `thread/start` / `thread/resume` request itself.

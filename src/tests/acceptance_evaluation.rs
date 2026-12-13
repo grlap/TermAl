@@ -733,9 +733,16 @@ fn acceptance_evaluator_brief_numbers_criteria_lists_locators_and_names_the_tool
          refusal verbatim. No other refusal is retried this way."
         )
     );
+    // The host states how an input is identified, in its own rules: by the
+    // source_id it supplies, with Git inspection kept and no digest computed.
+    let rules = prompt.find("\nRules:\n").expect("rules");
+    let rule = prompt
+        .find(ACCEPTANCE_BRIEF_SOURCE_IDENTITY_RULE)
+        .unwrap_or_else(|| panic!("{prompt}"));
+    assert!(rules < rule, "{prompt}");
     // A Claude evaluator's brief states the command form TermAl's read-only
-    // Claude gate allows, so an evaluator checking a freeze fingerprint does
-    // not reach for a refused shape first.
+    // Claude gate allows, so an evaluator inspecting the workspace does not
+    // reach for a refused shape first.
     let claude =
         build_acceptance_evaluator_brief_for_agent(&task, "/work/repo", Agent::Claude, 64 * 1024)
             .unwrap()
@@ -746,7 +753,7 @@ fn acceptance_evaluator_brief_numbers_criteria_lists_locators_and_names_the_tool
         "one command per call",
         "`&&` or `|`",
         "`git diff --cached --stat`",
-        "`git diff HEAD -- . | sha256sum`",
+        "`git diff HEAD --stat | tail -n 1`",
         "`;` and line breaks",
         "redirection other than `2>/dev/null`",
         "`git -C`",
@@ -768,15 +775,19 @@ fn acceptance_evaluator_brief_numbers_criteria_lists_locators_and_names_the_tool
     let rules = claude.find("\nRules:\n").expect("rules");
     assert!(workspace < gate && gate < rules, "{claude}");
     // A Codex evaluator runs in its own sandbox, through PowerShell on
-    // Windows, where neither the Claude gate's rules nor the Bash fingerprint
-    // example hold: its brief, like the agent-neutral one, carries none of it.
+    // Windows, where neither the Claude gate's rules nor the Bash examples
+    // hold: its brief, like the agent-neutral one, carries none of it.
     let codex =
         build_acceptance_evaluator_brief_for_agent(&task, "/work/repo", Agent::Codex, 64 * 1024)
             .unwrap()
             .prompt;
     assert_eq!(codex, prompt);
-    for claude_only in ["read-only gate", "PowerShell", "sha256sum", "Bash tool"] {
+    for claude_only in ["read-only gate", "PowerShell", "tail -n 1", "Bash tool"] {
         assert!(!codex.contains(claude_only), "{claude_only}: {codex}");
+    }
+    // No brief suggests a digest as a way to identify an input.
+    for brief in [&claude, &codex] {
+        assert!(!brief.contains("sha256sum"), "{brief}");
     }
     // Indented continuation lines survive the source-level line joins.
     assert!(

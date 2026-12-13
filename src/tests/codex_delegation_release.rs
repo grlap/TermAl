@@ -448,6 +448,7 @@ fn archive_write_failure_preserves_transport_and_recovers_after_runtime_exit() {
                 params,
                 timeout,
                 response_tx,
+                ..
             }) = input_rx.recv()
             {
                 if method == "thread/archive" {
@@ -791,6 +792,7 @@ fn archive_inventory_request_pins_all_sources_filters_and_pagination() {
                     params,
                     timeout,
                     response_tx,
+                    ..
                 } = phase_sync::receive(&input_rx, "thread/list page")
                 else {
                     panic!("expected inventory request")

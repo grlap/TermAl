@@ -1348,6 +1348,11 @@ fn acceptance_brief_failed_contract(
     lines.push(format!("    Bindings it judged: {judged}."));
 }
 
+/// How an evaluator identifies an input. The host supplies the identity and
+/// compares it; an evaluator that digests files or diff output to prove one
+/// adds nothing the tracker admits, and spends its read-only turn on it.
+pub(crate) const ACCEPTANCE_BRIEF_SOURCE_IDENTITY_RULE: &str = "For the identity of an input, rely only on the host's source_id. Where the host holds the judged source_id, it compares the complete values itself and marks context only every verification record whose source differs or cannot be compared. Honor every context-only mark in this brief. You need not see a complete value or repeat a comparison. Where evidence does show a complete source_id, compare it as written. Inspect the workspace with Git. Do not compute a digest of files, patches, artifacts or diff output. Identity proof beyond the host's marks and the evidence you were given is missing evidence. An evaluation that is given no source_id needs none.";
+
 /// Engram's admission rule for a pass, as both briefs state it.
 pub(crate) const ACCEPTANCE_BRIEF_ADMISSION_RULE: &str = "A pass with basis observed may cite only host-minted verification records that passed (each marked `verification <kind> passed` in the evidence list); a pass on a bound criterion must use basis observed and cite only records of its bound kind. A judgment pass may cite notes and gates. If the tracker refuses a citation, finish and report the refusal, unless the refusal names records the tracker admits instead: then submit once more, citing for each criterion it names only the records named for it, and report any further refusal. Otherwise a new judgment is requested explicitly with a freshly prepared host brief and key.";
 
@@ -1813,14 +1818,14 @@ pub(crate) fn build_acceptance_evaluator_brief_for_agent(
 /// Claude gate (`claude_bash_command_is_read_only`), which refuses shapes an
 /// evaluator would otherwise reach for first. A Codex evaluator runs in its
 /// own read-only sandbox, on Windows through Windows PowerShell, where neither
-/// these rules nor the Bash fingerprint example hold, so it gets none.
+/// these rules nor the Bash examples hold, so it gets none.
 pub(crate) fn acceptance_evaluator_command_form(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => {
             "Your commands pass TermAl's read-only gate. Run each command in the\n\
 workspace as it is: one command per call through the Bash tool, or\n\
 read-only commands joined with `&&` or `|`, for example\n\
-`git diff --cached --stat` or `git diff HEAD -- . | sha256sum`. The gate\n\
+`git diff --cached --stat` or `git diff HEAD --stat | tail -n 1`. The gate\n\
 refuses `;` and line breaks, redirection other than `2>/dev/null`,\n\
 `git -C`, `--git-dir`, `--work-tree` and `-c`, a `cd` elsewhere before git,\n\
 and the PowerShell tool; its refusal names the rule. Read file content with\n\
@@ -2113,6 +2118,7 @@ or needs-human.\n\
 - A pass must cite at least one locator from {citation_sources} that supports it,\n  \
 and you must have checked the claim against the workspace wherever it can be\n  \
 checked. Missing proof is insufficient-evidence, never pass.\n\
+- {source_identity_rule}\n\
 - {admission_rule}\n\
 {missing_evidence_rule}- The rationale states what you checked and what you found, in one or two\n  \
 sentences on a single line.\n\
@@ -2137,6 +2143,7 @@ of the result packet described below.",
         evidence = evidence.join("\n"),
         cwd = acceptance_brief_text(cwd, MAX_DELEGATION_CWD_CHARS),
         submit_tool = TERMAL_SUBMIT_ACCEPTANCE_EVALUATION_TOOL_NAME,
+        source_identity_rule = ACCEPTANCE_BRIEF_SOURCE_IDENTITY_RULE,
         admission_rule = ACCEPTANCE_BRIEF_ADMISSION_RULE,
         carried = acceptance_brief_carried_failure(task, carried, false),
         in_flight = ACCEPTANCE_EVALUATION_AUTHORITY_IN_FLIGHT,

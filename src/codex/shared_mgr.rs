@@ -61,6 +61,7 @@ use crate::state::AppState;
 use crate::wire::{Agent, ApiError, SessionStatus};
 use anyhow::{Context, Result};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -264,6 +265,7 @@ impl AppState {
         reply_limit: Duration,
         total_limit: Duration,
     ) -> Result<Value, CodexResponseError> {
+        let caller_gave_up = Arc::new(AtomicBool::new(false));
         let (response_tx, response_rx) = mpsc::channel();
         runtime
             .input_tx
@@ -272,6 +274,7 @@ impl AppState {
                 params,
                 timeout: reply_limit,
                 response_tx,
+                caller_gave_up: caller_gave_up.clone(),
             })
             .map_err(|err| {
                 CodexResponseError::Transport(format!(
@@ -281,9 +284,15 @@ impl AppState {
 
         match response_rx.recv_timeout(total_limit) {
             Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(CodexResponseError::Timeout(format!(
-                "timed out waiting for Codex request `{method}`"
-            ))),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // The request may still be in the writer's queue or held
+                // for a load of its thread. It must not start after this
+                // failure is reported.
+                caller_gave_up.store(true, Ordering::SeqCst);
+                Err(CodexResponseError::Timeout(format!(
+                    "timed out waiting for Codex request `{method}`"
+                )))
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(CodexResponseError::Transport(
                 format!("Codex request `{method}` did not return a result"),
             )),

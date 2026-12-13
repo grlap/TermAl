@@ -120,6 +120,14 @@ impl AppState {
             .and_then(Value::as_str)
             .ok_or_else(|| ApiError::internal("Codex thread fork did not return a thread id"))?
             .to_owned();
+        // The app-server keeps the fork in memory with none of TermAl's
+        // thread configuration, so its first resume has to reload it
+        // (thread_reload.rs).
+        if let Some(runtime) = self.running_shared_codex_runtime(context.shared_codex_profile) {
+            runtime
+                .sessions
+                .note_thread_config(&fork_thread_id, Value::Null);
+        }
         let fork_name = default_forked_codex_session_name(
             &context.name,
             fork_result.pointer("/thread/name").and_then(Value::as_str),

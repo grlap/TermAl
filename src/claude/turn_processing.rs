@@ -920,12 +920,30 @@ fn claude_bash_command_is_read_only_with_git_policy(
                 return false;
             }
         }
-        if !claude_bash_tokens_are_read_only(&tokens, allow_object_queries.then_some(cwd)) {
+        let reads = if allow_object_queries {
+            claude_bash_tokens_are_read_only(&tokens, Some(cwd))
+        } else {
+            claude_bash_tokens_preserve_carried_checks(&tokens)
+        };
+        if !reads {
             return false;
         }
     }
 
     true
+}
+
+/// Whether one command of a writable session's line only reads. This is not a
+/// permission: a digest program writes nothing, so a session that ran one has
+/// not touched the source its carried checks ran on, though the read-only
+/// gate refuses that program to a delegation.
+fn claude_bash_tokens_preserve_carried_checks(tokens: &[&str]) -> bool {
+    match tokens.first().copied() {
+        Some(command) if CLAUDE_DIGEST_READER_COMMANDS.contains(&command) => true,
+        Some("git") => claude_git_tokens_only_read(tokens, true),
+        Some("sed") => claude_sed_tokens_preserve_carried_checks(tokens),
+        _ => claude_bash_tokens_are_read_only(tokens, None),
+    }
 }
 
 fn claude_bash_literal_for_loop_is_read_only(
@@ -1477,27 +1495,21 @@ pub(crate) fn claude_bash_command_has_background_separator(command: &str) -> boo
     false
 }
 
-/// Pure readers: they consume stdin/files and write only to stdout. The hashers
-/// are here so reviewers can fingerprint a diff (`git diff … | sha256sum`) to prove
-/// content identity — a common, entirely read-only review technique. `cmp`
-/// compares two files for the same reason; it has no option that writes a file.
+/// Pure readers: they consume stdin/files and write only to stdout. No digest
+/// program is among them (`cksum`, `md5sum`, the `sha*sum` family): a
+/// reviewer or evaluator identifies an input by the `source_id` the host
+/// supplies, and one that hashes files or diff output spends its turn on
+/// proof nobody admits. `cmp` compares two files and has no option that
+/// writes a file.
 pub(crate) const CLAUDE_READ_ONLY_BASH_COMMANDS: &[&str] = &[
-    "cat",
-    "cksum",
-    "cmp",
-    "echo",
-    "grep",
-    "head",
-    "ls",
-    "md5sum",
-    "nl",
-    "pwd",
-    "sha1sum",
-    "sha256sum",
-    "sha512sum",
-    "tail",
-    "wc",
+    "cat", "cmp", "echo", "grep", "head", "ls", "nl", "pwd", "tail", "wc",
 ];
+
+/// Digest programs that only read. The gate refuses them; they are listed so
+/// that a writable session's use of one still counts as a read
+/// ([`claude_bash_command_preserves_carried_checks`]).
+const CLAUDE_DIGEST_READER_COMMANDS: &[&str] =
+    &["cksum", "md5sum", "sha1sum", "sha256sum", "sha512sum"];
 
 /// Commands allowed only with the arguments their own checks below accept.
 pub(crate) const CLAUDE_OPTION_CHECKED_BASH_COMMANDS: &[&str] =
@@ -1689,7 +1701,12 @@ fn claude_find_tokens_are_read_only(tokens: &[&str]) -> bool {
     })
 }
 
-fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
+/// The `sed` reading for a writable session's carried checks: what counted
+/// as a read before the gate's `sed` check was narrowed. It is not a
+/// permission. The gate refuses option spellings it cannot read; here an
+/// unread option must not turn a plain read into a possible write, because
+/// that would fence a check for no change to its source.
+fn claude_sed_tokens_preserve_carried_checks(tokens: &[&str]) -> bool {
     let mut saw_script_option = false;
     let mut positional_script_checked = false;
 
@@ -1732,6 +1749,161 @@ fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
     }
 
     true
+}
+
+/// Options of `sed` that take no argument and change no file. Any other
+/// option is refused, written out in full: GNU `sed` accepts abbreviated long
+/// options and clusters of short ones, and a script or an in-place edit could
+/// otherwise ride in on a spelling this check does not read.
+const CLAUDE_SED_PLAIN_OPTIONS: &[&str] = &[
+    "-n",
+    "-E",
+    "-r",
+    "-s",
+    "-u",
+    "-z",
+    "-b",
+    "--quiet",
+    "--silent",
+    "--regexp-extended",
+    "--separate",
+    "--unbuffered",
+    "--null-data",
+    "--zero-terminated",
+    "--binary",
+    "--posix",
+    "--sandbox",
+    "--debug",
+    "--help",
+    "--version",
+];
+
+fn claude_sed_tokens_are_read_only(tokens: &[&str]) -> bool {
+    let mut saw_script_option = false;
+    let mut positional_script_checked = false;
+    let mut script_follows = false;
+    let mut options_ended = false;
+
+    for (index, token) in tokens.iter().enumerate().skip(1) {
+        if script_follows {
+            // The argument of `-e` or `--expression`, checked where it was named.
+            script_follows = false;
+            continue;
+        }
+        if !options_ended && *token == "--" {
+            options_ended = true;
+            continue;
+        }
+        if !options_ended {
+            if let Some(script) = token.strip_prefix("--expression=") {
+                saw_script_option = true;
+                if claude_sed_script_can_write(script) {
+                    return false;
+                }
+                continue;
+            }
+            if *token == "--expression" {
+                saw_script_option = true;
+                match tokens.get(index + 1).copied() {
+                    Some(next) if claude_sed_is_expression_option(next) => continue,
+                    Some(script) if claude_sed_separate_script_is_read_only(script) => {
+                        script_follows = true;
+                        continue;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        if *token == "-i"
+            || *token == "--in-place"
+            || token.starts_with("-i")
+            || token.starts_with("--in-place=")
+            || *token == "-f"
+            || *token == "--file"
+            || token.starts_with("-f")
+            || token.starts_with("--file=")
+        {
+            return false;
+        }
+
+        // `-e`, alone or closing a cluster of argument-free options (`-ne`),
+        // with its script attached or as the next argument.
+        if !options_ended && let Some(script) = claude_sed_expression_option(token) {
+            saw_script_option = true;
+            if script.is_empty() {
+                match tokens.get(index + 1).copied() {
+                    // An empty script was dropped from the line as it is
+                    // read here, and the next expression option follows it.
+                    // The empty script does nothing; that option is read in
+                    // its own turn.
+                    Some(next) if claude_sed_is_expression_option(next) => continue,
+                    Some(script) if claude_sed_separate_script_is_read_only(script) => {
+                        script_follows = true;
+                        continue;
+                    }
+                    _ => return false,
+                }
+            }
+            if claude_sed_script_can_write(script) {
+                return false;
+            }
+            continue;
+        }
+
+        if !options_ended && token.starts_with('-') && token.len() > 1 {
+            if CLAUDE_SED_PLAIN_OPTIONS.contains(token) || claude_sed_plain_cluster(token) {
+                continue;
+            }
+            return false;
+        }
+
+        if !saw_script_option && !positional_script_checked {
+            positional_script_checked = true;
+            if claude_sed_script_can_write(token) {
+                return false;
+            }
+        }
+    }
+
+    true
+}
+
+/// A script given as the argument after `-e` or `--expression`. The
+/// tokenizer drops an empty quoted argument, so the token read here may be
+/// the option that followed an empty script. No `sed` command begins with
+/// `-`, so such a token is refused, not skipped as a script.
+fn claude_sed_separate_script_is_read_only(script: &str) -> bool {
+    !script.starts_with('-') && !claude_sed_script_can_write(script)
+}
+
+/// Whether `token` is `-e` or `--expression` in one of the spellings the
+/// gate reads.
+fn claude_sed_is_expression_option(token: &str) -> bool {
+    token == "--expression"
+        || token.starts_with("--expression=")
+        || claude_sed_expression_option(token).is_some()
+}
+
+/// A short option of `sed` that takes no argument.
+fn claude_sed_plain_letter(letter: char) -> bool {
+    matches!(letter, 'n' | 'E' | 'r' | 's' | 'u' | 'z' | 'b')
+}
+
+/// A cluster of short options none of which takes an argument, such as
+/// `-nE`.
+fn claude_sed_plain_cluster(token: &str) -> bool {
+    token.strip_prefix('-').is_some_and(|letters| {
+        !letters.starts_with('-') && letters.chars().all(claude_sed_plain_letter)
+    })
+}
+
+/// The script attached to `-e` in `token`, empty when it is the next
+/// argument: `-e`, `-eSCRIPT`, or either after argument-free options in one
+/// cluster (`-ne`, `-nEeSCRIPT`). `None` when `token` is not that option.
+fn claude_sed_expression_option(token: &str) -> Option<&str> {
+    let letters = token.strip_prefix('-')?;
+    let (plain, script) = letters.split_once('e')?;
+    (!plain.starts_with('-') && plain.chars().all(claude_sed_plain_letter)).then_some(script)
 }
 
 fn claude_sed_script_can_write(script: &str) -> bool {
@@ -1866,6 +2038,13 @@ where
 }
 
 pub(crate) fn claude_git_tokens_are_read_only(tokens: &[&str]) -> bool {
+    claude_git_tokens_only_read(tokens, false)
+}
+
+/// The git check behind the gate and behind the carried-check reading.
+/// `patch_id_reads` admits `git patch-id`, which the gate refuses as a digest
+/// and which writes nothing.
+fn claude_git_tokens_only_read(tokens: &[&str], patch_id_reads: bool) -> bool {
     // Skip a conservative allow-list of leading git global options (e.g.
     // `git --no-pager log`) before reading the subcommand. Unknown leading
     // options fail closed, so this never widens the allowed subcommand set.
@@ -1919,7 +2098,8 @@ pub(crate) fn claude_git_tokens_are_read_only(tokens: &[&str]) -> bool {
         // <path>`, which writes/truncates an arbitrary file; route every listing
         // subcommand through the same output/exec-sink denial as diff/log/show.
         "diff" | "log" | "show" | "blame" | "describe" | "ls-files" | "rev-parse" | "shortlog"
-        | "status" | "patch-id" => claude_git_output_tokens_are_read_only(&normalized),
+        | "status" => claude_git_output_tokens_are_read_only(&normalized),
+        "patch-id" if patch_id_reads => claude_git_output_tokens_are_read_only(&normalized),
         "cat-file" => claude_git_cat_file_is_inspection(&normalized[2..]),
         "merge-base" => claude_git_merge_base_is_query(&normalized[2..]),
         "ls-tree" | "show-ref" => claude_git_output_tokens_are_read_only(&normalized),
@@ -1941,8 +2121,9 @@ pub(crate) fn claude_git_tokens_are_read_only(tokens: &[&str]) -> bool {
         // `git hash-object` is deliberately NOT allowed: it applies gitattributes clean
         // filters (`filter.<name>.clean = <cmd>`) unless `--no-filters`, so hashing a
         // tracked file in the repo under review can execute a repo-defined command — an
-        // exec sink the diff/log/show arm already blocks. Diff fingerprinting uses
-        // `sha256sum` on `git diff` output instead, which reaches no such sink.
+        // exec sink the diff/log/show arm already blocks. Nothing needs it, or
+        // `git patch-id`, which is refused with it: an input is identified by
+        // the `source_id` the host supplies, not by a digest a child computes.
         "grep" => claude_git_grep_tokens_are_read_only(&normalized),
         // Only the listing form of `remote`; `add`/`remove`/`set-url`/`prune`
         // and friends are non-flag tokens and fail this check.

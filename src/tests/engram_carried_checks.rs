@@ -588,6 +588,19 @@ fn only_a_command_that_reads_leaves_a_carried_check_unfenced() {
         "git diff --stat",
         "node scripts/test-launcher.mjs summary C:/repo/.git/review-runs/test-1",
         "cat README.md",
+        // A writable session's sed reads count as they did before the gate's
+        // sed check was narrowed, whatever option spelling they use.
+        "sed -ne 1p README.md",
+        "sed -bn 1p README.md",
+        "sed --binary -n 1p README.md",
+        "sed -e '' -e 1p README.md",
+        "sed --line-length=5 -n 1p README.md",
+        "sed --quie -n 1p README.md",
+        // A digest program writes nothing. The read-only gate refuses it to a
+        // delegation; a writable session that ran one still only read.
+        "sha256sum README.md",
+        "git diff | sha256sum",
+        "git diff | git patch-id --stable",
     ] {
         assert!(engram_command_reads_only(reads, workdir), "{reads}");
     }
@@ -605,6 +618,8 @@ fn only_a_command_that_reads_leaves_a_carried_check_unfenced() {
         "node scripts/test-launcher.mjs full",
         "node scripts/test-launcher.mjs summary a b",
         "node scripts/test-launcher.mjs summary run; rm README.md",
+        "sed -e '' -i -e s/a/b/ README.md",
+        "git hash-object -w README.md",
         "git checkout -- README.md",
         // Only the repository's own launcher, run from its root, counts.
         "node .tmp/my-test-launcher.mjs summary run",

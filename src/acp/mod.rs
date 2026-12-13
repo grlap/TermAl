@@ -133,6 +133,10 @@ pub(crate) use self::permission_summary::{
     MAX_ACP_APPROVAL_REFUSAL_CHARS, bounded_acp_approval_text, truncate_acp_approval_detail,
 };
 pub(crate) use self::prompt::{ACP_CANCEL_GRACE, set_acp_turn_active, wait_for_acp_turn_settle};
+#[cfg(test)]
+pub(crate) use self::prompt::{
+    hold_acp_prompt_reply_before_turn_end, register_acp_prompt_reply_done,
+};
 pub(crate) use self::requests::{acp_single_allow_once_option, find_acp_permission_option};
 pub(crate) use self::session_setup::ACP_SESSION_SETUP_TIMEOUT;
 pub(crate) use self::spawn::{

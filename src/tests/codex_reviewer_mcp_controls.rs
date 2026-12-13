@@ -344,6 +344,7 @@ fn codex_reviewer_mcp_starting_rechecks_and_exact_pagination_do_not_fail_early()
             params,
             timeout,
             response_tx,
+            ..
         } = next_command(&fixture)
         else {
             panic!("still starting must recheck rather than fail or start");

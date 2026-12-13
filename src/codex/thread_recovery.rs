@@ -21,6 +21,15 @@ use std::path::Path as FsPath;
 use std::sync::mpsc::Sender;
 use uuid::Uuid;
 
+/// The app-server's refusal to resume `thread_id` because it is archived.
+pub(crate) fn is_archived_codex_thread_refusal(
+    error: &CodexResponseError,
+    thread_id: &str,
+) -> bool {
+    matches!(error, CodexResponseError::JsonRpc(detail)
+        if detail.starts_with(&format!("session {thread_id} is archived")))
+}
+
 pub(crate) fn is_lost_codex_rollout_error(error: &CodexResponseError) -> bool {
     let CodexResponseError::JsonRpc(detail) = error else {
         return false;

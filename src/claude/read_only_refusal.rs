@@ -92,7 +92,7 @@ fn claude_read_only_bash_allowed_form(cwd: &str) -> String {
     format!(
         "Allowed: one read-only command per call through the Bash tool, run in {workspace} \
          as it is, or several read-only commands joined with `&&` or `|`, for example \
-         `git diff --cached --stat` or `git diff HEAD -- . | sha256sum`; read file content \
+         `git diff --cached --stat` or `git diff HEAD --stat | tail -n 1`; read file content \
          with the Read, Grep and Glob tools."
     )
 }
@@ -236,6 +236,8 @@ fn claude_bash_refusal_rule(command: &str, cwd: &str) -> String {
                         || CLAUDE_OPTION_CHECKED_BASH_COMMANDS.contains(&head.as_str())
                     {
                         format!("`{head}` is allowed, but one of its arguments is refused.")
+                    } else if CLAUDE_DIGEST_COMMANDS.contains(&head.as_str()) {
+                        claude_digest_refusal_rule(&head)
                     } else {
                         format!(
                             "`{head}` is not one of the read-only commands this delegation \
@@ -306,6 +308,8 @@ fn claude_git_refusal_rule(tokens: &[&str]) -> Option<String> {
              `--list` or `--show-current`; a branch name, or any option that changes a branch, \
              is refused."
             .to_owned()
+    } else if matches!(subcommand.as_str(), "patch-id" | "hash-object") {
+        claude_digest_refusal_rule(&format!("git {subcommand}"))
     } else if CLAUDE_READ_ONLY_GIT_SUBCOMMANDS.contains(&subcommand.as_str()) {
         format!(
             "`git {subcommand}` is allowed, but one of its options is refused (an output \
@@ -314,6 +318,29 @@ fn claude_git_refusal_rule(tokens: &[&str]) -> Option<String> {
     } else {
         format!("`git {subcommand}` is not one of the read-only commands this delegation may run.")
     })
+}
+
+/// Digest programs a refusal names as such. None is on the read-only list;
+/// naming the reason keeps a refused child from trying the next one.
+const CLAUDE_DIGEST_COMMANDS: &[&str] = &[
+    "b2sum",
+    "cksum",
+    "md5sum",
+    "sha1sum",
+    "sha224sum",
+    "sha256sum",
+    "sha384sum",
+    "sha512sum",
+    "shasum",
+    "sum",
+];
+
+/// Why a digest program is refused, and what identifies an input instead.
+fn claude_digest_refusal_rule(command: &str) -> String {
+    format!(
+        "`{command}` computes a digest, which this delegation may not run: an input is \
+         identified by the host's source_id, not by a digest computed here."
+    )
 }
 
 /// The git subcommands [`claude_git_tokens_are_read_only`] can allow, named in
@@ -328,7 +355,6 @@ pub(crate) const CLAUDE_READ_ONLY_GIT_SUBCOMMANDS: &[&str] = &[
     "rev-parse",
     "shortlog",
     "status",
-    "patch-id",
     "grep",
     "remote",
     "branch",

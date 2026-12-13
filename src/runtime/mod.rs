@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -88,6 +89,34 @@ pub(crate) enum CodexRuntimeCommand {
         request_id: String,
         params: Value,
     },
+    /// Internal: a resume that waited for another load of its thread to
+    /// settle. The writer decides again what that resume must send.
+    ContinueThreadSetup {
+        session_id: String,
+        request_id: String,
+        params: Value,
+    },
+    /// Internal: the archive that unloads a thread before a configuration
+    /// reload is over. The original setup slot still owns the prompt, unless
+    /// a stop took it; the thread is restored either way.
+    UnarchiveThreadForReload {
+        session_id: String,
+        request_id: String,
+        archive: CodexThreadArchiveOutcome,
+        resume_params: Value,
+        load: Arc<SharedCodexThreadLoad>,
+    },
+    /// Internal: the thread is restored after its reload; the writer sends
+    /// the resume that loads it with its configuration.
+    ResumeThreadAfterReload {
+        session_id: String,
+        request_id: String,
+        resume_params: Value,
+        load: Arc<SharedCodexThreadLoad>,
+    },
+    /// Internal: a reload that is over left `thread_id` announced archived.
+    /// The writer restores it unless another load of the thread has begun.
+    RestoreThreadAfterReload { thread_id: String },
     /// A definitive lost-rollout reply; the writer revalidates the setup and
     /// starts fresh without dropping the pending user prompt.
     RecoverLostThread {
@@ -115,6 +144,10 @@ pub(crate) enum CodexRuntimeCommand {
         timeout: Duration,
         // Preserve definitive server replies versus uncompleted local waits.
         response_tx: Sender<std::result::Result<Value, CodexResponseError>>,
+        /// Set by the caller when it stops waiting for the reply. The writer
+        /// drops a request that has not been written by then instead of
+        /// sending it after its failure was reported.
+        caller_gave_up: Arc<AtomicBool>,
     },
     JsonRpcResponse {
         response: CodexJsonRpcResponseCommand,
@@ -1058,9 +1091,112 @@ pub(crate) struct SharedCodexCompletedTurnCleanup {
     pub(crate) due_at: std::time::Instant,
 }
 
+/// What became of the archive that starts a thread reload.
+#[derive(Clone)]
+pub(crate) enum CodexThreadArchiveOutcome {
+    Archived,
+    /// The app-server answered that it did not archive the thread.
+    Refused(String),
+    /// No reply came in time, so the archive may still take effect.
+    Unanswered(String),
+}
+
+/// What the writer does with a request that needs its thread loaded.
+pub(crate) enum LoadedThreadRequest {
+    /// Send it now.
+    Send(CodexRuntimeCommand),
+    /// A load of the thread is in flight; the request waits for it.
+    Kept,
+    /// A restore left the thread out of memory and no load has begun.
+    ThreadNotLoaded(CodexRuntimeCommand),
+}
+
+/// The one load of a thread in flight on an app-server: a resume, the reload
+/// before one, or the restore after a reload that gave up. Dropping the last
+/// handle settles it: a thread it leaves announced archived is handed to the
+/// writer to restore, and then the setups that waited for it.
+pub(crate) struct SharedCodexThreadLoad {
+    sessions: SharedCodexSessionMap,
+    input_tx: Sender<CodexRuntimeCommand>,
+    thread_id: String,
+    /// Set when this load ends with the thread unarchived and in nobody's
+    /// memory: a restore, which the session's next prompt follows with a
+    /// load.
+    leaves_thread_unloaded: AtomicBool,
+}
+
+impl SharedCodexThreadLoad {
+    /// This load ends with its thread out of the app-server's memory. When it
+    /// settles, the thread is recorded as not loaded until a load of it
+    /// begins, and a request that needs a loaded thread is answered and not
+    /// sent while that holds.
+    pub(crate) fn note_thread_left_unloaded(&self) {
+        self.leaves_thread_unloaded.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for SharedCodexThreadLoad {
+    fn drop(&mut self) {
+        // Never panic here: this also runs while a waiter unwinds.
+        let (waiting, restore) = match self.sessions.thread_loads.lock() {
+            Ok(mut loads) => {
+                loads.taken_over.remove(&self.thread_id);
+                if self.leaves_thread_unloaded.load(Ordering::SeqCst) {
+                    // Recorded as the load ends, under one lock: a request
+                    // the writer takes from now on finds either this mark or
+                    // a newer load.
+                    loads.left_unloaded.insert(self.thread_id.clone());
+                }
+                (
+                    loads.in_flight.remove(&self.thread_id),
+                    loads.reloading.contains(&self.thread_id)
+                        && loads.announced_archived.contains(&self.thread_id),
+                )
+            }
+            Err(_) => (None, false),
+        };
+        if restore {
+            // Ahead of the waiting setups: a restored thread needs no reload.
+            let _ = self
+                .input_tx
+                .send(CodexRuntimeCommand::RestoreThreadAfterReload {
+                    thread_id: self.thread_id.clone(),
+                });
+        }
+        for setup in waiting.unwrap_or_default() {
+            // A closed channel means the writer is gone, and its setups with it.
+            let _ = self.input_tx.send(setup);
+        }
+    }
+}
+
 pub(crate) struct SharedCodexSessions {
     pub(crate) inner: Mutex<HashMap<String, SharedCodexSessionState>>,
     pub(crate) cleanup_tx: mpsc::Sender<SharedCodexCompletedTurnCleanup>,
+    /// What this app-server holds of its threads. It outlives a session's
+    /// detach, as a loaded thread does (codex/thread_reload.rs).
+    thread_loads: Mutex<SharedCodexThreadLoads>,
+}
+
+#[derive(Default)]
+struct SharedCodexThreadLoads {
+    /// The thread-scoped configuration each thread in the app-server's
+    /// memory was started or loaded with, by thread id; null for a thread
+    /// that got none of TermAl's (a fork).
+    configs: HashMap<String, Value>,
+    /// Threads a reload archived, or may have, until one is seen restored.
+    reloading: HashSet<String>,
+    /// Of those, the threads whose archive the app-server announced and
+    /// whose restore it has not. One restore is tried for each announcement.
+    announced_archived: HashSet<String>,
+    /// Threads with a load in flight, each with the setups waiting for it.
+    in_flight: HashMap<String, Vec<CodexRuntimeCommand>>,
+    /// Threads whose load in flight was overtaken by an archive or unarchive
+    /// asked for outside it. That load archives and restores nothing more.
+    taken_over: HashSet<String>,
+    /// Threads a restore left unarchived and out of the app-server's memory,
+    /// until a load of the thread begins.
+    left_unloaded: HashSet<String>,
 }
 
 pub(crate) type SharedCodexSessionsGuard<'a> =
@@ -1072,9 +1208,167 @@ impl SharedCodexSessions {
         let sessions = Arc::new(Self {
             inner: Mutex::new(HashMap::new()),
             cleanup_tx,
+            thread_loads: Mutex::new(SharedCodexThreadLoads::default()),
         });
         spawn_shared_codex_completed_turn_cleanup_worker(&sessions, cleanup_rx);
         sessions
+    }
+
+    fn thread_loads(&self) -> std::sync::MutexGuard<'_, SharedCodexThreadLoads> {
+        self.thread_loads
+            .lock()
+            .expect("shared Codex thread load mutex poisoned")
+    }
+
+    /// Records that this app-server has `thread_id` in memory with `config`.
+    pub(crate) fn note_thread_config(&self, thread_id: &str, config: Value) {
+        self.thread_loads()
+            .configs
+            .insert(thread_id.to_owned(), config);
+    }
+
+    /// The thread left this app-server's memory: it was archived, or lost.
+    pub(crate) fn forget_thread_config(&self, thread_id: &str) {
+        self.thread_loads().configs.remove(thread_id);
+    }
+
+    /// Whether a resume carrying `config` must reload `thread_id` first: the
+    /// app-server holds it with another configuration, or an earlier reload
+    /// may have left it archived. A thread it never loaded needs none.
+    pub(crate) fn thread_needs_reload(&self, thread_id: &str, config: &Value) -> bool {
+        let loads = self.thread_loads();
+        loads.reloading.contains(thread_id)
+            || loads
+                .configs
+                .get(thread_id)
+                .is_some_and(|held| held != config)
+    }
+
+    /// Starts a load of `thread_id`, of which one runs at a time: what a
+    /// resume must send depends on how the load before it ended. While
+    /// another is in flight, `waiting` is kept for the writer and `None` is
+    /// returned.
+    pub(crate) fn begin_thread_load(
+        sessions: &SharedCodexSessionMap,
+        input_tx: &Sender<CodexRuntimeCommand>,
+        thread_id: &str,
+        waiting: impl FnOnce() -> CodexRuntimeCommand,
+    ) -> Option<Arc<SharedCodexThreadLoad>> {
+        let mut loads = sessions.thread_loads();
+        if let Some(queue) = loads.in_flight.get_mut(thread_id) {
+            queue.push(waiting());
+            return None;
+        }
+        loads.left_unloaded.remove(thread_id);
+        loads.in_flight.insert(thread_id.to_owned(), Vec::new());
+        Some(Arc::new(SharedCodexThreadLoad {
+            sessions: sessions.clone(),
+            input_tx: input_tx.clone(),
+            thread_id: thread_id.to_owned(),
+            leaves_thread_unloaded: AtomicBool::new(false),
+        }))
+    }
+
+    /// Starts the restore of a thread a reload left announced archived, as
+    /// its one load. `None` when the thread is not marked, another load of it
+    /// is in flight (that load restores it, or hands it back when it
+    /// settles), or this announcement's restore was already tried.
+    pub(crate) fn begin_thread_restore(
+        sessions: &SharedCodexSessionMap,
+        input_tx: &Sender<CodexRuntimeCommand>,
+        thread_id: &str,
+    ) -> Option<Arc<SharedCodexThreadLoad>> {
+        let mut loads = sessions.thread_loads();
+        if loads.in_flight.contains_key(thread_id)
+            || !loads.reloading.contains(thread_id)
+            || !loads.announced_archived.remove(thread_id)
+        {
+            return None;
+        }
+        loads.left_unloaded.remove(thread_id);
+        loads.in_flight.insert(thread_id.to_owned(), Vec::new());
+        Some(Arc::new(SharedCodexThreadLoad {
+            sessions: sessions.clone(),
+            input_tx: input_tx.clone(),
+            thread_id: thread_id.to_owned(),
+            leaves_thread_unloaded: AtomicBool::new(false),
+        }))
+    }
+
+    /// Records the app-server's announcement that `thread_id` was archived
+    /// (`archived`) or restored. `None` when no reload marked the thread: the
+    /// announcement is then a change of the thread's state. Otherwise it is
+    /// a reload's doing, and the answer is whether the writer must restore
+    /// the thread now: it is archived and no load is in flight to do so.
+    pub(crate) fn note_reload_announcement(&self, thread_id: &str, archived: bool) -> Option<bool> {
+        let mut loads = self.thread_loads();
+        if !loads.reloading.contains(thread_id) {
+            return None;
+        }
+        let in_flight = loads.in_flight.contains_key(thread_id);
+        if archived {
+            loads.announced_archived.insert(thread_id.to_owned());
+            return Some(!in_flight);
+        }
+        loads.announced_archived.remove(thread_id);
+        if !in_flight {
+            // The reload that marked the thread is over, and it is restored.
+            loads.reloading.remove(thread_id);
+        }
+        Some(false)
+    }
+
+    /// An archive or unarchive of `thread_id` was asked for outside a reload.
+    /// From here the thread's announcements are that request's: no mark of a
+    /// reload decides what they mean, and a load of the thread still in
+    /// flight (a stopped reload, a restore) sends no further archive step.
+    pub(crate) fn take_thread_over_from_reload(&self, thread_id: &str) {
+        let mut loads = self.thread_loads();
+        loads.reloading.remove(thread_id);
+        loads.announced_archived.remove(thread_id);
+        if loads.in_flight.contains_key(thread_id) {
+            loads.taken_over.insert(thread_id.to_owned());
+        }
+    }
+
+    /// Decides what becomes of `command`, which needs `thread_id` in the
+    /// app-server's memory. While a load of the thread is in flight it is
+    /// kept and handed back to the writer when that load settles, after the
+    /// setups already waiting. With no load in flight it comes back at once,
+    /// marked when a restore left the thread out of memory and nothing has
+    /// begun to load it since.
+    pub(crate) fn admit_request_for_loaded_thread(
+        &self,
+        thread_id: &str,
+        command: CodexRuntimeCommand,
+    ) -> LoadedThreadRequest {
+        let mut loads = self.thread_loads();
+        if let Some(waiting) = loads.in_flight.get_mut(thread_id) {
+            waiting.push(command);
+            LoadedThreadRequest::Kept
+        } else if loads.left_unloaded.contains(thread_id) {
+            LoadedThreadRequest::ThreadNotLoaded(command)
+        } else {
+            LoadedThreadRequest::Send(command)
+        }
+    }
+
+    /// Whether the load of `thread_id` in flight was overtaken by an archive
+    /// or unarchive asked for outside it.
+    pub(crate) fn thread_taken_over(&self, thread_id: &str) -> bool {
+        self.thread_loads().taken_over.contains(thread_id)
+    }
+
+    /// A reload is about to archive `thread_id`.
+    pub(crate) fn begin_thread_reload(&self, thread_id: &str) {
+        self.thread_loads().reloading.insert(thread_id.to_owned());
+    }
+
+    /// `thread_id` is known not to be archived by a reload any more.
+    pub(crate) fn end_thread_reload(&self, thread_id: &str) {
+        let mut loads = self.thread_loads();
+        loads.reloading.remove(thread_id);
+        loads.announced_archived.remove(thread_id);
     }
 
     pub(crate) fn lock(&self) -> std::sync::LockResult<SharedCodexSessionsGuard<'_>> {

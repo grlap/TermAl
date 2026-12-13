@@ -444,6 +444,7 @@ impl CodexDelegationReleaseTicket {
                             params: json!({"threadId":thread_id}),
                             timeout: CODEX_CHILD_ARCHIVE_RPC_TIMEOUT,
                             response_tx,
+                            caller_gave_up: Default::default(),
                         })
                         .map_err(|error| {
                             ApiError::internal(format!(

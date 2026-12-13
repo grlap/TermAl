@@ -66,6 +66,16 @@ fn assert_refusal_shape(refusal: &str, context: &str) {
     assert!(refusal.contains(" Allowed: "), "{context}: {refusal}");
 }
 
+/// The example commands a shell refusal offers: what it writes between
+/// backticks after "for example", up to the end of that clause.
+fn offered_commands(refusal: &str) -> Vec<&str> {
+    let (_, examples) = refusal
+        .split_once("for example ")
+        .unwrap_or_else(|| panic!("{refusal}"));
+    let clause = examples.split(';').next().unwrap();
+    clause.split('`').skip(1).step_by(2).collect()
+}
+
 #[test]
 fn a_refused_bash_request_names_the_rule_it_broke_and_the_allowed_form() {
     for (command, rule) in [
@@ -102,6 +112,17 @@ fn a_refused_bash_request_names_the_rule_it_broke_and_the_allowed_form() {
             "git push",
             "`git push` is not one of the read-only commands",
         ),
+        // A digest program: the refusal says why, so the next one is not tried.
+        ("git diff HEAD | sha256sum", "`sha256sum` computes a digest"),
+        ("md5sum Cargo.toml", "`md5sum` computes a digest"),
+        (
+            "git diff HEAD | git patch-id --stable",
+            "`git patch-id` computes a digest",
+        ),
+        (
+            "git hash-object Cargo.toml",
+            "`git hash-object` computes a digest",
+        ),
     ] {
         let refusal = bash_refusal(command);
         assert_refusal_shape(&refusal, command);
@@ -119,8 +140,8 @@ fn a_refused_bash_request_names_the_rule_it_broke_and_the_allowed_form() {
 
 // `cmp` compares two files and writes only to stdout, so a read-only child can
 // check that two files are identical without hashing them. Redirection and
-// chaining stay refused around it, and `git hash-object` stays refused: it runs
-// gitattributes clean filters.
+// chaining stay refused around it, and `git hash-object` stays refused: it
+// computes a digest, and it runs gitattributes clean filters.
 #[test]
 fn a_read_only_delegation_may_compare_two_files_with_cmp() {
     for command in [
@@ -142,11 +163,14 @@ fn a_read_only_delegation_may_compare_two_files_with_cmp() {
         ("cmp a b > f", "redirection"),
         ("cmp a b >> f", "redirection"),
         ("cmp a b; touch f", "`;` and line breaks"),
-        ("git hash-object a", "`git hash-object` is not one"),
-        ("git hash-object -w a", "`git hash-object` is not one"),
+        ("git hash-object a", "`git hash-object` computes a digest"),
+        (
+            "git hash-object -w a",
+            "`git hash-object` computes a digest",
+        ),
         (
             "git diff | git hash-object --stdin",
-            "`git hash-object` is not one",
+            "`git hash-object` computes a digest",
         ),
     ] {
         let refusal = bash_refusal(command);
@@ -236,7 +260,6 @@ fn the_refusals_command_lists_match_what_the_checker_allows() {
         ("rev-parse", "git rev-parse HEAD"),
         ("shortlog", "git shortlog -s"),
         ("status", "git status --short"),
-        ("patch-id", "git patch-id"),
         ("grep", "git grep -n refusal"),
         ("remote", "git remote -v"),
         ("branch", "git branch --show-current"),
@@ -396,10 +419,10 @@ fn a_refused_tool_request_names_the_rule_for_that_tool() {
 }
 
 // The gate is shared by reviewers and acceptance evaluators, so its refusal
-// must not call an evaluator a reviewer, and the command forms an evaluator
-// needs to check a freeze fingerprint must pass it.
+// must not call an evaluator a reviewer, and the command forms its refusal
+// offers an evaluator for inspecting the workspace must pass it.
 #[test]
-fn an_evaluator_child_is_refused_as_a_delegation_and_may_check_a_fingerprint() {
+fn an_evaluator_child_is_refused_as_a_delegation_and_may_run_the_offered_forms() {
     let (state, _runtime_rx) =
         test_app_state_with_delegation_codex_runtime("evaluator-refusal-rules");
     let (project_id, root) = tracker_project(&state, "evaluator-refusal-rules-project");
@@ -433,12 +456,32 @@ fn an_evaluator_child_is_refused_as_a_delegation_and_may_check_a_fingerprint() {
         let refusal =
             read_only_answer(tool, input.clone(), approval_mode, is_child, &cwd).expect_err(tool);
         assert_refusal_shape(&refusal, &format!("{tool} {input}"));
+        if tool == "mcp__engram__show" {
+            continue;
+        }
+        // What the refusal itself offers is allowed as written. The gate
+        // allows no digest program, so none of it computes one.
+        let offered = offered_commands(&refusal);
+        assert!(!offered.is_empty(), "{refusal}");
+        for command in offered {
+            assert_eq!(
+                read_only_answer(
+                    "Bash",
+                    json!({ "command": command }),
+                    approval_mode,
+                    is_child,
+                    &cwd
+                ),
+                Ok(()),
+                "{command}"
+            );
+        }
     }
 
     for command in [
         "git diff --cached --stat",
         "git diff HEAD --stat",
-        "git diff HEAD -- . | sha256sum",
+        "git diff HEAD --stat | tail -n 1",
         "git status --short && git log -1 --oneline",
     ] {
         assert_eq!(

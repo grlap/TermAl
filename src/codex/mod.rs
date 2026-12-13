@@ -66,6 +66,8 @@
 //   failure on resume.
 // - engram_bootstrap: a new thread's Engram instructions and the config
 //   read before `thread/start`.
+// - thread_reload: unloading a thread the app-server still holds before a
+//   resume that carries new thread-scoped configuration.
 // - home: setting up TermAl's Codex home; formatting the runtime's stderr
 //   lines.
 // - bin: finding the Codex executable; the display strings of a web
@@ -128,6 +130,7 @@ mod terminal_ownership;
 mod text_stream;
 mod thread_actions;
 mod thread_recovery;
+mod thread_reload;
 mod thread_routing;
 mod thread_setup;
 mod token_usage;
@@ -207,6 +210,7 @@ pub(crate) use self::thread_routing::{
 };
 pub(crate) use self::thread_setup::{
     CodexThreadSetupRequest, SHARED_CODEX_THREAD_SETUP_TIMEOUT, finish_shared_codex_thread_setup,
+    finish_shared_codex_thread_setup_or_return_load, handle_shared_codex_continue_thread_setup,
     start_shared_codex_thread_setup_request,
 };
 pub(crate) use self::token_usage::{CodexTokenUsageDiagnostics, get_codex_token_usage_diagnostics};
@@ -224,6 +228,6 @@ pub(crate) use self::{
     app_requests::*, bin::*, delegation_release::*, discovery::*, engram_bootstrap::*, events::*,
     failures::*, home::*, mcp::*, prompt::*, responses::*, reviewer_mcp::*,
     reviewer_mcp_lifecycle::*, rpc::*, setup_slot::*, spawn::*, start_turn::*, stdin_watchdog::*,
-    submissions::*, terminal_ownership::*, text_stream::*, thread_recovery::*, thread_routing::*,
-    token_usage::*, turn_cleanup::*, turn_started::*,
+    submissions::*, terminal_ownership::*, text_stream::*, thread_recovery::*, thread_reload::*,
+    thread_routing::*, token_usage::*, turn_cleanup::*, turn_started::*,
 };

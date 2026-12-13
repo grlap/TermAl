@@ -1641,6 +1641,22 @@ fn claude_read_only_auto_approve_allows_review_code_bash_shapes() {
         "sed -n 1,120p src/claude.rs",
         "sed -e 's/window/door/' src/main.rs",
         "sed -e 's/^/word /' src/main.rs",
+        "sed -n -e 1p -e 2p src/main.rs",
+        "sed --quiet --expression=1p src/main.rs",
+        "sed --regexp-extended --expression 's/a+/b/' src/main.rs",
+        "sed -n 1p -- -odd-name.rs",
+        "sed -nE 's/a+/b/p' src/main.rs",
+        "sed -ne 1p src/main.rs",
+        "sed -nEe 's/a+/b/p' src/main.rs",
+        "sed -ne1p src/main.rs",
+        "sed -bn 1p src/main.rs",
+        "sed --binary -n 1p src/main.rs",
+        "sed --zero-terminated -n 1p src/main.rs",
+        "sed --debug 1p src/main.rs",
+        // An empty script is dropped from the line as it is read; the
+        // expression option after it is still read and checked.
+        "sed -e '' -e 1p src/main.rs",
+        "sed --expression '' --expression=1p src/main.rs",
         "grep -n 'a & b' docs/bugs.md",
         "cat docs/bugs.md | tail -40",
         "wc -l src/claude.rs",
@@ -1680,8 +1696,9 @@ fn claude_read_only_auto_approve_allows_review_code_bash_shapes() {
 //     though a `cd` into the reviewer's OWN working directory is a no-op — byte-for-byte
 //     identical to running the git command with no `cd`. Reviewers `cd` into the target
 //     repo first, so this silently killed their entire git surface -> INCONCLUSIVE.
-//   * hashers (`sha256sum`, `md5sum`, `cksum`, `git patch-id`) were absent from the
-//     read-only allow-lists, so diff-fingerprinting was blocked.
+// Digest programs (`sha256sum`, `md5sum`, `cksum`, `git patch-id`) stay refused: an
+// input is identified by the `source_id` the host supplies, never by a digest a child
+// computes.
 // The security boundary is exact-cwd-only: a `cd` into a *different* repo, or into a
 // subdir (which may carry a nested `.git`), still fails closed because that genuinely
 // retargets git the way `-C` / `--git-dir` do — AND that detection is tokenized, so a
@@ -1815,7 +1832,7 @@ fn claude_read_only_auto_approve_denies_unsafe_for_loop_shapes() {
 }
 
 #[test]
-fn read_only_git_content_checker_allows_reviewer_git_and_hashers() {
+fn read_only_git_content_checker_allows_reviewer_git_and_refuses_digest_programs() {
     // The reviewer child's own working directory, pre-normalized exactly as the runtime
     // does before handing it to the classifier.
     let cwd = normalize_local_user_facing_path("C:/github/Personal/TermAl");
@@ -1827,16 +1844,10 @@ fn read_only_git_content_checker_allows_reviewer_git_and_hashers() {
         "git --no-pager diff --binary --no-ext-diff --no-textconv --no-color | cat",
         "git diff | wc -c",
         "git diff | cat",
-        // Hashers as pipe targets — diff fingerprinting.
-        "git --no-pager diff --binary --no-ext-diff --no-textconv --no-color | sha256sum",
-        "git diff | md5sum",
-        "git diff | cksum",
-        "git --no-pager diff --no-ext-diff --no-textconv --no-color | git patch-id --stable",
         // `cd` into the reviewer's OWN cwd is a no-op; git content stays read-only.
         "cd \"C:/github/Personal/TermAl\" && git rev-parse HEAD",
         "cd \"C:/github/Personal/TermAl\" && git --no-pager diff --no-ext-diff --no-textconv --no-color | wc -c",
         "cd \"C:/github/Personal/TermAl\" && git diff | cat",
-        "cd \"C:/github/Personal/TermAl\" && git diff | sha256sum",
         // Tokenized detection routes even a quoted `git` through the cd-guard; into the
         // OWN cwd it still passes, so the guard must not over-deny same-cwd quoting.
         "cd \"C:/github/Personal/TermAl\" && 'git' status",
@@ -1854,6 +1865,15 @@ fn read_only_git_content_checker_allows_reviewer_git_and_hashers() {
     }
 
     let denied = [
+        // Digest programs as pipe targets or on a file: diff fingerprinting is refused.
+        "git --no-pager diff --binary --no-ext-diff --no-textconv --no-color | sha256sum",
+        "git diff | md5sum",
+        "git diff | cksum",
+        "git diff | sha1sum",
+        "git diff | sha512sum",
+        "sha256sum Cargo.toml",
+        "git --no-pager diff --no-ext-diff --no-textconv --no-color | git patch-id --stable",
+        "cd \"C:/github/Personal/TermAl\" && git diff | sha256sum",
         // A subdir may carry a nested `.git`, so cd into it still retargets git.
         "cd \"C:/github/Personal/TermAl/ui\" && git diff",
         // A different repo entirely.
@@ -2187,6 +2207,28 @@ fn claude_read_only_auto_approve_denies_mutating_git_find_and_sed_shapes() {
         "sed -e 's/a/b/w out.txt' src/main.rs",
         "sed -e 'W out.txt' src/main.rs",
         "sed -e 'e date' src/main.rs",
+        // A script, a script file or an in-place edit must not ride in on an
+        // option spelling the check does not read: the long form, an
+        // abbreviation of it, or a cluster of short options.
+        "sed --expression='1e date' src/main.rs",
+        "sed --expression '1e date' src/main.rs",
+        "sed --expr='1e date' src/main.rs",
+        "sed -n -e p -ne '1e date' src/main.rs",
+        "sed -ne '1e date' src/main.rs",
+        "sed --in-pl s/a/b/ src/main.rs",
+        "sed --fil=script.sed src/main.rs",
+        "sed --line-length=5 1p src/main.rs",
+        "sed -e",
+        "sed -e '' -e '1w out.txt' src/main.rs",
+        // An empty script is dropped from the line as it is read here, so the
+        // option after it must not be taken for the script and skipped.
+        "sed -e '' -i -e s/a/b/ src/main.rs",
+        "sed --expression '' --in-place -e s/a/b/ src/main.rs",
+        "sed -e \"\" -f script.sed src/main.rs",
+        "sed -ni 1p src/main.rs",
+        "sed -ne '' -i s/a/b/ src/main.rs",
+        "sed -nie 1p src/main.rs",
+        "sed -ne'1w out.txt' src/main.rs",
         "git diff --output=out.patch",
         "git log --output out.log",
         "git show --output=out.patch HEAD",
