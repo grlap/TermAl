@@ -11,7 +11,6 @@ use crate::persist::{PersistedSessionRecord, validate_remote_proxy_identity};
 use crate::wire::Message;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
 pub(crate) struct SerializedPersistedMessage {
@@ -53,10 +52,10 @@ pub(crate) struct SerializedPersistedSession {
     pub(crate) snapshot: MessageSequence,
     pub(crate) prompt_history_value_json: Option<String>,
     pub(crate) value_json: String,
-    // The passive checkpoint mirror inside `value_json`, as a reader of the
-    // stored row decodes it. Lets the write cut check a row it has just
-    // written without reading it back.
-    pub(crate) checkpoint_mirror: Option<Value>,
+    // The stored text of the passive checkpoint mirror inside `value_json`,
+    // when the startup guard would read one out of the row. Lets the write
+    // cut check a row it has just written without reading it back.
+    pub(crate) checkpoint_mirror: Option<String>,
     pub(crate) messages: Vec<SerializedPersistedMessage>,
 }
 
@@ -130,17 +129,28 @@ pub(super) fn serialize_persisted_session_since(
     metadata.session.messages_loaded = total_message_count == 0;
     metadata.message_start_index = 0;
 
-    let value_json = serde_json::to_string(&metadata)
-        .context("failed to serialize persisted session metadata")?;
-    // Taken through its stored text, not copied: the ledger comparison is over
-    // what the row decodes to, and a number need not decode to the value that
-    // wrote it. Only the mirror is decoded, never the row.
-    let checkpoint_mirror = metadata
+    let mirror = metadata
         .historical_control
         .get("engramCheckpointOperation")
-        .filter(|mirror| !mirror.is_null())
-        .and_then(|mirror| serde_json::to_vec(mirror).ok())
-        .and_then(|stored| serde_json::from_slice::<Value>(&stored).ok());
+        .filter(|mirror| !mirror.is_null());
+    // Only a row with a mirror is measured, and while it is written: no
+    // second pass is made over a row for it.
+    let (value_json, nesting) = match mirror {
+        Some(_) => persisted_json_with_nesting(&metadata),
+        None => serde_json::to_string(&metadata)
+            .map(|json| (json, 0))
+            .map_err(Into::into),
+    }
+    .context("failed to serialize persisted session metadata")?;
+    // Kept as its stored text, not copied: the write cut decodes it as the
+    // startup guard decodes the mirror it extracts from the row, so the
+    // ledger comparison is over what the row decodes to, and a number need
+    // not decode to the value that wrote it. SQLite extracts nothing from a
+    // row it does not read as JSON, so none is kept for a row nested past
+    // what it reads.
+    let checkpoint_mirror = mirror
+        .filter(|_| nesting <= SQLITE_JSON_NESTING)
+        .and_then(|mirror| serde_json::to_string(mirror).ok());
     let messages = record
         .session
         .messages
@@ -195,6 +205,75 @@ pub(super) fn serialize_persisted_session_since(
         checkpoint_mirror,
         messages,
     })
+}
+
+/// How many arrays and objects SQLite reads inside one another as JSON: it
+/// calls a document that opens one more malformed, and extracts nothing from
+/// it.
+pub(crate) const SQLITE_JSON_NESTING: usize = 1000;
+
+/// `value` as the JSON text `serde_json::to_string` gives, and how many
+/// arrays and objects that text opens inside one another at its deepest.
+/// Counted as the text is written.
+pub(crate) fn persisted_json_with_nesting<T: Serialize>(value: &T) -> Result<(String, usize)> {
+    let mut deepest = 0;
+    let mut json = Vec::new();
+    value.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut json,
+        NestingFormatter {
+            depth: 0,
+            deepest: &mut deepest,
+        },
+    ))?;
+    // SAFETY: `serde_json` writes only UTF-8, which `serde_json::to_string`
+    // relies on in the same way, and the formatter adds ASCII brackets.
+    Ok((unsafe { String::from_utf8_unchecked(json) }, deepest))
+}
+
+/// Writes compact JSON, as the default formatter does, and notes the deepest
+/// nesting it opens.
+struct NestingFormatter<'a> {
+    depth: usize,
+    deepest: &'a mut usize,
+}
+
+impl NestingFormatter<'_> {
+    fn open<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        bracket: &[u8],
+    ) -> std::io::Result<()> {
+        self.depth += 1;
+        *self.deepest = (*self.deepest).max(self.depth);
+        writer.write_all(bracket)
+    }
+
+    fn close<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        bracket: &[u8],
+    ) -> std::io::Result<()> {
+        self.depth -= 1;
+        writer.write_all(bracket)
+    }
+}
+
+impl serde_json::ser::Formatter for NestingFormatter<'_> {
+    fn begin_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.open(writer, b"[")
+    }
+
+    fn end_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.close(writer, b"]")
+    }
+
+    fn begin_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.open(writer, b"{")
+    }
+
+    fn end_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
+        self.close(writer, b"}")
+    }
 }
 
 pub(super) fn serialize_persisted_sessions_with_isolation(

@@ -304,7 +304,7 @@ pub(crate) fn handle_acp_prompt_command(
 #[cfg(test)]
 #[derive(Default)]
 struct TestAcpPromptReplyHooks {
-    done: Option<(u64, mpsc::Sender<()>)>,
+    done: Option<(u64, mpsc::Sender<TestAcpPromptReplyFinished>)>,
     park: Option<(u64, TestAcpPromptReplyPark)>,
 }
 
@@ -339,16 +339,24 @@ fn take_test_acp_prompt_reply_hooks(turn_lifecycle: &AcpTurnLifecycle) -> TestAc
         .unwrap_or_default()
 }
 
+/// Test-only: the reply thread's own word that it has done everything it
+/// will do, the end of the turn included. Only that thread's exit makes one,
+/// so a test helper that hands one back cannot have gone on from the
+/// in-flight flag alone.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct TestAcpPromptReplyFinished(());
+
 /// Test-only: held by the reply thread. Its drop tells the test that
 /// registered for it that the thread has done everything it will do.
 #[cfg(test)]
-struct TestAcpPromptReplyDone(Option<mpsc::Sender<()>>);
+struct TestAcpPromptReplyDone(Option<mpsc::Sender<TestAcpPromptReplyFinished>>);
 
 #[cfg(test)]
 impl Drop for TestAcpPromptReplyDone {
     fn drop(&mut self) {
         if let Some(done) = self.0.take() {
-            let _ = done.send(());
+            let _ = done.send(TestAcpPromptReplyFinished(()));
         }
     }
 }
@@ -397,13 +405,13 @@ impl TestAcpPromptReplyPark {
 pub(crate) struct TestAcpPromptReplyDoneWait {
     key: usize,
     registration: u64,
-    finished: mpsc::Receiver<()>,
+    finished: mpsc::Receiver<TestAcpPromptReplyFinished>,
 }
 
 #[cfg(test)]
 impl TestAcpPromptReplyDoneWait {
     /// Hears once, when the reply thread has finished.
-    pub(crate) fn finished(&self) -> &mpsc::Receiver<()> {
+    pub(crate) fn finished(&self) -> &mpsc::Receiver<TestAcpPromptReplyFinished> {
         &self.finished
     }
 }

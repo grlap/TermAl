@@ -36,7 +36,7 @@ use crate::state::StateInner;
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -104,6 +104,12 @@ pub(super) fn validate_sqlite_obligation_metadata(connection: &rusqlite::Connect
 // ledger field. A warm unchanged field shares the index; changed units rebuild
 // it once. This adds no session inventory scan to the writer.
 pub(crate) type PersistCheckpointMirrorIndex = BTreeMap<String, (String, String)>;
+
+// A mirror from its stored text, refused as the startup guard refuses one
+// it cannot decode.
+fn decode_sqlite_checkpoint_mirror(stored: &str) -> Result<Value> {
+    serde_json::from_str(stored).map_err(reject_invalid_persisted_state_metadata_shape)
+}
 
 #[cfg(test)]
 thread_local! {
@@ -197,27 +203,39 @@ pub(crate) fn checkpoint_write_cut_index(
 // Deferred and quarantined owners are included by the ledger diff. A rejected
 // cut leaves source stamps/watermark unadopted for a fresh collector retry.
 //
-// A row whose savepoint committed in this transaction holds exactly what was
-// serialized for it, so its mirror is checked from memory. Every other owner
-// is read back: a rolled-back row keeps its earlier image, and a ledger owner
-// outside the batch was never serialized here. An id serialized more than
-// once is read back too, since only the store knows which write it holds.
+// A session whose every write in this transaction committed holds exactly
+// the last row serialized for it, so its mirror is checked from memory.
+// `committed_session_ids` names a session once for each of its writes whose
+// savepoint committed. Every other owner is read back: a session with a
+// rolled-back write keeps an earlier image, and a ledger owner outside the
+// batch was never serialized here.
+//
+// By either route the mirror judged is the one the startup guard
+// (`validate_sqlite_checkpoint_mirrors`) finds in the row, decoded from its
+// stored text, so a cut that passes leaves a store that opens.
 pub(crate) fn validate_sqlite_checkpoint_write_cut(
     connection: &rusqlite::Connection,
     metadata: &PersistMetadataUnitCache,
     sessions: &[SerializedPersistedSession],
-    committed_session_ids: &HashSet<&str>,
+    committed_session_ids: &[&str],
 ) -> Result<()> {
     let index = metadata
         .checkpoint_index
         .as_ref()
         .ok_or_else(|| anyhow!("missing mandatory Engram session obligation ledger"))?;
-    let mut written = HashMap::<&str, Option<&SerializedPersistedSession>>::new();
+    // Each serialized session's last row, and how many of its writes are
+    // still to be matched by a committed one.
+    let mut written = HashMap::<&str, (&SerializedPersistedSession, usize)>::new();
     for session in sessions {
-        written
-            .entry(session.session_id.as_str())
-            .and_modify(|row| *row = None)
-            .or_insert(Some(session));
+        let writes = written
+            .get(session.session_id.as_str())
+            .map_or(0, |(_, writes)| *writes);
+        written.insert(session.session_id.as_str(), (session, writes + 1));
+    }
+    for session_id in committed_session_ids {
+        if let Some((_, uncommitted)) = written.get_mut(session_id) {
+            *uncommitted = uncommitted.saturating_sub(1);
+        }
     }
     let mut owners = metadata.changed_checkpoint_owners.clone();
     owners.extend(sessions.iter().map(|session| session.session_id.clone()));
@@ -225,12 +243,13 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
     for owner in owners {
         let committed = written
             .get(owner.as_str())
-            .copied()
-            .flatten()
-            .filter(|_| committed_session_ids.contains(owner.as_str()));
-        let stored;
+            .filter(|(_, uncommitted)| *uncommitted == 0)
+            .map(|(row, _)| *row);
         let mirror = if let Some(row) = committed {
-            row.checkpoint_mirror.as_ref()
+            row.checkpoint_mirror
+                .as_deref()
+                .map(decode_sqlite_checkpoint_mirror)
+                .transpose()?
         } else {
             #[cfg(test)]
             TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| {
@@ -239,13 +258,33 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
             });
             let encoded: Option<String> =
                 statement.query_row([&owner], |row| row.get(0)).optional()?;
-            // Missing rows can retain independent teardown duties; invalid
-            // rows are quarantined by the existing startup reader.
-            stored = encoded.and_then(|encoded| serde_json::from_str::<Value>(&encoded).ok());
-            stored
-                .as_ref()
-                .and_then(|raw| raw.get("engramCheckpointOperation"))
-                .filter(|value| !value.is_null())
+            // Missing rows can retain independent teardown duties.
+            match encoded.map(|encoded| serde_json::from_str::<Value>(&encoded)) {
+                None => None,
+                Some(Ok(mut row)) => row
+                    .get_mut("engramCheckpointOperation")
+                    .map(Value::take)
+                    .filter(|mirror| !mirror.is_null()),
+                // The startup reader quarantines a row it cannot decode
+                // whole, but the startup guard still finds the row's mirror
+                // and refuses the store over it. Take the mirror from the
+                // rows that guard reads, as the JSON text stored: `->` keeps
+                // a mirror that is a string a string, as decoding the row
+                // would.
+                Some(Err(_)) => connection
+                    .query_row(
+                        "SELECT value_json -> '$.engramCheckpointOperation' FROM sessions
+                         WHERE id=?1 AND json_valid(value_json)
+                           AND json_type(value_json, '$.engramCheckpointOperation') IS NOT NULL
+                           AND json_type(value_json, '$.engramCheckpointOperation') != 'null'",
+                        [&owner],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .as_deref()
+                    .map(decode_sqlite_checkpoint_mirror)
+                    .transpose()?,
+            }
         };
         let Some(mirror) = mirror else {
             continue;
@@ -253,7 +292,7 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
         let operation: EngramCheckpointOperation = serde_json::from_value(mirror.clone())
             .map_err(reject_invalid_persisted_state_metadata_shape)?;
         if operation.protection.local_session_id != owner
-            || serde_json::to_value(&operation)? != *mirror
+            || serde_json::to_value(&operation)? != mirror
         {
             bail!("existing checkpoint mirror lacks its exact metadata protection");
         }
@@ -261,7 +300,7 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
         // a relational race the next coherent collection repairs, typed so
         // its fences wait for that retry (`PersistCheckpointMirrorLedgerMismatch`).
         if index.get(&operation.original.id)
-            != Some(&(owner, sha256_hex(&serde_json::to_vec(mirror)?)))
+            != Some(&(owner, sha256_hex(&serde_json::to_vec(&mirror)?)))
         {
             return Err(PersistCheckpointMirrorLedgerMismatch.into());
         }

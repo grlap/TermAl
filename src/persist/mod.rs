@@ -1842,7 +1842,7 @@ fn persist_state_parts_via_connection(
         remove_missing_persisted_sessions(&tx, &retained_session_ids, quarantined_session_ids)
             .with_context(|| format!("failed to replace sessions in `{}`", path.display()))?;
     }
-    let mut committed_session_ids = HashSet::new();
+    let mut committed_session_ids = Vec::new();
     for session in &serialized_sessions {
         let rejected =
             write_serialized_persisted_session_isolated(&tx, session).with_context(|| {
@@ -1851,7 +1851,7 @@ fn persist_state_parts_via_connection(
         if let Some(rejected) = rejected {
             rejected_sessions.push(rejected);
         } else {
-            committed_session_ids.insert(session.session_id.as_str());
+            committed_session_ids.push(session.session_id.as_str());
         }
     }
     if replace_delegations {
@@ -2323,7 +2323,10 @@ fn persist_delta_via_cache_inner(
                 &tx,
                 &committed_metadata,
                 &serialized_sessions,
-                &persisted_session_ids.iter().map(String::as_str).collect(),
+                &persisted_session_ids
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
             )
             .context("refusing incoherent checkpoint persistence cut")?;
             Ok((tx, committed_metadata))

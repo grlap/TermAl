@@ -1010,6 +1010,44 @@ struct GeminiConfigFixture {
     runtime: Arc<Mutex<AcpRuntimeState>>,
 }
 
+/// A prompt that has been written; its reply thread may still be running.
+/// That thread clears the in-flight flag before it ends the turn, and ending
+/// the turn changes the state. So the prompt is over when the thread says it
+/// has finished, not when the flag is clear. Only the thread's exit makes
+/// that word, and both answers below hand it on: neither can be given from
+/// the flag.
+struct GeminiPromptInFlight<'a> {
+    lifecycle: &'a AcpTurnLifecycle,
+    reply_done: crate::acp::TestAcpPromptReplyDoneWait,
+}
+
+impl GeminiPromptInFlight<'_> {
+    /// The reply thread's word that the prompt is over, if it has given it.
+    /// Does not wait. The thread gives its word once, so this takes the
+    /// prompt: it hands back the word, or the prompt still in flight.
+    fn try_finish(self) -> Result<crate::acp::TestAcpPromptReplyFinished, Self> {
+        match self.reply_done.finished().try_recv() {
+            Ok(finished) => Ok(finished),
+            Err(mpsc::TryRecvError::Empty) => Err(self),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                panic!("the prompt reply thread ended without giving its word")
+            }
+        }
+    }
+
+    /// Waits for the reply thread's word that the prompt is over.
+    fn finish(self) -> crate::acp::TestAcpPromptReplyFinished {
+        assert!(wait_for_acp_turn_settle(
+            self.lifecycle,
+            crate::TEST_PHASE_DEADLOCK_GUARD,
+        ));
+        phase_sync::receive(
+            self.reply_done.finished(),
+            "the prompt reply thread finished",
+        )
+    }
+}
+
 impl GeminiConfigFixture {
     fn new(default_effort: &str) -> Self {
         Self::with_model(default_effort, "gemini-pro")
@@ -1166,11 +1204,15 @@ impl GeminiConfigFixture {
         )
     }
 
-    /// Runs one prompt to its end. The reply thread clears the in-flight
-    /// flag before it ends the turn, and ending the turn changes the state,
-    /// so this waits for the thread itself: what the caller does next must
-    /// not run beside that change.
-    fn prompt(&self, model: &str, on_request: impl FnMut(&Value)) -> Result<()> {
+    /// Writes one prompt and returns once it is written; the agent has
+    /// answered it by then only when `on_request` replies as it is called.
+    /// Its reply thread may still be running: the prompt is over only when
+    /// [`GeminiPromptInFlight`] says so.
+    fn start_prompt(
+        &self,
+        model: &str,
+        on_request: impl FnMut(&Value),
+    ) -> Result<GeminiPromptInFlight<'_>> {
         let mut command = self.command(model);
         command.resume_session_id = self.durable_id();
         let reply_done = crate::acp::register_acp_prompt_reply_done(&self.handle.turn_lifecycle);
@@ -1189,33 +1231,29 @@ impl GeminiConfigFixture {
             AcpAgent::Gemini,
             command,
         )?;
-        assert!(wait_for_acp_turn_settle(
-            &self.handle.turn_lifecycle,
-            crate::TEST_PHASE_DEADLOCK_GUARD,
-        ));
-        phase_sync::receive(reply_done.finished(), "the prompt reply thread finished");
-        Ok(())
+        Ok(GeminiPromptInFlight {
+            lifecycle: &self.handle.turn_lifecycle,
+            reply_done,
+        })
     }
 
-    fn prompt_until_settled(&self, model: &str, on_request: impl FnMut(&Value)) -> Result<()> {
-        let mut command = self.command(model);
-        command.resume_session_id = self.durable_id();
-        let reply_done = crate::acp::register_acp_prompt_reply_done(&self.handle.turn_lifecycle);
-        handle_acp_prompt_command(
-            &mut GeminiConfigWriter {
-                frame: Vec::new(),
-                on_request,
-            },
-            &self.pending,
-            &self.state,
-            &self.session_id,
-            &self.runtime,
-            &self.handle.turn_lifecycle,
-            &RuntimeToken::Acp(self.handle.runtime_id.clone()),
-            None,
-            AcpAgent::Gemini,
-            command,
-        )?;
+    /// Runs one prompt to its end and hands back the reply thread's word for
+    /// it: what the caller does next must not run beside that thread's
+    /// change of state.
+    fn prompt(
+        &self,
+        model: &str,
+        on_request: impl FnMut(&Value),
+    ) -> Result<crate::acp::TestAcpPromptReplyFinished> {
+        Ok(self.start_prompt(model, on_request)?.finish())
+    }
+
+    fn prompt_until_settled(
+        &self,
+        model: &str,
+        on_request: impl FnMut(&Value),
+    ) -> Result<crate::acp::TestAcpPromptReplyFinished> {
+        let in_flight = self.start_prompt(model, on_request)?;
         // Require the synchronous test callback to have already answered
         // `session/prompt` before waiting; once answered, the spawned response
         // thread unconditionally clears `turn_lifecycle` (on both Ok and Err)
@@ -1235,9 +1273,7 @@ impl GeminiConfigFixture {
             .wait_while(active, |active| *active)
             .expect("ACP turn lifecycle mutex poisoned while waiting");
         drop(active);
-        // The flag clears before the thread ends the turn; see `prompt`.
-        phase_sync::receive(reply_done.finished(), "the prompt reply thread finished");
-        Ok(())
+        Ok(in_flight.finish())
     }
 
     fn prepare_prompt_discovery(
@@ -1815,59 +1851,50 @@ fn gemini_fixture_with_bound_conversation() -> GeminiConfigFixture {
     fixture
 }
 
+fn answer_first_gemini_prompt(fixture: &GeminiConfigFixture) -> impl FnMut(&Value) + '_ {
+    |request| match request["method"].as_str().unwrap() {
+        "session/new" => fixture.reply(request, gemini_reasoning_fixture("gemini-pro", None)),
+        "session/prompt" => fixture.reply(request, json!({"stopReason":"end_turn"})),
+        method => panic!("unexpected request: {method}"),
+    }
+}
+
 // The reply thread of a prompt clears the in-flight flag, which a graceful
 // stop waits on, before it records the delivery and ends the turn. Those are
-// changes of state. So a clear flag does not mean that thread is done, and a
-// test that goes on from the flag alone runs beside those changes.
+// changes of state. So a clear flag does not mean that thread is done, and
+// the fixture calls a prompt over on the thread's word alone. Asked where
+// the flag and the thread differ, with the thread parked after it cleared
+// the flag and before it ended the turn, the fixture has no such word, and
+// has it once the thread is released and the state has changed. The ways a
+// test runs a whole prompt return that word by their types, so they need no
+// run of their own here.
 #[test]
-fn gemini_prompt_reply_thread_changes_state_after_clearing_the_in_flight_flag() {
+fn gemini_fixture_prompt_is_not_over_until_its_reply_thread_finishes() {
     let fixture = GeminiConfigFixture::new("auto");
     let lifecycle = &fixture.handle.turn_lifecycle;
     let hold = crate::acp::hold_acp_prompt_reply_before_turn_end(lifecycle);
-    let reply_done = crate::acp::register_acp_prompt_reply_done(lifecycle);
-    handle_acp_prompt_command(
-        &mut GeminiConfigWriter {
-            frame: Vec::new(),
-            on_request: |request: &Value| match request["method"].as_str().unwrap() {
-                "session/new" => {
-                    fixture.reply(request, gemini_reasoning_fixture("gemini-pro", None))
-                }
-                "session/prompt" => fixture.reply(request, json!({"stopReason":"end_turn"})),
-                method => panic!("unexpected request: {method}"),
-            },
-        },
-        &fixture.pending,
-        &fixture.state,
-        &fixture.session_id,
-        &fixture.runtime,
-        lifecycle,
-        &RuntimeToken::Acp(fixture.handle.runtime_id.clone()),
-        None,
-        AcpAgent::Gemini,
-        fixture.command("gemini-pro"),
-    )
-    .unwrap();
+    let prompt = fixture
+        .start_prompt("gemini-pro", answer_first_gemini_prompt(&fixture))
+        .unwrap();
 
-    // The thread is parked between the two steps. The flag is clear already,
-    // read here without waiting for it; the state has not changed yet, and
-    // the thread has not finished.
     phase_sync::receive(hold.parked(), "the reply thread parked after the flag");
     assert!(
         !*lifecycle.0.lock().unwrap(),
         "the in-flight flag is clear when the thread parks"
     );
     let parked_at = fixture.state.inner.lock().unwrap().revision;
-    assert!(matches!(
-        reply_done.finished().try_recv(),
-        Err(mpsc::TryRecvError::Empty)
-    ));
+    let early: Result<crate::acp::TestAcpPromptReplyFinished, _> = prompt.try_finish();
+    let Err(prompt) = early else {
+        panic!("the fixture called the prompt over while its reply thread was parked")
+    };
 
     // Refuses a thread that gave up waiting, so the readings above stand.
     hold.release();
-    phase_sync::receive(reply_done.finished(), "the prompt reply thread finished");
+    let _finished: crate::acp::TestAcpPromptReplyFinished = prompt.finish();
+    // The thread gave its word after ending the turn, so this is not a race.
     assert!(
         fixture.state.inner.lock().unwrap().revision > parked_at,
-        "the reply thread changes the state after it cleared the flag"
+        "the reply thread gave its word before it ended the turn"
     );
 }
 
@@ -3372,7 +3399,7 @@ fn gemini_reasoning_superseded_default_ack_blocks_effort_and_prompt() {
         let error = if refresh {
             fixture.refresh("default", exchange)
         } else {
-            fixture.prompt("default", exchange)
+            fixture.prompt("default", exchange).map(drop)
         }
         .unwrap_err();
         assert!(matches!(
@@ -3859,7 +3886,7 @@ fn gemini_reasoning_recovers_model_override_across_load_and_resume() {
             fixture.reply(request, model_only("gemini-flash"));
         };
         let error = if prompt_first {
-            fixture.prompt("default", answer_load)
+            fixture.prompt("default", answer_load).map(drop)
         } else {
             fixture.refresh("default", answer_load)
         }
@@ -4017,10 +4044,14 @@ fn gemini_first_prompt_only_persists_a_reset_still_confirmed_after_binding() {
             write_gemini_fixture_delta(&fixture, Some(fence));
             let result = prompt.join().unwrap();
             if revoke {
-                assert!(matches!(
-                    result.unwrap_err().downcast_ref::<GeminiPromptDeferred>(),
-                    Some(GeminiPromptDeferred::ConfigChanged)
-                ));
+                let error = result.unwrap_err();
+                assert!(
+                    matches!(
+                        error.downcast_ref::<GeminiPromptDeferred>(),
+                        Some(GeminiPromptDeferred::ConfigChanged)
+                    ),
+                    "{error:#}"
+                );
             } else {
                 result.unwrap();
             }
