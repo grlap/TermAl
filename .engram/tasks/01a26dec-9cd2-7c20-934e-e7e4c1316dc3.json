@@ -1,0 +1,30 @@
+{
+  "id": "01a26dec-9cd2-7c20-934e-e7e4c1316dc3",
+  "external_ref": null,
+  "title": "Already-settled delegation-wait fan-ins redelivered as duplicate turns after context compaction",
+  "outcome": "Once a delegation-wait fan-in has been delivered and settled for a parent session, the host never redelivers that same settled delegation-wait package in a later turn, including after context compaction.",
+  "acceptance": [
+    "Root cause of duplicate post-compaction redelivery of already-settled delegation-wait fan-ins (witnessed in session-22633 on delegation-wait-621adf50-cdad-436d-af5e-81deb84c3fdd and delegation-wait-c5fd8c68-3018-4f26-922d-e008e4d2f1fc) is established from host code/state and recorded on the item without asserting unobserved runtime facts.",
+    "A deterministic test reproduces a settled delegation-wait fan-in across a compaction or recovery boundary and proves the host delivers the wait once and never redelivers the settled package on later turns.",
+    "Focused tests covering delegation-wait delivery and recovery pass on the committed candidate input and the required landing gate passes before closure."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "autonomy",
+    "delegation",
+    "fan-in"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "cancelled",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": "Withdrawn by reporter Termal::Fable (session-22633) in mailbox-4358f00f-5663-44ce-9859-974ab15393b4 #19 (mailbox-message-8227e4ec-9358-46da-a6af-1ff6a646946c, 2026-12-13T05:41:40Z): after observing delegation-wait-dc835999-... and delegation-wait-58e1407e-..., Fable confirmed these were waits it had armed itself whose results it read directly via termal_get_session_result before its long active turn ended, so the wakes queued normally behind the active turn with no evidence of duplicate delivery or a host defect.",
+  "completion": null
+}

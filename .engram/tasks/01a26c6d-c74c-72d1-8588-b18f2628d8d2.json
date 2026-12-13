@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Root session role notices now carry the optional team-roles skill hint and a fixed role memory key (role-coordinator, role-coder, role-merger, role-runner, role-assistant, role-advisor) on first use, change, clear and compaction refresh, with no new UI field, channel or wake. Landed in 7d540d96fff0f3abc59372be57bfeee14d66eb57 on origin/master; evaluation 9a8f0430283f4df1b1353ac22a43d6d2 passed all four criteria (attempt 3, after a controlled reader observation with Engram unavailable, note 2541f7de6dfa4bb1ab478607b23cc78a). Not shown: a second live root session on an installed, restarted host receiving the notice with Engram down; the reader steps were carried out by the owning session with the real CLI in an isolated fixture.",
+    "completed_at": "2026-12-13T05:42:12.992776900Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }
