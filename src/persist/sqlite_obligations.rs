@@ -298,11 +298,48 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
         let deferred = parse_checkpoint_ledger_units(desired)?;
         return Ok((None, deferred, BTreeSet::new()));
     }
-    let previous_index = match cached_previous_index {
-        Some(index) if has_warm_cache => Some(Arc::clone(index)),
-        _ => checkpoint_index_from_units(previous)?,
+    let previous_ledger = if has_warm_cache {
+        None
+    } else {
+        parse_checkpoint_ledger_units(previous)?
     };
-    let next_index = checkpoint_index_from_units(desired)?;
+    let next_ledger = parse_checkpoint_ledger_units(desired)?;
+    let checkpoint_ops_key = (field.to_owned(), "/checkpointOperations".to_owned());
+    let previous_has_ledger = if has_warm_cache {
+        has_checkpoint_ledger_units(previous)
+    } else {
+        previous_ledger.is_some()
+    };
+    let checkpoint_ops_unchanged = if previous_has_ledger && next_ledger.is_some() {
+        let prev_ops = previous.get(&checkpoint_ops_key);
+        prev_ops.is_some() && prev_ops == desired.get(&checkpoint_ops_key)
+    } else if !previous_has_ledger {
+        next_ledger
+            .as_ref()
+            .is_some_and(|ledger| ledger.checkpoint_operations.is_empty())
+    } else {
+        false
+    };
+    if checkpoint_ops_unchanged {
+        // Non-checkpoint ledger fields (such as `entries`) changed, or an
+        // initial empty ledger was created, while `checkpointOperations`
+        // remained unchanged. Preserve full ledger validation above without
+        // building or hashing the checkpoint index or traversing owners.
+        if has_warm_cache
+            && previous_has_ledger
+            && let Some(index) = cached_previous_index
+        {
+            return Ok((Some(Arc::clone(index)), None, BTreeSet::new()));
+        }
+        return Ok((None, next_ledger, BTreeSet::new()));
+    }
+    let previous_index = match (has_warm_cache, cached_previous_index, previous_ledger) {
+        (true, Some(index), _) => Some(Arc::clone(index)),
+        (true, None, _) => checkpoint_index_from_units(previous)?,
+        (false, _, Some(ledger)) => Some(checkpoint_index_from_ledger(ledger)?),
+        (false, _, None) => None,
+    };
+    let next_index = next_ledger.map(checkpoint_index_from_ledger).transpose()?;
     let mut owners = BTreeSet::new();
     if let Some(old) = &previous_index {
         for (id, value) in old.iter() {

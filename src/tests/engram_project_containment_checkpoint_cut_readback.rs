@@ -1245,6 +1245,140 @@ fn checkpoint_cut_fast_path_defers_index_digests_on_unchanged_nonempty_ledger() 
         "transient parsed ledger must be cleared after fast-path return"
     );
 
+    // 3b. Changing only ledger `entries` while retaining identical nonempty
+    // `checkpointOperations` still skips index building, digest hashing, owner
+    // traversal, per-batch maps, statement preparation, and probes on full,
+    // cold-delta, and warm-delta no-mirror writes; a visible-mirror write on
+    // the same entries-only change falls back once without re-decoding `desired`.
+    let make_obligation_entry = |tag: &str| {
+        let mut entry = operation.protection.clone();
+        entry.id = format!("entries-only-{tag}");
+        entry.grant_id = format!("grant-{tag}");
+        entry.routing_token = format!("token-{tag}");
+        entry.frozen_request["id"] = json!(entry.id);
+        entry.frozen_request["request"]["grant_id"] = json!(entry.grant_id);
+        entry.frozen_request["request"]["routing_token"] = json!(entry.routing_token);
+        entry.frozen_request["request"]["idempotency_key"] = json!(format!("key-{tag}"));
+        entry
+    };
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner
+            .engram_session_obligations
+            .entries
+            .push(make_obligation_entry("full"));
+        inner.session_mut(&sibling).unwrap().session.preview = "entries-only-full".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+        reset_test_checkpoint_write_cut_stats();
+        persist_locked_state_to_sqlite(&writer.path, &inner).unwrap();
+    }
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats {
+            fast_path_skips: 1,
+            ledger_parses: 2,
+            ..Default::default()
+        },
+        "full write changing only ledger entries with identical nonempty checkpointOperations must skip index and digest work"
+    );
+    let loaded_entries = load_state(writer.path.as_path())
+        .unwrap()
+        .unwrap()
+        .engram_session_obligations
+        .entries;
+    assert_eq!(loaded_entries.len(), 1);
+    assert_eq!(loaded_entries[0].id, "entries-only-full");
+
+    for (cold_cache, tag, expected_parses) in
+        [(true, "cold-delta", 2usize), (false, "warm-delta", 1usize)]
+    {
+        if cold_cache {
+            writer.cache.invalidate();
+        }
+        {
+            let mut inner = turn.state.inner.lock().unwrap();
+            inner
+                .engram_session_obligations
+                .entries
+                .push(make_obligation_entry(tag));
+            inner.session_mut(&sibling).unwrap().session.preview = format!("entries-only-{tag}");
+            turn.state.commit_locked(&mut inner).unwrap();
+        }
+        let target = sibling_fence(&turn.state, &sibling);
+        let clock = turn.state.engram_budget_clock();
+        let (fence, waiter) =
+            PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+        writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+        reset_test_checkpoint_write_cut_stats();
+        writer.write();
+        waiter.wait().unwrap();
+        assert_eq!(
+            test_checkpoint_write_cut_stats(),
+            TestCheckpointWriteCutStats {
+                fast_path_skips: 1,
+                ledger_parses: expected_parses,
+                ..Default::default()
+            },
+            "delta write (cold_cache={cold_cache}) changing only ledger entries with identical nonempty checkpointOperations must skip index and digest work"
+        );
+        let cached = writer.cache.metadata_units.as_ref().unwrap();
+        assert!(cached.checkpoint_index.is_none());
+        assert!(cached.deferred_checkpoint_ledger.is_none());
+    }
+    let loaded_after_deltas = load_state(writer.path.as_path())
+        .unwrap()
+        .unwrap()
+        .engram_session_obligations
+        .entries;
+    assert_eq!(loaded_after_deltas.len(), 3);
+
+    // 3c. Entries-only ledger change combined with a mismatched visible mirror on
+    // a warm deferred cache still falls back once (single parse of desired, single
+    // index build), refuses with PersistCheckpointMirrorLedgerMismatch, and rolls back.
+    let before_entries_mismatch = checkpoint_sql_cut(&writer.path);
+    let mut bad_mirror = passive_checkpoint(&turn.root, &sibling);
+    bad_mirror.protection.project_id = turn.project.clone();
+    let entries_mismatch_delta = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.session_mut(&sibling).unwrap().session.preview = "entries-only-mismatch".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+        let mut delta = inner.collect_persist_delta(writer.watermark);
+        delta
+            .metadata
+            .engram_session_obligations
+            .entries
+            .push(make_obligation_entry("mismatch"));
+        let row = delta
+            .changed_sessions
+            .iter_mut()
+            .find(|row| row.session.id == sibling)
+            .unwrap();
+        row.historical_control.insert(
+            "engramCheckpointOperation".into(),
+            serde_json::to_value(&bad_mirror).unwrap(),
+        );
+        delta
+    };
+    reset_test_checkpoint_write_cut_stats();
+    let mismatch_err = persist_delta_with_fences(
+        &mut writer.cache,
+        &writer.path,
+        &entries_mismatch_delta,
+        &mut writer.batch,
+    )
+    .unwrap_err();
+    assert!(
+        mismatch_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "mismatched visible mirror during entries-only ledger change must still roll back: {mismatch_err:#}"
+    );
+    let mismatch_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(mismatch_stats.fast_path_skips, 0);
+    assert_eq!(mismatch_stats.full_validations, 1);
+    assert_eq!(mismatch_stats.ledger_parses, 1);
+    assert_eq!(mismatch_stats.index_builds, 1);
+    assert_eq!(mismatch_stats.digest_checks, 2);
+    assert_eq!(checkpoint_sql_cut(&writer.path), before_entries_mismatch);
+
     // 4. Unchanged malformed ledger on a cold cache preserves exact ledger validation errors.
     let mut malformed = metadata_value_to_units(json!({
         "engramSessionObligations": EngramSessionObligationLedger {
