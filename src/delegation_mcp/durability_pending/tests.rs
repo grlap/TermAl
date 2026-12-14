@@ -25,6 +25,28 @@ fn pending_bridge_naming(path: Option<&str>) -> Value {
     )
 }
 
+#[test]
+fn pending_exact_root_recovery_preserves_the_requested_generation() {
+    let request = json!({"work":"work-fixture","path":"C:/repo/root","recoverGeneration":7});
+    let mut response = pending_bridge_naming(Some("C:/repo/root"));
+    response["identity"]["action"] = json!("recover");
+    response["identity"]["requestedGeneration"] = json!(7);
+    let classify = |response: &Value| {
+        durability_pending_for_request(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "POST",
+            "/api/sessions/session-parent/engram-source-root",
+            "session-parent",
+            &request,
+            response,
+        )
+    };
+    let accepted = classify(&response).unwrap();
+    assert_eq!(accepted.envelope["identity"]["requestedGeneration"], 7);
+    response["identity"]["requestedGeneration"] = json!(8);
+    assert!(classify(&response).is_none());
+}
+
 fn pending_bridge_release(prior: bool) -> Value {
     let mut identity = json!({
         "workId": "work-fixture", "workRef": "fixture-ref", "claimId": "claim-fixture",

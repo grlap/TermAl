@@ -45,9 +45,9 @@ use crate::engram::named_root::{
     mark_stale_other_claim_holders_unheld_locked,
 };
 use crate::engram::named_root::{
-    EngramAuthorityPhase, EngramNamingReadContext, EngramRootEvidenceUncertainty,
-    EngramRootReconcileFailure, engram_authority_work_unresolved, engram_same_recovery_run,
-    retire_engram_retained_history_repair_lines_locked,
+    EngramAuthorityPhase, EngramNamingRead, EngramNamingReadContext, EngramRootEventReply,
+    EngramRootEvidenceUncertainty, EngramRootReconcileFailure, engram_authority_work_unresolved,
+    engram_same_recovery_run, retire_engram_retained_history_repair_lines_locked,
 };
 use crate::engram::source::command::{ENGRAM_SOURCE_COMMAND_BUDGET, ENGRAM_SOURCE_METADATA_BUDGET};
 use crate::engram::source::id::EngramSourceId;
@@ -80,7 +80,9 @@ use uuid::Uuid;
 /// work back to the session's workdir.
 pub(crate) const ENGRAM_WORK_SOURCE_ROOT_LIMIT: usize = 64;
 
+mod exact_recovery;
 mod named_root_selection;
+use exact_recovery::ExactNamedRootRecovery;
 pub(crate) use named_root_selection::*;
 
 /// One work's source root, persisted so a restart keeps it. It applies to the
@@ -1880,14 +1882,29 @@ pub(crate) fn engram_end_orphaned_work_source_roots(
 /// `termal_name_source_root`: names, or with no `path` clears, the source
 /// root of a work the calling session holds a live claim on. `work` is the
 /// work id or its short reference.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug)]
 pub(crate) struct EngramSourceRootRequest {
     pub(crate) work: String,
     /// `None` when omitted, the only way to clear; `Some(None)` for an
     /// explicit null, which is refused rather than read as a clear.
-    #[serde(default, deserialize_with = "engram_present_optional_string")]
     pub(crate) path: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct EngramSourceRootArguments {
+    work: String,
+    #[serde(default, deserialize_with = "engram_present_optional_string")]
+    path: Option<Option<String>>,
+    #[serde(default, deserialize_with = "engram_present_generation")]
+    recover_generation: Option<u64>,
+}
+
+fn engram_present_generation<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u64::deserialize(deserializer).map(Some)
 }
 
 /// A field that is present, null or not: `Some` of what it holds, so an
@@ -1985,12 +2002,21 @@ pub(crate) const ENGRAM_SOURCE_ROOT_EVALUATION_NOTICE: &str = "Acceptance evalua
 pub(crate) async fn name_engram_source_root(
     AxumPath(session_id): AxumPath<String>,
     State(state): State<AppState>,
-    request: Result<Json<EngramSourceRootRequest>, JsonRejection>,
+    request: Result<Json<EngramSourceRootArguments>, JsonRejection>,
 ) -> Result<Json<EngramSourceRootResponse>, ApiError> {
     let Json(request) =
         request.map_err(|rejection| api_json_rejection("source root request", rejection))?;
-    let response =
-        run_blocking_api(move || state.name_engram_source_root(&session_id, request)).await?;
+    let response = run_blocking_api(move || {
+        state.name_or_recover_engram_source_root(
+            &session_id,
+            EngramSourceRootRequest {
+                work: request.work,
+                path: request.path,
+            },
+            request.recover_generation,
+        )
+    })
+    .await?;
     Ok(Json(response))
 }
 
@@ -2043,24 +2069,39 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn name_engram_source_root(
         &self,
         session_id: &str,
         request: EngramSourceRootRequest,
     ) -> std::result::Result<EngramSourceRootResponse, ApiError> {
-        let action = if request.path.is_some() {
+        self.name_or_recover_engram_source_root(session_id, request, None)
+    }
+
+    pub(crate) fn name_or_recover_engram_source_root(
+        &self,
+        session_id: &str,
+        request: EngramSourceRootRequest,
+        recover_generation: Option<u64>,
+    ) -> std::result::Result<EngramSourceRootResponse, ApiError> {
+        let action = if recover_generation.is_some() {
+            "recover"
+        } else if request.path.is_some() {
             "name"
         } else {
             "clear"
         };
         let work = request.work.clone();
         let path = request.path.clone();
-        self.name_engram_source_root_inner(session_id, request)
+        self.name_engram_source_root_inner(session_id, request, recover_generation)
             .map_err(|mut error| {
                 if let Some(deadline) = &mut error.durability_deadline {
                     deadline.identity["action"] = json!(action);
                     deadline.identity["requestedWork"] = json!(work);
                     deadline.identity["requestedPath"] = json!(path);
+                    if let Some(generation) = recover_generation {
+                        deadline.identity["requestedGeneration"] = json!(generation);
+                    }
                     deadline.identity["sessionId"] = json!(session_id);
                 }
                 error.at_durability_boundary(DurabilityPendingOperation::NamedRootNaming)
@@ -2298,6 +2339,7 @@ impl AppState {
         &self,
         session_id: &str,
         request: EngramSourceRootRequest,
+        recover_generation: Option<u64>,
     ) -> std::result::Result<EngramSourceRootResponse, ApiError> {
         let naming = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -2342,6 +2384,13 @@ impl AppState {
             }
             Some(Some(path)) => Some(path.to_owned()),
         };
+        if recover_generation.is_some_and(|generation| {
+            generation == 0 || generation > i64::MAX as u64 || path.is_none()
+        }) {
+            return Err(ApiError::bad_request(
+                "exact named-root recovery requires a worktree path and a positive generation",
+            ));
+        }
         let (unfocused_clear, clear_selection, full_new_name, completed_clear) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let store = Self::engram_source_root_target_locked(&inner, session_id)
@@ -2388,7 +2437,7 @@ impl AppState {
         // An unfocused own-clear is itself the synchronous lifecycle owner.
         // Do not let preparatory maintenance consume its entry first. Current
         // binding/missing-directory reconciliation retains its existing path.
-        if !unfocused_clear && !full_new_name && !completed_clear {
+        if recover_generation.is_none() && !unfocused_clear && !full_new_name && !completed_clear {
             engram_source_root_optional_control_within(
                 &clock,
                 &mut control_left,
@@ -2406,7 +2455,7 @@ impl AppState {
             workdir,
             project_id,
             project_root,
-            known,
+            mut known,
             validations_live,
             sealable,
             notice_snapshot,
@@ -2611,6 +2660,70 @@ impl AppState {
             Some(claim.claim_fence),
             claim.control_binding.as_ref(),
         )?;
+        let recovery = recover_generation
+            .map(|generation| {
+                if !claim.focused {
+                    return Err(ApiError::conflict(
+                        "focus the original held claim before recovering its named root",
+                    ));
+                }
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                ExactNamedRootRecovery::capture(
+                    engram_root_journal(&inner.engram_named_root_journal, &store, &claim.claim_id),
+                    &association.binding,
+                    session_id,
+                    generation,
+                )
+            })
+            .transpose()?;
+        let naming_read = if recovery.is_some() {
+            EngramNamingRead::ProofOnly
+        } else {
+            EngramNamingRead::RefreshLifecycle
+        };
+        let validate_path = |path| {
+            engram_validate_source_root_within(
+                &validations_live,
+                &self.capture_lifetime,
+                path,
+                workdir.clone(),
+                project_root.clone(),
+                left(),
+            )
+            .map_err(|refusal| match refusal {
+                EngramSourceRootValidation::Refused(message) => ApiError::bad_request(message),
+                EngramSourceRootValidation::OutOfTime(message) => {
+                    ApiError::from_status(StatusCode::SERVICE_UNAVAILABLE, message)
+                }
+            })
+        };
+        let recovery_path = if let Some(recovery) = &recovery {
+            let validated = path.clone().map(&validate_path).transpose()?;
+            recovery.check_path(validated.as_ref())?;
+            validated
+        } else {
+            None
+        };
+        {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if self.discard_interrupted_exact_named_root_recovery_locked(
+                &mut inner,
+                &store,
+                &claim.work_id,
+            )? {
+                known = inner.engram_work_source_roots.clone();
+            }
+        }
+        if let Some(recovery) = &recovery
+            && engram_work_source_root_for_work(&known, &store, &claim.work_id).is_some()
+        {
+            return recovery.validate_published_selection(
+                self,
+                &target,
+                &association.binding,
+                deadline,
+            );
+        }
         // Register the in-flight guard before any authority read/preparation
         // that can move this work into `Prepared` so a concurrent continuation
         // drain holds until naming settles instead of dropping as unverified.
@@ -2631,7 +2744,7 @@ impl AppState {
         // A held row alone cannot distinguish recovery from release.
         let root_read_fence =
             EngramRootReadFence::capture(&self.inner.lock().expect("state mutex poisoned"));
-        let authoritative_read =
+        let (authoritative_read, naming_guard) =
             engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
                 let phase_deadline = (clock.now() + budget).min(deadline);
                 let guard = self
@@ -2648,19 +2761,29 @@ impl AppState {
                         }
                         other => ApiError::bad_gateway(other.into_transport().to_string()),
                     })?;
-                let read = self.read_engram_authority_fact_until(
+                let read = self.read_engram_naming_fact_until(
                     &target,
                     &association.binding,
+                    naming_read,
                     phase_deadline,
                 )?;
                 let guard = guard.ok_or_else(|| {
                     ApiError::conflict("the claimed naming has no acknowledged authority guard")
                 })?;
-                self.reconcile_naming_run_ordinal_until(&target, &guard, &read, phase_deadline)?;
-                Ok(read)
+                if recovery.is_none() {
+                    self.reconcile_naming_run_ordinal_until(
+                        &target,
+                        &guard,
+                        &read,
+                        phase_deadline,
+                    )?;
+                }
+                Ok((read, guard))
             })?;
         let remote_root = Some(authoritative_read.named_root.clone());
-        if let Some(intent) = self.engram_orphaned_root_intent(&store, &claim.claim_id) {
+        if recovery.is_none()
+            && let Some(intent) = self.engram_orphaned_root_intent(&store, &claim.claim_id)
+        {
             if !target
                 .work_binding
                 .as_ref()
@@ -2732,7 +2855,9 @@ impl AppState {
                 })
                 && engram_named_root_absent(&event.root.root)
         });
-        if let Some(event) = missing_pending {
+        if recovery.is_none()
+            && let Some(event) = missing_pending
+        {
             let receipt =
                 engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
                     self.send_engram_root_event(&target, &event, budget)
@@ -2746,24 +2871,10 @@ impl AppState {
                 "the pending binding was settled, but its worktree is gone; its root_invalid end is queued for the next turn",
             ));
         }
-        let validated = match path {
-            None => None,
-            Some(path) => Some(
-                engram_validate_source_root_within(
-                    &validations_live,
-                    &self.capture_lifetime,
-                    path,
-                    workdir.clone(),
-                    project_root.clone(),
-                    left(),
-                )
-                .map_err(|refusal| match refusal {
-                    EngramSourceRootValidation::Refused(message) => ApiError::bad_request(message),
-                    EngramSourceRootValidation::OutOfTime(message) => {
-                        ApiError::from_status(StatusCode::SERVICE_UNAVAILABLE, message)
-                    }
-                })?,
-            ),
+        let validated = if recovery.is_some() {
+            recovery_path
+        } else {
+            path.map(validate_path).transpose()?
         };
         // The work's entry as it was before any read began: whatever named
         // the work since (a newer claim's holder, say) makes the name below
@@ -2855,6 +2966,14 @@ impl AppState {
                 "the work's source root changed while it was being named; name it again",
             ));
         }
+        if let Some(recovery) = &recovery {
+            if target.work_binding.as_ref() != Some(&association.binding) {
+                return Err(ApiError::conflict(
+                    "the original claim's local association is unavailable for exact recovery",
+                ));
+            }
+            recovery.check_current(&inner, &store, old.as_ref(), &authoritative_read)?;
+        }
         // Absence from a holder's read may mean handoff. Only Engram's
         // authoritative lifecycle response removes a binding.
         // The same root named again under the same claim is the same name;
@@ -2918,20 +3037,24 @@ impl AppState {
             }) => *last_generation,
             _ => 0,
         };
-        inner.engram_source_root_generation = inner
-            .engram_source_root_generation
-            .max(u64::try_from(remote_generation).unwrap_or(0));
-        let generation = match (&validated, kept) {
-            (None, _) => 0,
-            (Some(_), _) if pending.is_some() => pending.as_ref().unwrap().root.generation,
-            (Some(_), Some(kept)) => kept.generation,
-            (Some(_), None) => {
-                inner.engram_source_root_generation = inner
-                    .engram_source_root_generation
-                    .checked_add(1)
-                    .filter(|generation| *generation <= i64::MAX as u64)
-                    .ok_or_else(|| ApiError::conflict("named-root generation exhausted"))?;
-                inner.engram_source_root_generation
+        let generation = if let Some(recovery) = &recovery {
+            recovery.event.root.generation
+        } else {
+            inner.engram_source_root_generation = inner
+                .engram_source_root_generation
+                .max(u64::try_from(remote_generation).unwrap_or(0));
+            match (&validated, pending.as_ref(), kept) {
+                (None, _, _) => 0,
+                (Some(_), Some(pending), _) => pending.root.generation,
+                (Some(_), None, Some(kept)) => kept.generation,
+                (Some(_), None, None) => {
+                    inner.engram_source_root_generation = inner
+                        .engram_source_root_generation
+                        .checked_add(1)
+                        .filter(|generation| *generation <= i64::MAX as u64)
+                        .ok_or_else(|| ApiError::conflict("named-root generation exhausted"))?;
+                    inner.engram_source_root_generation
+                }
             }
         };
         let mut entry = validated
@@ -2965,7 +3088,13 @@ impl AppState {
                 entry = Some(pending.root.clone());
             }
         }
-        let event = pending.or_else(|| match (&entry, &old) {
+        if let Some(recovery) = &recovery {
+            entry = Some(recovery.event.root.clone());
+        }
+        let event = if let Some(recovery) = &recovery {
+            Some(recovery.event.clone())
+        } else {
+            pending.or_else(|| match (&entry, &old) {
             (Some(entry), _) if kept.is_none() => Some(EngramNamedRootEvent {
                 root: entry.clone(), reporter: session_id.to_owned(),
                 kind: EngramNamedRootKind::Bound, end_reason: None,
@@ -2980,9 +3109,24 @@ impl AppState {
                 kind: EngramNamedRootKind::Ended,
                 end_reason: Some(EngramNamedRootEndReason::ExplicitClear),
             }),
-            _ => None,
+                _ => None,
+            })
+        };
+        let confirmed = recovery.as_ref().and_then(|recovery| {
+            recovery.receipt.clone().map(|receipt| {
+                (
+                    recovery.event.clone(),
+                    EngramRootEventReply {
+                        receipt,
+                        owner: naming_guard.owner,
+                        proof: authoritative_read.clone(),
+                    },
+                )
+            })
         });
-        let mut transition = if let Some(event) = event {
+        let mut transition = if let Some(confirmed) = confirmed {
+            Some(confirmed)
+        } else if let Some(event) = event {
             if entry.is_some()
                 && old.is_none()
                 && engram_named_root_capacity(&inner) >= ENGRAM_WORK_SOURCE_ROOT_LIMIT
@@ -3001,8 +3145,15 @@ impl AppState {
             drop(inner);
             let receipt =
                 engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
-                    self.send_engram_root_event(&target, &event, budget)
+                    if recovery.is_some() {
+                        self.replay_engram_exact_root_event(&target, &event, budget)
+                    } else {
+                        self.send_engram_root_event(&target, &event, budget)
+                    }
                 })?;
+            if let Some(recovery) = &recovery {
+                recovery.check_reply(&authoritative_read, &receipt)?;
+            }
             if retrying
                 && event.kind == EngramNamedRootKind::Bound
                 && !engram_root_event_matches_state(&event, remote_root.as_ref())
@@ -3064,20 +3215,31 @@ impl AppState {
             self.test_engram_authority_ack_boundary("before_naming_selection");
             let (locked, owner, proof) =
                 engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
+                    let deadline = (clock.now() + budget).min(deadline);
+                    let readback = recovery
+                        .as_ref()
+                        .map(|recovery| {
+                            recovery.readback(self, &target, &authoritative_read, reply, deadline)
+                        })
+                        .transpose()?;
                     self.learn_engram_naming_authority_until(
                         &target,
                         &target,
                         &association.binding,
                         &reply.owner,
-                        &reply.proof,
+                        readback.as_ref().unwrap_or(&reply.proof),
                         None,
-                        (clock.now() + budget).min(deadline),
+                        naming_read,
+                        deadline,
                     )
                 })?;
             inner = locked;
             reply.owner = owner;
             reply.proof = proof;
-            if engram_work_source_root_for_work(
+            if let Some(recovery) = &recovery {
+                recovery.check_reply(&authoritative_read, reply)?;
+                recovery.check_current(&inner, &store, old.as_ref(), &reply.proof)?;
+            } else if engram_work_source_root_for_work(
                 &inner.engram_work_source_roots,
                 &store,
                 &claim.work_id,
@@ -3299,13 +3461,29 @@ impl AppState {
                     std::mem::replace(&mut history.acknowledged_root_binding, acknowledged),
                 )
             });
+        let exact_install = recovery.is_some();
+        if exact_install {
+            inner.engram_work_naming_history[previous_acknowledged
+                .as_ref()
+                .expect("learned exact recovery history")
+                .0]
+                .transition
+                .as_mut()
+                .expect("learned exact recovery owner")
+                .phase = EngramAuthorityPhase::ExactRecovery;
+        }
         if let Err(error) = self.commit_engram_root_locked(&mut inner) {
             // Nothing was kept, so the agent is told of nothing and the
             // running turn keeps its root unsealed.
             inner.engram_work_source_roots = previous.into();
             inner.engram_named_root_journal = previous_journal.into();
             if let Some((index, previous)) = previous_acknowledged {
-                inner.engram_work_naming_history[index].acknowledged_root_binding = previous;
+                let history = &mut inner.engram_work_naming_history[index];
+                history.acknowledged_root_binding = previous;
+                if exact_install {
+                    history.transition.as_mut().expect("recovery owner").phase =
+                        EngramAuthorityPhase::Prepared;
+                }
             }
             let engram = &mut inner
                 .session_mut_by_index(index)
@@ -3325,7 +3503,21 @@ impl AppState {
         }
         if let Some((_, reply)) = &transition {
             drop(inner);
-            self.publish_engram_authority_until(&store, &reply.owner, deadline)?;
+            if let Some(recovery) = &recovery {
+                self.publish_engram_exact_recovery_until(
+                    &store,
+                    &reply.owner,
+                    deadline,
+                    &target,
+                    || {
+                        recovery
+                            .readback(self, &target, &authoritative_read, reply, deadline)
+                            .map(|_| ())
+                    },
+                )?;
+            } else {
+                self.publish_engram_authority_until(&store, &reply.owner, deadline)?;
+            }
             #[cfg(test)]
             self.test_engram_authority_ack_boundary("after_naming_publication");
             inner = self.inner.lock().expect("state mutex poisoned");
@@ -3348,6 +3540,7 @@ impl AppState {
                 &owner,
                 &proof,
                 Some(captured),
+                naming_read,
                 deadline,
             )?;
             inner = locked;
@@ -3364,9 +3557,21 @@ impl AppState {
         // same-store session's older-or-equal cached `work_binding` for the
         // same claim unheld so status and release checks never report two
         // holders for one claim or overwrite a newer higher-fence successor.
-        inner.sessions[index]
-            .engram
-            .clear_unheld_work_binding_matching(&association.binding);
+        if recovery.is_some() {
+            if !Self::engram_exact_recovery_binding_is_current_locked(
+                &inner,
+                &target,
+                &association.binding,
+            ) {
+                return Err(ApiError::conflict(
+                    "named-root recovery authority changed before installing its local association",
+                ));
+            }
+        } else {
+            inner.sessions[index]
+                .engram
+                .clear_unheld_work_binding_matching(&association.binding);
+        }
         mark_stale_other_claim_holders_unheld_locked(
             &mut inner,
             &store,

@@ -13,7 +13,7 @@ use crate::engram::host_adapter::{
 use crate::engram::named_root::authority::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAcknowledgedRootGuard, EngramAuthorityPhase,
     EngramAuthorityProof, EngramAuthorityReadFailure, EngramAuthorityTransition,
-    EngramNamingFrontier, EngramRootEventReply, EngramRootEvidenceUncertainty,
+    EngramNamingFrontier, EngramNamingRead, EngramRootEventReply, EngramRootEvidenceUncertainty,
     EngramRootReconcileFailure, EngramRootReconcileOutcome, engram_authority_work_unresolved,
     engram_authority_work_unresolved_reason, engram_journal_names_work, engram_same_recovery_run,
 };
@@ -1007,16 +1007,19 @@ pub(crate) fn engram_root_capture_explained_locked(
     if let Some(reason) = engram_authority_work_unresolved_reason(inner, store, &binding.work_id) {
         return Err(reason);
     }
-    if !inner.engram_work_naming_history.iter().any(|history| {
-        &history.store == store
-            && history.work_id == binding.work_id
-            && history
+    let Some(proof) = inner
+        .engram_work_naming_history
+        .iter()
+        .find(|history| &history.store == store && history.work_id == binding.work_id)
+        .and_then(|history| {
+            history
                 .proofs
                 .iter()
-                .any(|proof| engram_same_recovery_run(&proof.binding, binding))
-    }) {
+                .find(|proof| engram_same_recovery_run(&proof.binding, binding))
+        })
+    else {
         return Err(EngramUnconfirmedRootReason::ClaimProofMissing);
-    }
+    };
     if matches!(
         record.engram.named_root,
         Some(EngramNamedRootState::Unknown)
@@ -1056,27 +1059,40 @@ pub(crate) fn engram_root_capture_explained_locked(
     }
     if let Some(journal) = journal {
         if let Some((event, _)) = &journal.confirmed {
-            if event.kind == EngramNamedRootKind::Bound
-                && matches!(
-                    record.engram.named_root,
-                    Some(
-                        EngramNamedRootState::None | EngramNamedRootState::UnboundByRelease { .. }
-                    )
-                )
-                && engram_work_source_root_for_claim(
+            if event.kind == EngramNamedRootKind::Bound {
+                let selected = engram_work_source_root_for_claim(
                     &inner.engram_work_source_roots,
                     store,
                     &binding.work_id,
                     &binding.claim_id,
-                )
-                .is_none()
-            {
-                // A lifecycle end not reported by this host has no host
-                // ended event to cite. It is an ordinary unbound capture.
-                return Ok(EngramRootCapture::Unnamed);
-            }
-            if journal.obsolete && event.kind == EngramNamedRootKind::Bound {
-                return Err(EngramUnconfirmedRootReason::ConfirmedEventRetired);
+                );
+                if selected.is_none()
+                    && proof.read.covers(journal)
+                    && proof.read.definitively_unbound()
+                    && matches!(
+                        record.engram.named_root,
+                        Some(
+                            EngramNamedRootState::None
+                                | EngramNamedRootState::UnboundByRelease { .. }
+                        )
+                    )
+                {
+                    // A lifecycle end not reported by this host has no host
+                    // ended event to cite. It is an ordinary unbound capture.
+                    return Ok(EngramRootCapture::Unnamed);
+                }
+                if journal.obsolete {
+                    return Err(EngramUnconfirmedRootReason::ConfirmedEventRetired);
+                }
+                // A retained receipt proves the history of a name. A live
+                // capture also requires its corresponding local selection.
+                if !selected.is_some_and(|root| {
+                    root.generation == event.root.generation
+                        && root.root == event.root.root
+                        && engram_named_at_matches(&root.named_at, &event.root.named_at)
+                }) {
+                    return Err(EngramUnconfirmedRootReason::BoundRootMismatch);
+                }
             }
             return Ok(EngramRootCapture::Recorded {
                 generation: event.root.generation as i64,
@@ -1101,6 +1117,9 @@ pub(crate) fn engram_root_capture_explained_locked(
         .is_some() =>
         {
             Err(EngramUnconfirmedRootReason::LocalEntryWithoutEvent)
+        }
+        _ if matches!(proof.read.named_root, EngramNamedRootState::Bound { .. }) => {
+            Err(EngramUnconfirmedRootReason::BoundRootMismatch)
         }
         _ => Ok(EngramRootCapture::Unnamed),
     }
@@ -1564,7 +1583,7 @@ impl AppState {
             (target, event)
         };
         let (target, event) = prepared;
-        let Ok(reply) = self.send_engram_root_event_until(&target, &event, deadline, false) else {
+        let Ok(reply) = self.send_engram_root_event_until(&target, &event, deadline, None) else {
             return;
         };
         let mut inner = self.inner.lock().expect("state mutex poisoned");
@@ -1695,7 +1714,28 @@ impl AppState {
         budget: Duration,
     ) -> Result<EngramRootEventReply, ApiError> {
         let clock = self.engram_budget_clock();
-        self.send_engram_root_event_until(target, event, clock.now() + budget, true)
+        self.send_engram_root_event_until(
+            target,
+            event,
+            clock.now() + budget,
+            Some(EngramNamingRead::RefreshLifecycle),
+        )
+    }
+
+    /// Replay the original intent and return its covering proof for exact
+    /// validation. The recovery caller owns learning and publication.
+    pub(crate) fn replay_engram_exact_root_event(
+        &self,
+        target: &EngramBindingTarget,
+        event: &EngramNamedRootEvent,
+        budget: Duration,
+    ) -> Result<EngramRootEventReply, ApiError> {
+        self.send_engram_root_event_until(
+            target,
+            event,
+            self.engram_budget_clock().now() + budget,
+            Some(EngramNamingRead::ProofOnly),
+        )
     }
 
     /// Prepare the authority image for sending `event`. Nothing has been sent
@@ -1732,9 +1772,10 @@ impl AppState {
         target: &EngramBindingTarget,
         event: &EngramNamedRootEvent,
         deadline: std::time::Instant,
-        live_naming: bool,
+        naming_read: Option<EngramNamingRead>,
     ) -> Result<EngramRootEventReply, ApiError> {
         let clock = self.engram_budget_clock();
+        let exact_replay = matches!(naming_read, Some(EngramNamingRead::ProofOnly));
         let binding = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             engram_root_journal(
@@ -1787,6 +1828,11 @@ impl AppState {
                 if let Some(code @ ("named_root_binding_refused" | "work_claim_mismatch")) =
                     error.code.as_deref()
                 {
+                    if exact_replay {
+                        return Err(ApiError::conflict(format!(
+                            "{code}: {error}. The original intent remains retained; refresh the held claim."
+                        )));
+                    }
                     let proof =
                         match self.read_engram_authority_fact_until(target, &binding, deadline) {
                             Ok(proof) => proof,
@@ -1862,10 +1908,11 @@ impl AppState {
                 "named_root_bind returned a mismatched receipt; the transition remains pending",
             ));
         }
-        let proof = self.read_engram_authority_fact(
+        let proof = self.read_engram_naming_fact_until(
             target,
             &binding,
-            deadline.saturating_duration_since(clock.now()),
+            naming_read.unwrap_or(EngramNamingRead::RefreshLifecycle),
+            deadline,
         )?;
         {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -1885,7 +1932,14 @@ impl AppState {
                 ));
             }
         }
-        let (owner, proof) = if live_naming {
+        if exact_replay {
+            return Ok(EngramRootEventReply {
+                receipt,
+                owner,
+                proof,
+            });
+        }
+        let (owner, proof) = if let Some(read) = naming_read {
             let (inner, owner, proof) = self.learn_engram_naming_authority_until(
                 naming_target,
                 target,
@@ -1893,6 +1947,7 @@ impl AppState {
                 &owner,
                 &proof,
                 None,
+                read,
                 deadline,
             )?;
             drop(inner);

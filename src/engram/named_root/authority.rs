@@ -482,7 +482,19 @@ pub(crate) struct EngramNamingFrontier {
 pub(crate) enum EngramAuthorityPhase {
     Prepared,
     Candidate,
+    ExactRecovery,
     Published,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EngramNamingRead {
+    RefreshLifecycle,
+    ProofOnly,
+}
+
+struct EngramExactRecoveryPublication<'a> {
+    target: &'a EngramBindingTarget,
+    revalidate: &'a dyn Fn() -> Result<(), ApiError>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -2064,6 +2076,7 @@ impl AppState {
         Ok(inner.revision)
     }
 
+    #[cfg(test)]
     pub(crate) fn read_engram_authority_fact(
         &self,
         target: &EngramBindingTarget,
@@ -2231,6 +2244,50 @@ impl AppState {
         binding: &EngramControlWorkBinding,
         deadline: std::time::Instant,
     ) -> Result<EngramNamedRootReadResponse, EngramAuthorityReadFailure> {
+        let read = self.read_engram_authority_proof_classified_until(target, binding, deadline)?;
+        let store = target
+            .settings
+            .authority_store_key
+            .as_ref()
+            .expect("validated authority store");
+        self.revalidate_test_run_lifecycle(store, binding, &read);
+        Ok(read)
+    }
+
+    /// Verify canonical authority without refreshing retained test evidence.
+    pub(crate) fn read_engram_authority_proof_until(
+        &self,
+        target: &EngramBindingTarget,
+        binding: &EngramControlWorkBinding,
+        deadline: std::time::Instant,
+    ) -> Result<EngramNamedRootReadResponse, ApiError> {
+        self.read_engram_authority_proof_classified_until(target, binding, deadline)
+            .map_err(EngramAuthorityReadFailure::into_api)
+    }
+
+    pub(crate) fn read_engram_naming_fact_until(
+        &self,
+        target: &EngramBindingTarget,
+        binding: &EngramControlWorkBinding,
+        read: EngramNamingRead,
+        deadline: std::time::Instant,
+    ) -> Result<EngramNamedRootReadResponse, ApiError> {
+        match read {
+            EngramNamingRead::RefreshLifecycle => {
+                self.read_engram_authority_fact_until(target, binding, deadline)
+            }
+            EngramNamingRead::ProofOnly => {
+                self.read_engram_authority_proof_until(target, binding, deadline)
+            }
+        }
+    }
+
+    fn read_engram_authority_proof_classified_until(
+        &self,
+        target: &EngramBindingTarget,
+        binding: &EngramControlWorkBinding,
+        deadline: std::time::Instant,
+    ) -> Result<EngramNamedRootReadResponse, EngramAuthorityReadFailure> {
         let clock = self.engram_budget_clock();
         let store = target
             .settings
@@ -2304,7 +2361,6 @@ impl AppState {
                     error.message,
                 ))
             })?;
-        self.revalidate_test_run_lifecycle(store, binding, &read);
         Ok(read)
     }
 
@@ -2440,6 +2496,7 @@ impl AppState {
         owner: &EngramAuthorityTransition,
         proof: &EngramNamedRootReadResponse,
         captured: Option<EngramNamingReadContext>,
+        read: EngramNamingRead,
         deadline: std::time::Instant,
     ) -> Result<
         (
@@ -2508,7 +2565,7 @@ impl AppState {
                         return Err(ApiError::conflict("naming authority changed before canonical recovery; the retained transition needs reconciliation"));
                     }
                     let owner = self.prepare_engram_authority_until(store, binding, deadline)?;
-                    let current = self.read_engram_authority_fact_until(reader, binding, deadline)?;
+                    let current = self.read_engram_naming_fact_until(reader, binding, read, deadline)?;
                     if current != *proof {
                         return Err(ApiError::conflict("naming canonical proof changed during owner recovery; the retained transition needs reconciliation"));
                     }
@@ -2534,7 +2591,8 @@ impl AppState {
     ) -> Result<bool, ApiError> {
         let clock = self.engram_budget_clock();
         let recovery = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            self.discard_interrupted_exact_named_root_recovery_locked(&mut inner, store, work_id)?;
             inner
                 .engram_work_naming_history
                 .iter()
@@ -2622,6 +2680,15 @@ impl AppState {
             .filter_map(|journal| journal.read_binding.clone())
             .collect::<Vec<_>>();
         let history = &mut inner.engram_work_naming_history[index];
+        if history
+            .transition
+            .as_ref()
+            .is_some_and(|owner| owner.phase == EngramAuthorityPhase::ExactRecovery)
+        {
+            return Err(ApiError::conflict(
+                "exact named-root recovery still owns the unpublished selection",
+            ));
+        }
         for retained in journal_runs {
             engram_discover_recovery_run(history, &retained);
         }
@@ -2797,6 +2864,37 @@ impl AppState {
         deadline: std::time::Instant,
         published: impl FnOnce(&StateInner) -> T,
     ) -> Result<T, ApiError> {
+        self.publish_engram_authority_image_checked_until(store, owner, deadline, None, published)
+    }
+
+    pub(crate) fn publish_engram_exact_recovery_until(
+        &self,
+        store: &EngramAuthorityStoreKey,
+        owner: &EngramAuthorityTransition,
+        deadline: std::time::Instant,
+        target: &EngramBindingTarget,
+        revalidate: impl Fn() -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        self.publish_engram_authority_image_checked_until(
+            store,
+            owner,
+            deadline,
+            Some(EngramExactRecoveryPublication {
+                target,
+                revalidate: &revalidate,
+            }),
+            |_| (),
+        )
+    }
+
+    fn publish_engram_authority_image_checked_until<T>(
+        &self,
+        store: &EngramAuthorityStoreKey,
+        owner: &EngramAuthorityTransition,
+        deadline: std::time::Instant,
+        exact: Option<EngramExactRecoveryPublication<'_>>,
+        published: impl FnOnce(&StateInner) -> T,
+    ) -> Result<T, ApiError> {
         let clock = self.engram_budget_clock();
         let image = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
@@ -2818,7 +2916,14 @@ impl AppState {
                 .ok_or_else(|| {
                     ApiError::conflict("named-root candidate belongs to an earlier owner")
                 })?;
-            current.phase = EngramAuthorityPhase::Candidate;
+            if (current.phase == EngramAuthorityPhase::ExactRecovery) != exact.is_some() {
+                return Err(ApiError::conflict(
+                    "exact named-root recovery requires its own publication proof",
+                ));
+            }
+            if exact.is_none() {
+                current.phase = EngramAuthorityPhase::Candidate;
+            }
             if pending_write && history.recovery_reason.is_none() {
                 history.recovery_reason = Some("an exact naming intent still needs receipt replay or covering lifecycle recovery".to_owned());
             }
@@ -2827,6 +2932,11 @@ impl AppState {
         self.confirm_engram_authority_image_until(&image, deadline)?;
         #[cfg(test)]
         self.test_engram_authority_ack_boundary("before_publication");
+        if let Some(exact) = &exact {
+            (exact.revalidate)()?;
+            #[cfg(test)]
+            self.test_engram_authority_ack_boundary("after_exact_recovery_readback");
+        }
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if !image.still_owned(&inner) {
             return Err(ApiError::conflict(
@@ -2836,6 +2946,17 @@ impl AppState {
         if clock.now() >= deadline {
             return Err(ApiError::conflict(
                 "named-root publication exceeded its operation budget",
+            ));
+        }
+        if let Some(exact) = &exact
+            && !Self::engram_exact_recovery_binding_is_current_locked(
+                &inner,
+                exact.target,
+                &owner.binding,
+            )
+        {
+            return Err(ApiError::conflict(
+                "named-root recovery authority changed before publication",
             ));
         }
         let history = inner

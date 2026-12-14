@@ -3,7 +3,7 @@
 // does not replace the authority, timing or publication tests.
 use super::*;
 
-struct NamingServer {
+pub(super) struct NamingServer {
     url: String,
     posts: Arc<std::sync::atomic::AtomicUsize>,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
@@ -11,7 +11,7 @@ struct NamingServer {
 }
 
 impl NamingServer {
-    fn start(state: AppState) -> Self {
+    pub(super) fn start(state: AppState) -> Self {
         let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seen = posts.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -54,7 +54,7 @@ impl NamingServer {
         }
     }
 
-    fn bridge(&self, session: &str) -> TermalDelegationMcpBridge {
+    pub(super) fn bridge(&self, session: &str) -> TermalDelegationMcpBridge {
         TermalDelegationMcpBridge::new_with_timeout(
             session.to_owned(),
             self.url.clone(),
@@ -421,7 +421,11 @@ fn source_root_unknown_fields_schema_and_description_advertise_the_refusal() {
     assert_eq!(tool["inputSchema"]["required"], json!(["work"]));
     assert_eq!(
         tool["inputSchema"]["properties"],
-        json!({"work": {"type": "string"}, "path": {"type": "string"}})
+        json!({
+            "work": {"type": "string"},
+            "path": {"type": "string"},
+            "recoverGeneration": {"type": "integer", "minimum": 1}
+        })
     );
     let description = tool["description"].as_str().unwrap();
     assert!(description.contains("Unknown fields are refused"));

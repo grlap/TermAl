@@ -47,17 +47,17 @@ mod test_transport;
 
 pub(crate) use self::authority::{
     ENGRAM_NAMING_HISTORY_EPOCH, EngramAuthorityImage, EngramAuthorityPhase, EngramAuthorityProof,
-    EngramNamingReadContext, EngramRootEvidenceUncertainty, EngramRootReconcileFailure,
-    engram_authority_manual_writer_allowed, engram_authority_work_unresolved,
-    engram_authority_work_unresolved_reason, engram_journal_names_work,
-    engram_learn_canonical_history, engram_proof_keeps_acknowledged_history,
-    engram_same_recovery_run, engram_work_naming_proofs,
+    EngramNamingRead, EngramNamingReadContext, EngramRootEventReply, EngramRootEvidenceUncertainty,
+    EngramRootReconcileFailure, engram_authority_manual_writer_allowed,
+    engram_authority_work_unresolved, engram_authority_work_unresolved_reason,
+    engram_journal_names_work, engram_learn_canonical_history,
+    engram_proof_keeps_acknowledged_history, engram_same_recovery_run, engram_work_naming_proofs,
     retire_engram_retained_history_repair_lines_locked,
 };
 pub(crate) use self::binding::{
     EngramAcknowledgedRootBinding, EngramNamedRootEndReason, EngramNamedRootEvent,
     EngramNamedRootJournal, EngramNamedRootKind, EngramNamedRootReadPosition,
-    EngramNamedRootReadResponse, EngramNamedRootState, EngramRootCapture,
+    EngramNamedRootReadResponse, EngramNamedRootReceipt, EngramNamedRootState, EngramRootCapture,
     EngramRootIntentAssociation, EngramRootReadFence, EngramRootRetirement, EngramSourceRootState,
     EngramWorkNamingBound, EngramWorkNamingChange, EngramWorkNamingHistory, EngramWorkNamingToken,
     engram_named_at_matches, engram_queue_root_cleanup, engram_record_naming_history,

@@ -1305,6 +1305,19 @@ happens elsewhere. The agent therefore names the item's worktree once with
   fresh generation before evidence can resume. Persistence uncertainty keeps
   the work's recovery guard and immutable retry intent; it never restores a
   usable old authority image.
+  The original holder can pass `recoverGeneration` with `work` and
+  `path` to recover that exact active name. TermAl requires its original
+  naming intent or confirmed receipt, the same live claim association,
+  and a canonical read covering the original bound event. With a retained
+  receipt it installs the selection without sending a bind. With a retained
+  intent it replays the same request to recover the original receipt.
+  Recovery refuses unproven custody or a changed binding. Publication requires
+  an acknowledged write followed by a fresh check of the original claim and
+  bound event. If publication is interrupted, retry the same request to
+  revalidate the original binding. A retry after successful publication
+  verifies the existing selection without publishing it again. Recovery
+  never allocates a replacement generation. Previously opened turns retain
+  their own source basis.
 - **Durability and refusal.** An immutable pending event is persisted before
   transport. Only a matching receipt and the local selection's persistence
   publish success. The receipt's `position` is a feed-position object: its

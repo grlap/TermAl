@@ -86,6 +86,9 @@ mod confirmation;
 #[path = "engram_source_root_unknown_fields.rs"]
 mod unknown_fields;
 
+#[path = "engram_named_root_exact_recovery.rs"]
+mod exact_recovery;
+
 #[path = "engram_source_root_off_rebind.rs"]
 mod off_rebind;
 

@@ -55,7 +55,20 @@ pub(crate) fn durability_pending_for_request(
     let keys: &[&str];
     if path == format!("/api/sessions/{caller}/engram-source-root") {
         operation = "named_root_naming";
-        let action = if request.get("path").is_some() {
+        let action = if request.get("recoverGeneration").is_some() {
+            if !request["recoverGeneration"]
+                .as_u64()
+                .is_some_and(|generation| generation > 0)
+                || field("requestedGeneration") != &request["recoverGeneration"]
+            {
+                return None;
+            }
+            retained.insert(
+                "requestedGeneration".to_owned(),
+                field("requestedGeneration").clone(),
+            );
+            "recover"
+        } else if request.get("path").is_some() {
             "name"
         } else {
             "clear"
