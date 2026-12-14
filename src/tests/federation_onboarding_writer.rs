@@ -14,6 +14,14 @@ pub(super) struct ControlledWriter {
 impl ControlledWriter {
     pub(super) fn attach(app: &mut AppState) -> Self {
         app.shutdown_persist_blocking();
+        // The test controls when it commits each fence, including when the
+        // host is busy. Keep any clock the caller already controls.
+        if matches!(
+            app.test_federation_durability_clock,
+            EngramBudgetClock::Real
+        ) {
+            app.test_federation_durability_clock = EngramBudgetClock::scripted();
+        }
         let (tx, rx) = mpsc::channel();
         app.persist_tx = tx.clone();
         app.persist_worker_alive.store(true, Ordering::SeqCst);
