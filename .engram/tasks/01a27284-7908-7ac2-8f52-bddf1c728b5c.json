@@ -1,0 +1,31 @@
+{
+  "id": "01a27284-7908-7ac2-8f52-bddf1c728b5c",
+  "external_ref": null,
+  "title": "engram_claude_hazards holds global StateMutex<StateInner> on ACP tool completion, blocking persist, file-watch, verification-records, and Tokio workers",
+  "outcome": "Stop `engram_reconcile_claude_consumer` / `engram_claude_hazards` from holding `StateMutex<StateInner>` across expensive full-session/delegation scans on every ACP tool-call completion, preventing stalls across persistence, file watching, verification records, Codex events, and Tokio workers.",
+  "acceptance": [
+    "Diagnose and remove or bound the expensive scan in engram_reconcile_claude_consumer / engram_claude_hazards / engram_session_hazards held under StateMutex<StateInner> on ACP tool-call completion, avoiding full-session/delegation scans under the global state lock",
+    "Preserve exact Claude interference fencing semantics (own-session, cross-session, and deleted-session hazards) verified by deterministic unit tests (using operation counts where applicable, with no elapsed-time assertions)",
+    "Candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "engram-host",
+    "greg-reported",
+    "performance",
+    "state-lock"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

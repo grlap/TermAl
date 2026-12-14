@@ -1,0 +1,30 @@
+{
+  "id": "01a2725b-cfa2-7120-ba66-34bb8e4867a2",
+  "external_ref": null,
+  "title": "Preserve the prior TermAl UI asset for open tabs after the R85 publish",
+  "outcome": "Recover the exact previously served missing asset when a trusted retained build exists or a reproduction yields the exact referenced filename. Determine why the old asset disappeared after publication, and prevent cleanup from removing assets still referenced by open tabs.",
+  "acceptance": [
+    "Record the actual served status of the current entrypoint and affected previous asset, with supported evidence for the disappearance or an explicit remaining gap.",
+    "Restore the exact previous asset if a trusted original or matching previous build exists, verify HTTP delivery and keep the current entrypoint and assets intact. If the exact artifact cannot be recovered, document the sources checked and the impact.",
+    "Establish the cause and enforce continued availability of assets referenced by earlier open tabs through the existing publish/cleanup path."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "central",
+    "recovery",
+    "ui-assets"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

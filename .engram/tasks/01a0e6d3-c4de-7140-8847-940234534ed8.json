@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published and served R85. A → B → A retains the reader's message and signed offset or live tail through incoming output, measurement and history changes. The pane ignores stale navigation and already-served board jumps. Resolved Waiting appears immediately at the live tail. Independent acceptance a9017137229249e5ba2386e1eb66d3ac passed criterion 1 on the published tree. Exact FULL passed all 6 stages including TypeScript and 6143/6143 UI tests. Focused 1856/1856 and controlled browser checks passed. Current-root admission test-8d0416f6-2d11-4fa7-9c67-d386eebd06cd settled. Landing 14893777e77443fc94ffb5a246663c0c and HTTP delivery 6bef1c5e730746bb8d7b2a6a462a7c92. No binary change. Physical touch and OS scrollbar not tested. Workspace split remount tracked separately.",
+    "completed_at": "2026-12-14T02:19:21.676627800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

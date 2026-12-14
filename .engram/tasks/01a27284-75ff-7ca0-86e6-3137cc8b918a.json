@@ -1,0 +1,31 @@
+{
+  "id": "01a27284-75ff-7ca0-86e6-3137cc8b918a",
+  "external_ref": null,
+  "title": "High notify-rs ReadDirectoryChangesW kernel and CPU I/O in live Central termal.exe",
+  "outcome": "Identify and fix the remaining high kernel/CPU I/O in `notify-rs windows loop` (`ReadDirectoryChangesServer::run`) and `termal-file-watch` observed in live Central `termal.exe` dump `termal (6).DMP`.",
+  "acceptance": [
+    "Diagnose why notify-rs windows loop (ReadDirectoryChangesServer::run) accumulated the highest kernel time on the live Central host, identifying which watched roots or subtrees produce the event churn",
+    "Eliminate or bound unnecessary recursive watch scopes or redundant per-event processing without losing required live workspace file-change notifications, proven by deterministic unit tests counting scopes/events/operations (no elapsed-time assertions)",
+    "Candidate has a clean independent review pair and passes the applicable gate on the exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "performance",
+    "windows",
+    "workspace-watch"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

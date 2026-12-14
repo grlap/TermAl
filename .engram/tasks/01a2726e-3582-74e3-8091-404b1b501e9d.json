@@ -1,0 +1,29 @@
+{
+  "id": "01a2726e-3582-74e3-8091-404b1b501e9d",
+  "external_ref": null,
+  "title": "Diagnose Vitest threads worker startup timeout in the guard waits f FULL",
+  "outcome": "Identify why Vitest failed to start the worker for App.scroll-behavior.test.tsx in the Central FULL and recover the missing coverage through the existing gate procedure after diagnosis.",
+  "acceptance": [
+    "Preserve the original failed run and distinguish the Vitest worker startup timeout from test assertion failures using the original log.",
+    "Determine or bound the cause with a focused discriminating check and record the disposition of the integration gate without weakening tests or raising timeouts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "central",
+    "full-gate",
+    "vitest"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

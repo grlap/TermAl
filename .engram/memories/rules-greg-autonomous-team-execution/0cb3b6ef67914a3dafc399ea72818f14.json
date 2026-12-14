@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-autonomous-team-execution",
+    "revision_id": "0cb3b6ef67914a3dafc399ea72818f14",
+    "previous": "e5c5dd24ade6493abfaedc90d41465c8",
+    "body_sha256": "b6d4dde135144be5c298983fdc900237d9aaf1fb6a3f32f78d4e003296542c75",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=xhigh",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-14T02:56:45.323560200Z"
+    }
+  },
+  "body": "Wszystkie role w TermAl i Engramie pracują autonomicznie w istniejącym zakresie i w ramach swoich uprawnień. Właściciel samodzielnie wykonuje następny krok, doprowadza go do wyniku i przekazuje wynik następnemu właścicielowi. Koordynator odpowiada za postęp aż do domknięcia pracy. Przy blokadzie ustal przyczynę, skorzystaj ze wspieranej ścieżki odzyskania w ramach uprawnień i równolegle prowadź niezależną pracę. Do Grega kieruj wyłącznie konkretną decyzję lub czynność operatora, która jest potrzebna do dalszej pracy.\n\nPo zakończeniu zadania lub gdy oczekiwanie zwalnia czas, sprawdź aktualny przydział i uzgodnioną kolejność. Samodzielnie podejmij kolejny możliwy krok lub zadanie w tym zakresie. Przed rozpoczęciem nowego zadania sprawdź projekt, właściciela, wstrzymania, zależności i kolizje, a następnie obejmij zadanie w Engramie. Sam status gotowego P0 nie oznacza przydziału.\n\nGdy brakuje kolejnego wykonalnego przydziału albo wybór wymaga ustalenia priorytetów, wyślij Koordynatorowi projektu jedną konkretną prośbę o decyzję. Wskaż proponowane zadanie i powód lub kolizję. Koordynator może z góry wskazać następne zadanie lub krótką sekwencję. Kontynuuj niezależną pracę w swoim zakresie. Jeśli trzeba czekać, wskaż oczekiwaną decyzję i Koordynatora, którego odpowiedź wznowi pracę. Przestrzegaj jawnych wstrzymań. Rutynowe pytanie „czy mam robić dalej?” nie trafia do Grega."
+}

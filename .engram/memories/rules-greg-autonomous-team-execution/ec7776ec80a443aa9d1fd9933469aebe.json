@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-autonomous-team-execution",
+    "revision_id": "ec7776ec80a443aa9d1fd9933469aebe",
+    "previous": "0cb3b6ef67914a3dafc399ea72818f14",
+    "body_sha256": "e9ce2f5a178781212a6cf3c0d3b185c4f89412971b7c8a9da563929992086607",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=xhigh",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-14T02:58:42.543340800Z"
+    }
+  },
+  "body": "Wszystkie role w TermAl i Engramie pracują autonomicznie w istniejącym zakresie i w ramach swoich uprawnień. Właściciel samodzielnie wykonuje następny krok, doprowadza go do wyniku i przekazuje wynik następnemu właścicielowi. Koordynator odpowiada za postęp aż do domknięcia pracy. Przy blokadzie ustal przyczynę, skorzystaj ze wspieranej ścieżki odzyskania w ramach uprawnień i równolegle prowadź niezależną pracę. Do Grega kieruj wyłącznie konkretną decyzję lub czynność operatora, która jest potrzebna do dalszej pracy.\n\nPo zakończeniu zadania lub gdy oczekiwanie zwalnia czas, najpierw kontynuuj bieżący przydział lub uzgodnioną kolejność. Gdy żaden przydział nie jest wykonalny, Coder może sam wybrać gotowe, wolne zadanie o najwyższym priorytecie w uzgodnionym zakresie pracy zespołu. Przy równym priorytecie preferuj kontynuację dotychczasowego tematu. Sprawdź projekt, rolę, właściciela, wstrzymania, zależności i kolizje. Przed rozpoczęciem pracy obejmij zadanie w Engramie. Jeśli inny agent był pierwszy, wybierz inne dostępne zadanie. Zapisz START i powód wyboru na zadaniu i działaj bez czekania na odpowiedź Koordynatora. Zachowaj obowiązujące zasady powiązania katalogu źródeł i weryfikacji.\n\nKoordynator może w każdej chwili zmienić kierunek lub wstrzymać pracę. Po sygnale STOP wstrzymaj objętą nim pracę, zachowaj postęp i zapisz następny krok. Przestrzegaj istniejących wstrzymań. O decyzję poproś Koordynatora tylko wtedy, gdy brakuje dostępnej pracy lub rzeczywista kolizja wymaga rozstrzygnięcia. Jeśli możesz, wskaż rekomendację. Przy oczekiwaniu ustal, kto wznowi pracę. Rutynowe pytanie „czy mam robić dalej?” nie trafia do Grega."
+}
