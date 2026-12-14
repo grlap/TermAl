@@ -7,9 +7,11 @@ use crate::engram::host_adapter::{EngramControlWorkBinding, EngramTransportError
 use crate::engram::named_root::EngramNamedRootState;
 use crate::engram::source::engram_named_predecessor_status;
 use crate::engram::unadmitted::capture::RuntimeScopeMismatch;
+#[cfg(test)]
+use crate::engram::unadmitted::delivery::runtime_observation_session_row;
 use crate::engram::unadmitted::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
-    runtime_observation_row_contains, runtime_observation_session_row,
+    runtime_observation_reports_row, runtime_observation_row_contains,
 };
 use crate::output::encoding::Json;
 use crate::state::{AppState, SessionRecord};
@@ -403,6 +405,16 @@ pub(crate) fn runtime_predecessor_diagnostic(
     Ok(observed)
 }
 
+pub(crate) fn runtime_predecessor_diagnostic_from_store(
+    state: &AppState,
+    session: &str,
+    turn: &str,
+) -> Result<RuntimePredecessorDiagnostic, ApiError> {
+    runtime_predecessor_diagnostic(state, session, turn, || {
+        runtime_observation_reports_row(&state.persistence_path, session)
+    })
+}
+
 pub(crate) async fn get_runtime_observation_predecessor(
     State(state): State<AppState>,
     AxumPath((session, turn)): AxumPath<(String, String)>,
@@ -414,10 +426,7 @@ pub(crate) async fn get_runtime_observation_predecessor(
         return Err(ApiError::bad_request("expected a runtime turn reference"));
     }
     run_blocking_api(move || {
-        runtime_predecessor_diagnostic(&state, &session, &turn, || {
-            runtime_observation_session_row(&state.persistence_path, &session)
-        })
-        .map(Json)
+        runtime_predecessor_diagnostic_from_store(&state, &session, &turn).map(Json)
     })
     .await
 }

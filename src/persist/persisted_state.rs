@@ -49,7 +49,7 @@ use crate::engram::turn_checks::engram_batch_member_lost_line;
 use crate::engram::turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
 use crate::engram::unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
-    EngramRuntimeObservedTurn,
+    EngramRuntimeObservedTurn, engram_retained_closing_jobs,
 };
 use crate::engram::verification_record::{
     ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, TestRunVerificationAck,
@@ -1229,6 +1229,15 @@ impl PersistedSessionRecord {
 
     /// Builds the value from record.
     pub(crate) fn from_record(record: &SessionRecord) -> Self {
+        Self::from_record_with_closing_jobs(record, engram_retained_closing_jobs(&record.engram))
+    }
+
+    /// Builds the value from record using a pre-compacted closing-job vector so
+    /// callers that already ran retention in the same snapshot do not rescan.
+    pub(crate) fn from_record_with_closing_jobs(
+        record: &SessionRecord,
+        engram_unadmitted_closing_jobs: Vec<EngramRuntimeClosingJob>,
+    ) -> Self {
         let mut session = record.session.clone();
         if record.is_local_session() {
             session.pending_prompts.clear();
@@ -1297,7 +1306,7 @@ impl PersistedSessionRecord {
                 .clone(),
             engram_evaluation_checkpoint: record.engram.evaluation_checkpoint.clone(),
             engram_unadmitted_active_turn: record.engram.unadmitted_active_turn.clone(),
-            engram_unadmitted_closing_jobs: record.engram.unadmitted_closing_jobs.clone(),
+            engram_unadmitted_closing_jobs,
             engram_unadmitted_reports: record.engram.unadmitted_reports.clone(),
             engram_stopped_prompt_id: record.engram.stopped_prompt_id.clone(),
             engram_operator_paused: record.engram.operator_paused,

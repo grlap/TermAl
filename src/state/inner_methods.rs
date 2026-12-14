@@ -47,7 +47,9 @@ use crate::engram::source::{
     engram_end_orphaned_work_source_roots, source_observation_removal_set,
 };
 use crate::engram::turn_checks::EngramHost;
-use crate::engram::unadmitted::mark_closing_focus_row_refused;
+use crate::engram::unadmitted::{
+    engram_plan_terminal_closing_job_eviction, mark_closing_focus_row_refused,
+};
 use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
 use crate::mailboxes::MailboxContinuationCoverage;
@@ -1489,17 +1491,28 @@ pub(crate) fn collect_persist_delta_pass_from_shared_state(
         plan,
         |candidate| {
             persist_collect_locked(inner, |state| {
-                let Some(record) = state
+                let Some(index) = state
                     .sessions
                     .iter()
-                    .find(|record| record.session.id == candidate.session_id)
+                    .position(|record| record.session.id == candidate.session_id)
                 else {
                     return PersistCandidateMaterialization::Changed;
                 };
-                if record.hidden || record.mutation_stamp != candidate.mutation_stamp {
+                if state.sessions[index].hidden
+                    || state.sessions[index].mutation_stamp != candidate.mutation_stamp
+                {
                     return PersistCandidateMaterialization::Changed;
                 }
-                let mut persisted = PersistedSessionRecord::from_record(record);
+                let retention =
+                    engram_plan_terminal_closing_job_eviction(&state.sessions[index].engram);
+                if retention.has_evictions() {
+                    retention.apply(&mut state.sessions[index].engram);
+                }
+                let closing_jobs = state.sessions[index].engram.unadmitted_closing_jobs.clone();
+                let mut persisted = PersistedSessionRecord::from_record_with_closing_jobs(
+                    &state.sessions[index],
+                    closing_jobs,
+                );
                 persisted.persist_prompt_history = candidate.persist_prompt_history;
                 PersistCandidateMaterialization::Snapshot(persisted)
             })

@@ -114,7 +114,10 @@ pub(crate) use self::observation::{
 pub(crate) use self::runtime_observation_counts::{
     get_runtime_observation_counts, get_runtime_observation_predecessor,
 };
-pub(crate) use self::worker::EngramRuntimeObservationLifetime;
+pub(crate) use self::worker::{
+    EngramRuntimeObservationLifetime, engram_plan_terminal_closing_job_eviction,
+    engram_retained_closing_jobs,
+};
 
 #[cfg(test)]
 pub(crate) use self::{

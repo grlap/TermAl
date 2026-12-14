@@ -1116,6 +1116,9 @@ use engram::verification_record::*;
 #[cfg(test)]
 #[path = "tests/engram_closing_job_counts.rs"]
 mod closing_job_counts_tests;
+#[cfg(test)]
+#[path = "tests/engram_closing_job_retention.rs"]
+mod closing_job_retention_tests;
 
 mod prompt_queue;
 #[cfg(test)]

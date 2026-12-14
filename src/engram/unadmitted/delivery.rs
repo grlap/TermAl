@@ -25,7 +25,7 @@ use crate::persist::open_sqlite_state_read_connection;
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path as FsPath;
 use std::time::Duration;
 
@@ -170,12 +170,39 @@ pub(crate) fn runtime_observation_session_entry_is_durable(
     field: &str,
     expected: &Value,
 ) -> Result<bool, EngramTransportError> {
-    let row = runtime_observation_session_row(path, session_id)?;
-    Ok(runtime_observation_row_contains(
-        row.as_ref(),
-        field,
-        expected,
-    ))
+    let sql = match field {
+        "engramUnadmittedClosingJobs" => {
+            "SELECT value_json -> '$.engramUnadmittedClosingJobs' FROM sessions WHERE id = ?1"
+        }
+        "engramUnadmittedReports" => {
+            "SELECT value_json -> '$.engramUnadmittedReports' FROM sessions WHERE id = ?1"
+        }
+        _ => {
+            return Err(EngramTransportError::local_state(format!(
+                "unsupported runtime observation readback field: {field}"
+            )));
+        }
+    };
+    let db = open_sqlite_state_read_connection(path).map_err(|error| {
+        EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
+    })?;
+    let raw = db
+        .query_row(sql, rusqlite::params![session_id], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()
+        .map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation row read failed: {error}"
+            ))
+        })?;
+    let Some(Some(extracted)) = raw else {
+        return Ok(false);
+    };
+    let parsed = parse_projected_observation_field(&extracted)?;
+    Ok(parsed
+        .as_array()
+        .is_some_and(|entries| entries.contains(expected)))
 }
 
 pub(crate) fn runtime_observation_row_contains(
@@ -188,8 +215,62 @@ pub(crate) fn runtime_observation_row_contains(
         .is_some_and(|entries| entries.contains(expected))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static RUNTIME_OBSERVATION_READBACK_BYTES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_runtime_observation_readback_bytes() -> usize {
+    RUNTIME_OBSERVATION_READBACK_BYTES.with(|bytes| bytes.replace(0))
+}
+
+fn parse_projected_observation_field(extracted: &str) -> Result<Value, EngramTransportError> {
+    #[cfg(test)]
+    RUNTIME_OBSERVATION_READBACK_BYTES.with(|bytes| bytes.set(bytes.get() + extracted.len()));
+    serde_json::from_str::<Value>(extracted).map_err(|error| {
+        EngramTransportError::local_state(format!("runtime observation row is invalid: {error}"))
+    })
+}
+
+// Read only the reports array from one session row when a caller inspects
+// report durability without needing closing jobs.
+pub(crate) fn runtime_observation_reports_row(
+    path: &FsPath,
+    session_id: &str,
+) -> Result<Option<Value>, EngramTransportError> {
+    let db = open_sqlite_state_read_connection(path).map_err(|error| {
+        EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
+    })?;
+    let raw = db
+        .query_row(
+            "SELECT value_json -> '$.engramUnadmittedReports' FROM sessions WHERE id = ?1",
+            rusqlite::params![session_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation row read failed: {error}"
+            ))
+        })?;
+    let Some(reports) = raw else {
+        return Ok(None);
+    };
+    let mut selected = Map::with_capacity(1);
+    if let Some(reports) = reports {
+        selected.insert(
+            "engramUnadmittedReports".to_owned(),
+            parse_projected_observation_field(&reports)?,
+        );
+    }
+    Ok(Some(Value::Object(selected)))
+}
+
 // Read one session image so every member of a naming cut is checked against
-// the same SQLite row, using the observation outbox's exact-content rule.
+// the same SQLite row, using the observation outbox's exact-content rule while
+// projecting only the two observation arrays out of `sessions.value_json`.
 pub(crate) fn runtime_observation_session_row(
     path: &FsPath,
     session_id: &str,
@@ -199,9 +280,16 @@ pub(crate) fn runtime_observation_session_row(
     })?;
     let raw = db
         .query_row(
-            "SELECT value_json FROM sessions WHERE id = ?1",
+            "SELECT value_json -> '$.engramUnadmittedClosingJobs', \
+                    value_json -> '$.engramUnadmittedReports' \
+             FROM sessions WHERE id = ?1",
             rusqlite::params![session_id],
-            |row| row.get::<_, String>(0),
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            },
         )
         .optional()
         .map_err(|error| {
@@ -209,13 +297,23 @@ pub(crate) fn runtime_observation_session_row(
                 "runtime observation row read failed: {error}"
             ))
         })?;
-    let Some(raw) = raw else {
+    let Some((closing_jobs, reports)) = raw else {
         return Ok(None);
     };
-    let row: Value = serde_json::from_str(&raw).map_err(|error| {
-        EngramTransportError::local_state(format!("runtime observation row is invalid: {error}"))
-    })?;
-    Ok(Some(row))
+    let mut selected = Map::with_capacity(2);
+    if let Some(closing_jobs) = closing_jobs {
+        selected.insert(
+            "engramUnadmittedClosingJobs".to_owned(),
+            parse_projected_observation_field(&closing_jobs)?,
+        );
+    }
+    if let Some(reports) = reports {
+        selected.insert(
+            "engramUnadmittedReports".to_owned(),
+            parse_projected_observation_field(&reports)?,
+        );
+    }
+    Ok(Some(Value::Object(selected)))
 }
 
 /// Engram's `execution_observe` refusals that record nothing for the refused

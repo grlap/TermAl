@@ -7,7 +7,9 @@ use crate::acceptance::{
     engram_has_ready_named_root_continuation_for_boot,
     engram_has_settled_named_root_continuation_wait,
 };
-use crate::engram::host_adapter::{EngramControlWorkBinding, EngramTransportError, sha256_hex};
+use crate::engram::host_adapter::{
+    EngramControlWorkBinding, EngramSessionState, EngramTransportError, sha256_hex,
+};
 use crate::engram::source::{
     ENGRAM_ADOPTED_PREDECESSOR_REASON, engram_work_source_root_for_claim,
     settle_engram_named_predecessor_locked,
@@ -35,7 +37,7 @@ use crate::turns::stamp_now;
 use crate::wire::{Author, DeltaEvent, Message};
 use anyhow::Result;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -329,6 +331,12 @@ impl EngramRuntimeObservationWork<&EngramRuntimeClosingJob, &EngramRuntimeObserv
 /// row is rewritten on every session commit.
 pub(crate) const ENGRAM_DISCHARGED_REPORT_RETENTION: usize = 8;
 
+/// How many eligible terminal closing jobs a session keeps in its row.
+/// Mirrors [`ENGRAM_DISCHARGED_REPORT_RETENTION`]: keeps the newest eight
+/// unreferenced terminal closing failures as recent local diagnostics while
+/// protecting every non-terminal or still-referenced closing job.
+pub(crate) const ENGRAM_TERMINAL_CLOSING_JOB_RETENTION: usize = 8;
+
 /// Removes the oldest discharged reports past the retention. Reports that are
 /// pending or locally failed still owe something, and never leave here.
 fn engram_evict_discharged_reports(reports: &mut Vec<EngramRuntimeObservationReport>) {
@@ -342,6 +350,195 @@ fn engram_evict_discharged_reports(reports: &mut Vec<EngramRuntimeObservationRep
         excess -= usize::from(evict);
         !evict
     });
+}
+
+// Every live reference to `unadmitted_closing_jobs` by `host_turn_ref` must be
+// enumerated here so referenced terminal jobs are never evicted; any new
+// consumer referencing terminal closing jobs must update this set.
+// Because eviction removes only unreferenced terminal jobs while stamp-guarded
+// off-lock cuts inspect only non-terminal or protected jobs, in-memory delta-
+// pass compaction without bumping `mutation_stamp` remains safe.
+#[cfg(test)]
+std::thread_local! {
+    static RETENTION_REPORT_SCAN_COUNT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_retention_report_scan_count() -> usize {
+    RETENTION_REPORT_SCAN_COUNT.with(|count| count.replace(0))
+}
+
+fn protected_closing_job_turn_refs(state: &EngramSessionState) -> HashSet<&str> {
+    let mut protected = HashSet::new();
+    if let Some(trace) = state.unadmitted_active_turn.as_ref() {
+        protected.insert(trace.host_turn_ref.as_str());
+    }
+    if let Some(turn_ref) = state.runtime_closed_turn_ref.as_deref() {
+        protected.insert(turn_ref);
+    }
+    if let Some(hold) = state.closing_focus_hold.as_ref() {
+        protected.insert(hold.turn_ref.as_str());
+        if let Some(refused) = hold.refused_job.as_ref() {
+            protected.insert(refused.trace.host_turn_ref.as_str());
+        }
+    }
+    if let Some(selection) = state.pending_naming_selection.as_ref() {
+        if let Some(named_turn_ref) = selection.named_turn_ref.as_deref() {
+            protected.insert(named_turn_ref);
+        }
+        for member in &selection.predecessors {
+            protected.insert(member.turn_ref.as_str());
+        }
+    }
+    for continuation in state.named_root_continuations.values() {
+        if let Some(wait_for_turn_ref) = continuation.wait_for_turn_ref.as_deref() {
+            protected.insert(wait_for_turn_ref);
+        }
+    }
+    for report in &state.unadmitted_reports {
+        #[cfg(test)]
+        RETENTION_REPORT_SCAN_COUNT.with(|count| count.set(count.get() + 1));
+        protected.insert(report.host_turn_ref.as_str());
+    }
+    protected
+}
+
+fn closing_job_is_eligible_for_retention_eviction(
+    state: &EngramSessionState,
+    protected_refs: &HashSet<&str>,
+    job: &EngramRuntimeClosingJob,
+) -> bool {
+    if job.terminal_failure.is_none() {
+        return false;
+    }
+    if protected_refs.contains(job.trace.host_turn_ref.as_str()) {
+        return false;
+    }
+    !state
+        .closing_focus_hold
+        .as_ref()
+        .and_then(|hold| hold.refused_job.as_ref())
+        .is_some_and(|refused| refused == job)
+}
+
+fn has_more_terminal_closing_jobs_than_retention(state: &EngramSessionState) -> bool {
+    let mut terminal = 0usize;
+    for job in &state.unadmitted_closing_jobs {
+        if job.terminal_failure.is_some() {
+            terminal += 1;
+            if terminal > ENGRAM_TERMINAL_CLOSING_JOB_RETENTION {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn evictable_terminal_closing_job_flags(state: &EngramSessionState) -> Option<(usize, Vec<bool>)> {
+    if !has_more_terminal_closing_jobs_than_retention(state) {
+        return None;
+    }
+    let protected_refs = protected_closing_job_turn_refs(state);
+    let mut eligible_count = 0usize;
+    let eligible: Vec<bool> = state
+        .unadmitted_closing_jobs
+        .iter()
+        .map(|job| {
+            let ok = closing_job_is_eligible_for_retention_eviction(state, &protected_refs, job);
+            eligible_count += usize::from(ok);
+            ok
+        })
+        .collect();
+    let excess = eligible_count.saturating_sub(ENGRAM_TERMINAL_CLOSING_JOB_RETENTION);
+    (excess > 0).then_some((excess, eligible))
+}
+
+pub(crate) struct EngramTerminalClosingJobEvictionPlan {
+    plan: Option<(usize, Vec<bool>)>,
+}
+
+impl EngramTerminalClosingJobEvictionPlan {
+    pub(crate) fn has_evictions(&self) -> bool {
+        self.plan.is_some()
+    }
+
+    pub(crate) fn apply(self, state: &mut EngramSessionState) -> usize {
+        let Some((mut excess, eligible)) = self.plan else {
+            return 0;
+        };
+        let evicted = excess;
+        let mut flags = eligible.into_iter();
+        state.unadmitted_closing_jobs.retain(|_| {
+            let is_eligible = flags.next().unwrap_or(false);
+            let evict = excess > 0 && is_eligible;
+            excess -= usize::from(evict);
+            !evict
+        });
+        evicted
+    }
+}
+
+/// Computes the bounded terminal closing-job retention plan once without
+/// mutating state, so callers can avoid both unnecessary `Arc` clones when no
+/// eviction is needed and duplicate scans of retained reports in one snapshot.
+pub(crate) fn engram_plan_terminal_closing_job_eviction(
+    state: &EngramSessionState,
+) -> EngramTerminalClosingJobEvictionPlan {
+    EngramTerminalClosingJobEvictionPlan {
+        plan: evictable_terminal_closing_job_flags(state),
+    }
+}
+
+/// Removes the oldest eligible terminal closing jobs past
+/// [`ENGRAM_TERMINAL_CLOSING_JOB_RETENTION`]. Non-terminal jobs and any
+/// terminal job still referenced by active/closed turn state, opening focus
+/// hold, pending naming selection, queued named-root continuations, or
+/// retained reports are never evicted.
+pub(crate) fn engram_evict_terminal_closing_jobs(state: &mut EngramSessionState) -> usize {
+    engram_plan_terminal_closing_job_eviction(state).apply(state)
+}
+
+/// Returns the session's closing jobs compacted under
+/// [`ENGRAM_TERMINAL_CLOSING_JOB_RETENTION`] without mutating the source
+/// record. Used by persistence snapshot paths so even oversized histories loaded
+/// from disk shrink on the next ordinary write of the same session.
+pub(crate) fn engram_retained_closing_jobs(
+    state: &EngramSessionState,
+) -> Vec<EngramRuntimeClosingJob> {
+    let Some((mut excess, eligible)) = evictable_terminal_closing_job_flags(state) else {
+        return state.unadmitted_closing_jobs.clone();
+    };
+    let mut retained = Vec::with_capacity(state.unadmitted_closing_jobs.len() - excess);
+    for (job, is_eligible) in state.unadmitted_closing_jobs.iter().zip(eligible) {
+        if excess > 0 && is_eligible {
+            excess -= 1;
+        } else {
+            retained.push(job.clone());
+        }
+    }
+    retained
+}
+
+/// Installs a newly settled terminal closing job in settlement order so
+/// retention keeps the most recently settled failures ahead of older
+/// settlements rather than immediately evicting an older-inserted job whose
+/// retries finished after younger siblings. When no later terminal entry
+/// exists, the job stays in its slot.
+fn install_terminal_closing_job(
+    jobs: &mut Vec<EngramRuntimeClosingJob>,
+    position: usize,
+    failed: EngramRuntimeClosingJob,
+) {
+    if let Some(last_terminal_after) = jobs[position + 1..]
+        .iter()
+        .rposition(|job| job.terminal_failure.is_some())
+    {
+        jobs.remove(position);
+        jobs.insert(position + last_terminal_after + 1, failed);
+    } else {
+        jobs[position] = failed;
+    }
 }
 
 impl AppState {
@@ -862,7 +1059,7 @@ impl AppState {
                 );
                 let mut failed = expected.failed(session_id, &error);
                 failed.terminal_failure = Some(error.message);
-                state.unadmitted_closing_jobs[position] = failed;
+                install_terminal_closing_job(&mut state.unadmitted_closing_jobs, position, failed);
                 // While the next opening waits for another turn's closing
                 // job, this one could publish nothing, and that job's read
                 // decides the association: the transcript says so, and the
@@ -972,7 +1169,11 @@ impl AppState {
                     diagnostic = Some(notice);
                     let mut failed = failed;
                     failed.terminal_failure = Some(error.message);
-                    state.unadmitted_closing_jobs[position] = failed;
+                    install_terminal_closing_job(
+                        &mut state.unadmitted_closing_jobs,
+                        position,
+                        failed,
+                    );
                     // No further attempt needs the association this turn
                     // opened with. A focus that a pass of this job found on
                     // another item is published below, from a fresh read and
@@ -1005,6 +1206,7 @@ impl AppState {
             &inner.sessions[index],
             &expected.trace.host_turn_ref,
         );
+        engram_evict_terminal_closing_jobs(&mut inner.sessions[index].engram);
         let has_diagnostic = diagnostic.is_some() || predecessor_released;
         if let Some(text) = diagnostic {
             let message = Message::Text {

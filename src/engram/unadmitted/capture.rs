@@ -40,7 +40,7 @@ use crate::engram::unadmitted::worker::runtime_observation_retry_delay;
 use crate::host_reads::source_capture::SourceBasisRefusal;
 use crate::state::{AppState, SessionRecord, StateInner};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -459,22 +459,115 @@ pub(crate) fn engram_recorded_closing_baseline(
 
 // Closing facts wait durably for off-thread measurement/preparation. The
 // original checkpoint is captured before a successor turn can replace it.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+// When `last_error` equals `terminal_failure`, the wire form omits `last_error`
+// so the identical text is persisted once; deserialization restores both fields
+// while keeping distinct values and explicit null `last_error` intact.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EngramRuntimeClosingJob {
     pub(crate) trace: EngramRuntimeObservedTurn,
     pub(crate) baseline: Option<EngramRuntimeCheckpointBasis>,
     // Frozen before trace removal; old jobs conservatively have no fallback.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) registered_check_baselines: Vec<EngramRuntimeCheckpointBasis>,
     pub(crate) scope: EngramRuntimeClosingScope,
     pub(crate) policy: Option<EngramObservationPolicyBasis>,
     pub(crate) attempts: u32,
     pub(crate) retry_at: String,
     pub(crate) last_error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_failure: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) scope_mismatch: Option<RuntimeScopeMismatch>,
+}
+
+fn deserialize_present_optional_string<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Serialize)]
+struct EngramRuntimeClosingJobSerialize<'a> {
+    trace: &'a EngramRuntimeObservedTurn,
+    baseline: &'a Option<EngramRuntimeCheckpointBasis>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    registered_check_baselines: &'a Vec<EngramRuntimeCheckpointBasis>,
+    scope: &'a EngramRuntimeClosingScope,
+    policy: &'a Option<EngramObservationPolicyBasis>,
+    attempts: u32,
+    retry_at: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_error: Option<&'a Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terminal_failure: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope_mismatch: &'a Option<RuntimeScopeMismatch>,
+}
+
+#[derive(Deserialize)]
+struct EngramRuntimeClosingJobDeserialize {
+    trace: EngramRuntimeObservedTurn,
+    baseline: Option<EngramRuntimeCheckpointBasis>,
+    #[serde(default)]
+    registered_check_baselines: Vec<EngramRuntimeCheckpointBasis>,
+    scope: EngramRuntimeClosingScope,
+    policy: Option<EngramObservationPolicyBasis>,
+    attempts: u32,
+    retry_at: String,
+    #[serde(default, deserialize_with = "deserialize_present_optional_string")]
+    last_error: Option<Option<String>>,
+    #[serde(default)]
+    terminal_failure: Option<String>,
+    #[serde(default)]
+    scope_mismatch: Option<RuntimeScopeMismatch>,
+}
+
+impl Serialize for EngramRuntimeClosingJob {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let omit_duplicate_last_error =
+            self.terminal_failure.is_some() && self.last_error == self.terminal_failure;
+        EngramRuntimeClosingJobSerialize {
+            trace: &self.trace,
+            baseline: &self.baseline,
+            registered_check_baselines: &self.registered_check_baselines,
+            scope: &self.scope,
+            policy: &self.policy,
+            attempts: self.attempts,
+            retry_at: &self.retry_at,
+            last_error: (!omit_duplicate_last_error).then_some(&self.last_error),
+            terminal_failure: &self.terminal_failure,
+            scope_mismatch: &self.scope_mismatch,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for EngramRuntimeClosingJob {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = EngramRuntimeClosingJobDeserialize::deserialize(deserializer)?;
+        let last_error = match raw.last_error {
+            Some(value) => value,
+            None => raw.terminal_failure.clone(),
+        };
+        Ok(Self {
+            trace: raw.trace,
+            baseline: raw.baseline,
+            registered_check_baselines: raw.registered_check_baselines,
+            scope: raw.scope,
+            policy: raw.policy,
+            attempts: raw.attempts,
+            retry_at: raw.retry_at,
+            last_error,
+            terminal_failure: raw.terminal_failure,
+            scope_mismatch: raw.scope_mismatch,
+        })
+    }
 }
 
 impl EngramRuntimeClosingJob {

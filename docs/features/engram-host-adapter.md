@@ -970,8 +970,18 @@ path lives in `src/engram/unadmitted/`: `capture.rs`, `lifecycle.rs`,
   eight-attempt budget. Its `runtime_observation_retry_exhausted` notice
   identifies exhausted preparation and says no observation was sent. Malformed
   retained wire becomes a visible local failure and does not starve later
-  reports. Settled request/receipt bodies and failed closing jobs are currently
-  retained; diagnostics and eligibility reads are per envelope.
+  reports. Discharged reports keep the newest eight entries per session, and
+  unreferenced terminal closing jobs likewise keep the newest eight entries by
+  settlement order on ordinary same-session writes (existing terminal entries
+  loaded from older rows keep their stored order on first compaction; identical
+  `last_error` and `terminal_failure` text is stored once on the wire while
+  restoring both fields on load and preserving distinct values and legacy rows).
+  Non-terminal closing jobs (including retrying or source-attribution-uncertain
+  captures) and still-referenced terminal closing jobs (active or closed turn,
+  closing focus hold, pending naming selection, queued named-root continuations,
+  or retained reports) are never evicted, and oversized legacy histories shrink
+  on that session's next ordinary write without a whole-store pass; diagnostics
+  and eligibility reads are per envelope.
 - **Retirement boundary.** Worker installs register before checking the
   process-local stopping flag and hold their guard through CAS and persistence,
   including synchronous fallback. Retirement refuses new installs, joins
@@ -1478,8 +1488,10 @@ happens elsewhere. The agent therefore names the item's worktree once with
   observation, not proof of what caused an earlier capacity refusal.
   `retryableClosingJobs` and `terminalClosingJobs` count resident closing jobs
   across sessions, separately from the exclusive per-journal reasons. A job
-  with a terminal failure keeps its persisted diagnostic but no longer holds
-  journal custody; pending and retryable jobs keep their protection. Other
+  with a terminal failure no longer holds journal custody and becomes eligible
+  for bounded retention eviction once unreferenced (keeping the newest eight
+  unreferenced terminal diagnostics per session by settlement order); pending
+  and retryable jobs keep their protection. Other
   references can still protect the same journal after a job becomes terminal.
   Each compaction or census pass indexes custody inventories once, then uses
   the same retention predicate and first-protection order for every entry.
