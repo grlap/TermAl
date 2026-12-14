@@ -2,6 +2,7 @@
 // session transaction writes its counters and changed entries, never app_state.
 // The old metadata image is retained only as migration/rollback provenance.
 
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistMetadataUnitObservation;
 use crate::persist::PersistedState;
 #[cfg(test)]
@@ -207,7 +208,13 @@ pub(crate) struct PersistMetadataUnitCache {
     pub(crate) units: PersistMetadataUnits,
     pub(crate) field_totals: BTreeMap<String, PersistMetadataFieldTotals>,
     // Derived from the exact encoded ledger unit, never an authority source.
+    // `None` means either no ledger is present or digest-index construction was
+    // deferred on an unchanged cut until a fallback check needs it.
     pub(crate) checkpoint_index: Option<Arc<PersistCheckpointMirrorIndex>>,
+    // Transient parsed ledger carried from a cold unchanged metadata write to
+    // the same transaction's write-cut check so a fallback check avoids a
+    // second decode; cleared before retaining this cache across commits.
+    pub(crate) deferred_checkpoint_ledger: Option<EngramSessionObligationLedger>,
     pub(crate) changed_checkpoint_owners: BTreeSet<String>,
 }
 
@@ -351,12 +358,13 @@ pub(crate) fn write_metadata_units(
             )?;
         }
     }
-    let (checkpoint_index, changed_checkpoint_owners) = checkpoint_write_cut_index_with_previous(
-        &previous_units,
-        &desired,
-        previous_checkpoint_index.as_ref(),
-        has_warm_cache,
-    )?;
+    let (checkpoint_index, deferred_checkpoint_ledger, changed_checkpoint_owners) =
+        checkpoint_write_cut_index_with_previous(
+            &previous_units,
+            &desired,
+            previous_checkpoint_index.as_ref(),
+            has_warm_cache,
+        )?;
 
     let mut non_retained_fields = BTreeSet::<String>::new();
     for field in previous_field_totals.keys() {
@@ -491,6 +499,7 @@ pub(crate) fn write_metadata_units(
         units: previous_units,
         field_totals: next_field_totals,
         checkpoint_index,
+        deferred_checkpoint_ledger,
         changed_checkpoint_owners,
     })
 }

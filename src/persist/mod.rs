@@ -1807,7 +1807,7 @@ fn persist_state_parts_via_connection(
 ) -> Result<(u64, Vec<PersistSessionRejection>)> {
     let metadata_units = project_metadata_units(metadata)?;
     let mut rejected_sessions = Vec::new();
-    let serialized_sessions =
+    let (serialized_sessions, any_visible_mirror) =
         serialize_persisted_sessions_with_isolation(sessions, &mut rejected_sessions);
     let serialized_delegations = delegations
         .iter()
@@ -1824,7 +1824,7 @@ fn persist_state_parts_via_connection(
         )
     })?;
     write_federation_host_generation(&tx, metadata)?;
-    let committed_metadata = write_metadata_units(
+    let mut committed_metadata = write_metadata_units(
         &tx,
         metadata_units,
         None,
@@ -1843,16 +1843,37 @@ fn persist_state_parts_via_connection(
         remove_missing_persisted_sessions(&tx, &retained_session_ids, quarantined_session_ids)
             .with_context(|| format!("failed to replace sessions in `{}`", path.display()))?;
     }
-    let mut committed_session_ids = Vec::new();
-    for session in &serialized_sessions {
+    let mut committed_session_ids: Option<Vec<&str>> = if rejected_sessions.is_empty() {
+        None
+    } else {
+        #[cfg(test)]
+        sqlite_obligations::record_test_checkpoint_write_cut_stat(|stats| {
+            stats.committed_id_collections += 1;
+        });
+        Some(Vec::with_capacity(serialized_sessions.len()))
+    };
+    for (index, session) in serialized_sessions.iter().enumerate() {
         let rejected =
             write_serialized_persisted_session_isolated(&tx, session).with_context(|| {
                 format!("failed to write persisted session to `{}`", path.display())
             })?;
         if let Some(rejected) = rejected {
             rejected_sessions.push(rejected);
-        } else {
-            committed_session_ids.push(session.session_id.as_str());
+            if committed_session_ids.is_none() {
+                #[cfg(test)]
+                sqlite_obligations::record_test_checkpoint_write_cut_stat(|stats| {
+                    stats.committed_id_collections += 1;
+                });
+                let mut ids = Vec::with_capacity(serialized_sessions.len().saturating_sub(1));
+                ids.extend(
+                    serialized_sessions[..index]
+                        .iter()
+                        .map(|committed| committed.session_id.as_str()),
+                );
+                committed_session_ids = Some(ids);
+            }
+        } else if let Some(ids) = &mut committed_session_ids {
+            ids.push(session.session_id.as_str());
         }
     }
     if replace_delegations {
@@ -1881,11 +1902,15 @@ fn persist_state_parts_via_connection(
             )
         })?;
     }
-    validate_sqlite_checkpoint_write_cut(
+    let checkpoint_writes = match &committed_session_ids {
+        Some(ids) => sqlite_obligations::CheckpointWriteCutWrites::CommittedIds(ids),
+        None => sqlite_obligations::CheckpointWriteCutWrites::AllCommitted { any_visible_mirror },
+    };
+    sqlite_obligations::validate_sqlite_checkpoint_write_cut_with_writes(
         &tx,
-        &committed_metadata,
+        &mut committed_metadata,
         &serialized_sessions,
-        &committed_session_ids,
+        checkpoint_writes,
     )
     .context("refusing incoherent checkpoint persistence cut")?;
     tx.commit()
@@ -2215,6 +2240,7 @@ fn persist_delta_via_cache_inner(
         // A baseline belongs to the exact cached store connection. A reopen
         // or path switch must send the complete captured coverage again.
         let baseline = (cache.path.as_deref() == Some(path)).then_some(&cache.transcripts);
+        let mut any_visible_mirror = false;
         let serialized_sessions = delta
             .changed_sessions
             .iter()
@@ -2223,7 +2249,10 @@ fn persist_delta_via_cache_inner(
                     .and_then(|rows| rows.get(&record.session.id))
                     .filter(|row| row.transcript_valid);
                 match serialize_persisted_session_since(record, previous) {
-                    Ok(row) => Some(row),
+                    Ok(row) => {
+                        any_visible_mirror |= row.checkpoint_mirror.is_some();
+                        Some(row)
+                    }
                     Err(error) => {
                         rejected_sessions
                             .push(PersistSessionRejection::new(&record.session.id, &error));
@@ -2247,10 +2276,16 @@ fn persist_delta_via_cache_inner(
                     .map(|json| (delegation.id.as_str(), json))
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok((metadata_units, serialized_sessions, serialized_delegations))
+        Ok((
+            metadata_units,
+            serialized_sessions,
+            any_visible_mirror,
+            serialized_delegations,
+        ))
     })();
     timings.serialize = serialize_started.elapsed();
-    let (metadata_units, serialized_sessions, serialized_delegations) = serialized?;
+    let (metadata_units, serialized_sessions, any_visible_mirror, serialized_delegations) =
+        serialized?;
     persist_observe_payload("", &serialized_sessions, &serialized_delegations);
     let mut persisted_session_ids = Vec::new();
     // Opening covers a reopen after an invalidated cache (schema setup and
@@ -2339,7 +2374,7 @@ fn persist_delta_via_cache_inner(
                 record_test_metadata_write_stat(|stats| stats.federation_full_checks += 1);
                 write_federation_host_generation(&tx, &delta.metadata)?;
             }
-            let committed_metadata = write_metadata_units(
+            let mut committed_metadata = write_metadata_units(
                 &tx,
                 metadata_units,
                 previous_metadata_units,
@@ -2361,14 +2396,25 @@ fn persist_delta_via_cache_inner(
                 serialized_delegations,
                 &mut rejected_sessions,
             )?;
-            validate_sqlite_checkpoint_write_cut(
-                &tx,
-                &committed_metadata,
-                &serialized_sessions,
-                &persisted_session_ids
+            let committed_id_refs;
+            let checkpoint_writes = if rejected_sessions.is_empty() {
+                sqlite_obligations::CheckpointWriteCutWrites::AllCommitted { any_visible_mirror }
+            } else {
+                #[cfg(test)]
+                sqlite_obligations::record_test_checkpoint_write_cut_stat(|stats| {
+                    stats.committed_id_collections += 1;
+                });
+                committed_id_refs = persisted_session_ids
                     .iter()
                     .map(String::as_str)
-                    .collect::<Vec<_>>(),
+                    .collect::<Vec<_>>();
+                sqlite_obligations::CheckpointWriteCutWrites::CommittedIds(&committed_id_refs)
+            };
+            sqlite_obligations::validate_sqlite_checkpoint_write_cut_with_writes(
+                &tx,
+                &mut committed_metadata,
+                &serialized_sessions,
+                checkpoint_writes,
             )
             .context("refusing incoherent checkpoint persistence cut")?;
             Ok((tx, committed_metadata, federation_cache_hit))

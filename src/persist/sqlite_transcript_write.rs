@@ -279,12 +279,16 @@ impl serde_json::ser::Formatter for NestingFormatter<'_> {
 pub(super) fn serialize_persisted_sessions_with_isolation(
     sessions: &[PersistedSessionRecord],
     rejected: &mut Vec<PersistSessionRejection>,
-) -> Vec<SerializedPersistedSession> {
+) -> (Vec<SerializedPersistedSession>, bool) {
     let mut serialized_sessions = Vec::with_capacity(sessions.len());
+    let mut any_visible_mirror = false;
     let mut skipped = 0_usize;
     for record in sessions {
         match serialize_persisted_session(record) {
-            Ok(session) => serialized_sessions.push(session),
+            Ok(session) => {
+                any_visible_mirror |= session.checkpoint_mirror.is_some();
+                serialized_sessions.push(session);
+            }
             Err(err) => {
                 skipped += 1;
                 rejected.push(PersistSessionRejection::new(&record.session.id, &err));
@@ -300,7 +304,7 @@ pub(super) fn serialize_persisted_sessions_with_isolation(
             "persist> skipped {skipped} invalid in-memory session record(s) while persisting"
         );
     }
-    serialized_sessions
+    (serialized_sessions, any_visible_mirror)
 }
 
 pub(crate) fn write_serialized_persisted_session(

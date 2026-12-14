@@ -132,9 +132,10 @@ impl CutRow {
             Route::WrittenTwice => vec![self.row_id.as_str(); 2],
             Route::RolledBack | Route::LedgerOwner => Vec::new(),
         };
-        let metadata = PersistMetadataUnitCache {
+        let mut metadata = PersistMetadataUnitCache {
             generation: 0,
             checkpoint_index: checkpoint_index_from_units(&units).unwrap(),
+            deferred_checkpoint_ledger: None,
             field_totals: compute_metadata_unit_field_totals(&units),
             units,
             changed_checkpoint_owners: match route {
@@ -145,7 +146,7 @@ impl CutRow {
         TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.set((0, 0)));
         let (verdict, refusal) = match validate_sqlite_checkpoint_write_cut(
             &transaction,
-            &metadata,
+            &mut metadata,
             &sessions,
             &committed,
         ) {
@@ -350,7 +351,12 @@ fn checkpoint_cut_judges_the_stored_row_when_its_write_rolls_back() {
     }
     let before = checkpoint_sql_cut(&writer.path);
     let delta = collect_persist_delta_from_shared_state(&writer.inner, writer.watermark);
-    TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.set((0, 0)));
+    let target = selected_row_fence(&turn);
+    let clock = turn.state.engram_budget_clock();
+    let (fence, waiter) =
+        PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+    writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+    reset_test_checkpoint_write_cut_stats();
     let error =
         persist_delta_with_fences(&mut writer.cache, &writer.path, &delta, &mut writer.batch)
             .unwrap_err();
@@ -360,10 +366,28 @@ fn checkpoint_cut_judges_the_stored_row_when_its_write_rolls_back() {
         error.is::<PersistCheckpointMirrorLedgerMismatch>(),
         "the kept row's older mirror meets the newer ledger: {error:#}"
     );
+    let stats = test_checkpoint_write_cut_stats();
+    assert_eq!(stats.fast_path_skips, 0);
+    assert_eq!(stats.full_validations, 1);
+    assert_eq!(stats.committed_id_collections, 1);
+    assert_eq!(stats.statements_prepared, 1);
+    assert_eq!(stats.row_probes, 1, "the rolled-back row is read back");
     assert_eq!(
         TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.get()).1,
         1,
         "the rolled-back row is read back"
+    );
+    assert!(
+        waiter.completion.poll_at(waiter.now()).is_none(),
+        "a refused cut must not advance acknowledgements"
+    );
+    assert_eq!(
+        delta
+            .metadata
+            .metadata_capture
+            .applied
+            .load(std::sync::atomic::Ordering::Acquire),
+        0
     );
     assert_eq!(
         checkpoint_sql_cut(&writer.path),
@@ -486,4 +510,765 @@ fn checkpoint_cut_judges_the_row_the_store_holds_for_a_session_written_twice() {
     assert_eq!(readbacks, 0, "both writes committed");
     assert_eq!(stored_mirror(), serde_json::to_value(&moved).unwrap());
     turn.assert_no_control();
+}
+
+#[test]
+fn checkpoint_cut_fast_path_skips_validation_work_on_clean_full_and_delta_writes() {
+    let (mut turn, operation) = passive_checkpoint_turn("checkpoint-cut-fast-path");
+    let sibling = create_test_project_session(&turn.state, Agent::Codex, &turn.project, &turn.root);
+    // Clear the legacy mirror and ledger so the store holds an ordinary empty ledger.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner
+            .session_mut(&turn.session)
+            .unwrap()
+            .engram
+            .historical_control
+            .remove("engramCheckpointOperation");
+        inner
+            .engram_session_obligations
+            .checkpoint_operations
+            .clear();
+        turn.state.commit_locked(&mut inner).unwrap();
+    }
+    let mut writer = CheckpointDeltaWriter::attach(&mut turn.state);
+
+    // Clean delta writes (both warm and cold cache) take the fast path and acknowledge fences.
+    for cold_cache in [false, true] {
+        if cold_cache {
+            writer.cache.invalidate();
+        }
+        {
+            let mut inner = turn.state.inner.lock().unwrap();
+            enqueue_selected_row(&mut inner, &turn.session);
+            inner.session_mut(&sibling).unwrap().session.preview =
+                format!("clean-delta-cold-{cold_cache}");
+            turn.state.commit_locked(&mut inner).unwrap();
+        }
+        let target = selected_row_fence(&turn);
+        let clock = turn.state.engram_budget_clock();
+        let (fence, waiter) =
+            PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+        writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+        reset_test_checkpoint_write_cut_stats();
+        writer.write();
+        waiter.wait().unwrap();
+        assert_eq!(
+            test_checkpoint_write_cut_stats(),
+            TestCheckpointWriteCutStats {
+                fast_path_skips: 1,
+                ledger_parses: usize::from(cold_cache),
+                ..Default::default()
+            },
+            "clean delta write (cold_cache={cold_cache}) skips write-cut work"
+        );
+    }
+
+    // Clean full write takes the fast path with zero maps, owner traversal, prepares or digests.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.session_mut(&sibling).unwrap().session.preview = "clean-full-write".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+        reset_test_checkpoint_write_cut_stats();
+        persist_locked_state_to_sqlite(&writer.path, &inner).unwrap();
+    }
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats {
+            fast_path_skips: 1,
+            ledger_parses: 1,
+            ..Default::default()
+        },
+        "clean full write skips write-cut work"
+    );
+    let loaded = load_state(&writer.path).unwrap().unwrap();
+    assert_eq!(
+        loaded
+            .sessions
+            .iter()
+            .find(|row| row.session.id == sibling)
+            .unwrap()
+            .session
+            .preview,
+        "clean-full-write"
+    );
+
+    // A row nested past SQLite's JSON depth limit carries no SQLite-visible mirror,
+    // so both full and delta writers take the fast path even when historical_control
+    // contains the field.
+    let mirror = serde_json::to_value(&operation).unwrap();
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let record = inner.session_mut(&turn.session).unwrap();
+        record
+            .engram
+            .historical_control
+            .insert("engramCheckpointOperation".into(), mirror);
+        record.engram.historical_control.insert(
+            "nestedBesideTheMirror".into(),
+            nested(SQLITE_JSON_NESTING + 1),
+        );
+        turn.state.commit_locked(&mut inner).unwrap();
+        reset_test_checkpoint_write_cut_stats();
+        persist_locked_state_to_sqlite(&writer.path, &inner).unwrap();
+    }
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats {
+            fast_path_skips: 1,
+            ledger_parses: 1,
+            ..Default::default()
+        },
+        "full write with nesting past SQLite JSON limit has no visible mirror"
+    );
+
+    writer.cache.invalidate();
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        enqueue_selected_row(&mut inner, &turn.session);
+        turn.state.commit_locked(&mut inner).unwrap();
+    }
+    reset_test_checkpoint_write_cut_stats();
+    writer.write();
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats {
+            fast_path_skips: 1,
+            ledger_parses: 1,
+            ..Default::default()
+        },
+        "delta write with nesting past SQLite JSON limit has no visible mirror"
+    );
+    let connection = rusqlite::Connection::open(&writer.path).unwrap();
+    validate_sqlite_checkpoint_mirrors(&connection, &EngramSessionObligationLedger::empty())
+        .unwrap();
+    turn.assert_no_control();
+}
+
+#[test]
+fn checkpoint_cut_fallback_distinguishes_zero_probe_mirrors_and_deep_row_mismatch() {
+    let (mut turn, operation) = passive_checkpoint_turn("checkpoint-cut-fallback-mirrors");
+    let mut writer = CheckpointDeltaWriter::attach(&mut turn.state);
+
+    // Coherent visible mirror: zero SQLite SELECT probes, yet full validation work still runs
+    // (proving operation counts distinguish the fast path from merely zero probes).
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        enqueue_selected_row(&mut inner, &turn.session);
+        turn.state.commit_locked(&mut inner).unwrap();
+    }
+    let target = selected_row_fence(&turn);
+    let clock = turn.state.engram_budget_clock();
+    let (fence, waiter) =
+        PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+    writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+    reset_test_checkpoint_write_cut_stats();
+    writer.write();
+    waiter.wait().unwrap();
+    let delta_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(delta_stats.fast_path_skips, 0);
+    assert_eq!(delta_stats.full_validations, 1);
+    assert_eq!(delta_stats.ledger_parses, 0);
+    assert_eq!(delta_stats.index_builds, 0);
+    assert_eq!(delta_stats.committed_id_collections, 0);
+    assert!(delta_stats.written_map_entries >= 1);
+    assert!(delta_stats.owners_visited >= 1);
+    assert_eq!(delta_stats.statements_prepared, 1);
+    assert_eq!(delta_stats.mirror_decodes, 1);
+    assert_eq!(delta_stats.digest_checks, 1);
+    assert_eq!(delta_stats.row_probes, 0);
+
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        reset_test_checkpoint_write_cut_stats();
+        persist_locked_state_to_sqlite(&writer.path, &inner).unwrap();
+    }
+    let full_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(full_stats.fast_path_skips, 0);
+    assert_eq!(full_stats.full_validations, 1);
+    assert_eq!(
+        full_stats.ledger_parses, 1,
+        "cold full write with visible mirror must parse the unchanged ledger only once"
+    );
+    assert_eq!(full_stats.index_builds, 1);
+    assert_eq!(full_stats.committed_id_collections, 0);
+    assert!(full_stats.written_map_entries >= 1);
+    assert!(full_stats.owners_visited >= 1);
+    assert_eq!(full_stats.statements_prepared, 1);
+    assert_eq!(full_stats.mirror_decodes, 1);
+    assert_eq!(full_stats.digest_checks, 2);
+    assert_eq!(full_stats.row_probes, 0);
+
+    // Cold-cache delta write with a visible mirror and unchanged ledger also parses
+    // the ledger only once and clears the transient carrier before caching.
+    writer.cache.invalidate();
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        enqueue_selected_row(&mut inner, &turn.session);
+        turn.state.commit_locked(&mut inner).unwrap();
+    }
+    reset_test_checkpoint_write_cut_stats();
+    writer.write();
+    let cold_delta_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(cold_delta_stats.fast_path_skips, 0);
+    assert_eq!(cold_delta_stats.full_validations, 1);
+    assert_eq!(
+        cold_delta_stats.ledger_parses, 1,
+        "cold delta write with visible mirror must parse the unchanged ledger only once"
+    );
+    assert_eq!(cold_delta_stats.index_builds, 1);
+    assert_eq!(cold_delta_stats.mirror_decodes, 1);
+    assert_eq!(cold_delta_stats.digest_checks, 2);
+    assert_eq!(cold_delta_stats.row_probes, 0);
+    let cached_after_cold_delta = writer.cache.metadata_units.as_ref().unwrap();
+    assert!(cached_after_cold_delta.checkpoint_index.is_some());
+    assert!(cached_after_cold_delta.deferred_checkpoint_ledger.is_none());
+
+    // Deep-row visible historical mirror (nesting == 200) disagreeing with ledger
+    // must still roll back with PersistCheckpointMirrorLedgerMismatch on both writers
+    // and never advance delta acknowledgements.
+    let before = checkpoint_sql_cut(&writer.path);
+    let mut moved = operation.clone();
+    accepted_history(&mut moved);
+    let mut deep_mismatch_full = PersistedState::from_inner(&turn.state.inner.lock().unwrap());
+    deep_mismatch_full
+        .engram_session_obligations
+        .checkpoint_operations = vec![moved.clone()];
+    deep_mismatch_full
+        .sessions
+        .iter_mut()
+        .find(|row| row.session.id == turn.session)
+        .unwrap()
+        .historical_control
+        .insert("nestedBesideTheMirror".into(), nested(200));
+    reset_test_checkpoint_write_cut_stats();
+    let full_err =
+        persist_persisted_state_to_sqlite(&writer.path, &deep_mismatch_full).unwrap_err();
+    assert!(
+        full_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "full deep-row mismatch error class: {full_err:#}"
+    );
+    let full_deep_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(full_deep_stats.fast_path_skips, 0);
+    assert_eq!(full_deep_stats.full_validations, 1);
+    assert_eq!(full_deep_stats.index_builds, 2);
+    assert_eq!(full_deep_stats.statements_prepared, 1);
+    assert_eq!(full_deep_stats.mirror_decodes, 1);
+    assert_eq!(full_deep_stats.digest_checks, 3);
+    assert_eq!(full_deep_stats.row_probes, 0);
+    assert_eq!(checkpoint_sql_cut(&writer.path), before);
+    assert_eq!(
+        deep_mismatch_full
+            .metadata_capture
+            .applied
+            .load(std::sync::atomic::Ordering::Acquire),
+        0
+    );
+
+    // Same deep-row visible mirror mismatch via the delta writer with an active fence.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner
+            .session_mut(&turn.session)
+            .unwrap()
+            .engram
+            .historical_control
+            .insert("nestedBesideTheMirror".into(), nested(200));
+        inner.engram_session_obligations.checkpoint_operations = vec![moved];
+        enqueue_selected_row(&mut inner, &turn.session);
+        turn.state.commit_locked(&mut inner).unwrap();
+    }
+    let delta = collect_persist_delta_from_shared_state(&writer.inner, writer.watermark);
+    let target = selected_row_fence(&turn);
+    let clock = turn.state.engram_budget_clock();
+    let (fence, waiter) =
+        PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+    writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+    reset_test_checkpoint_write_cut_stats();
+    let delta_err =
+        persist_delta_with_fences(&mut writer.cache, &writer.path, &delta, &mut writer.batch)
+            .unwrap_err();
+    assert!(
+        delta_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "delta deep-row mismatch error class: {delta_err:#}"
+    );
+    let delta_deep_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(delta_deep_stats.fast_path_skips, 0);
+    assert_eq!(delta_deep_stats.full_validations, 1);
+    assert_eq!(delta_deep_stats.ledger_parses, 1);
+    assert_eq!(delta_deep_stats.index_builds, 1);
+    assert_eq!(delta_deep_stats.statements_prepared, 1);
+    assert_eq!(delta_deep_stats.mirror_decodes, 1);
+    assert_eq!(delta_deep_stats.digest_checks, 2);
+    assert_eq!(delta_deep_stats.row_probes, 0);
+    assert!(
+        waiter.completion.poll_at(waiter.now()).is_none(),
+        "failed delta deep-row write must not advance acknowledgements"
+    );
+    assert_eq!(checkpoint_sql_cut(&writer.path), before);
+    assert_eq!(
+        delta
+            .metadata
+            .metadata_capture
+            .applied
+            .load(std::sync::atomic::Ordering::Acquire),
+        0
+    );
+
+    // Non-canonical mirror stays an ordinary (non-LedgerMismatch) refusal on the full writer.
+    let mut bad_full = PersistedState::from_inner(&turn.state.inner.lock().unwrap());
+    bad_full.engram_session_obligations.checkpoint_operations = vec![operation.clone()];
+    bad_full
+        .sessions
+        .iter_mut()
+        .find(|row| row.session.id == turn.session)
+        .unwrap()
+        .historical_control
+        .insert("engramCheckpointOperation".into(), json!({"original": 7}));
+    reset_test_checkpoint_write_cut_stats();
+    let bad_err = persist_persisted_state_to_sqlite(&writer.path, &bad_full).unwrap_err();
+    assert!(
+        !bad_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "malformed mirror must remain an ordinary error: {bad_err:#}"
+    );
+    assert_eq!(test_checkpoint_write_cut_stats().fast_path_skips, 0);
+    assert_eq!(test_checkpoint_write_cut_stats().full_validations, 1);
+    assert_eq!(checkpoint_sql_cut(&writer.path), before);
+    turn.assert_no_control();
+}
+
+#[test]
+fn checkpoint_cut_fallback_preserves_changed_retired_rejected_repeated_and_missing_metadata() {
+    let (mut turn, operation) = passive_checkpoint_turn("checkpoint-cut-fallback-edges");
+    let sibling = create_test_project_session(&turn.state, Agent::Codex, &turn.project, &turn.root);
+    turn.edit(|record| {
+        for id in ["body-0", "body-1", "body-2"] {
+            push_message_on_record(record, stored_message(id));
+        }
+    });
+    let mut writer = CheckpointDeltaWriter::attach(&mut turn.state);
+    let before = checkpoint_sql_cut(&writer.path);
+
+    // 1. Out-of-batch changed and retired ledger owners while only a clean no-mirror sibling writes.
+    for (case, next_ops) in [
+        ("changed owner", {
+            let mut moved = operation.clone();
+            accepted_history(&mut moved);
+            vec![moved]
+        }),
+        ("retired owner", Vec::new()),
+    ] {
+        let delta = {
+            let mut inner = turn.state.inner.lock().unwrap();
+            inner.session_mut(&sibling).unwrap().session.preview = format!("clean-{case}");
+            turn.state.commit_locked(&mut inner).unwrap();
+            let mut d = inner.collect_persist_delta(writer.watermark);
+            d.changed_sessions.retain(|row| row.session.id == sibling);
+            d.metadata.engram_session_obligations.checkpoint_operations = next_ops;
+            d
+        };
+        assert_eq!(delta.changed_sessions.len(), 1);
+        assert_eq!(delta.changed_sessions[0].session.id, sibling);
+        let clock = turn.state.engram_budget_clock();
+        let sibling_target = {
+            let inner = turn.state.inner.lock().unwrap();
+            let record = &inner.sessions[inner.find_session_index(&sibling).unwrap()];
+            PersistFenceTarget::OrdinarySessionRow {
+                session_id: sibling.clone(),
+                content: ordinary_session_row_persisted_content(
+                    &PersistedSessionRecord::from_record(record),
+                ),
+            }
+        };
+        let (fence, waiter) = PersistFence::new_with_clock(
+            sibling_target,
+            clock.now() + Duration::from_secs(20),
+            clock,
+        );
+        writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+        reset_test_checkpoint_write_cut_stats();
+        let error =
+            persist_delta_with_fences(&mut writer.cache, &writer.path, &delta, &mut writer.batch)
+                .unwrap_err();
+        assert!(
+            error.is::<PersistCheckpointMirrorLedgerMismatch>(),
+            "delta {case}: {error:#}"
+        );
+        let stats = test_checkpoint_write_cut_stats();
+        assert_eq!(stats.fast_path_skips, 0, "delta {case}");
+        assert_eq!(stats.full_validations, 1, "delta {case}");
+        assert_eq!(stats.statements_prepared, 1, "delta {case}");
+        assert_eq!(
+            stats.row_probes, 1,
+            "delta {case} must probe out-of-batch owner"
+        );
+        assert!(
+            waiter.completion.poll_at(waiter.now()).is_none(),
+            "delta {case} failure must not acknowledge fence"
+        );
+        assert_eq!(
+            delta
+                .metadata
+                .metadata_capture
+                .applied
+                .load(std::sync::atomic::Ordering::Acquire),
+            0
+        );
+        assert_eq!(checkpoint_sql_cut(&writer.path), before);
+    }
+
+    // 2. Serialization-rejected row (duplicate message ID) alongside a clean no-mirror sibling
+    // triggers fallback (committed_id_collections == 1) on both full and delta writers,
+    // and still catches a retired ledger mismatch on the rejected row's preserved SQLite image.
+    let mut bad_full = PersistedState::from_inner(&turn.state.inner.lock().unwrap());
+    let bad_row = bad_full
+        .sessions
+        .iter_mut()
+        .find(|row| row.session.id == turn.session)
+        .unwrap();
+    bad_row.session.messages =
+        MessageSequence::from(vec![stored_message("dup-id"), stored_message("dup-id")]);
+    bad_row.session.message_count = 2;
+    bad_row.session.messages_loaded = true;
+    bad_row.message_start_index = 0;
+    bad_full
+        .engram_session_obligations
+        .checkpoint_operations
+        .clear();
+    reset_test_checkpoint_write_cut_stats();
+    let rejected_full_err = persist_persisted_state_to_sqlite(&writer.path, &bad_full).unwrap_err();
+    assert!(
+        rejected_full_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "full rejected row with retired ledger: {rejected_full_err:#}"
+    );
+    let stats = test_checkpoint_write_cut_stats();
+    assert_eq!(stats.fast_path_skips, 0);
+    assert_eq!(stats.full_validations, 1);
+    assert_eq!(stats.committed_id_collections, 1);
+    assert_eq!(stats.statements_prepared, 1);
+    assert_eq!(stats.row_probes, 1);
+    assert_eq!(checkpoint_sql_cut(&writer.path), before);
+
+    // Same serialization-rejected row with unchanged ledger on delta writer:
+    // clean sibling persists, rejected row keeps its prior SQLite image, fallback runs.
+    let mut delta_with_rejected = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.session_mut(&sibling).unwrap().session.preview = "clean-sibling-persists".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+        inner.collect_persist_delta(writer.watermark)
+    };
+    let mut invalid_owner = PersistedState::from_inner(&turn.state.inner.lock().unwrap())
+        .sessions
+        .into_iter()
+        .find(|row| row.session.id == turn.session)
+        .unwrap();
+    invalid_owner.session.messages = MessageSequence::from(vec![
+        stored_message("dup-delta"),
+        stored_message("dup-delta"),
+    ]);
+    invalid_owner.session.message_count = 2;
+    invalid_owner.session.messages_loaded = true;
+    invalid_owner.message_start_index = 0;
+    delta_with_rejected.changed_sessions.push(invalid_owner);
+    reset_test_checkpoint_write_cut_stats();
+    let persisted_ids = persist_delta_with_fences(
+        &mut writer.cache,
+        &writer.path,
+        &delta_with_rejected,
+        &mut writer.batch,
+    )
+    .unwrap();
+    let stats = test_checkpoint_write_cut_stats();
+    assert_eq!(stats.fast_path_skips, 0);
+    assert_eq!(stats.full_validations, 1);
+    assert_eq!(stats.committed_id_collections, 1);
+    assert_eq!(stats.statements_prepared, 1);
+    assert!(persisted_ids.iter().any(|id| id == &sibling));
+    assert!(!persisted_ids.iter().any(|id| id == &turn.session));
+    writer.watermark = delta_with_rejected.watermark;
+
+    // 3. Repeated session IDs with mixed outcomes in the delta writer:
+    // first row commits with the older mirror, second row rolls back its savepoint
+    // with the newer mirror while the ledger moved to newer -> readback catches the kept row.
+    let before_repeated = checkpoint_sql_cut(&writer.path);
+    let older_row = PersistedState::from_inner(&turn.state.inner.lock().unwrap())
+        .sessions
+        .into_iter()
+        .find(|row| row.session.id == turn.session)
+        .unwrap();
+    let mut moved = operation.clone();
+    accepted_history(&mut moved);
+    let mut rolled_back_row = older_row.clone();
+    rolled_back_row.historical_control.insert(
+        "engramCheckpointOperation".into(),
+        serde_json::to_value(&moved).unwrap(),
+    );
+    rolled_back_row.session.messages = MessageSequence::from(vec![stored_message("body-0")]);
+    rolled_back_row.message_start_index = 2;
+    rolled_back_row.session.messages_loaded = false;
+    let mut repeated_delta = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        enqueue_selected_row(&mut inner, &turn.session);
+        turn.state.commit_locked(&mut inner).unwrap();
+        inner.collect_persist_delta(writer.watermark)
+    };
+    repeated_delta.changed_sessions = vec![older_row, rolled_back_row];
+    repeated_delta
+        .metadata
+        .engram_session_obligations
+        .checkpoint_operations = vec![moved];
+    let target = selected_row_fence(&turn);
+    let clock = turn.state.engram_budget_clock();
+    let (fence, waiter) =
+        PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+    writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+    reset_test_checkpoint_write_cut_stats();
+    let repeated_err = persist_delta_with_fences(
+        &mut writer.cache,
+        &writer.path,
+        &repeated_delta,
+        &mut writer.batch,
+    )
+    .unwrap_err();
+    assert!(
+        repeated_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "delta repeated IDs with mixed outcomes: {repeated_err:#}"
+    );
+    let stats = test_checkpoint_write_cut_stats();
+    assert_eq!(stats.fast_path_skips, 0);
+    assert_eq!(stats.full_validations, 1);
+    assert_eq!(stats.committed_id_collections, 1);
+    assert_eq!(stats.statements_prepared, 1);
+    assert_eq!(stats.row_probes, 1);
+    assert!(waiter.completion.poll_at(waiter.now()).is_none());
+    assert_eq!(checkpoint_sql_cut(&writer.path), before_repeated);
+
+    // 4. Missing mandatory obligation ledger still fails even on AllCommitted { any_visible_mirror: false }.
+    let connection = rusqlite::Connection::open(&writer.path).unwrap();
+    let mut missing_metadata = PersistMetadataUnitCache {
+        generation: 0,
+        units: PersistMetadataUnits::new(),
+        checkpoint_index: None,
+        deferred_checkpoint_ledger: None,
+        changed_checkpoint_owners: BTreeSet::new(),
+        field_totals: BTreeMap::new(),
+    };
+    reset_test_checkpoint_write_cut_stats();
+    let missing_err = validate_sqlite_checkpoint_write_cut_with_writes(
+        &connection,
+        &mut missing_metadata,
+        &[],
+        CheckpointWriteCutWrites::AllCommitted {
+            any_visible_mirror: false,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        missing_err
+            .to_string()
+            .contains("missing mandatory Engram session obligation ledger"),
+        "missing metadata error: {missing_err:#}"
+    );
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats::default()
+    );
+    turn.assert_no_control();
+}
+
+#[test]
+fn checkpoint_cut_fast_path_defers_index_digests_on_unchanged_nonempty_ledger() {
+    let (mut turn, operation) = passive_checkpoint_turn("checkpoint-cut-retained-ledger-fast-path");
+    let sibling = create_test_project_session(&turn.state, Agent::Codex, &turn.project, &turn.root);
+    let mut writer = CheckpointDeltaWriter::attach(&mut turn.state);
+
+    let sibling_fence = |state: &AppState, session_id: &str| {
+        let inner = state.inner.lock().unwrap();
+        let record = &inner.sessions[inner.find_session_index(session_id).unwrap()];
+        PersistFenceTarget::OrdinarySessionRow {
+            session_id: session_id.to_owned(),
+            content: ordinary_session_row_persisted_content(&PersistedSessionRecord::from_record(
+                record,
+            )),
+        }
+    };
+
+    // 1. Cold-cache and warm-cache delta writes of a clean no-mirror sibling while a
+    // retained checkpoint operation stays unchanged in the ledger: zero index builds
+    // and zero digest hashes at both index construction and mirror verification.
+    for cold_cache in [true, false] {
+        if cold_cache {
+            writer.cache.invalidate();
+        }
+        {
+            let mut inner = turn.state.inner.lock().unwrap();
+            assert_eq!(
+                inner.engram_session_obligations.checkpoint_operations.len(),
+                1
+            );
+            inner.session_mut(&sibling).unwrap().session.preview =
+                format!("retained-delta-cold-{cold_cache}");
+            turn.state.commit_locked(&mut inner).unwrap();
+        }
+        let target = sibling_fence(&turn.state, &sibling);
+        let clock = turn.state.engram_budget_clock();
+        let (fence, waiter) =
+            PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+        writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+        reset_test_checkpoint_write_cut_stats();
+        writer.write();
+        waiter.wait().unwrap();
+        assert_eq!(
+            test_checkpoint_write_cut_stats(),
+            TestCheckpointWriteCutStats {
+                fast_path_skips: 1,
+                ledger_parses: usize::from(cold_cache),
+                ..Default::default()
+            },
+            "clean delta write with unchanged retained operation (cold_cache={cold_cache}) must not build or hash index"
+        );
+        let cached = writer.cache.metadata_units.as_ref().unwrap();
+        assert!(
+            cached.checkpoint_index.is_none(),
+            "clean unchanged delta write keeps checkpoint_index deferred"
+        );
+        assert!(
+            cached.deferred_checkpoint_ledger.is_none(),
+            "transient parsed ledger must not remain retained in cache"
+        );
+    }
+
+    // 2. A subsequent warm-cache delta write that retires the retained operation while
+    // `checkpoint_index` was deferred still rebuilds the predecessor index from
+    // `previous_units`, detects the retired out-of-batch owner, probes SQLite, rolls
+    // back with PersistCheckpointMirrorLedgerMismatch, and never advances fences.
+    let before_retire = checkpoint_sql_cut(&writer.path);
+    let retire_delta = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.session_mut(&sibling).unwrap().session.preview = "retire-after-deferred".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+        let mut delta = inner.collect_persist_delta(writer.watermark);
+        delta
+            .changed_sessions
+            .retain(|row| row.session.id == sibling);
+        delta
+            .metadata
+            .engram_session_obligations
+            .checkpoint_operations
+            .clear();
+        delta
+    };
+    let target = sibling_fence(&turn.state, &sibling);
+    let clock = turn.state.engram_budget_clock();
+    let (fence, waiter) =
+        PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+    writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+    reset_test_checkpoint_write_cut_stats();
+    let retire_err = persist_delta_with_fences(
+        &mut writer.cache,
+        &writer.path,
+        &retire_delta,
+        &mut writer.batch,
+    )
+    .unwrap_err();
+    assert!(
+        retire_err.is::<PersistCheckpointMirrorLedgerMismatch>(),
+        "retiring retained operation after deferred clean write must still refuse: {retire_err:#}"
+    );
+    let retire_stats = test_checkpoint_write_cut_stats();
+    assert_eq!(retire_stats.fast_path_skips, 0);
+    assert_eq!(retire_stats.full_validations, 1);
+    assert_eq!(retire_stats.index_builds, 2);
+    assert_eq!(retire_stats.statements_prepared, 1);
+    assert_eq!(retire_stats.row_probes, 1);
+    assert_eq!(retire_stats.digest_checks, 2);
+    assert!(waiter.completion.poll_at(waiter.now()).is_none());
+    assert_eq!(checkpoint_sql_cut(&writer.path), before_retire);
+
+    // 3. Delete the historical checkpoint session while retaining its ledger operation:
+    // both a full write and a cold-cache delta write over the remaining clean sibling
+    // take the fast path with zero index builds and zero digest hashes.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session).unwrap();
+        inner.remove_session_at(index).unwrap();
+        inner.session_mut(&sibling).unwrap().session.preview = "after-owner-deleted-full".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+        assert_eq!(
+            inner.engram_session_obligations.checkpoint_operations.len(),
+            1
+        );
+        reset_test_checkpoint_write_cut_stats();
+        persist_locked_state_to_sqlite(&writer.path, &inner).unwrap();
+    }
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats {
+            fast_path_skips: 1,
+            ledger_parses: 1,
+            ..Default::default()
+        },
+        "full write with unchanged retained operation and no visible mirrors must skip index digests"
+    );
+
+    writer.cache.invalidate();
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        inner.session_mut(&sibling).unwrap().session.preview = "after-owner-deleted-delta".into();
+        turn.state.commit_locked(&mut inner).unwrap();
+    }
+    let target = sibling_fence(&turn.state, &sibling);
+    let clock = turn.state.engram_budget_clock();
+    let (fence, waiter) =
+        PersistFence::new_with_clock(target, clock.now() + Duration::from_secs(20), clock);
+    writer.batch.accept(PersistRequest::Fence(Box::new(fence)));
+    reset_test_checkpoint_write_cut_stats();
+    writer.write();
+    waiter.wait().unwrap();
+    assert_eq!(
+        test_checkpoint_write_cut_stats(),
+        TestCheckpointWriteCutStats {
+            fast_path_skips: 1,
+            ledger_parses: 1,
+            ..Default::default()
+        },
+        "cold delta write after deleting mirror owner with retained operation must skip index digests"
+    );
+    assert!(
+        writer
+            .cache
+            .metadata_units
+            .as_ref()
+            .unwrap()
+            .deferred_checkpoint_ledger
+            .is_none(),
+        "transient parsed ledger must be cleared after fast-path return"
+    );
+
+    // 4. Unchanged malformed ledger on a cold cache preserves exact ledger validation errors.
+    let mut malformed = metadata_value_to_units(json!({
+        "engramSessionObligations": EngramSessionObligationLedger {
+            schema_version: 1,
+            entries: Vec::new(),
+            checkpoint_operations: vec![operation],
+        }
+    }))
+    .unwrap();
+    malformed.remove(&(
+        "engramSessionObligations".to_owned(),
+        "/checkpointOperations".to_owned(),
+    ));
+    assert!(
+        checkpoint_write_cut_index_with_previous(&malformed, &malformed, None, false).is_err(),
+        "cold unchanged malformed ledger must still fail validation"
+    );
+    let connection = rusqlite::Connection::open(&writer.path).unwrap();
+    let ledger = turn
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .engram_session_obligations
+        .clone();
+    validate_sqlite_checkpoint_mirrors(&connection, &ledger).unwrap();
 }

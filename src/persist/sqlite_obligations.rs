@@ -101,8 +101,9 @@ pub(super) fn validate_sqlite_obligation_metadata(connection: &rusqlite::Connect
 }
 
 // The existing metadata cache keeps only owner/digest lookups for its exact
-// ledger field. A warm unchanged field shares the index; changed units rebuild
-// it once. This adds no session inventory scan to the writer.
+// ledger field. A warm unchanged field shares the index (or keeps it deferred
+// as `None` when prior cuts took the clean no-mirror fast path); changed units
+// rebuild it once. This adds no session inventory scan to the writer.
 pub(crate) type PersistCheckpointMirrorIndex = BTreeMap<String, (String, String)>;
 
 // A mirror from its stored text, refused as the startup guard refuses one
@@ -112,13 +113,75 @@ fn decode_sqlite_checkpoint_mirror(stored: &str) -> Result<Value> {
 }
 
 #[cfg(test)]
-thread_local! {
-    pub(crate) static TEST_CHECKPOINT_WRITE_CUT_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TestCheckpointWriteCutStats {
+    pub(crate) fast_path_skips: usize,
+    pub(crate) full_validations: usize,
+    pub(crate) ledger_parses: usize,
+    pub(crate) index_builds: usize,
+    pub(crate) committed_id_collections: usize,
+    pub(crate) written_map_entries: usize,
+    pub(crate) owners_visited: usize,
+    pub(crate) statements_prepared: usize,
+    pub(crate) mirror_decodes: usize,
+    pub(crate) digest_checks: usize,
+    pub(crate) row_probes: usize,
 }
 
-pub(crate) fn checkpoint_index_from_units(
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CHECKPOINT_WRITE_CUT_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    pub(crate) static TEST_CHECKPOINT_WRITE_CUT_STATS: std::cell::Cell<TestCheckpointWriteCutStats> =
+        const {
+            std::cell::Cell::new(TestCheckpointWriteCutStats {
+                fast_path_skips: 0,
+                full_validations: 0,
+                ledger_parses: 0,
+                index_builds: 0,
+                committed_id_collections: 0,
+                written_map_entries: 0,
+                owners_visited: 0,
+                statements_prepared: 0,
+                mirror_decodes: 0,
+                digest_checks: 0,
+                row_probes: 0,
+            })
+        };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_test_checkpoint_write_cut_stats() {
+    TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.set((0, 0)));
+    TEST_CHECKPOINT_WRITE_CUT_STATS.with(|stats| stats.set(TestCheckpointWriteCutStats::default()));
+}
+
+#[cfg(test)]
+pub(crate) fn test_checkpoint_write_cut_stats() -> TestCheckpointWriteCutStats {
+    TEST_CHECKPOINT_WRITE_CUT_STATS.with(|stats| stats.get())
+}
+
+#[cfg(test)]
+pub(crate) fn record_test_checkpoint_write_cut_stat(
+    update: impl FnOnce(&mut TestCheckpointWriteCutStats),
+) {
+    TEST_CHECKPOINT_WRITE_CUT_STATS.with(|slot| {
+        let mut stats = slot.get();
+        update(&mut stats);
+        slot.set(stats);
+    });
+}
+
+fn has_checkpoint_ledger_units(units: &PersistMetadataUnits) -> bool {
+    let field = "engramSessionObligations";
+    units
+        .range((field.to_owned(), String::new())..)
+        .next()
+        .is_some_and(|((name, _), _)| name == field)
+}
+
+fn parse_checkpoint_ledger_units(
     units: &PersistMetadataUnits,
-) -> Result<Option<Arc<PersistCheckpointMirrorIndex>>> {
+) -> Result<Option<EngramSessionObligationLedger>> {
     let field = "engramSessionObligations";
     // Reuse the ordinary object/count/entry codec. The ledger is a descriptor
     // plus member units, including the aggregate checkpointOperations array.
@@ -130,6 +193,8 @@ pub(crate) fn checkpoint_index_from_units(
     if selected.is_empty() {
         return Ok(None);
     }
+    #[cfg(test)]
+    record_test_checkpoint_write_cut_stat(|stats| stats.ledger_parses += 1);
     let mut fields = metadata_units_to_value(&selected)?;
     let value = fields
         .as_object_mut()
@@ -138,16 +203,26 @@ pub(crate) fn checkpoint_index_from_units(
     if serde_json::to_vec(&value)?.len() > ENGRAM_SESSION_OBLIGATION_MAX_BYTES {
         bail!("Engram obligation ledger capacity exceeded");
     }
+    let ledger: EngramSessionObligationLedger =
+        serde_json::from_value(value).map_err(reject_invalid_persisted_state_metadata_shape)?;
+    Ok(Some(ledger))
+}
+
+fn checkpoint_index_from_ledger(
+    ledger: EngramSessionObligationLedger,
+) -> Result<Arc<PersistCheckpointMirrorIndex>> {
     #[cfg(test)]
     TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| {
         let (builds, probes) = work.get();
         work.set((builds + 1, probes));
     });
-    let ledger: EngramSessionObligationLedger =
-        serde_json::from_value(value).map_err(reject_invalid_persisted_state_metadata_shape)?;
+    #[cfg(test)]
+    record_test_checkpoint_write_cut_stat(|stats| stats.index_builds += 1);
     let mut index = BTreeMap::new();
     for operation in ledger.checkpoint_operations {
         let raw = serde_json::to_value(&operation)?;
+        #[cfg(test)]
+        record_test_checkpoint_write_cut_stat(|stats| stats.digest_checks += 1);
         index.insert(
             operation.original.id,
             (
@@ -156,7 +231,16 @@ pub(crate) fn checkpoint_index_from_units(
             ),
         );
     }
-    Ok(Some(Arc::new(index)))
+    Ok(Arc::new(index))
+}
+
+pub(crate) fn checkpoint_index_from_units(
+    units: &PersistMetadataUnits,
+) -> Result<Option<Arc<PersistCheckpointMirrorIndex>>> {
+    let Some(ledger) = parse_checkpoint_ledger_units(units)? else {
+        return Ok(None);
+    };
+    Ok(Some(checkpoint_index_from_ledger(ledger)?))
 }
 
 #[cfg(test)]
@@ -165,12 +249,13 @@ pub(crate) fn checkpoint_write_cut_index(
     desired: &PersistMetadataUnits,
     cached: Option<&PersistMetadataUnitCache>,
 ) -> Result<(Option<Arc<PersistCheckpointMirrorIndex>>, BTreeSet<String>)> {
-    checkpoint_write_cut_index_with_previous(
+    let (index, _deferred, owners) = checkpoint_write_cut_index_with_previous(
         previous,
         desired,
         cached.and_then(|cache| cache.checkpoint_index.as_ref()),
         cached.is_some(),
-    )
+    )?;
+    Ok((index, owners))
 }
 
 pub(crate) fn checkpoint_write_cut_index_with_previous(
@@ -178,7 +263,11 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
     desired: &PersistMetadataUnits,
     cached_previous_index: Option<&Arc<PersistCheckpointMirrorIndex>>,
     has_warm_cache: bool,
-) -> Result<(Option<Arc<PersistCheckpointMirrorIndex>>, BTreeSet<String>)> {
+) -> Result<(
+    Option<Arc<PersistCheckpointMirrorIndex>>,
+    Option<EngramSessionObligationLedger>,
+    BTreeSet<String>,
+)> {
     let field = "engramSessionObligations";
     let old_units = previous
         .range((field.to_owned(), String::new())..)
@@ -186,14 +275,22 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
     let new_units = desired
         .range((field.to_owned(), String::new())..)
         .take_while(|((name, _), _)| name == field);
-    let previous_index = if has_warm_cache {
-        cached_previous_index.cloned()
-    } else {
-        checkpoint_index_from_units(previous)?
-    };
     if old_units.eq(new_units) {
-        return Ok((previous_index, BTreeSet::new()));
+        if has_warm_cache {
+            return Ok((cached_previous_index.cloned(), None, BTreeSet::new()));
+        }
+        // Unchanged ledger on a cold cache or full write: validate its
+        // descriptor, capacity, and schema once without hashing retained
+        // operations, and pass the validated ledger to the same transaction's
+        // write-cut validator so a fallback check builds the index directly
+        // without re-decoding.
+        let deferred = parse_checkpoint_ledger_units(desired)?;
+        return Ok((None, deferred, BTreeSet::new()));
     }
+    let previous_index = match cached_previous_index {
+        Some(index) if has_warm_cache => Some(Arc::clone(index)),
+        _ => checkpoint_index_from_units(previous)?,
+    };
     let next_index = checkpoint_index_from_units(desired)?;
     let mut owners = BTreeSet::new();
     if let Some(old) = &previous_index {
@@ -210,7 +307,36 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
             }
         }
     }
-    Ok((next_index, owners))
+    Ok((next_index, None, owners))
+}
+
+/// Summary of the session writes submitted in this transaction for the
+/// pre-commit checkpoint write-cut check.
+pub(crate) enum CheckpointWriteCutWrites<'a> {
+    /// Every submitted session serialized and committed its savepoint;
+    /// `any_visible_mirror` was derived during the existing serialization pass.
+    AllCommitted { any_visible_mirror: bool },
+    /// General path used when a submitted row failed serialization or rolled
+    /// back its savepoint, or when a caller supplies an explicit committed ID
+    /// list (including duplicate IDs with mixed outcomes).
+    CommittedIds(&'a [&'a str]),
+}
+
+/// Test-only shim forwarding an explicit committed-ID slice into
+/// [`validate_sqlite_checkpoint_write_cut_with_writes`].
+#[cfg(test)]
+pub(crate) fn validate_sqlite_checkpoint_write_cut(
+    connection: &rusqlite::Connection,
+    metadata: &mut PersistMetadataUnitCache,
+    sessions: &[SerializedPersistedSession],
+    committed_session_ids: &[&str],
+) -> Result<()> {
+    validate_sqlite_checkpoint_write_cut_with_writes(
+        connection,
+        metadata,
+        sessions,
+        CheckpointWriteCutWrites::CommittedIds(committed_session_ids),
+    )
 }
 
 // Validate the effective transaction after writes/deletes, before COMMIT.
@@ -218,44 +344,98 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
 // Deferred and quarantined owners are included by the ledger diff. A rejected
 // cut leaves source stamps/watermark unadopted for a fresh collector retry.
 //
-// A session whose every write in this transaction committed holds exactly
-// the last row serialized for it, so its mirror is checked from memory.
-// `committed_session_ids` names a session once for each of its writes whose
-// savepoint committed. Every other owner is read back: a session with a
-// rolled-back write keeps an earlier image, and a ledger owner outside the
-// batch was never serialized here.
+// Callers must pass `CheckpointWriteCutWrites::AllCommitted` only when every
+// submitted session serialized and committed its savepoint without rejection
+// or rollback, with `any_visible_mirror` reflecting whether any serialized row
+// kept a SQLite-visible `checkpoint_mirror`. When the mandatory obligation
+// ledger is present, no checkpoint owner changed in this cut, and `writes` is
+// `AllCommitted { any_visible_mirror: false }`, the cut is a provable no-op
+// and returns without building the digest index, per-batch maps, owner
+// traversal, readback statement, mirror decoding, or probes.
+//
+// Otherwise, a session whose every write in this transaction committed holds
+// exactly the last row serialized for it, so its mirror is checked from memory.
+// Every other owner is read back: a session with a rolled-back write keeps an
+// earlier image, and a ledger owner outside the batch was never serialized
+// here.
 //
 // By either route the mirror judged is the one the startup guard
 // (`validate_sqlite_checkpoint_mirrors`) finds in the row, decoded from its
 // stored text, so a cut that passes leaves a store that opens.
-pub(crate) fn validate_sqlite_checkpoint_write_cut(
+pub(crate) fn validate_sqlite_checkpoint_write_cut_with_writes(
     connection: &rusqlite::Connection,
-    metadata: &PersistMetadataUnitCache,
+    metadata: &mut PersistMetadataUnitCache,
     sessions: &[SerializedPersistedSession],
-    committed_session_ids: &[&str],
+    writes: CheckpointWriteCutWrites<'_>,
 ) -> Result<()> {
-    let index = metadata
-        .checkpoint_index
-        .as_ref()
-        .ok_or_else(|| anyhow!("missing mandatory Engram session obligation ledger"))?;
+    let deferred_ledger = metadata.deferred_checkpoint_ledger.take();
+    if metadata.checkpoint_index.is_none()
+        && deferred_ledger.is_none()
+        && !has_checkpoint_ledger_units(&metadata.units)
+    {
+        return Err(anyhow!(
+            "missing mandatory Engram session obligation ledger"
+        ));
+    }
+    if metadata.changed_checkpoint_owners.is_empty()
+        && matches!(
+            writes,
+            CheckpointWriteCutWrites::AllCommitted {
+                any_visible_mirror: false,
+            }
+        )
+    {
+        #[cfg(test)]
+        record_test_checkpoint_write_cut_stat(|stats| stats.fast_path_skips += 1);
+        return Ok(());
+    }
+    let index = match &metadata.checkpoint_index {
+        Some(index) => Arc::clone(index),
+        None => {
+            let built = match deferred_ledger {
+                Some(ledger) => checkpoint_index_from_ledger(ledger)?,
+                None => checkpoint_index_from_units(&metadata.units)?
+                    .ok_or_else(|| anyhow!("missing mandatory Engram session obligation ledger"))?,
+            };
+            metadata.checkpoint_index = Some(Arc::clone(&built));
+            built
+        }
+    };
+    #[cfg(test)]
+    record_test_checkpoint_write_cut_stat(|stats| stats.full_validations += 1);
     // Each serialized session's last row, and how many of its writes are
     // still to be matched by a committed one.
     let mut written = HashMap::<&str, (&SerializedPersistedSession, usize)>::new();
-    for session in sessions {
-        let writes = written
-            .get(session.session_id.as_str())
-            .map_or(0, |(_, writes)| *writes);
-        written.insert(session.session_id.as_str(), (session, writes + 1));
-    }
-    for session_id in committed_session_ids {
-        if let Some((_, uncommitted)) = written.get_mut(session_id) {
-            *uncommitted = uncommitted.saturating_sub(1);
+    match writes {
+        CheckpointWriteCutWrites::AllCommitted { .. } => {
+            for session in sessions {
+                written.insert(session.session_id.as_str(), (session, 0));
+            }
+        }
+        CheckpointWriteCutWrites::CommittedIds(committed_session_ids) => {
+            for session in sessions {
+                let count = written
+                    .get(session.session_id.as_str())
+                    .map_or(0, |(_, count)| *count);
+                written.insert(session.session_id.as_str(), (session, count + 1));
+            }
+            for session_id in committed_session_ids {
+                if let Some((_, uncommitted)) = written.get_mut(session_id) {
+                    *uncommitted = uncommitted.saturating_sub(1);
+                }
+            }
         }
     }
+    #[cfg(test)]
+    record_test_checkpoint_write_cut_stat(|stats| stats.written_map_entries += written.len());
     let mut owners = metadata.changed_checkpoint_owners.clone();
     owners.extend(sessions.iter().map(|session| session.session_id.clone()));
     let mut statement = connection.prepare_cached("SELECT value_json FROM sessions WHERE id=?1")?;
+    #[cfg(test)]
+    record_test_checkpoint_write_cut_stat(|stats| stats.statements_prepared += 1);
     for owner in owners {
+        #[cfg(test)]
+        record_test_checkpoint_write_cut_stat(|stats| stats.owners_visited += 1);
         let committed = written
             .get(owner.as_str())
             .filter(|(_, uncommitted)| *uncommitted == 0)
@@ -263,7 +443,11 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
         let mirror = if let Some(row) = committed {
             row.checkpoint_mirror
                 .as_deref()
-                .map(decode_sqlite_checkpoint_mirror)
+                .map(|stored| {
+                    #[cfg(test)]
+                    record_test_checkpoint_write_cut_stat(|stats| stats.mirror_decodes += 1);
+                    decode_sqlite_checkpoint_mirror(stored)
+                })
                 .transpose()?
         } else {
             #[cfg(test)]
@@ -271,6 +455,8 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
                 let (builds, probes) = work.get();
                 work.set((builds, probes + 1));
             });
+            #[cfg(test)]
+            record_test_checkpoint_write_cut_stat(|stats| stats.row_probes += 1);
             let encoded: Option<String> =
                 statement.query_row([&owner], |row| row.get(0)).optional()?;
             // Missing rows can retain independent teardown duties.
@@ -297,7 +483,11 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
                     )
                     .optional()?
                     .as_deref()
-                    .map(decode_sqlite_checkpoint_mirror)
+                    .map(|stored| {
+                        #[cfg(test)]
+                        record_test_checkpoint_write_cut_stat(|stats| stats.mirror_decodes += 1);
+                        decode_sqlite_checkpoint_mirror(stored)
+                    })
                     .transpose()?,
             }
         };
@@ -311,6 +501,8 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut(
         {
             bail!("existing checkpoint mirror lacks its exact metadata protection");
         }
+        #[cfg(test)]
+        record_test_checkpoint_write_cut_stat(|stats| stats.digest_checks += 1);
         // Owner-correct and canonical, yet not what this cut's ledger selects:
         // a relational race the next coherent collection repairs, typed so
         // its fences wait for that retry (`PersistCheckpointMirrorLedgerMismatch`).
