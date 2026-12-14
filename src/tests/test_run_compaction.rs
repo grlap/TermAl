@@ -5,6 +5,8 @@ use super::*;
 
 #[path = "test_run_rescan_compaction.rs"]
 mod rescan_compaction;
+#[path = "test_run_same_stamp_audit.rs"]
+mod same_stamp_audit;
 
 fn fill_safe(fixture: &RunFixture, session: &str, count: usize) {
     for number in 0..count {

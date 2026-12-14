@@ -117,16 +117,16 @@ pub(crate) use self::compaction::{
 };
 pub(crate) use self::disk::{
     TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_JSON_MAX_BYTES, TEST_RUN_PATH_MAX_BYTES,
-    TEST_RUN_STAGES_MAX, TEST_RUN_TEXT_MAX_BYTES, TestRunDirAdmission, TestRunDirCache,
-    TestRunDirectoryScan, TestRunDisk, TestRunFileStamp, TestRunJson, TestRunLiveness, TestRunRead,
-    TestRunWaitEvidence, test_run_argv, test_run_check_dir_admission,
-    test_run_detail_with_writer_check, test_run_diagnostics, test_run_dir_stamp,
-    test_run_display_path, test_run_file_stamp, test_run_has_dir_prefix, test_run_path_key,
-    test_run_process_writer_may_be_alive, test_run_read_json, test_run_results_are_terminal,
-    test_run_source_endpoints, test_run_source_id, test_run_source_input_matches,
-    test_run_stage_log_tail, test_run_stage_state, test_run_str, test_run_terminal_state,
-    test_run_truncate, test_run_valid_stage_name, test_runs_directories_cached_incremental,
-    test_runs_git_common_dir,
+    TEST_RUN_SAME_STAMP_REENUM_BUDGET, TEST_RUN_STAGES_MAX, TEST_RUN_TEXT_MAX_BYTES,
+    TestRunDirAdmission, TestRunDirCache, TestRunDirectoryScan, TestRunDisk, TestRunFileStamp,
+    TestRunJson, TestRunLiveness, TestRunRead, TestRunWaitEvidence, test_run_argv,
+    test_run_check_dir_admission, test_run_detail_with_writer_check, test_run_diagnostics,
+    test_run_dir_stamp, test_run_display_path, test_run_file_stamp, test_run_has_dir_prefix,
+    test_run_path_key, test_run_process_writer_may_be_alive, test_run_read_json,
+    test_run_results_are_terminal, test_run_source_endpoints, test_run_source_id,
+    test_run_source_input_matches, test_run_stage_log_tail, test_run_stage_state, test_run_str,
+    test_run_terminal_state, test_run_truncate, test_run_valid_stage_name,
+    test_runs_directories_cached_incremental, test_runs_git_common_dir,
 };
 pub(crate) use self::evidence::TestRunEvidenceAssociation;
 pub(crate) use self::exact_query::{test_run_exact_query, test_run_registered_disk_matches};

@@ -978,20 +978,41 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
             .get_mut(&cold_canonical)
             .expect("cold worktree review-runs cached");
         cached.stamp = preserved_cold_stamp;
-        cached.settled_when_enumerated = true;
+        inner
+            .test_runs
+            .dir_cache
+            .mark_review_dir_settled_for_test(&cold_canonical);
         // Full dir scan just happened, while the 60s compacted audit is overdue.
         let now = std::time::Instant::now();
         inner.test_runs.last_full_dir_scan = Some(now);
         inner.test_runs.last_compacted_audit =
             Some(now - TEST_RUN_COMPACTED_AUDIT_INTERVAL - Duration::from_secs(1));
     }
-    assert!(fixture_a.state.refresh_test_runs_from("active"));
-    assert!(
-        fixture_a
+    // Three repositories share the per-tick `TEST_RUN_SAME_STAMP_REENUM_BUDGET`
+    // (4) across `.git/worktrees`, main `review-runs`, and cold worktrees;
+    // rotating overdue 60s audits with a fresh `last_full_dir_scan` must still
+    // bypass the cache and discover the mtime-preserving cold addition within
+    // bounded ticks (<= 3 ticks for 3 repos).
+    let mut discovered_cold_new = false;
+    for _ in 0..3 {
+        assert!(fixture_a.state.refresh_test_runs_from("active"));
+        if fixture_a
             .summaries()
             .iter()
-            .any(|run| run.run_id == cold_new_id),
-        "due periodic audit on active tick must bypass cache and sweep cold worktrees"
+            .any(|run| run.run_id == cold_new_id)
+        {
+            discovered_cold_new = true;
+            break;
+        }
+        let mut inner = fixture_a.state.inner.lock().unwrap();
+        let now = std::time::Instant::now();
+        inner.test_runs.last_full_dir_scan = Some(now);
+        inner.test_runs.last_compacted_audit =
+            Some(now - TEST_RUN_COMPACTED_AUDIT_INTERVAL - Duration::from_secs(1));
+    }
+    assert!(
+        discovered_cold_new,
+        "due periodic audit on active ticks must bypass cache and sweep cold worktrees across repos"
     );
 
     // 7. Real `wait-forced` scan discovers mtime-preserving directory membership
@@ -1030,7 +1051,10 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
             .get_mut(&cold_canonical)
             .expect("cold review-runs cached before wait-forced");
         cached_review.stamp = preserved_wf_review_stamp;
-        cached_review.settled_when_enumerated = true;
+        inner
+            .test_runs
+            .dir_cache
+            .mark_review_dir_settled_for_test(&cold_canonical);
         let cached_wt = inner
             .test_runs
             .dir_cache
@@ -1829,16 +1853,18 @@ fn periodic_sweep_prunes_removed_worktree_separates_audit_cursor_revalidates_wor
         "idle probe after pruning removed worktree must not repeatedly flag the deleted dir"
     );
 
-    // 2. Separate 60 s audit cold cursor: with 192 (= 6 * 32) cold worktrees,
-    // interleaving 5 normal 10 s sweeps with each 60 s equal-stamp bypass sweep
-    // must advance the audit sweep across distinct slices instead of landing on
-    // the same slice [0..32) every time.
+    // 2. Separate 60 s same-stamp audit cold cursor: with 6 (= 2 * 3) cold
+    // worktrees and a 3-dir ordinary sweep budget, interleaving 2 ordinary 10 s
+    // sweeps wraps `cold_sweep_cursors` back to 0 while the independent
+    // same-stamp audit cursor still rotates across two disjoint 3-entry slices.
     let audit_fixture = RunFixture::new("separate-audit-cold-cursor");
     let common_dir =
         normalize_user_facing_path(&fs::canonicalize(audit_fixture.root.join(".git")).unwrap());
-    let total_cold = TEST_RUN_COLD_DIR_SWEEP_BATCH * 6;
+    let total_cold = (TEST_RUN_SAME_STAMP_REENUM_BUDGET - 1) * 2;
+    let small_cold_budget = TEST_RUN_SAME_STAMP_REENUM_BUDGET - 1;
     for idx in 0..total_cold {
-        fs::create_dir_all(common_dir.join(format!("worktrees/wt-{idx:03}/review-runs"))).unwrap();
+        let review_dir = common_dir.join(format!("worktrees/wt-{idx:03}/review-runs"));
+        fs::create_dir_all(review_dir.join(format!("test-cold-{idx:03}"))).unwrap();
     }
     let mut cache = TestRunDirCache::default();
     let now = std::time::SystemTime::now();
@@ -1863,12 +1889,12 @@ fn periodic_sweep_prunes_removed_worktree_separates_audit_cursor_revalidates_wor
         Some(&empty_hot),
         false,
         false,
-        Some(TEST_RUN_COLD_DIR_SWEEP_BATCH),
+        Some(small_cold_budget),
         true,
         None,
         &empty_uninstalled,
     );
-    for _ in 0..5 {
+    for _ in 0..2 {
         let _ = test_runs_directories_cached(
             &common_dir,
             &mut cache,
@@ -1876,7 +1902,7 @@ fn periodic_sweep_prunes_removed_worktree_separates_audit_cursor_revalidates_wor
             Some(&empty_hot),
             false,
             false,
-            Some(TEST_RUN_COLD_DIR_SWEEP_BATCH),
+            Some(small_cold_budget),
             false,
             None,
             &empty_uninstalled,
@@ -1889,27 +1915,39 @@ fn periodic_sweep_prunes_removed_worktree_separates_audit_cursor_revalidates_wor
         Some(&empty_hot),
         false,
         false,
-        Some(TEST_RUN_COLD_DIR_SWEEP_BATCH),
+        Some(small_cold_budget),
         true,
         None,
         &empty_uninstalled,
     );
     let main_review_dir = common_dir.join("review-runs");
     let cold_1: HashSet<_> = audit_1
-        .visited_review_dirs
+        .freshly_enumerated_runs
         .into_iter()
+        .filter_map(|run_dir| run_dir.parent().map(FsPath::to_path_buf))
         .filter(|dir| dir != &main_review_dir)
         .collect();
     let cold_2: HashSet<_> = audit_2
-        .visited_review_dirs
+        .freshly_enumerated_runs
         .into_iter()
+        .filter_map(|run_dir| run_dir.parent().map(FsPath::to_path_buf))
         .filter(|dir| dir != &main_review_dir)
         .collect();
-    assert_eq!(cold_1.len(), TEST_RUN_COLD_DIR_SWEEP_BATCH);
-    assert_eq!(cold_2.len(), TEST_RUN_COLD_DIR_SWEEP_BATCH);
+    // `common_dir/review-runs` is absent in this fixture, so only `.git/worktrees`
+    // is in the priority class and the remaining 3 slots roll over to cold worktrees.
+    assert_eq!(
+        audit_1.same_stamp_audited,
+        TEST_RUN_SAME_STAMP_REENUM_BUDGET
+    );
+    assert_eq!(
+        audit_2.same_stamp_audited,
+        TEST_RUN_SAME_STAMP_REENUM_BUDGET
+    );
+    assert_eq!(cold_1.len(), small_cold_budget);
+    assert_eq!(cold_2.len(), small_cold_budget);
     assert!(
         cold_1.is_disjoint(&cold_2),
-        "consecutive 60 s audit sweeps must rotate across disjoint cold slices despite 5 interleaved 10 s sweeps"
+        "consecutive 60 s same-stamp audits must rotate across disjoint cold slices despite aligned interleaved 10 s sweeps"
     );
 
     // 3. `dir_cache.workdir_review_dirs` never caches `None`, re-resolves when
@@ -2338,7 +2376,10 @@ fn registered_run_in_cold_linked_worktree_is_indexed_immediately_on_active_and_i
             .get_mut(&canonical_coarse)
             .expect("pre-created coarse review-runs dir must be cached");
         cached.stamp = current_stamp;
-        cached.settled_when_enumerated = true;
+        inner
+            .test_runs
+            .dir_cache
+            .mark_review_dir_settled_for_test(&canonical_coarse);
     }
     fixture
         .state
@@ -6028,7 +6069,10 @@ fn cached_listing_symlink_unsupported_repair_cold_card_unavailable_and_state_onl
             .get_mut(&canonical_wt_cached)
         {
             cached.stamp = wt_cached_disk_stamp;
-            cached.settled_when_enumerated = true;
+            inner
+                .test_runs
+                .dir_cache
+                .mark_review_dir_settled_for_test(&canonical_wt_cached);
         }
         // Ensure `.git/worktrees` triggers a per-repo full scan even on coarse ticks.
         if let Some(wt_cached) = inner

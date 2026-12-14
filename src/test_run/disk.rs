@@ -29,7 +29,8 @@ use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Bound;
 use std::path::{Path as FsPath, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
@@ -191,6 +192,11 @@ pub(crate) fn test_run_dir_stamp(dir: &FsPath) -> Option<std::time::SystemTime> 
 /// Maximum cold historical worktree `review-runs` directories probed per
 /// steady-state background sweep tick so metadata ops stay O(1) bounded.
 pub(crate) const TEST_RUN_COLD_DIR_SWEEP_BATCH: usize = 32;
+/// Maximum unchanged-stamp directories re-enumerated across all repositories
+/// per 60 s periodic audit tick so coarse-mtime same-tick discovery stays
+/// bounded instead of re-enumerating `.git/worktrees`, main `review-runs`, hot
+/// worktrees, and all 32 cold directories every minute.
+pub(crate) const TEST_RUN_SAME_STAMP_REENUM_BUDGET: usize = 4;
 
 /// Cached directory entries keyed by modification time. A cached listing is
 /// only eligible for reuse if its stamp was ALREADY settled past the
@@ -218,6 +224,12 @@ pub(crate) struct TestRunDirCache {
     /// active/periodic ticks intersect hot/reconciled directories without
     /// scanning or cloning every historical worktree path.
     pub(crate) worktree_sets: HashMap<PathBuf, HashSet<PathBuf>>,
+    /// Sorted index of linked worktree `review-runs` directories currently
+    /// present in `worktrees[dir].entries` whose `review_dirs` listing is
+    /// settled (`settled_when_enumerated == true`), so cold same-stamp audit
+    /// selection runs in O(log K + |hot| + budget) without walking empty,
+    /// uncached, or unsettled historical worktrees.
+    pub(crate) settled_worktree_review_dirs: HashMap<PathBuf, BTreeSet<PathBuf>>,
     pub(crate) review_dirs: HashMap<PathBuf, TestRunCachedDirEntries>,
     /// Bounded subset of `review_dirs` whose latest observed modification time
     /// fell within `TEST_RUN_HOT_REVIEW_DIR_WINDOW`, avoiding a linear walk of
@@ -226,10 +238,19 @@ pub(crate) struct TestRunDirCache {
     /// Round-robin cursor per `.git/worktrees` directory for bounded steady-state
     /// cold worktree sweeps.
     pub(crate) cold_sweep_cursors: HashMap<PathBuf, usize>,
-    /// Separate round-robin cursor per `.git/worktrees` directory for periodic
-    /// equal-stamp cache-bypass sweeps so normal sweeps cannot align with and
-    /// repeatedly select the same cold slice.
-    pub(crate) audit_cold_sweep_cursors: HashMap<PathBuf, usize>,
+    /// Independent path-ordered cursor per `.git/worktrees` directory for
+    /// same-stamp priority audits (`.git/worktrees`, main `review-runs`, and
+    /// hot linked worktrees) so hot worktrees never wait behind cold history.
+    pub(crate) audit_priority_cursors: HashMap<PathBuf, Option<PathBuf>>,
+    /// Independent path-ordered cursor per `.git/worktrees` directory for
+    /// same-stamp cold linked worktree audits over
+    /// `settled_worktree_review_dirs`, decoupled from `cold_sweep_cursors` so
+    /// modulus alignment cannot skip slots.
+    pub(crate) audit_cold_cursors: HashMap<PathBuf, Option<PathBuf>>,
+    /// Per-repository alternation bit used when an odd same-stamp audit budget
+    /// is split between non-empty priority and cold classes so neither class
+    /// can starve even at a 1-slot leftover budget.
+    pub(crate) audit_cold_first: HashMap<PathBuf, bool>,
     /// Round-robin repository cursor so the per-tick cold sweep budget
     /// (`TEST_RUN_COLD_DIR_SWEEP_BATCH`) is shared across all local repositories.
     pub(crate) repo_sweep_cursor: usize,
@@ -288,6 +309,232 @@ impl TestRunDirCache {
             self.recent_review_dirs.remove(review_dir);
         }
     }
+
+    pub(crate) fn mark_review_dir_unsettled(&mut self, review_dir: &FsPath) {
+        Self::mark_review_dir_unsettled_in(
+            &mut self.review_dirs,
+            &mut self.settled_worktree_review_dirs,
+            review_dir,
+        );
+    }
+
+    pub(crate) fn mark_review_dir_unsettled_in(
+        review_dirs: &mut HashMap<PathBuf, TestRunCachedDirEntries>,
+        settled_worktree_review_dirs: &mut HashMap<PathBuf, BTreeSet<PathBuf>>,
+        review_dir: &FsPath,
+    ) {
+        if let Some(cached) = review_dirs.get_mut(review_dir) {
+            cached.settled_when_enumerated = false;
+        }
+        if let Some(worktrees_dir) = review_dir.parent().and_then(|admin| admin.parent())
+            && let Some(settled) = settled_worktree_review_dirs.get_mut(worktrees_dir)
+        {
+            settled.remove(review_dir);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_review_dir_settled_for_test(&mut self, review_dir: &FsPath) {
+        if let Some(cached) = self.review_dirs.get_mut(review_dir) {
+            cached.settled_when_enumerated = true;
+            if let Some(worktrees_dir) = review_dir.parent().and_then(|admin| admin.parent())
+                && self
+                    .worktree_sets
+                    .get(worktrees_dir)
+                    .is_some_and(|set| set.contains(review_dir))
+            {
+                self.settled_worktree_review_dirs
+                    .entry(worktrees_dir.to_path_buf())
+                    .or_default()
+                    .insert(review_dir.to_path_buf());
+            }
+        }
+    }
+
+    fn ensure_worktree_indexes(&mut self, worktrees: &FsPath) {
+        let needs_set = !self.worktree_sets.contains_key(worktrees);
+        let needs_settled = !self.settled_worktree_review_dirs.contains_key(worktrees);
+        if !needs_set && !needs_settled {
+            return;
+        }
+        let Some(cached) = self.worktrees.get(worktrees) else {
+            return;
+        };
+        if needs_set {
+            self.worktree_sets.insert(
+                worktrees.to_path_buf(),
+                cached.entries.iter().cloned().collect(),
+            );
+        }
+        if needs_settled {
+            let settled_dirs: BTreeSet<PathBuf> = cached
+                .entries
+                .iter()
+                .filter(|dir| {
+                    self.review_dirs
+                        .get(*dir)
+                        .is_some_and(|entry| entry.settled_when_enumerated)
+                })
+                .cloned()
+                .collect();
+            self.settled_worktree_review_dirs
+                .insert(worktrees.to_path_buf(), settled_dirs);
+        }
+    }
+}
+
+/// Selects up to `limit` distinct cyclic successors strictly after `cursor`
+/// (wrapping around to the smallest paths `<= cursor`) in one linear O(N * limit)
+/// pass with O(limit) memory and zero full-input sort.
+struct CyclicTopK {
+    limit: usize,
+    after: Vec<PathBuf>,
+    wrap: Vec<PathBuf>,
+}
+
+impl CyclicTopK {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            after: Vec::with_capacity(limit),
+            wrap: Vec::with_capacity(limit),
+        }
+    }
+
+    fn insert_sorted(slot: &mut Vec<PathBuf>, limit: usize, path: PathBuf) {
+        if limit == 0 {
+            return;
+        }
+        if slot.len() == limit && slot.last().is_some_and(|last| path >= *last) {
+            return;
+        }
+        match slot.binary_search(&path) {
+            Ok(_) => {}
+            Err(pos) => {
+                if slot.len() == limit {
+                    slot.pop();
+                }
+                slot.insert(pos, path);
+            }
+        }
+    }
+
+    fn push(&mut self, cursor: Option<&PathBuf>, path: PathBuf) {
+        match cursor {
+            Some(last) if &path <= last => Self::insert_sorted(&mut self.wrap, self.limit, path),
+            _ => Self::insert_sorted(&mut self.after, self.limit, path),
+        }
+    }
+
+    fn available_capped(&self) -> usize {
+        (self.after.len() + self.wrap.len()).min(self.limit)
+    }
+
+    fn take(self, count: usize, cursor: &mut Option<PathBuf>) -> Vec<PathBuf> {
+        if count == 0 {
+            return Vec::new();
+        }
+        let selected: Vec<PathBuf> = self
+            .after
+            .into_iter()
+            .chain(self.wrap)
+            .take(count)
+            .collect();
+        if let Some(last) = selected.last() {
+            *cursor = Some(last.clone());
+        }
+        selected
+    }
+}
+
+fn split_same_stamp_audit_budget(
+    budget: usize,
+    priority_avail: usize,
+    cold_avail: usize,
+    cold_first: &mut bool,
+) -> (usize, usize) {
+    if budget == 0 || (priority_avail == 0 && cold_avail == 0) {
+        return (0, 0);
+    }
+    if priority_avail == 0 {
+        return (0, budget.min(cold_avail));
+    }
+    if cold_avail == 0 {
+        return (budget.min(priority_avail), 0);
+    }
+    let (mut priority_quota, mut cold_quota) = if budget % 2 == 1 {
+        let high = budget / 2 + 1;
+        let low = budget / 2;
+        let pair = if *cold_first {
+            (low, high)
+        } else {
+            (high, low)
+        };
+        *cold_first = !*cold_first;
+        pair
+    } else {
+        (budget / 2, budget / 2)
+    };
+    if priority_quota > priority_avail {
+        let extra = priority_quota - priority_avail;
+        priority_quota = priority_avail;
+        cold_quota = (cold_quota + extra).min(cold_avail);
+    } else if cold_quota > cold_avail {
+        let extra = cold_quota - cold_avail;
+        cold_quota = cold_avail;
+        priority_quota = (priority_quota + extra).min(priority_avail);
+    }
+    (priority_quota, cold_quota)
+}
+
+fn select_after_cursor_btreeset(
+    candidates: &BTreeSet<PathBuf>,
+    cursor: &mut Option<PathBuf>,
+    count: usize,
+    mut include: impl FnMut(&FsPath) -> bool,
+) -> Vec<PathBuf> {
+    if count == 0 || candidates.is_empty() {
+        return Vec::new();
+    }
+    let mut selected = Vec::with_capacity(count);
+    match cursor.as_ref() {
+        Some(last) => {
+            for path in candidates.range::<PathBuf, _>((Bound::Excluded(last), Bound::Unbounded)) {
+                if include(path) {
+                    selected.push(path.clone());
+                    if selected.len() == count {
+                        break;
+                    }
+                }
+            }
+            if selected.len() < count {
+                for path in
+                    candidates.range::<PathBuf, _>((Bound::Unbounded, Bound::Included(last)))
+                {
+                    if include(path) {
+                        selected.push(path.clone());
+                        if selected.len() == count {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        None => {
+            for path in candidates {
+                if include(path) {
+                    selected.push(path.clone());
+                    if selected.len() == count {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(last) = selected.last() {
+        *cursor = Some(last.clone());
+    }
+    selected
 }
 
 pub(crate) struct TestRunDirectoryScan {
@@ -304,6 +551,7 @@ pub(crate) struct TestRunDirectoryScan {
     pub(crate) worktrees_stamp: Option<std::time::SystemTime>,
     pub(crate) removed_review_dirs: Vec<PathBuf>,
     pub(crate) cold_dirs_probed: usize,
+    pub(crate) same_stamp_audited: usize,
     pub(crate) full_scan_performed: bool,
     pub(crate) active_partial_scan: bool,
     pub(crate) worktrees_dir: PathBuf,
@@ -440,6 +688,9 @@ pub(crate) fn test_runs_directories_cached(
     uninstalled_compacted_dirs: &HashSet<PathBuf>,
 ) -> TestRunDirectoryScan {
     let empty_reconcile = HashSet::new();
+    let same_stamp_audit_budget =
+        (bypass_periodic_cache && !full_scan_requested && !bypass_dir_cache)
+            .then_some(TEST_RUN_SAME_STAMP_REENUM_BUDGET);
     test_runs_directories_cached_incremental(
         common_dir,
         cache,
@@ -449,6 +700,7 @@ pub(crate) fn test_runs_directories_cached(
         bypass_dir_cache,
         cold_sweep_budget,
         bypass_periodic_cache,
+        same_stamp_audit_budget,
         compacted_only_gen,
         uninstalled_compacted_dirs,
         false,
@@ -467,6 +719,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
     bypass_dir_cache: bool,
     cold_sweep_budget: Option<usize>,
     bypass_periodic_cache: bool,
+    same_stamp_audit_budget: Option<usize>,
     compacted_only_gen: Option<u64>,
     uninstalled_compacted_dirs: &HashSet<PathBuf>,
     incremental_skip_unchanged: bool,
@@ -488,6 +741,90 @@ pub(crate) fn test_runs_directories_cached_incremental(
         ),
         None => (false, false),
     };
+    let bounded_same_stamp_audit = bypass_periodic_cache
+        && !bypass_dir_cache
+        && !full_scan_requested
+        && cold_sweep_budget.is_some()
+        && same_stamp_audit_budget.is_some();
+    let mut same_stamp_review_dirs = HashSet::<PathBuf>::new();
+    let mut worktrees_same_stamp_audit = false;
+    let mut same_stamp_cold_quota = 0usize;
+    let mut same_stamp_audited = 0usize;
+    if bounded_same_stamp_audit {
+        cache.ensure_worktree_indexes(&worktrees);
+        let budget = same_stamp_audit_budget.unwrap_or(0);
+        let cold_probe_allowance = cold_sweep_budget.unwrap_or(0);
+        if budget > 0 {
+            let priority_cursor_ref = cache
+                .audit_priority_cursors
+                .get(&worktrees)
+                .and_then(|cursor| cursor.as_ref());
+            let mut priority_window = CyclicTopK::new(budget);
+            if worktrees_stamp.is_some() && worktrees_stamp_matches && worktrees_settled {
+                priority_window.push(priority_cursor_ref, worktrees.clone());
+            }
+            if cache
+                .review_dirs
+                .get(&main_review_dir)
+                .is_some_and(|cached| cached.settled_when_enumerated)
+            {
+                priority_window.push(priority_cursor_ref, main_review_dir.clone());
+            }
+            if let (Some(hot), Some(worktree_set)) =
+                (hot_review_dirs, cache.worktree_sets.get(&worktrees))
+            {
+                for dir in hot {
+                    if worktree_set.contains(dir)
+                        && cache
+                            .review_dirs
+                            .get(dir)
+                            .is_some_and(|cached| cached.settled_when_enumerated)
+                    {
+                        priority_window.push(priority_cursor_ref, dir.clone());
+                    }
+                }
+            }
+
+            let cold_limit = budget.min(cold_probe_allowance);
+            let mut cold_avail_capped = 0usize;
+            if cold_limit > 0
+                && let Some(settled_cold) = cache.settled_worktree_review_dirs.get(&worktrees)
+            {
+                for dir in settled_cold {
+                    if !hot_review_dirs.is_some_and(|hot| hot.contains(dir)) {
+                        cold_avail_capped += 1;
+                        if cold_avail_capped == cold_limit {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            let cold_first = cache
+                .audit_cold_first
+                .entry(worktrees.clone())
+                .or_insert(false);
+            let (priority_quota, cold_quota) = split_same_stamp_audit_budget(
+                budget,
+                priority_window.available_capped(),
+                cold_avail_capped,
+                cold_first,
+            );
+            same_stamp_cold_quota = cold_quota;
+            let priority_cursor = cache
+                .audit_priority_cursors
+                .entry(worktrees.clone())
+                .or_insert(None);
+            for dir in priority_window.take(priority_quota, priority_cursor) {
+                if dir == worktrees {
+                    worktrees_same_stamp_audit = true;
+                } else {
+                    same_stamp_review_dirs.insert(dir);
+                }
+            }
+        }
+    }
+
     let exhausted_same_stamp = !bypass_dir_cache
         && !bypass_periodic_cache
         && !full_scan_requested
@@ -496,8 +833,10 @@ pub(crate) fn test_runs_directories_cached_incremental(
             .failed_worktrees_stamps
             .get(&worktrees)
             .is_some_and(|failed_stamp| *failed_stamp == worktrees_stamp);
+    let bypass_worktrees_for_periodic =
+        bypass_periodic_cache && (!bounded_same_stamp_audit || worktrees_same_stamp_audit);
     let worktrees_reused = (!bypass_dir_cache
-        && !bypass_periodic_cache
+        && !bypass_worktrees_for_periodic
         && worktrees_stamp_matches
         && worktrees_settled)
         || exhausted_same_stamp;
@@ -520,6 +859,9 @@ pub(crate) fn test_runs_directories_cached_incremental(
             cache
                 .worktree_sets
                 .insert(worktrees.clone(), HashSet::new());
+            cache
+                .settled_worktree_review_dirs
+                .insert(worktrees.clone(), BTreeSet::new());
             cache.worktrees.insert(
                 worktrees.clone(),
                 TestRunCachedDirEntries {
@@ -530,6 +872,9 @@ pub(crate) fn test_runs_directories_cached_incremental(
                 },
             );
         } else {
+            if worktrees_same_stamp_audit {
+                same_stamp_audited += 1;
+            }
             let settled_now = test_run_dir_stamp_settled(worktrees_stamp, now);
             match test_run_read_dir_complete(&worktrees, false) {
                 Some(discovered) => {
@@ -537,13 +882,21 @@ pub(crate) fn test_runs_directories_cached_incremental(
                     let discovered_set: HashSet<PathBuf> = discovered.iter().cloned().collect();
                     if let Some(previous) = cache.worktrees.get(&worktrees) {
                         let previous_set = cache.worktree_sets.get(&worktrees);
+                        let settled_cold = cache.settled_worktree_review_dirs.get_mut(&worktrees);
+                        let mut removed_for_index = Vec::new();
                         for old_dir in &previous.entries {
                             if !discovered_set.contains(old_dir) {
                                 removed_review_dirs.push(old_dir.clone());
+                                removed_for_index.push(old_dir.clone());
                                 cache.recent_review_dirs.remove(old_dir);
                                 if cache.review_dirs.remove(old_dir).is_some() {
                                     changed_review_dirs.insert(old_dir.clone());
                                 }
+                            }
+                        }
+                        if let Some(settled_cold) = settled_cold {
+                            for old_dir in &removed_for_index {
+                                settled_cold.remove(old_dir);
                             }
                         }
                         for new_dir in &discovered {
@@ -558,6 +911,21 @@ pub(crate) fn test_runs_directories_cached_incremental(
                     cache
                         .worktree_sets
                         .insert(worktrees.clone(), discovered_set);
+                    cache
+                        .settled_worktree_review_dirs
+                        .entry(worktrees.clone())
+                        .or_insert_with(|| {
+                            discovered
+                                .iter()
+                                .filter(|dir| {
+                                    cache
+                                        .review_dirs
+                                        .get(*dir)
+                                        .is_some_and(|entry| entry.settled_when_enumerated)
+                                })
+                                .cloned()
+                                .collect()
+                        });
                     cache.worktrees.insert(
                         worktrees.clone(),
                         TestRunCachedDirEntries {
@@ -578,24 +946,24 @@ pub(crate) fn test_runs_directories_cached_incremental(
                 }
             }
         }
-    } else if !cache.worktree_sets.contains_key(&worktrees)
-        && let Some(cached) = cache.worktrees.get(&worktrees)
-    {
-        cache
-            .worktree_sets
-            .insert(worktrees.clone(), cached.entries.iter().cloned().collect());
+    } else {
+        cache.ensure_worktree_indexes(&worktrees);
     }
 
     // If a full scan or cache bypass was requested, or the worktrees directory
-    // itself changed, failed enumeration, or was never cached, do a full
-    // review-dir check for this repo so newly added/removed worktrees are
-    // discovered immediately. A periodic worktrees re-enumeration whose
-    // listing is unchanged stays bounded to hot dirs + cold batch + any newly
-    // discovered worktree dirs.
+    // itself changed, failed enumeration without a prior matching listing, or
+    // was never cached, do a full review-dir check for this repo. A transient
+    // `read_dir` error on a matching `.git/worktrees` stamp (whether on the
+    // initial same-stamp audit or on a subsequent retry) keeps the last
+    // complete membership for a bounded partial scan while leaving
+    // `.git/worktrees` unsettled so later scans retry until recovery.
+    let worktrees_failure_keeps_partial = worktrees_read_failed
+        && worktrees_stamp_matches
+        && cache.worktrees.contains_key(&worktrees);
     let full_repo_scan = full_scan_requested
         || bypass_dir_cache
         || (!worktrees_stamp_matches && !exhausted_same_stamp)
-        || worktrees_read_failed
+        || (worktrees_read_failed && !worktrees_failure_keeps_partial)
         || cold_sweep_budget.is_none();
 
     // Select a bounded round-robin slice of cold worktrees for steady-state
@@ -605,18 +973,41 @@ pub(crate) fn test_runs_directories_cached_incremental(
     let mut cold_dirs_probed = 0usize;
     if !full_repo_scan {
         cold_batch.extend(newly_discovered_worktree_dirs);
-        if let Some(budget) = cold_sweep_budget.filter(|budget| *budget > 0) {
+        let cold_audit_quota = same_stamp_cold_quota.min(cold_sweep_budget.unwrap_or(0));
+        if bounded_same_stamp_audit && cold_audit_quota > 0 {
+            let selected_cold = if let Some(settled_cold) =
+                cache.settled_worktree_review_dirs.get(&worktrees)
+            {
+                let cold_cursor = cache
+                    .audit_cold_cursors
+                    .entry(worktrees.clone())
+                    .or_insert(None);
+                select_after_cursor_btreeset(settled_cold, cold_cursor, cold_audit_quota, |dir| {
+                    !hot_review_dirs.is_some_and(|hot| hot.contains(dir))
+                })
+            } else {
+                Vec::new()
+            };
+            for dir in selected_cold {
+                same_stamp_review_dirs.insert(dir.clone());
+                if cold_batch.insert(dir) {
+                    cold_dirs_probed += 1;
+                }
+            }
+        }
+        if let Some(budget) = cold_sweep_budget
+            .map(|budget| budget.saturating_sub(cold_dirs_probed))
+            .filter(|budget| *budget > 0)
+        {
             let total = cache
                 .worktrees
                 .get(&worktrees)
                 .map_or(0, |cached| cached.entries.len());
             if total > 0 {
-                let cursors = if bypass_periodic_cache {
-                    &mut cache.audit_cold_sweep_cursors
-                } else {
-                    &mut cache.cold_sweep_cursors
-                };
-                let cursor = cursors.entry(worktrees.clone()).or_insert(0);
+                let cursor = cache
+                    .cold_sweep_cursors
+                    .entry(worktrees.clone())
+                    .or_insert(0);
                 if *cursor >= total {
                     *cursor = 0;
                 }
@@ -633,7 +1024,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
                     }
                 }
                 *cursor = (*cursor + scanned_slots) % total;
-                cold_dirs_probed = checked;
+                cold_dirs_probed += checked;
             }
         }
     }
@@ -733,6 +1124,11 @@ pub(crate) fn test_runs_directories_cached_incremental(
         }
         if stamp.is_none() {
             cache.recent_review_dirs.remove(review_dir);
+            if !is_main
+                && let Some(settled_cold) = cache.settled_worktree_review_dirs.get_mut(&worktrees)
+            {
+                settled_cold.remove(review_dir);
+            }
             if cache.review_dirs.remove(review_dir).is_some() {
                 changed_review_dirs.insert(review_dir.clone());
                 removed_review_dirs.push(review_dir.clone());
@@ -741,34 +1137,40 @@ pub(crate) fn test_runs_directories_cached_incremental(
         }
         cache.note_recent_review_dir(review_dir, stamp, now, hot_window);
 
-        let bypass_this_dir = bypass_dir_cache || bypass_periodic_cache;
-        let (stamp_matches, cache_hit_handled) = match cache.review_dirs.get(review_dir) {
-            Some(cached) => {
-                let matches = cached.stamp == stamp;
-                if !bypass_this_dir && matches && cached.settled_when_enumerated {
-                    if !skip_unchanged_dirs || is_reconcile {
-                        let skip_compacted_only = !full_repo_scan
-                            && !is_reconcile
-                            && !dir_has_uninstalled_compacted
-                            && compacted_only_gen.is_some()
-                            && cached.compacted_only_at_gen == compacted_only_gen;
-                        if !skip_compacted_only {
-                            runs.extend(cached.entries.iter().cloned());
-                            if is_reconcile {
-                                re_enumerated_review_dirs
-                                    .insert(review_dir.clone(), cached.entries.clone());
+        let selected_for_same_stamp = same_stamp_review_dirs.contains(review_dir);
+        let bypass_this_dir = bypass_dir_cache
+            || (bypass_periodic_cache && (!bounded_same_stamp_audit || selected_for_same_stamp));
+        let (stamp_matches, was_settled, cache_hit_handled) =
+            match cache.review_dirs.get(review_dir) {
+                Some(cached) => {
+                    let matches = cached.stamp == stamp;
+                    if !bypass_this_dir && matches && cached.settled_when_enumerated {
+                        if !skip_unchanged_dirs || is_reconcile {
+                            let skip_compacted_only = !full_repo_scan
+                                && !is_reconcile
+                                && !dir_has_uninstalled_compacted
+                                && compacted_only_gen.is_some()
+                                && cached.compacted_only_at_gen == compacted_only_gen;
+                            if !skip_compacted_only {
+                                runs.extend(cached.entries.iter().cloned());
+                                if is_reconcile {
+                                    re_enumerated_review_dirs
+                                        .insert(review_dir.clone(), cached.entries.clone());
+                                }
                             }
                         }
+                        (true, true, true)
+                    } else {
+                        (matches, cached.settled_when_enumerated, false)
                     }
-                    (true, true)
-                } else {
-                    (matches, false)
                 }
-            }
-            None => (false, false),
-        };
+                None => (false, false, false),
+            };
         if cache_hit_handled {
             continue;
+        }
+        if bounded_same_stamp_audit && selected_for_same_stamp && stamp_matches && was_settled {
+            same_stamp_audited += 1;
         }
 
         let settled_now = test_run_dir_stamp_settled(stamp, now);
@@ -798,12 +1200,31 @@ pub(crate) fn test_runs_directories_cached_incremental(
                         compacted_only_at_gen: None,
                     },
                 );
+                if !is_main {
+                    if settled_now {
+                        cache
+                            .settled_worktree_review_dirs
+                            .entry(worktrees.clone())
+                            .or_default()
+                            .insert(review_dir.clone());
+                    } else if let Some(settled_cold) =
+                        cache.settled_worktree_review_dirs.get_mut(&worktrees)
+                    {
+                        settled_cold.remove(review_dir);
+                    }
+                }
             }
             None => {
                 // Failed or partial read_dir: never cache as empty or settled.
                 // Preserve any previously known entries for this pass and retry
                 // on the next scan.
                 failed_review_dirs.insert(review_dir.clone());
+                if !is_main
+                    && let Some(settled_cold) =
+                        cache.settled_worktree_review_dirs.get_mut(&worktrees)
+                {
+                    settled_cold.remove(review_dir);
+                }
                 if let Some(cached) = cache.review_dirs.get_mut(review_dir) {
                     cached.settled_when_enumerated = false;
                     cached.compacted_only_at_gen = None;
@@ -827,6 +1248,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
         worktrees_stamp,
         removed_review_dirs,
         cold_dirs_probed,
+        same_stamp_audited,
         full_scan_performed: full_repo_scan && !worktrees_read_failed && all_visited,
         active_partial_scan: !full_repo_scan,
         worktrees_dir: worktrees,

@@ -24,13 +24,14 @@ use crate::test_run::TEST_TEST_RUN_INDEX_FINDS;
 use crate::test_run::serialize_test_run_detail_summary;
 use crate::test_run::{
     TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_COMPACTED_AUDIT_BATCH, TEST_RUN_IDLE_PROBE_COLD_BUDGET,
-    TEST_RUN_REGISTERED_DIR_RETRY_LIMIT, TEST_RUN_TERMINAL_REVALIDATION_BATCH,
-    TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps, TestRunCompactedTargetsCache,
-    TestRunDirAdmission, TestRunDirCache, TestRunDirectoryScan, TestRunDisk, TestRunFileStamp,
-    TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState, TestRunLiveness, TestRunRead,
-    test_run_check_dir_admission, test_run_dir_stamp, test_run_display_path, test_run_file_stamp,
-    test_run_has_dir_prefix, test_run_path_key, test_run_process_writer_may_be_alive,
-    test_runs_directories_cached_incremental, test_runs_git_common_dir,
+    TEST_RUN_REGISTERED_DIR_RETRY_LIMIT, TEST_RUN_SAME_STAMP_REENUM_BUDGET,
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH, TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps,
+    TestRunCompactedTargetsCache, TestRunDirAdmission, TestRunDirCache, TestRunDirectoryScan,
+    TestRunDisk, TestRunFileStamp, TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState,
+    TestRunLiveness, TestRunRead, test_run_check_dir_admission, test_run_dir_stamp,
+    test_run_display_path, test_run_file_stamp, test_run_has_dir_prefix, test_run_path_key,
+    test_run_process_writer_may_be_alive, test_runs_directories_cached_incremental,
+    test_runs_git_common_dir,
 };
 #[cfg(test)]
 use crate::test_run::{
@@ -1519,8 +1520,8 @@ impl AppState {
                     }
                 } else {
                     dirty_reconcile_review_dirs.insert(dir.clone());
+                    dir_cache.mark_review_dir_unsettled(dir);
                     if let Some(cached) = dir_cache.review_dirs.get_mut(dir) {
-                        cached.settled_when_enumerated = false;
                         cached.compacted_only_at_gen = None;
                     }
                     if let Some(worktrees_dir) = dir.parent().and_then(|admin| admin.parent()) {
@@ -1774,10 +1775,13 @@ impl AppState {
             active_repo_cursor % repo_count
         };
         let mut remaining_cold_budget = cold_sweep_budget;
+        let mut remaining_same_stamp_budget =
+            (bypass_periodic_cache && !full_scan_requested && !bypass_dir_cache)
+                .then_some(TEST_RUN_SAME_STAMP_REENUM_BUDGET);
         let mut next_repo_cursor = repo_start;
         let mut repo_cursor_advanced = false;
-        // Phase 1: rotate the cold-sweep budget across repositories so total
-        // work stays bounded across all repos combined.
+        // Phase 1: rotate the cold-sweep and same-stamp audit budgets across
+        // repositories so total work stays O(1) bounded across all repos.
         let mut repo_scans = Vec::<(usize, TestRunDirectoryScan)>::with_capacity(repo_count);
         for offset in 0..repo_count {
             let repo_idx = (repo_start + offset) % repo_count;
@@ -1792,6 +1796,7 @@ impl AppState {
                 bypass_dir_cache,
                 remaining_cold_budget,
                 bypass_periodic_cache,
+                remaining_same_stamp_budget,
                 compacted_only_gen,
                 &uninstalled_compacted_dirs,
                 incremental_mode,
@@ -1800,7 +1805,17 @@ impl AppState {
             );
             if let Some(remaining) = &mut remaining_cold_budget {
                 *remaining = remaining.saturating_sub(dir_scan.cold_dirs_probed);
-                if dir_scan.cold_dirs_probed > 0 && !repo_cursor_advanced {
+                if !bypass_periodic_cache && dir_scan.cold_dirs_probed > 0 && !repo_cursor_advanced
+                {
+                    next_repo_cursor = (repo_idx + 1) % repo_count;
+                    repo_cursor_advanced = true;
+                }
+            }
+            if let Some(remaining) = &mut remaining_same_stamp_budget {
+                *remaining = remaining.saturating_sub(dir_scan.same_stamp_audited);
+                if (dir_scan.same_stamp_audited > 0 || dir_scan.cold_dirs_probed > 0)
+                    && !repo_cursor_advanced
+                {
                     next_repo_cursor = (repo_idx + 1) % repo_count;
                     repo_cursor_advanced = true;
                 }
@@ -2140,10 +2155,11 @@ impl AppState {
                                             .insert(run_dir.clone(), recorded_stamp);
                                     }
                                     if let Some(parent) = run_dir.parent() {
-                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
-                                        {
-                                            cached.settled_when_enumerated = false;
-                                        }
+                                        TestRunDirCache::mark_review_dir_unsettled_in(
+                                            &mut dir_cache.review_dirs,
+                                            &mut dir_cache.settled_worktree_review_dirs,
+                                            parent,
+                                        );
                                     }
                                 } else {
                                     // Exhausted retries: evict live state so a
@@ -2350,10 +2366,11 @@ impl AppState {
                                     || incremental.unsupported_dirs.contains_key(&run_dir)
                                 {
                                     if let Some(parent) = run_dir.parent() {
-                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
-                                        {
-                                            cached.settled_when_enumerated = false;
-                                        }
+                                        TestRunDirCache::mark_review_dir_unsettled_in(
+                                            &mut dir_cache.review_dirs,
+                                            &mut dir_cache.settled_worktree_review_dirs,
+                                            parent,
+                                        );
                                     }
                                 }
                                 incremental.remove_unsupported_dir(&run_dir);
@@ -2458,10 +2475,11 @@ impl AppState {
                                         pending_tracked_updates.insert(run_dir.clone(), None);
                                     }
                                     if let Some(parent) = run_dir.parent() {
-                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
-                                        {
-                                            cached.settled_when_enumerated = false;
-                                        }
+                                        TestRunDirCache::mark_review_dir_unsettled_in(
+                                            &mut dir_cache.review_dirs,
+                                            &mut dir_cache.settled_worktree_review_dirs,
+                                            parent,
+                                        );
                                     }
                                 } else {
                                     // Exhausted retries: stop pinning live state, but
@@ -2544,10 +2562,11 @@ impl AppState {
                                     // unchanged parent mtime invalidates its parent's
                                     // settled listing so the next scan prunes it.
                                     if let Some(parent) = run_dir.parent() {
-                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
-                                        {
-                                            cached.settled_when_enumerated = false;
-                                        }
+                                        TestRunDirCache::mark_review_dir_unsettled_in(
+                                            &mut dir_cache.review_dirs,
+                                            &mut dir_cache.settled_worktree_review_dirs,
+                                            parent,
+                                        );
                                     }
                                 }
                                 let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
@@ -2760,6 +2779,15 @@ impl AppState {
                 .worktree_sets
                 .retain(|dir, _| active_worktree_dirs.contains(dir));
             dir_cache
+                .settled_worktree_review_dirs
+                .retain(|dir, entries| {
+                    if !active_worktree_dirs.contains(dir) {
+                        return false;
+                    }
+                    entries.retain(|review_dir| active_review_dirs.contains(review_dir));
+                    true
+                });
+            dir_cache
                 .review_dirs
                 .retain(|dir, _| active_review_dirs.contains(dir));
             dir_cache
@@ -2769,7 +2797,13 @@ impl AppState {
                 .cold_sweep_cursors
                 .retain(|dir, _| active_worktree_dirs.contains(dir));
             dir_cache
-                .audit_cold_sweep_cursors
+                .audit_priority_cursors
+                .retain(|dir, _| active_worktree_dirs.contains(dir));
+            dir_cache
+                .audit_cold_cursors
+                .retain(|dir, _| active_worktree_dirs.contains(dir));
+            dir_cache
+                .audit_cold_first
                 .retain(|dir, _| active_worktree_dirs.contains(dir));
             dir_cache
                 .failed_worktrees_stamps
