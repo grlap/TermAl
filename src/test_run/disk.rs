@@ -129,11 +129,15 @@ thread_local! {
         const { std::cell::Cell::new(0) };
     pub(crate) static TEST_RUN_FILE_STATS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_RUN_PATH_NORMALIZATIONS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
     pub(crate) static TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE: std::cell::Cell<Option<Duration>> =
         const { std::cell::Cell::new(None) };
     pub(crate) static TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE: std::cell::Cell<Option<Duration>> =
         const { std::cell::Cell::new(None) };
     pub(crate) static TEST_RUN_READ_DIR_FAILURE_PATH: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_RUN_SYMLINK_METADATA_ERROR_PATH: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -210,7 +214,15 @@ pub(crate) struct TestRunCachedDirEntries {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TestRunDirCache {
     pub(crate) worktrees: HashMap<PathBuf, TestRunCachedDirEntries>,
+    /// O(1) membership index mirroring `worktrees[dir].entries` so partial
+    /// active/periodic ticks intersect hot/reconciled directories without
+    /// scanning or cloning every historical worktree path.
+    pub(crate) worktree_sets: HashMap<PathBuf, HashSet<PathBuf>>,
     pub(crate) review_dirs: HashMap<PathBuf, TestRunCachedDirEntries>,
+    /// Bounded subset of `review_dirs` whose latest observed modification time
+    /// fell within `TEST_RUN_HOT_REVIEW_DIR_WINDOW`, avoiding a linear walk of
+    /// all cached historical `review_dirs` on every 2 s tick.
+    pub(crate) recent_review_dirs: HashMap<PathBuf, std::time::SystemTime>,
     /// Round-robin cursor per `.git/worktrees` directory for bounded steady-state
     /// cold worktree sweeps.
     pub(crate) cold_sweep_cursors: HashMap<PathBuf, usize>,
@@ -236,9 +248,56 @@ pub(crate) struct TestRunDirCache {
     pub(crate) failed_worktrees_stamps: HashMap<PathBuf, Option<std::time::SystemTime>>,
 }
 
+impl TestRunDirCache {
+    pub(crate) fn is_known_review_dir(&self, dir: &FsPath, common_dirs: &HashSet<PathBuf>) -> bool {
+        if let Some(parent) = dir.parent() {
+            if dir.file_name().and_then(|name| name.to_str()) == Some("review-runs")
+                && common_dirs.contains(parent)
+            {
+                return true;
+            }
+            if let Some(worktrees_dir) = parent.parent() {
+                if self
+                    .worktree_sets
+                    .get(worktrees_dir)
+                    .is_some_and(|set| set.contains(dir))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub(crate) fn note_recent_review_dir(
+        &mut self,
+        review_dir: &FsPath,
+        stamp: Option<std::time::SystemTime>,
+        now: std::time::SystemTime,
+        hot_window: Duration,
+    ) {
+        if !hot_window.is_zero()
+            && let Some(modified) = stamp
+            && now
+                .duration_since(modified)
+                .is_ok_and(|age| age < hot_window)
+        {
+            self.recent_review_dirs
+                .insert(review_dir.to_path_buf(), modified);
+        } else {
+            self.recent_review_dirs.remove(review_dir);
+        }
+    }
+}
+
 pub(crate) struct TestRunDirectoryScan {
     pub(crate) runs: Vec<PathBuf>,
+    /// Subset of `runs` produced by a live `fs::read_dir` during this scan
+    /// (verified via `DirEntry::file_type().is_dir()` on this tick); cached
+    /// listing paths are excluded so callers still verify symlink admission.
+    pub(crate) freshly_enumerated_runs: HashSet<PathBuf>,
     pub(crate) changed_review_dirs: HashSet<PathBuf>,
+    pub(crate) re_enumerated_review_dirs: HashMap<PathBuf, Vec<PathBuf>>,
     pub(crate) visited_review_dirs: HashSet<PathBuf>,
     pub(crate) failed_review_dirs: HashSet<PathBuf>,
     pub(crate) worktrees_read_failed: bool,
@@ -280,6 +339,54 @@ fn test_run_dir_stamp_settled(
     })
 }
 
+/// Result of checking whether a `test-*` run directory is a real (non-symlink)
+/// directory without following symlinks or junctions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TestRunDirAdmission {
+    /// Confirmed real (non-symlink) directory whose name starts with `test-`.
+    Admitted,
+    /// Confirmed absent, non-directory, symlink/junction, or non-`test-*` name.
+    Rejected,
+    /// Transient/inconclusive metadata lookup error (e.g. `PermissionDenied`):
+    /// do not follow or read the path, and do not evict cached run state.
+    Inconclusive,
+}
+
+/// Shared native-name prefix predicate for `test-*` run directories so live
+/// enumeration, cached admission, and dirty-probe classification agree even
+/// when a non-UTF-8 suffix follows the ASCII `test-` prefix on Unix.
+pub(crate) fn test_run_has_dir_prefix(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b"test-")
+}
+
+/// Exact directory-admission check matching `test_run_read_dir_complete`,
+/// distinguishing definitive rejection from inconclusive metadata errors.
+pub(crate) fn test_run_check_dir_admission(path: &FsPath) -> TestRunDirAdmission {
+    let name_ok = path.file_name().is_some_and(test_run_has_dir_prefix);
+    if !name_ok {
+        return TestRunDirAdmission::Rejected;
+    }
+    #[cfg(test)]
+    if TEST_RUN_SYMLINK_METADATA_ERROR_PATH.with(|slot| slot.borrow().as_deref() == Some(path)) {
+        return TestRunDirAdmission::Inconclusive;
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {
+            TestRunDirAdmission::Admitted
+        }
+        Ok(_) => TestRunDirAdmission::Rejected,
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            TestRunDirAdmission::Rejected
+        }
+        Err(_) => TestRunDirAdmission::Inconclusive,
+    }
+}
+
 fn test_run_read_dir_complete(dir: &FsPath, filter_runs: bool) -> Option<Vec<PathBuf>> {
     #[cfg(test)]
     {
@@ -294,7 +401,7 @@ fn test_run_read_dir_complete(dir: &FsPath, filter_runs: bool) -> Option<Vec<Pat
         let entry = entry.ok()?;
         if filter_runs {
             let kind = entry.file_type().ok()?;
-            if kind.is_dir() && entry.file_name().to_string_lossy().starts_with("test-") {
+            if kind.is_dir() && test_run_has_dir_prefix(&entry.file_name()) {
                 paths.push(entry.path());
             }
         } else {
@@ -318,6 +425,7 @@ fn test_run_read_dir_complete(dir: &FsPath, filter_runs: bool) -> Option<Vec<Pat
 /// `hot_review_dirs` is supplied (fast active ticks while a run is running),
 /// avoids re-statting quiescent worktrees until the next full sweep or a
 /// `worktrees` dir change.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn test_runs_directories_cached(
     common_dir: &FsPath,
@@ -331,6 +439,40 @@ pub(crate) fn test_runs_directories_cached(
     compacted_only_gen: Option<u64>,
     uninstalled_compacted_dirs: &HashSet<PathBuf>,
 ) -> TestRunDirectoryScan {
+    let empty_reconcile = HashSet::new();
+    test_runs_directories_cached_incremental(
+        common_dir,
+        cache,
+        now,
+        hot_review_dirs,
+        full_scan_requested,
+        bypass_dir_cache,
+        cold_sweep_budget,
+        bypass_periodic_cache,
+        compacted_only_gen,
+        uninstalled_compacted_dirs,
+        false,
+        &empty_reconcile,
+        Duration::ZERO,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn test_runs_directories_cached_incremental(
+    common_dir: &FsPath,
+    cache: &mut TestRunDirCache,
+    now: std::time::SystemTime,
+    hot_review_dirs: Option<&HashSet<PathBuf>>,
+    full_scan_requested: bool,
+    bypass_dir_cache: bool,
+    cold_sweep_budget: Option<usize>,
+    bypass_periodic_cache: bool,
+    compacted_only_gen: Option<u64>,
+    uninstalled_compacted_dirs: &HashSet<PathBuf>,
+    incremental_skip_unchanged: bool,
+    reconcile_review_dirs: &HashSet<PathBuf>,
+    hot_window: Duration,
+) -> TestRunDirectoryScan {
     let main_review_dir = common_dir.join("review-runs");
     let worktrees = common_dir.join("worktrees");
     let worktrees_stamp = test_run_dir_stamp(&worktrees);
@@ -338,10 +480,14 @@ pub(crate) fn test_runs_directories_cached(
     let mut hot_tracked = vec![(worktrees.clone(), worktrees_stamp)];
 
     let mut changed_review_dirs = HashSet::new();
-    let previous_worktrees = cache.worktrees.get(&worktrees).cloned();
-    let worktrees_stamp_matches = previous_worktrees
-        .as_ref()
-        .is_some_and(|cached| cached.stamp == worktrees_stamp);
+    let mut re_enumerated_review_dirs = HashMap::new();
+    let (worktrees_stamp_matches, worktrees_settled) = match cache.worktrees.get(&worktrees) {
+        Some(cached) => (
+            cached.stamp == worktrees_stamp,
+            cached.settled_when_enumerated,
+        ),
+        None => (false, false),
+    };
     let exhausted_same_stamp = !bypass_dir_cache
         && !bypass_periodic_cache
         && !full_scan_requested
@@ -353,86 +499,92 @@ pub(crate) fn test_runs_directories_cached(
     let worktrees_reused = (!bypass_dir_cache
         && !bypass_periodic_cache
         && worktrees_stamp_matches
-        && previous_worktrees
-            .as_ref()
-            .is_some_and(|cached| cached.settled_when_enumerated))
+        && worktrees_settled)
         || exhausted_same_stamp;
 
     let mut worktrees_read_failed = false;
     let mut newly_discovered_worktree_dirs = HashSet::<PathBuf>::new();
     let mut removed_review_dirs = Vec::<PathBuf>::new();
-    let worktree_review_dirs = if worktrees_reused {
-        previous_worktrees
-            .as_ref()
-            .map(|cached| cached.entries.clone())
-            .unwrap_or_default()
-    } else if worktrees_stamp.is_none() {
-        cache.failed_worktrees_stamps.remove(&worktrees);
-        if let Some(previous) = &previous_worktrees {
-            for old_dir in &previous.entries {
-                removed_review_dirs.push(old_dir.clone());
-                if cache.review_dirs.remove(old_dir).is_some() {
-                    changed_review_dirs.insert(old_dir.clone());
+    if !worktrees_reused {
+        if worktrees_stamp.is_none() {
+            cache.failed_worktrees_stamps.remove(&worktrees);
+            if let Some(previous) = cache.worktrees.get(&worktrees) {
+                for old_dir in &previous.entries {
+                    removed_review_dirs.push(old_dir.clone());
+                    cache.recent_review_dirs.remove(old_dir);
+                    if cache.review_dirs.remove(old_dir).is_some() {
+                        changed_review_dirs.insert(old_dir.clone());
+                    }
                 }
             }
-        }
-        cache.worktrees.insert(
-            worktrees.clone(),
-            TestRunCachedDirEntries {
-                stamp: None,
-                settled_when_enumerated: true,
-                entries: Vec::new(),
-                compacted_only_at_gen: None,
-            },
-        );
-        Vec::new()
-    } else {
-        let settled_now = test_run_dir_stamp_settled(worktrees_stamp, now);
-        match test_run_read_dir_complete(&worktrees, false) {
-            Some(discovered) => {
-                cache.failed_worktrees_stamps.remove(&worktrees);
-                if let Some(previous) = &previous_worktrees {
-                    let current_set: HashSet<&PathBuf> = discovered.iter().collect();
-                    let previous_set: HashSet<&PathBuf> = previous.entries.iter().collect();
-                    for old_dir in &previous.entries {
-                        if !current_set.contains(old_dir) {
-                            removed_review_dirs.push(old_dir.clone());
-                            if cache.review_dirs.remove(old_dir).is_some() {
-                                changed_review_dirs.insert(old_dir.clone());
+            cache
+                .worktree_sets
+                .insert(worktrees.clone(), HashSet::new());
+            cache.worktrees.insert(
+                worktrees.clone(),
+                TestRunCachedDirEntries {
+                    stamp: None,
+                    settled_when_enumerated: true,
+                    entries: Vec::new(),
+                    compacted_only_at_gen: None,
+                },
+            );
+        } else {
+            let settled_now = test_run_dir_stamp_settled(worktrees_stamp, now);
+            match test_run_read_dir_complete(&worktrees, false) {
+                Some(discovered) => {
+                    cache.failed_worktrees_stamps.remove(&worktrees);
+                    let discovered_set: HashSet<PathBuf> = discovered.iter().cloned().collect();
+                    if let Some(previous) = cache.worktrees.get(&worktrees) {
+                        let previous_set = cache.worktree_sets.get(&worktrees);
+                        for old_dir in &previous.entries {
+                            if !discovered_set.contains(old_dir) {
+                                removed_review_dirs.push(old_dir.clone());
+                                cache.recent_review_dirs.remove(old_dir);
+                                if cache.review_dirs.remove(old_dir).is_some() {
+                                    changed_review_dirs.insert(old_dir.clone());
+                                }
+                            }
+                        }
+                        for new_dir in &discovered {
+                            let existed = previous_set.is_some_and(|set| set.contains(new_dir))
+                                || (previous_set.is_none()
+                                    && previous.entries.binary_search(new_dir).is_ok());
+                            if !existed {
+                                newly_discovered_worktree_dirs.insert(new_dir.clone());
                             }
                         }
                     }
-                    for new_dir in &discovered {
-                        if !previous_set.contains(new_dir) {
-                            newly_discovered_worktree_dirs.insert(new_dir.clone());
-                        }
+                    cache
+                        .worktree_sets
+                        .insert(worktrees.clone(), discovered_set);
+                    cache.worktrees.insert(
+                        worktrees.clone(),
+                        TestRunCachedDirEntries {
+                            stamp: worktrees_stamp,
+                            settled_when_enumerated: settled_now,
+                            entries: discovered,
+                            compacted_only_at_gen: None,
+                        },
+                    );
+                }
+                None => {
+                    // Transient enumeration error: do not cache as authoritative
+                    // and do not evict previously known worktrees; retry next scan.
+                    worktrees_read_failed = true;
+                    if let Some(cached) = cache.worktrees.get_mut(&worktrees) {
+                        cached.settled_when_enumerated = false;
                     }
                 }
-                cache.worktrees.insert(
-                    worktrees.clone(),
-                    TestRunCachedDirEntries {
-                        stamp: worktrees_stamp,
-                        settled_when_enumerated: settled_now,
-                        entries: discovered.clone(),
-                        compacted_only_at_gen: None,
-                    },
-                );
-                discovered
-            }
-            None => {
-                // Transient enumeration error: do not cache as authoritative
-                // and do not evict previously known worktrees; retry next scan.
-                worktrees_read_failed = true;
-                if let Some(cached) = cache.worktrees.get_mut(&worktrees) {
-                    cached.settled_when_enumerated = false;
-                }
-                previous_worktrees
-                    .as_ref()
-                    .map(|cached| cached.entries.clone())
-                    .unwrap_or_default()
             }
         }
-    };
+    } else if !cache.worktree_sets.contains_key(&worktrees)
+        && let Some(cached) = cache.worktrees.get(&worktrees)
+    {
+        cache
+            .worktree_sets
+            .insert(worktrees.clone(), cached.entries.iter().cloned().collect());
+    }
 
     // If a full scan or cache bypass was requested, or the worktrees directory
     // itself changed, failed enumeration, or was never cached, do a full
@@ -454,7 +606,10 @@ pub(crate) fn test_runs_directories_cached(
     if !full_repo_scan {
         cold_batch.extend(newly_discovered_worktree_dirs);
         if let Some(budget) = cold_sweep_budget.filter(|budget| *budget > 0) {
-            let total = worktree_review_dirs.len();
+            let total = cache
+                .worktrees
+                .get(&worktrees)
+                .map_or(0, |cached| cached.entries.len());
             if total > 0 {
                 let cursors = if bypass_periodic_cache {
                     &mut cache.audit_cold_sweep_cursors
@@ -465,12 +620,13 @@ pub(crate) fn test_runs_directories_cached(
                 if *cursor >= total {
                     *cursor = 0;
                 }
+                let entries = &cache.worktrees[&worktrees].entries;
                 let mut checked = 0usize;
                 let mut scanned_slots = 0usize;
                 while checked < budget && scanned_slots < total {
                     let idx = (*cursor + scanned_slots) % total;
                     scanned_slots += 1;
-                    let candidate = &worktree_review_dirs[idx];
+                    let candidate = &entries[idx];
                     let is_hot = hot_review_dirs.is_some_and(|hot| hot.contains(candidate));
                     if !is_hot && cold_batch.insert(candidate.clone()) {
                         checked += 1;
@@ -482,25 +638,81 @@ pub(crate) fn test_runs_directories_cached(
         }
     }
 
-    let mut review_dirs = Vec::with_capacity(1 + worktree_review_dirs.len());
-    review_dirs.push(main_review_dir.clone());
-    review_dirs.extend(worktree_review_dirs);
-
+    let skip_unchanged_dirs = incremental_skip_unchanged && !full_repo_scan;
     let mut runs = Vec::new();
+    let mut freshly_enumerated_runs = HashSet::new();
     let mut visited_review_dirs = HashSet::new();
     let mut failed_review_dirs = HashSet::new();
     let mut all_visited = !worktrees_read_failed;
-    for review_dir in &review_dirs {
+    let mut active_review_dirs = Vec::new();
+
+    let dirs_to_iterate: Vec<PathBuf> = if skip_unchanged_dirs {
+        // O(hot + cold_batch + reconcile) instead of O(all historical worktrees).
+        let total_worktrees = cache
+            .worktrees
+            .get(&worktrees)
+            .map_or(0, |cached| cached.entries.len());
+        let worktree_set = cache.worktree_sets.get(&worktrees);
+        let mut selected = Vec::with_capacity(
+            1 + cold_batch.len()
+                + hot_review_dirs.map_or(0, HashSet::len)
+                + reconcile_review_dirs.len(),
+        );
+        let mut seen = HashSet::new();
+        if seen.insert(main_review_dir.clone()) {
+            selected.push(main_review_dir.clone());
+        }
+        if let Some(hot) = hot_review_dirs {
+            for dir in hot {
+                if worktree_set.is_some_and(|set| set.contains(dir)) && seen.insert(dir.clone()) {
+                    selected.push(dir.clone());
+                }
+            }
+        }
+        for dir in &cold_batch {
+            if seen.insert(dir.clone()) {
+                selected.push(dir.clone());
+            }
+        }
+        for dir in reconcile_review_dirs {
+            if (dir == &main_review_dir || worktree_set.is_some_and(|set| set.contains(dir)))
+                && seen.insert(dir.clone())
+            {
+                selected.push(dir.clone());
+            }
+        }
+        if selected.len() < 1 + total_worktrees {
+            all_visited = false;
+        }
+        selected.sort();
+        selected
+    } else {
+        let worktree_entries = cache
+            .worktrees
+            .get(&worktrees)
+            .map(|cached| cached.entries.as_slice())
+            .unwrap_or(&[]);
+        let mut review_dirs = Vec::with_capacity(1 + worktree_entries.len());
+        review_dirs.push(main_review_dir.clone());
+        review_dirs.extend(worktree_entries.iter().cloned());
+        if full_repo_scan {
+            active_review_dirs = review_dirs.clone();
+        }
+        review_dirs
+    };
+
+    for review_dir in &dirs_to_iterate {
         let is_main = review_dir == &main_review_dir;
         let is_hot = is_main || hot_review_dirs.is_some_and(|hot| hot.contains(review_dir));
         let in_cold_batch = !is_hot && cold_batch.contains(review_dir);
+        let is_reconcile = reconcile_review_dirs.contains(review_dir);
         let dir_has_uninstalled_compacted = uninstalled_compacted_dirs.contains(review_dir);
         if dir_has_uninstalled_compacted {
             if let Some(cached) = cache.review_dirs.get_mut(review_dir) {
                 cached.compacted_only_at_gen = None;
             }
         }
-        if !full_repo_scan && !is_hot && !in_cold_batch {
+        if !full_repo_scan && !is_hot && !in_cold_batch && !is_reconcile {
             all_visited = false;
             if let Some(cached) = cache.review_dirs.get(review_dir) {
                 let skip_compacted_only = !dir_has_uninstalled_compacted
@@ -520,23 +732,33 @@ pub(crate) fn test_runs_directories_cached(
             hot_tracked.push((review_dir.clone(), stamp));
         }
         if stamp.is_none() {
+            cache.recent_review_dirs.remove(review_dir);
             if cache.review_dirs.remove(review_dir).is_some() {
                 changed_review_dirs.insert(review_dir.clone());
+                removed_review_dirs.push(review_dir.clone());
             }
             continue;
         }
+        cache.note_recent_review_dir(review_dir, stamp, now, hot_window);
 
         let bypass_this_dir = bypass_dir_cache || bypass_periodic_cache;
-        let (stamp_matches, cache_hit_entries_needed) = match cache.review_dirs.get(review_dir) {
+        let (stamp_matches, cache_hit_handled) = match cache.review_dirs.get(review_dir) {
             Some(cached) => {
                 let matches = cached.stamp == stamp;
                 if !bypass_this_dir && matches && cached.settled_when_enumerated {
-                    let skip_compacted_only = !full_repo_scan
-                        && !dir_has_uninstalled_compacted
-                        && compacted_only_gen.is_some()
-                        && cached.compacted_only_at_gen == compacted_only_gen;
-                    if !skip_compacted_only {
-                        runs.extend(cached.entries.iter().cloned());
+                    if !skip_unchanged_dirs || is_reconcile {
+                        let skip_compacted_only = !full_repo_scan
+                            && !is_reconcile
+                            && !dir_has_uninstalled_compacted
+                            && compacted_only_gen.is_some()
+                            && cached.compacted_only_at_gen == compacted_only_gen;
+                        if !skip_compacted_only {
+                            runs.extend(cached.entries.iter().cloned());
+                            if is_reconcile {
+                                re_enumerated_review_dirs
+                                    .insert(review_dir.clone(), cached.entries.clone());
+                            }
+                        }
                     }
                     (true, true)
                 } else {
@@ -545,7 +767,7 @@ pub(crate) fn test_runs_directories_cached(
             }
             None => (false, false),
         };
-        if cache_hit_entries_needed {
+        if cache_hit_handled {
             continue;
         }
 
@@ -556,10 +778,17 @@ pub(crate) fn test_runs_directories_cached(
                     .review_dirs
                     .get(review_dir)
                     .is_none_or(|old| old.entries != dir_runs);
-                if !stamp_matches || entries_changed {
+                let dir_changed = !stamp_matches || entries_changed;
+                if dir_changed {
                     changed_review_dirs.insert(review_dir.clone());
                 }
-                runs.extend(dir_runs.iter().cloned());
+                if !skip_unchanged_dirs || dir_changed || is_reconcile {
+                    runs.extend(dir_runs.iter().cloned());
+                    freshly_enumerated_runs.extend(dir_runs.iter().cloned());
+                    if skip_unchanged_dirs {
+                        re_enumerated_review_dirs.insert(review_dir.clone(), dir_runs.clone());
+                    }
+                }
                 cache.review_dirs.insert(
                     review_dir.clone(),
                     TestRunCachedDirEntries {
@@ -578,7 +807,9 @@ pub(crate) fn test_runs_directories_cached(
                 if let Some(cached) = cache.review_dirs.get_mut(review_dir) {
                     cached.settled_when_enumerated = false;
                     cached.compacted_only_at_gen = None;
-                    runs.extend(cached.entries.iter().cloned());
+                    if !skip_unchanged_dirs {
+                        runs.extend(cached.entries.iter().cloned());
+                    }
                 }
             }
         }
@@ -587,7 +818,9 @@ pub(crate) fn test_runs_directories_cached(
     runs.sort();
     TestRunDirectoryScan {
         runs,
+        freshly_enumerated_runs,
         changed_review_dirs,
+        re_enumerated_review_dirs,
         visited_review_dirs,
         failed_review_dirs,
         worktrees_read_failed,
@@ -597,7 +830,7 @@ pub(crate) fn test_runs_directories_cached(
         full_scan_performed: full_repo_scan && !worktrees_read_failed && all_visited,
         active_partial_scan: !full_repo_scan,
         worktrees_dir: worktrees,
-        active_review_dirs: review_dirs,
+        active_review_dirs,
         tracked,
         hot_tracked,
     }
@@ -607,6 +840,8 @@ pub(crate) fn test_runs_directories_cached(
 /// no trailing slash, no Windows
 /// verbatim prefix, and lower case on Windows, whose paths ignore case.
 pub(crate) fn test_run_path_key(path: &str) -> String {
+    #[cfg(test)]
+    TEST_RUN_PATH_NORMALIZATIONS.with(|count| count.set(count.get() + 1));
     let path = path
         .strip_prefix(r"\\?\")
         .unwrap_or(path)
@@ -1013,9 +1248,16 @@ pub(crate) struct TestRunDisk {
     pub(crate) request_identity: Option<String>,
     pub(crate) locator_identity: Option<String>,
     pub(crate) run_dir: PathBuf,
+    /// Precomputed display path (`test_run_display_path(&run_dir)`) cached once
+    /// when this run is parsed so steady-state ticks never re-normalize paths.
+    pub(crate) run_dir_display: String,
+    /// Precomputed discovery key (`test_run_path_key(&run_dir_display)`).
+    pub(crate) run_dir_key: String,
     pub(crate) request_stamp: TestRunFileStamp,
     pub(crate) results_stamp: TestRunFileStamp,
     pub(crate) worktree: String,
+    /// Precomputed discovery key (`test_run_path_key(&worktree)`).
+    pub(crate) worktree_key: String,
     pub(crate) preset: TestRunPreset,
     pub(crate) command: Option<Vec<String>>,
     pub(crate) command_truncated: bool,
@@ -1286,14 +1528,20 @@ impl TestRunDisk {
         let started_at = test_run_str(&request, "started")
             .and_then(|text| test_run_within(text, TEST_RUN_TEXT_MAX_BYTES))
             .or_else(|| results.as_ref().and_then(|results| results.started.clone()));
+        let run_dir_display = test_run_display_path(run_dir);
+        let run_dir_key = test_run_path_key(&run_dir_display);
+        let worktree_key = test_run_path_key(&worktree);
         TestRunRead::Run(Self {
             run_id,
             request_identity,
             locator_identity: test_run_locator_identity(run_dir),
             run_dir: run_dir.to_path_buf(),
+            run_dir_display,
+            run_dir_key,
             request_stamp,
             results_stamp,
             worktree,
+            worktree_key,
             preset,
             command,
             command_truncated,
@@ -1322,6 +1570,25 @@ impl TestRunDisk {
             && self.confirmed_unknown != Some(self.responsible_pid().map(|(pid, _)| pid))
     }
 
+    pub(crate) fn run_dir_display(&self) -> &str {
+        &self.run_dir_display
+    }
+
+    pub(crate) fn run_dir_key(&self) -> &str {
+        &self.run_dir_key
+    }
+
+    pub(crate) fn worktree_key(&self) -> &str {
+        &self.worktree_key
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_run_dir(&mut self, run_dir: PathBuf) {
+        self.run_dir_display = test_run_display_path(&run_dir);
+        self.run_dir_key = test_run_path_key(&self.run_dir_display);
+        self.run_dir = run_dir;
+    }
+
     /// Whether `results.json` is terminal, exactly as the launcher's
     /// `isTerminal` judges it: a passed or failed state, a truthy `ended`
     /// and an integer `exitCode`.
@@ -1329,6 +1596,44 @@ impl TestRunDisk {
         self.results
             .as_ref()
             .is_some_and(|results| results.terminal_state.is_some())
+    }
+
+    /// Whether this parsed run has clean, settled terminal results and a stable
+    /// locator identity.
+    pub(crate) fn is_clean_terminal(&self) -> bool {
+        self.read_failures == 0 && self.locator_identity.is_some() && self.is_terminal()
+    }
+
+    /// Whether this parsed run still needs hot 2 s parent `review-runs`
+    /// directory tracking and active incremental evaluation (running, waiting
+    /// for results, malformed results awaiting repair, transient read failure,
+    /// or unconfirmed unknown).
+    /// Clean terminal runs and confirmed-unknown runs without an active
+    /// heartbeat settle out of hot parent tracking and `incremental.active_dirs`
+    /// so closed worktrees do not stay hot and unrecovered dead runs do not run
+    /// PID liveness probes every tick. Recoverable `Unknown` runs are tracked
+    /// in a separate bounded rotating slice (`TestRunTrackedDirs::recoverable_unknown`,
+    /// capped at `TEST_RUN_UNKNOWN_PROBE_BUDGET` per tick, without heating their
+    /// parent `review-runs` directory) and are re-evaluated only when their
+    /// run-directory or `results.json` stamp changes (e.g. local CLI `recover`).
+    /// Clean terminal runs settle out completely, with in-place edits caught on
+    /// parent change, promotion, or bounded rotating revalidation.
+    pub(crate) fn needs_hot_tracking(&self) -> bool {
+        if self.is_clean_terminal() {
+            return false;
+        }
+        if self.read_failures == 0
+            && !self.results_malformed
+            && self.locator_identity.is_some()
+            && self.confirmed_unknown.is_some()
+            && self
+                .results
+                .as_ref()
+                .is_some_and(|results| results.heartbeat.is_none())
+        {
+            return false;
+        }
+        true
     }
 
     /// The process responsible for a non-terminal run, with when the file

@@ -34,7 +34,7 @@ fn populated_history(count: usize) -> RunFixture {
         let mut disk = disk.clone();
         disk.run_id = format!("test-history-{ordinal:04}");
         disk.owner = Some(session.clone());
-        disk.run_dir = fixture.runs_dir().join(&disk.run_id);
+        disk.set_run_dir(fixture.runs_dir().join(&disk.run_id));
         let mut summary = test_run_summary(
             &inner,
             &TestRunScanned {

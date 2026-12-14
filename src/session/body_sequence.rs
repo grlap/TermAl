@@ -71,6 +71,11 @@ pub(crate) struct SessionBodySequence {
     pub(crate) remote_epoch: Option<String>,
     pub(crate) unrepresented_messages: HashSet<String>,
     pub(crate) replacement_pending: bool,
+    /// Monotonic counter incremented whenever the session's resident message
+    /// sequence is replaced or truncated (e.g. Codex rollback/fork), so narrow
+    /// metadata caches invalidate orphan test-run cards even when
+    /// `message_start_index` remains zero.
+    pub(crate) replacement_generation: u64,
 }
 
 impl SessionBodySequence {

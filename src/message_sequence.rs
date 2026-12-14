@@ -1,14 +1,56 @@
 #[cfg(test)]
 use crate::wire::Message;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::Arc;
+
+const SHARED_SEQUENCE_DIRTY_LOG_LIMIT: usize = 64;
+
+/// Exact identity and mutation stamp of a `SharedSequence`, allowing O(1)
+/// unchanged checks and bounded dirty-index inspection via
+/// `SharedSequence::dirty_indices_since`.
+#[derive(Clone, Debug)]
+pub(crate) struct SequenceStamp {
+    identity: Arc<()>,
+    structural_generation: u64,
+    generation: u64,
+}
+
+impl PartialEq for SequenceStamp {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
+            && self.structural_generation == other.structural_generation
+            && self.generation == other.generation
+    }
+}
+
+impl Eq for SequenceStamp {}
+
 // Resident transcripts and session inputs share individual row values.
 // Every mutable access detaches that row. Runtime handles retain their
 // existing sharing; this does not freeze their interior state.
 // No mutable Vec or slice escapes this boundary.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct SharedSequence<E> {
     bodies: Vec<Arc<E>>,
+    identity: Arc<()>,
+    structural_generation: u64,
+    generation: u64,
+    dirty_log: VecDeque<(u64, usize)>,
+    dirty_log_floor: u64,
+}
+
+impl<E> Clone for SharedSequence<E> {
+    fn clone(&self) -> Self {
+        Self {
+            bodies: self.bodies.clone(),
+            identity: Arc::new(()),
+            structural_generation: 0,
+            generation: 0,
+            dirty_log: VecDeque::new(),
+            dirty_log_floor: 0,
+        }
+    }
 }
 
 type SharedIter<'a, E> = std::iter::Map<std::slice::Iter<'a, Arc<E>>, fn(&Arc<E>) -> &E>;
@@ -35,11 +77,91 @@ fn into_value<E: Clone + 'static>(body: Arc<E>) -> E {
 
 impl<E> Default for SharedSequence<E> {
     fn default() -> Self {
-        Self { bodies: Vec::new() }
+        Self {
+            bodies: Vec::new(),
+            identity: Arc::new(()),
+            structural_generation: 0,
+            generation: 0,
+            dirty_log: VecDeque::new(),
+            dirty_log_floor: 0,
+        }
     }
 }
 
+fn record_dirty_index(
+    generation: &mut u64,
+    dirty_log: &mut VecDeque<(u64, usize)>,
+    dirty_log_floor: &mut u64,
+    index: usize,
+) {
+    *generation = generation
+        .checked_add(1)
+        .expect("shared sequence mutation generation exhausted");
+    // Coalesce repeated in-place edits to the same index into one entry ordered
+    // by latest generation so streaming bursts on active sessions never evict
+    // the dirty log; only distinct dirty indices beyond the cap advance the floor.
+    if let Some(pos) = dirty_log
+        .iter()
+        .position(|&(_, existing)| existing == index)
+    {
+        dirty_log.remove(pos);
+    } else if dirty_log.len() >= SHARED_SEQUENCE_DIRTY_LOG_LIMIT {
+        if let Some((evicted_gen, _)) = dirty_log.pop_front() {
+            *dirty_log_floor = (*dirty_log_floor).max(evicted_gen);
+        }
+    }
+    dirty_log.push_back((*generation, index));
+}
+
 impl<E: Clone + 'static> SharedSequence<E> {
+    pub(crate) fn stamp(&self) -> SequenceStamp {
+        SequenceStamp {
+            identity: Arc::clone(&self.identity),
+            structural_generation: self.structural_generation,
+            generation: self.generation,
+        }
+    }
+    /// Returns:
+    /// - `Ok(None)` when the sequence has not changed since `since`;
+    /// - `Ok(Some(indices))` when only in-place element mutations occurred
+    ///   since `since` and all of them fit inside the bounded dirty log;
+    /// - `Err(())` when identity changed, a structural change occurred, or the
+    ///   dirty log overflowed past `since`.
+    pub(crate) fn dirty_indices_since(
+        &self,
+        since: &SequenceStamp,
+    ) -> Result<Option<Vec<usize>>, ()> {
+        if !Arc::ptr_eq(&self.identity, &since.identity)
+            || self.structural_generation != since.structural_generation
+        {
+            return Err(());
+        }
+        if self.generation == since.generation {
+            return Ok(None);
+        }
+        if since.generation < self.dirty_log_floor || since.generation > self.generation {
+            return Err(());
+        }
+        let mut indices = Vec::new();
+        for &(entry_gen, idx) in &self.dirty_log {
+            if entry_gen > since.generation && !indices.contains(&idx) {
+                indices.push(idx);
+            }
+        }
+        Ok(Some(indices))
+    }
+    fn note_structural_mutation(&mut self) {
+        self.structural_generation = self
+            .structural_generation
+            .checked_add(1)
+            .expect("shared sequence structural generation exhausted");
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .expect("shared sequence mutation generation exhausted");
+        self.dirty_log.clear();
+        self.dirty_log_floor = self.generation;
+    }
     pub(super) fn len(&self) -> usize {
         self.bodies.len()
     }
@@ -53,11 +175,21 @@ impl<E: Clone + 'static> SharedSequence<E> {
         &mut self,
         mut predicate: impl FnMut(&E) -> bool,
     ) -> impl DoubleEndedIterator<Item = (usize, &mut E)> {
-        self.bodies
+        let Self {
+            bodies,
+            generation,
+            dirty_log,
+            dirty_log_floor,
+            ..
+        } = self;
+        bodies
             .iter_mut()
             .enumerate()
             .filter(move |(_, body)| predicate(body))
-            .map(|(index, body)| (index, Arc::make_mut(body)))
+            .map(move |(index, body)| {
+                record_dirty_index(generation, dirty_log, dirty_log_floor, index);
+                (index, Arc::make_mut(body))
+            })
     }
     /// `matching_mut` whose predicate also sees the row index. Rows it
     /// rejects are never detached from another holder of the same row.
@@ -65,26 +197,53 @@ impl<E: Clone + 'static> SharedSequence<E> {
         &mut self,
         mut predicate: impl FnMut(usize, &E) -> bool,
     ) -> impl DoubleEndedIterator<Item = (usize, &mut E)> {
-        self.bodies
+        let Self {
+            bodies,
+            generation,
+            dirty_log,
+            dirty_log_floor,
+            ..
+        } = self;
+        bodies
             .iter_mut()
             .enumerate()
             .filter(move |(index, body)| predicate(*index, body))
-            .map(|(index, body)| (index, Arc::make_mut(body)))
+            .map(move |(index, body)| {
+                record_dirty_index(generation, dirty_log, dirty_log_floor, index);
+                (index, Arc::make_mut(body))
+            })
     }
     #[cfg(test)]
     pub(super) fn iter_mut(
         &mut self,
     ) -> impl DoubleEndedIterator<Item = &mut E> + ExactSizeIterator {
+        self.note_structural_mutation();
         self.bodies.iter_mut().map(Arc::make_mut)
     }
     #[cfg(test)]
     pub(super) fn last_mut(&mut self) -> Option<&mut E> {
+        let index = self.bodies.len().checked_sub(1)?;
+        record_dirty_index(
+            &mut self.generation,
+            &mut self.dirty_log,
+            &mut self.dirty_log_floor,
+            index,
+        );
         self.bodies.last_mut().map(Arc::make_mut)
     }
     pub(super) fn get(&self, index: usize) -> Option<&E> {
         self.bodies.get(index).map(Arc::as_ref)
     }
     pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut E> {
+        if index >= self.bodies.len() {
+            return None;
+        }
+        record_dirty_index(
+            &mut self.generation,
+            &mut self.dirty_log,
+            &mut self.dirty_log_floor,
+            index,
+        );
         self.bodies.get_mut(index).map(Arc::make_mut)
     }
     pub(super) fn first(&self) -> Option<&E> {
@@ -94,12 +253,15 @@ impl<E: Clone + 'static> SharedSequence<E> {
         self.bodies.last().map(Arc::as_ref)
     }
     pub(super) fn push(&mut self, message: E) {
+        self.note_structural_mutation();
         self.bodies.push(Arc::new(message));
     }
     pub(super) fn insert(&mut self, index: usize, message: E) {
+        self.note_structural_mutation();
         self.bodies.insert(index, Arc::new(message));
     }
     pub(super) fn remove(&mut self, index: usize) -> E {
+        self.note_structural_mutation();
         into_value(self.bodies.remove(index))
     }
     #[cfg(test)]
@@ -121,7 +283,11 @@ impl<E: Clone + 'static> SharedSequence<E> {
         (result, count)
     }
     pub(super) fn retain(&mut self, mut predicate: impl FnMut(&E) -> bool) {
+        let before = self.bodies.len();
         self.bodies.retain(|body| predicate(body));
+        if self.bodies.len() != before {
+            self.note_structural_mutation();
+        }
     }
     #[cfg(test)]
     pub(super) fn shares_body(&self, index: usize, other: &Self, other_index: usize) -> bool {
@@ -141,17 +307,29 @@ impl<E: Clone + 'static> SharedSequence<E> {
             .is_some_and(|body| std::ptr::eq(saved.as_ptr(), Arc::as_ptr(body)))
     }
     pub(super) fn clear(&mut self) {
-        self.bodies.clear();
+        if !self.bodies.is_empty() {
+            self.note_structural_mutation();
+            self.bodies.clear();
+        }
     }
     pub(super) fn truncate(&mut self, len: usize) {
-        self.bodies.truncate(len);
+        if len < self.bodies.len() {
+            self.note_structural_mutation();
+            self.bodies.truncate(len);
+        }
     }
     #[cfg(test)]
     pub(super) fn swap(&mut self, a: usize, b: usize) {
+        if a != b {
+            self.note_structural_mutation();
+        }
         self.bodies.swap(a, b);
     }
     #[cfg(test)]
     pub(super) fn reverse(&mut self) {
+        if self.bodies.len() > 1 {
+            self.note_structural_mutation();
+        }
         self.bodies.reverse();
     }
     pub(super) fn window(&self, range: impl std::ops::RangeBounds<usize>) -> Self {
@@ -168,6 +346,11 @@ impl<E: Clone + 'static> SharedSequence<E> {
         };
         Self {
             bodies: self.bodies[start..end].to_vec(),
+            identity: Arc::new(()),
+            structural_generation: 0,
+            generation: 0,
+            dirty_log: VecDeque::new(),
+            dirty_log_floor: 0,
         }
     }
 }
@@ -180,12 +363,21 @@ impl<E: Clone + 'static> FromIterator<E> for SharedSequence<E> {
     fn from_iter<T: IntoIterator<Item = E>>(messages: T) -> Self {
         Self {
             bodies: messages.into_iter().map(Arc::new).collect(),
+            identity: Arc::new(()),
+            structural_generation: 0,
+            generation: 0,
+            dirty_log: VecDeque::new(),
+            dirty_log_floor: 0,
         }
     }
 }
 impl<E: Clone + 'static> Extend<E> for SharedSequence<E> {
     fn extend<T: IntoIterator<Item = E>>(&mut self, messages: T) {
+        let before = self.bodies.len();
         self.bodies.extend(messages.into_iter().map(Arc::new));
+        if self.bodies.len() != before {
+            self.note_structural_mutation();
+        }
     }
 }
 impl<E> std::ops::Index<usize> for SharedSequence<E> {
@@ -196,6 +388,12 @@ impl<E> std::ops::Index<usize> for SharedSequence<E> {
 }
 impl<E: Clone> std::ops::IndexMut<usize> for SharedSequence<E> {
     fn index_mut(&mut self, index: usize) -> &mut E {
+        record_dirty_index(
+            &mut self.generation,
+            &mut self.dirty_log,
+            &mut self.dirty_log_floor,
+            index,
+        );
         Arc::make_mut(&mut self.bodies[index])
     }
 }
@@ -210,6 +408,7 @@ impl<'a, E: Clone + 'static> IntoIterator for &'a mut SharedSequence<E> {
     type Item = &'a mut E;
     type IntoIter = std::iter::Map<std::slice::IterMut<'a, Arc<E>>, fn(&mut Arc<E>) -> &mut E>;
     fn into_iter(self) -> Self::IntoIter {
+        self.note_structural_mutation();
         self.bodies.iter_mut().map(Arc::make_mut)
     }
 }
@@ -233,5 +432,38 @@ impl<'de, E: Clone + Deserialize<'de> + 'static> Deserialize<'de> for SharedSequ
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         Vec::<E>::deserialize(deserializer).map(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHARED_SEQUENCE_DIRTY_LOG_LIMIT, SharedSequence};
+
+    #[test]
+    fn dirty_log_coalesces_repeated_edits_and_overflows_on_distinct_limit_plus_one() {
+        let count = SHARED_SEQUENCE_DIRTY_LOG_LIMIT + 1;
+        let mut seq: SharedSequence<usize> = (0..count).collect();
+        let start = seq.stamp();
+
+        // Repeated edits to a single index coalesce and never overflow the log.
+        for step in 0..(SHARED_SEQUENCE_DIRTY_LOG_LIMIT + 2) {
+            seq[0] = step;
+        }
+        assert_eq!(seq.dirty_indices_since(&start), Ok(Some(vec![0])));
+
+        // Touching all `SHARED_SEQUENCE_DIRTY_LOG_LIMIT` distinct indices fits.
+        let before_limit = seq.stamp();
+        for idx in 0..SHARED_SEQUENCE_DIRTY_LOG_LIMIT {
+            seq[idx] += 1;
+        }
+        let dirty = seq
+            .dirty_indices_since(&before_limit)
+            .expect("exact cap must stay in dirty log")
+            .expect("edits recorded");
+        assert_eq!(dirty.len(), SHARED_SEQUENCE_DIRTY_LOG_LIMIT);
+
+        // One more distinct index evicts the oldest entry and overflows `before_limit`.
+        seq[SHARED_SEQUENCE_DIRTY_LOG_LIMIT] += 1;
+        assert_eq!(seq.dirty_indices_since(&before_limit), Err(()));
     }
 }

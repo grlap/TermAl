@@ -492,7 +492,7 @@ impl PersistedState {
         // or absence. Even a conflicting in-memory writer must not replace
         // durable history through this full-snapshot fallback.
         if inner.delegation_inventory_complete() {
-            persisted.delegations = inner.delegations.clone();
+            persisted.delegations = (*inner.delegations).clone();
         }
         persisted.sessions = inner
             .sessions
@@ -679,7 +679,7 @@ impl PersistedState {
             remote_ignored_non_native_session_ids: HashMap::new(),
             remote_confirmed_native_session_ids: HashMap::new(),
             orchestrator_instances: self.orchestrator_instances.into(),
-            delegations: self.delegations,
+            delegations: self.delegations.into(),
             delegation_inventory: self.delegation_inventory,
             delegation_followup_admissions: HashMap::new(),
             acceptance_evaluation_submissions_in_flight: HashMap::new(),

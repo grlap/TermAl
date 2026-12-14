@@ -44,9 +44,11 @@ mod write_places;
 
 pub(crate) use self::batch_binds::engram_batch_member_lost_line;
 pub(crate) use self::carried::{
-    ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS, ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck,
-    EngramCarriedLaunchMarker, EngramLaunchDisposition, EngramWriterAct, engram_git_run_directory,
-    engram_launch_disposition, engram_launcher_words, engram_merge_credit_lines, engram_parse_time,
+    ENGRAM_CARRIED_CHECK_TTL_SECONDS, ENGRAM_CARRIED_LAUNCH_SLACK_SECONDS,
+    ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, EngramCarriedLaunchMarker,
+    EngramLaunchDisposition, EngramWriterAct, engram_carried_check_polls,
+    engram_carried_check_retires, engram_git_run_directory, engram_launch_disposition,
+    engram_launcher_words, engram_merge_credit_lines, engram_parse_time,
     engram_read_launcher_record,
 };
 pub(crate) use self::claude_interference::engram_reconcile_claude_consumer;

@@ -510,7 +510,7 @@ fn a_stored_card_of_a_live_run_keeps_its_owner_resident_at_boot_and_a_terminal_o
     let watermark = loaded.last_mutation_stamp;
     drop(loaded.trim_cold_transcript_candidates(watermark));
     assert_resident_tail(record(&loaded, &kinds.failed));
-    loaded.delegations = inner.delegations.clone();
+    loaded.delegations = (*inner.delegations).clone().into();
     loaded.delegation_inventory = DelegationInventoryState::Ready;
     drop(loaded.trim_cold_transcript_candidates(watermark));
     assert_resident_tail(record(&loaded, &kinds.failed));
@@ -1280,7 +1280,7 @@ fn a_child_whose_delegation_ends_after_boot_goes_cold_without_being_written() {
     assert!(loaded.cold_transcripts.is_candidate(&kinds.live_idle));
     assert!(!loaded.cold_transcripts.is_candidate(&kinds.root));
     let watermark = loaded.last_mutation_stamp;
-    loaded.delegations = inner.delegations.clone();
+    loaded.delegations = (*inner.delegations).clone().into();
     loaded.delegation_inventory = DelegationInventoryState::Ready;
     drop(loaded.trim_cold_transcript_candidates(watermark));
     assert_resident_tail(record(&loaded, &kinds.live_idle));
@@ -1561,7 +1561,7 @@ fn a_recorded_write_awaiting_its_projection_keeps_its_finished_parent_resident_a
     // card is settled and then trims it.
     assert!(loaded.cold_transcripts.is_candidate(&kinds.done_parent));
     let watermark = loaded.last_mutation_stamp;
-    loaded.delegations = inner.delegations.clone();
+    loaded.delegations = (*inner.delegations).clone().into();
     loaded.delegation_inventory = DelegationInventoryState::Ready;
     drop(loaded.trim_cold_transcript_candidates(watermark));
     assert_resident_tail(record(&loaded, &kinds.done_parent));

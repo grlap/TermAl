@@ -4898,7 +4898,7 @@ fn sqlite_load_isolates_malformed_session_and_delegation_rows_but_rejects_metada
             .expect("the fixture metadata and session rows should decode");
         // Delegations are a normalized-table carrier, skipped by metadata
         // serde. Keep the exact fixture rows alongside each independent image.
-        snapshot.delegations = inner.delegations.clone();
+        snapshot.delegations = (*inner.delegations).clone();
         let source = snapshot
             .into_inner()
             .expect("the initial fixture image should restore");

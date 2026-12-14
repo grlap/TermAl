@@ -256,7 +256,7 @@ pub(crate) struct StateInner {
     /// Runtime instances for orchestrator templates live beside ordinary sessions.
     pub(crate) orchestrator_instances: PersistTracked<Vec<OrchestratorInstance>>,
     /// Durable parent-child delegation links for ordinary sessions.
-    pub(crate) delegations: Vec<DelegationRecord>,
+    pub(crate) delegations: PersistTracked<Vec<DelegationRecord>>,
     /// Runtime-only completeness of the full durable delegation inventory.
     pub(crate) delegation_inventory: DelegationInventoryState,
     /// In-process admission owners. Terminal records remain durable and readable
@@ -559,7 +559,7 @@ impl StateInner {
             sessions: SessionSequence::default(),
             quarantined_persisted_session_ids: BTreeSet::new(),
             orchestrator_instances: PersistTracked::default(),
-            delegations: Vec::new(),
+            delegations: PersistTracked::default(),
             delegation_followup_admissions: HashMap::new(),
             acceptance_evaluation_submissions_in_flight: HashMap::new(),
             in_flight_delegation_review_submissions: HashMap::new(),

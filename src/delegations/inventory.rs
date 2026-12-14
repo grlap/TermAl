@@ -302,7 +302,7 @@ impl AppState {
                         "delegation inventory publication conflicted with a writer or shutdown"
                     );
                 }
-                inner.delegations = records;
+                inner.delegations = records.into();
                 inner.quarantined_persisted_delegation_ids = quarantined;
                 inner.running_read_only_delegations = running;
                 *inner

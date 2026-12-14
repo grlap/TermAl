@@ -17,7 +17,8 @@
 // New module, not split from another file.
 
 use crate::messages::{
-    global_message_index, message_index_on_record, push_message_on_record, session_message_count,
+    cached_message_index_on_record, global_message_index, message_index_on_record,
+    push_message_on_record, session_message_count,
 };
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::state::sse_broadcast::PersistDispatch;
@@ -26,12 +27,12 @@ use crate::state::{AppState, PersistRequest, StateInner};
 use crate::test_run::history_probe::TEST_HISTORY_EXCERPT;
 use crate::test_run::phase_trace::TestRunTracePersistence;
 use crate::test_run::{
-    TestRunEntry, TestRunPreset, TestRunStageState, TestRunStageSummary, TestRunState,
-    TestRunUnknownReason,
+    TestRunDirAdmission, TestRunJson, test_run_check_dir_admission, test_run_diagnostics,
+    test_run_read_json, test_run_str, test_run_truncate, test_run_valid_stage_name,
 };
 use crate::test_run::{
-    TestRunJson, test_run_diagnostics, test_run_read_json, test_run_str, test_run_truncate,
-    test_run_valid_stage_name,
+    TestRunEntry, TestRunPreset, TestRunStageState, TestRunStageSummary, TestRunState,
+    TestRunUnknownReason,
 };
 use crate::turns::{make_preview, stamp_now};
 use crate::wire::{Author, DeltaEvent, Message, SessionStatus};
@@ -306,7 +307,8 @@ pub(crate) enum TestRunCardFailureRead {
         failure: Option<TestRunCardFailure>,
     },
     /// results.json could not be read whole or parsed this time (a
-    /// replacement race, or a file over the read limit). Never recorded as
+    /// replacement race, a file over the read limit, or run-directory
+    /// admission returning `Rejected` or `Inconclusive`). Never recorded as
     /// an answer: the card keeps its previous excerpt and the read is retried.
     Unavailable,
 }
@@ -331,6 +333,12 @@ pub(crate) fn test_run_failure_read(
     run_dir: &FsPath,
     max_excerpt: usize,
 ) -> TestRunCardFailureRead {
+    if !matches!(
+        test_run_check_dir_admission(run_dir),
+        TestRunDirAdmission::Admitted
+    ) {
+        return TestRunCardFailureRead::Unavailable;
+    }
     let TestRunJson::Parsed(results, digest, _) = test_run_read_json(&run_dir.join("results.json"))
     else {
         return TestRunCardFailureRead::Unavailable;
@@ -554,6 +562,211 @@ enum TestRunCardLookup {
     Gone,
 }
 
+/// Actionable card work left over after `sync_test_run_cards_traced_locked`,
+/// used to keep the unchanged-scan fast commit active for stable orphan cards
+/// (`Unknown(NotIndexed)`), cold-transcript cards, and recent terminal cards
+/// still within their late-sight retention window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TestRunPendingCardWork {
+    pub(crate) immediate: bool,
+    pub(crate) earliest_cleanup_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl TestRunPendingCardWork {
+    pub(crate) fn is_due(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.immediate
+            || self
+                .earliest_cleanup_at
+                .is_some_and(|cleanup_at| now >= cleanup_at)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_RUN_CARD_LINEAR_SCANS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Borrowed read-only lookup for an existing card so state-locked scans avoid
+/// linear transcript walks and snapshot clones on warm `message_positions`.
+enum TestRunCardLookupRef<'a> {
+    /// The card's message, in the session's in-memory window.
+    Resident(&'a TestRunCardSnapshot),
+    /// The session exists, but the message is outside its in-memory window.
+    Cold,
+    /// The session or the message is gone.
+    Gone,
+}
+
+fn test_run_card_lookup_readonly<'a>(
+    inner: &'a StateInner,
+    card: &TestRunCardRef,
+) -> TestRunCardLookupRef<'a> {
+    let index = inner
+        .test_runs
+        .hot_session_workdirs_cache
+        .exact_session_index(inner, &card.session_id)
+        .or_else(|| inner.find_session_index(&card.session_id));
+    let Some(index) = index else {
+        return TestRunCardLookupRef::Gone;
+    };
+    let record = &inner.sessions[index];
+    let message = if let Some(local_index) =
+        cached_message_index_on_record(record, &card.message_id)
+    {
+        record.session.messages.get(local_index)
+    } else if record.message_positions.len() == record.session.messages.len()
+        && record
+            .session
+            .messages
+            .first()
+            .is_none_or(|first| record.message_positions.get(first.id()) == Some(&0))
+        && record.session.messages.last().is_none_or(|last| {
+            record.message_positions.get(last.id()) == Some(&(record.session.messages.len() - 1))
+        })
+    {
+        // Fast O(1) miss when `message_positions` is populated and aligned:
+        // avoids scanning the entire resident window for every Cold/Gone card.
+        None
+    } else {
+        #[cfg(test)]
+        TEST_RUN_CARD_LINEAR_SCANS.with(|count| count.set(count.get() + 1));
+        record
+            .session
+            .messages
+            .iter()
+            .find(|message| message.id() == card.message_id)
+    };
+    match message {
+        Some(Message::TestRun { run, .. }) => TestRunCardLookupRef::Resident(run),
+        Some(_) => TestRunCardLookupRef::Gone,
+        None if record.message_start_index > 0 => TestRunCardLookupRef::Cold,
+        None => TestRunCardLookupRef::Gone,
+    }
+}
+
+/// Run IDs whose persisted card currently resides outside the owner session's
+/// in-memory transcript window (`Cold`), so off-lock failure-excerpt readers
+/// skip disk reads that `sync_test_run_cards_traced_locked` cannot apply yet.
+pub(crate) fn test_run_cold_card_run_ids(inner: &StateInner) -> HashSet<String> {
+    inner
+        .test_run_cards
+        .iter()
+        .filter(|(_, card)| {
+            let index = inner
+                .test_runs
+                .hot_session_workdirs_cache
+                .exact_session_index(inner, &card.session_id)
+                .or_else(|| inner.find_session_index(&card.session_id));
+            let Some(index) = index else {
+                return false;
+            };
+            if inner.sessions[index].message_start_index == 0 {
+                return false;
+            }
+            matches!(
+                test_run_card_lookup_readonly(inner, card),
+                TestRunCardLookupRef::Cold
+            )
+        })
+        .map(|(run_id, _)| run_id.clone())
+        .collect()
+}
+
+/// Computes whether `sync_test_run_cards_traced_locked` has any actionable work
+/// left to perform on an otherwise unchanged scan, excluding cold-transcript
+/// cards (which cannot progress until `message_start_index` changes) and
+/// already-settled `Unknown(NotIndexed)` orphan cards.
+pub(crate) fn test_run_cards_pending_work(
+    inner: &StateInner,
+    failures: &HashMap<String, TestRunCardFailureRead>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> TestRunPendingCardWork {
+    let mut work = TestRunPendingCardWork::default();
+    if failures.iter().any(|(run_id, read)| {
+        matches!(read, TestRunCardFailureRead::Unavailable)
+            && inner.test_run_cards.get(run_id).is_none_or(|card| {
+                !matches!(
+                    test_run_card_lookup_readonly(inner, card),
+                    TestRunCardLookupRef::Cold
+                )
+            })
+    }) {
+        work.immediate = true;
+        return work;
+    }
+    for entry in inner.test_runs.entries.iter() {
+        let Some(results) = entry.disk.results.as_ref() else {
+            continue;
+        };
+        if results.terminal_state != Some(TestRunState::Failed) {
+            continue;
+        }
+        let Some(card) = inner.test_run_cards.get(&entry.summary.run_id) else {
+            continue;
+        };
+        if card.failure_detail_version.as_deref() == Some(results.digest.as_str()) {
+            continue;
+        }
+        if !matches!(
+            test_run_card_lookup_readonly(inner, card),
+            TestRunCardLookupRef::Cold
+        ) {
+            work.immediate = true;
+            return work;
+        }
+    }
+    for (run_id, card) in inner.test_run_cards.iter() {
+        if inner.test_runs.entries.positions.contains_key(run_id) {
+            continue;
+        }
+        if !card.terminal {
+            match test_run_card_lookup_readonly(inner, card) {
+                TestRunCardLookupRef::Gone => {
+                    work.immediate = true;
+                    return work;
+                }
+                TestRunCardLookupRef::Resident(stored)
+                    if stored.is_terminal()
+                        || stored.state != TestRunState::Unknown
+                        || stored.unknown_reason != Some(TestRunCardUnknownReason::NotIndexed) =>
+                {
+                    work.immediate = true;
+                    return work;
+                }
+                TestRunCardLookupRef::Resident(_) | TestRunCardLookupRef::Cold => {}
+            }
+        } else {
+            match test_run_card_lookup_readonly(inner, card) {
+                TestRunCardLookupRef::Resident(stored) => {
+                    if let Some(started) = stored.started_at.as_deref().and_then(test_run_card_time)
+                    {
+                        let cleanup_at = started
+                            + TEST_RUN_CARD_LATE_SIGHT_WINDOW
+                            + chrono::TimeDelta::seconds(1);
+                        if now >= cleanup_at {
+                            work.immediate = true;
+                            return work;
+                        }
+                        work.earliest_cleanup_at = Some(match work.earliest_cleanup_at {
+                            Some(current) => current.min(cleanup_at),
+                            None => cleanup_at,
+                        });
+                    } else {
+                        work.immediate = true;
+                        return work;
+                    }
+                }
+                TestRunCardLookupRef::Cold | TestRunCardLookupRef::Gone => {
+                    work.immediate = true;
+                    return work;
+                }
+            }
+        }
+    }
+    work
+}
+
 fn test_run_card_lookup(inner: &mut StateInner, card: &TestRunCardRef) -> TestRunCardLookup {
     let Some(index) = inner.find_session_index(&card.session_id) else {
         return TestRunCardLookup::Gone;
@@ -621,21 +834,6 @@ pub(crate) fn update_test_run_card_locked(
         run: snapshot.clone(),
     };
     Some(delta)
-}
-
-/// Whether a card's message is in its session's in-memory window, without
-/// repairing the position cache.
-pub(crate) fn test_run_card_is_resident(inner: &StateInner, card: &TestRunCardRef) -> bool {
-    inner
-        .find_session_index(&card.session_id)
-        .is_some_and(|index| {
-            let record = &inner.sessions[index];
-            record
-                .message_positions
-                .get(&card.message_id)
-                .and_then(|local_index| record.session.messages.get(*local_index))
-                .is_some_and(|message| message.id() == card.message_id)
-        })
 }
 
 /// Enables card creation once the epoch is durable. Runs first published

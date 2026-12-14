@@ -672,6 +672,8 @@ fn rollback_engram_mcp_rotation_notices_locked(
                 .remove(message.id());
         }
         record.session.messages.truncate(*previous_len);
+        record.body_sequence.replacement_generation =
+            record.body_sequence.replacement_generation.wrapping_add(1);
         record.message_positions = build_message_positions(&record.session.messages);
         sync_retained_transcript_metadata(record);
     }

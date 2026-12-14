@@ -782,6 +782,8 @@ pub(crate) fn replace_session_messages_on_record(
         record.body_sequence.replacement_pending = true;
         record.body_sequence.unrepresented_messages.clear();
     }
+    record.body_sequence.replacement_generation =
+        record.body_sequence.replacement_generation.wrapping_add(1);
     record.message_start_index = 0;
     record.session.messages = messages.into();
     set_prompt_history_on_record(

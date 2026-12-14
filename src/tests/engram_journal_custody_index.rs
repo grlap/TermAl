@@ -134,7 +134,7 @@ fn journal_index_preserves_every_primary_class_and_compaction() {
         inner.sessions = baseline_sessions.clone();
         inner.engram_work_naming_history = baseline_history.clone().into();
         inner.engram_work_source_roots = baseline_roots.clone().into();
-        inner.delegations = baseline_delegations.clone();
+        inner.delegations = baseline_delegations.clone().into();
         let mut journal = original.clone();
         journal.claim_id = "indexed-claim".into();
         journal.retire(EngramRootRetirement::Unbound);

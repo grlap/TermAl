@@ -1518,6 +1518,29 @@ pub(crate) fn engram_carried_check_expired(
         .is_none_or(|launched| (now - launched).num_seconds() > ENGRAM_CARRIED_CHECK_TTL_SECONDS)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CARRIED_POLL_SESSIONS_SCANNED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_CARRIED_POLL_MUTABLE_BORROWS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_CARRIED_POLL_POST_READ_REINDEXES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_CARRIED_POLL_POST_READ_NOOPS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn engram_carried_check_retires(
+    carried: &EngramCarriedCheck,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    !carried.ends_by_report
+        && (carried.ended()
+            || carried.launcher_gone
+            || carried.run_missing
+            || engram_carried_check_expired(carried, now))
+}
+
 /// Local launcher custody ends independently of registered verification.
 /// Keep its run reserved against later launches, but neither grant credit nor
 /// tell the holder to repeat a run whose terminal artifact was already found.
@@ -1527,11 +1550,7 @@ pub(crate) fn engram_retire_launcher_checks(
 ) -> bool {
     let mut retired = Vec::new();
     record.engram.carried_checks.retain(|carried| {
-        let retire = !carried.ends_by_report
-            && (carried.ended()
-                || carried.launcher_gone
-                || carried.run_missing
-                || engram_carried_check_expired(carried, now));
+        let retire = engram_carried_check_retires(carried, now);
         if retire {
             retired.push((
                 carried.run_directory.clone(),
@@ -1638,6 +1657,41 @@ pub(crate) fn engram_note_carried_run_read(
     }
 }
 
+/// Whether applying the off-lock read result via `engram_note_carried_run_read`
+/// would mutate `carried`. Checking this on a shared borrow lets the post-read
+/// phase skip `&mut inner.sessions[index]` on unchanged polls so the session
+/// dirty-index log and `SessionRecord` clones stay untouched.
+fn engram_carried_run_read_would_change(
+    carried: &EngramCarriedCheck,
+    found: Option<&FsPath>,
+    digest: Option<&str>,
+    launcher_gone: bool,
+    missing: bool,
+    ruled_out: &[PathBuf],
+) -> bool {
+    if ruled_out
+        .iter()
+        .any(|path| !carried.ruled_out_runs.contains(path))
+    {
+        return true;
+    }
+    let Some(directory) = found else {
+        return carried.run_missing != missing;
+    };
+    let Some(existing_directory) = carried.run_directory.as_deref() else {
+        return true;
+    };
+    if existing_directory != directory {
+        return false;
+    }
+    match (&carried.terminal_digest, digest) {
+        (None, Some(_)) => true,
+        (None, None) => carried.launcher_gone != launcher_gone,
+        (Some(first), Some(read)) => first.as_str() != read && !carried.terminal_conflict,
+        (Some(_), None) => false,
+    }
+}
+
 impl AppState {
     /// Finds the run of every carried check not yet read as terminal, and
     /// keeps the digest of its terminal record from the first read that finds
@@ -1650,6 +1704,7 @@ impl AppState {
         let _polling = self.lock_engram_carried_poll();
         struct Pending {
             session_id: String,
+            session_index: usize,
             host_turn_ref: String,
             sequence: usize,
             root: PathBuf,
@@ -1658,27 +1713,75 @@ impl AppState {
             claimed: Vec<PathBuf>,
             ruled_out: std::collections::BTreeSet<PathBuf>,
         }
-        let now = chrono::Utc::now();
         let pending: Vec<Pending> = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            // Only a row that carries checks can retire one; others stay
-            // shared with any pending immutable state cut.
-            let retired = inner
-                .sessions
-                .matching_mut(|record| !record.engram.carried_checks.is_empty())
-                .filter_map(|(index, record)| {
-                    engram_retire_launcher_checks(record, now).then_some(index)
-                })
-                .collect::<Vec<_>>();
-            for index in retired {
-                // Removing a carried entry removes its durable restart
-                // marker, including when the launching session is idle.
-                let _ = inner.session_mut_by_index(index);
+            // Sample wall time under `StateInner` so concurrent rescans and
+            // carried polls serialize monotonically without triggering false
+            // clock-rollback sweeps, while preserving real rollback detection.
+            let now = chrono::Utc::now();
+            // Keep the actionable carried-check indices fresh in O(mutated + due)
+            // so the 2 s tick visits only sessions with due retirement or active
+            // polls, skipping passive `ends_by_report` and unexpired fenced rows.
+            {
+                let mut hot_session_cache =
+                    std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                hot_session_cache.refresh_if_needed(&inner, now);
+                inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
             }
-            inner
-                .sessions
+            let retire_candidates: Vec<usize> = inner
+                .test_runs
+                .hot_session_workdirs_cache
+                .immediate_retire_carried_sessions
                 .iter()
-                .flat_map(|record| {
+                .copied()
+                .collect();
+            let poll_candidates: Vec<usize> = inner
+                .test_runs
+                .hot_session_workdirs_cache
+                .polling_carried_sessions
+                .iter()
+                .copied()
+                .collect();
+            #[cfg(test)]
+            {
+                let mut visited = std::collections::BTreeSet::new();
+                visited.extend(retire_candidates.iter().copied());
+                visited.extend(poll_candidates.iter().copied());
+                TEST_CARRIED_POLL_SESSIONS_SCANNED
+                    .with(|count| count.set(count.get() + visited.len()));
+            }
+            // Read-only retirement pre-check: only borrow mutably when at least
+            // one check actually retires so passive or still-live carried checks
+            // never mark sessions dirty or clone SessionRecords.
+            let to_retire: Vec<usize> = retire_candidates
+                .into_iter()
+                .filter(|&index| {
+                    inner.sessions.get(index).is_some_and(|record| {
+                        record
+                            .engram
+                            .carried_checks
+                            .iter()
+                            .any(|carried| engram_carried_check_retires(carried, now))
+                    })
+                })
+                .collect();
+            for index in to_retire {
+                #[cfg(test)]
+                TEST_CARRIED_POLL_MUTABLE_BORROWS.with(|count| count.set(count.get() + 1));
+                let retired = inner
+                    .sessions
+                    .get_mut(index)
+                    .is_some_and(|record| engram_retire_launcher_checks(record, now));
+                if retired {
+                    // Removing a carried entry removes its durable restart
+                    // marker, including when the launching session is idle.
+                    let _ = inner.session_mut_by_index(index);
+                }
+            }
+            poll_candidates
+                .into_iter()
+                .filter_map(|index| inner.sessions.get(index).map(|record| (index, record)))
+                .flat_map(|(index, record)| {
                     // A run a check found stays its own, fenced or not; a
                     // check that can no longer be credited finds no new one
                     // (`engram_carried_check_polls`).
@@ -1696,6 +1799,7 @@ impl AppState {
                         .filter(move |carried| engram_carried_check_polls(carried, now))
                         .map(move |carried| Pending {
                             session_id: record.session.id.clone(),
+                            session_index: index,
                             host_turn_ref: carried.check.host_turn_ref.clone(),
                             sequence: carried.check.sequence,
                             root: carried.check.target.root.clone(),
@@ -1732,11 +1836,72 @@ impl AppState {
             #[cfg(test)]
             wait_at_test_engram_carried_poll_pause(self);
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            let Some(index) = inner.find_session_index(&pending.session_id) else {
-                continue;
+            // Validate the slot hint first in O(1); re-resolve by stable
+            // session ID only on an actual structural change while off-lock.
+            let index = if inner
+                .sessions
+                .get(pending.session_index)
+                .is_some_and(|record| record.session.id == pending.session_id)
+            {
+                #[cfg(test)]
+                TEST_CARRIED_POLL_SESSIONS_SCANNED.with(|count| count.set(count.get() + 1));
+                pending.session_index
+            } else {
+                #[cfg(test)]
+                TEST_CARRIED_POLL_POST_READ_REINDEXES.with(|count| count.set(count.get() + 1));
+                match inner.find_session_index(&pending.session_id) {
+                    Some(resolved) => {
+                        #[cfg(test)]
+                        TEST_CARRIED_POLL_SESSIONS_SCANNED
+                            .with(|count| count.set(count.get() + resolved + 1));
+                        resolved
+                    }
+                    None => {
+                        #[cfg(test)]
+                        TEST_CARRIED_POLL_SESSIONS_SCANNED
+                            .with(|count| count.set(count.get() + inner.sessions.len()));
+                        continue;
+                    }
+                }
             };
+            // Verify on a shared borrow that the check still exists and either
+            // the read updates its state or a retirement is due before taking
+            // `&mut inner.sessions[index]` (which marks the session dirty).
+            let commit_now = chrono::Utc::now();
+            let (read_changes, retires_any) = {
+                let record = &inner.sessions[index];
+                let Some(carried) = record.engram.carried_checks.iter().find(|carried| {
+                    carried.check.host_turn_ref == pending.host_turn_ref
+                        && carried.check.sequence == pending.sequence
+                }) else {
+                    #[cfg(test)]
+                    TEST_CARRIED_POLL_POST_READ_NOOPS.with(|count| count.set(count.get() + 1));
+                    continue;
+                };
+                let read_changes = engram_carried_run_read_would_change(
+                    carried,
+                    found.as_deref(),
+                    digest.as_deref(),
+                    launcher_gone,
+                    missing,
+                    &ruled_out,
+                );
+                let retires_any = record
+                    .engram
+                    .carried_checks
+                    .iter()
+                    .any(|check| engram_carried_check_retires(check, commit_now));
+                (read_changes, retires_any)
+            };
+            if !read_changes && !retires_any {
+                #[cfg(test)]
+                TEST_CARRIED_POLL_POST_READ_NOOPS.with(|count| count.set(count.get() + 1));
+                continue;
+            }
             // Search progress is in memory. Retirement also removes a durable
             // restart marker, so that change must reach delta persistence.
+            #[cfg(test)]
+            TEST_CARRIED_POLL_MUTABLE_BORROWS.with(|count| count.set(count.get() + 1));
             let record = &mut inner.sessions[index];
             let Some(carried) = record.engram.carried_checks.iter_mut().find(|carried| {
                 carried.check.host_turn_ref == pending.host_turn_ref
@@ -1744,8 +1909,17 @@ impl AppState {
             }) else {
                 continue;
             };
-            engram_note_carried_run_read(carried, found, digest, launcher_gone, missing, ruled_out);
-            if engram_retire_launcher_checks(record, chrono::Utc::now()) {
+            if read_changes {
+                engram_note_carried_run_read(
+                    carried,
+                    found,
+                    digest,
+                    launcher_gone,
+                    missing,
+                    ruled_out,
+                );
+            }
+            if engram_retire_launcher_checks(record, commit_now) {
                 let _ = inner.session_mut_by_index(index);
             }
         }

@@ -84,6 +84,7 @@ mod registration;
 mod registration_target;
 mod remote_waits;
 mod routes;
+mod scan_cache;
 mod transport_projection;
 mod typed_launch;
 mod waits;
@@ -91,7 +92,8 @@ mod waits;
 pub(crate) use self::artifacts::is_canonical_test_run_id;
 pub(crate) use self::cards::{
     TestRunCardFailureRead, TestRunCardRef, TestRunCardSnapshot, TestRunFirstSight,
-    test_run_card_failure, test_run_card_is_resident, test_run_card_preview_text,
+    TestRunPendingCardWork, test_run_card_failure, test_run_card_preview_text,
+    test_run_cards_pending_work, test_run_cold_card_run_ids,
 };
 pub(crate) use self::causal_completion::{CausalTestCompletionSelector, TestRunCausalKey};
 pub(crate) use self::causal_completion_batch::{
@@ -115,14 +117,15 @@ pub(crate) use self::compaction::{
 };
 pub(crate) use self::disk::{
     TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_JSON_MAX_BYTES, TEST_RUN_PATH_MAX_BYTES,
-    TEST_RUN_STAGES_MAX, TEST_RUN_TEXT_MAX_BYTES, TestRunDirCache, TestRunDirectoryScan,
-    TestRunDisk, TestRunFileStamp, TestRunJson, TestRunLiveness, TestRunRead, TestRunWaitEvidence,
-    test_run_argv, test_run_detail_with_writer_check, test_run_diagnostics, test_run_dir_stamp,
-    test_run_display_path, test_run_file_stamp, test_run_path_key,
+    TEST_RUN_STAGES_MAX, TEST_RUN_TEXT_MAX_BYTES, TestRunDirAdmission, TestRunDirCache,
+    TestRunDirectoryScan, TestRunDisk, TestRunFileStamp, TestRunJson, TestRunLiveness, TestRunRead,
+    TestRunWaitEvidence, test_run_argv, test_run_check_dir_admission,
+    test_run_detail_with_writer_check, test_run_diagnostics, test_run_dir_stamp,
+    test_run_display_path, test_run_file_stamp, test_run_has_dir_prefix, test_run_path_key,
     test_run_process_writer_may_be_alive, test_run_read_json, test_run_results_are_terminal,
     test_run_source_endpoints, test_run_source_id, test_run_source_input_matches,
     test_run_stage_log_tail, test_run_stage_state, test_run_str, test_run_terminal_state,
-    test_run_truncate, test_run_valid_stage_name, test_runs_directories_cached,
+    test_run_truncate, test_run_valid_stage_name, test_runs_directories_cached_incremental,
     test_runs_git_common_dir,
 };
 pub(crate) use self::evidence::TestRunEvidenceAssociation;
@@ -135,7 +138,7 @@ pub(crate) use self::index::{
     TestRunEntry, TestRunIndex, TestRunListResponse, TestRunLogTail, TestRunPreflight,
     TestRunPreset, TestRunScanned, TestRunStageDetail, TestRunStageState, TestRunStageSummary,
     TestRunState, TestRunSummary, TestRunUnknownReason, test_run_effective_project_id,
-    test_run_summary_from_observations,
+    test_run_list_order, test_run_summary_from_observations,
 };
 pub(crate) use self::named_root::{
     TestRunNamedRoot, TestRunWorktreeKeys, test_run_held_claim_owns_name,
@@ -178,6 +181,12 @@ pub(crate) use self::routes::{
     get_test_run_stage_log, get_test_runs, interrupt_test_run_monitoring,
     serialize_test_run_detail_summary,
 };
+pub(crate) use self::scan_cache::{
+    TEST_RUN_COMPACTED_AUDIT_BATCH, TEST_RUN_IDLE_PROBE_COLD_BUDGET,
+    TEST_RUN_REGISTERED_DIR_RETRY_LIMIT, TEST_RUN_TERMINAL_REVALIDATION_BATCH,
+    TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps, TestRunCompactedTargetsCache,
+    TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState,
+};
 pub(crate) use self::transport_projection::{
     SessionTestRunActivitySnapshot, TestRunActivitiesSnapshot, TestRunHistoryProjection,
     TestRunOverviewSnapshot,
@@ -203,5 +212,5 @@ pub(crate) use self::{
     artifacts::*, cards::*, causal_completion::*, causal_completion_batch::*, causal_request::*,
     committed_input::*, compaction::*, disk::*, evidence::*, exact_query::*, index::*,
     named_root::*, native_completion::*, observations::*, overview::*, phase_trace::*,
-    registration::*, remote_waits::*, routes::*, typed_launch::*, waits::*,
+    registration::*, remote_waits::*, routes::*, scan_cache::*, typed_launch::*, waits::*,
 };

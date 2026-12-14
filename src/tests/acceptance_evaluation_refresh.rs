@@ -1396,7 +1396,7 @@ fn acceptance_refresh_failed_target_ack_retains_the_exact_brief_through_restore(
     for restored in [false, true] {
         if restored {
             let disk = load_state(&writer.path).unwrap().unwrap();
-            state.inner.lock().unwrap().delegations = disk.delegations;
+            state.inner.lock().unwrap().delegations = disk.delegations.into();
             writer = SteppedPersistWriter::attach(&mut state);
         }
         std::thread::scope(|scope| {

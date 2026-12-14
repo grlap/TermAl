@@ -22,7 +22,7 @@ use crate::engram::turn_checks::EngramHost;
 use crate::engram::turn_checks::{
     EngramVerificationKind, collect_unassociated_launch_notices_locked,
 };
-use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
+use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter, PersistTracked};
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
@@ -333,7 +333,9 @@ impl<'a> TestRunProjection<'a> {
 // Waiters are process-local and never part of the persisted authority image.
 #[derive(Clone, Default)]
 pub(crate) struct TestRunObservationPersistence(
-    pub(crate) Arc<Mutex<BTreeMap<String, (TestRunCommandObservation, PersistFenceWaiter)>>>,
+    pub(crate)  Arc<
+        Mutex<PersistTracked<BTreeMap<String, (TestRunCommandObservation, PersistFenceWaiter)>>>,
+    >,
 );
 
 const TEST_RUN_OBSERVATION_PAGE_SIZE: usize = 32;

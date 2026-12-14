@@ -23,26 +23,37 @@ use crate::test_run::TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE;
 use crate::test_run::TEST_TEST_RUN_INDEX_FINDS;
 use crate::test_run::serialize_test_run_detail_summary;
 use crate::test_run::{
-    TEST_RUN_COLD_DIR_SWEEP_BATCH, TestRunDirCache, TestRunDirectoryScan, TestRunDisk,
-    TestRunFileStamp, TestRunLiveness, TestRunRead, test_run_dir_stamp, test_run_display_path,
-    test_run_file_stamp, test_run_path_key, test_run_process_writer_may_be_alive,
-    test_runs_directories_cached, test_runs_git_common_dir,
+    TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_COMPACTED_AUDIT_BATCH, TEST_RUN_IDLE_PROBE_COLD_BUDGET,
+    TEST_RUN_REGISTERED_DIR_RETRY_LIMIT, TEST_RUN_TERMINAL_REVALIDATION_BATCH,
+    TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps, TestRunCompactedTargetsCache,
+    TestRunDirAdmission, TestRunDirCache, TestRunDirectoryScan, TestRunDisk, TestRunFileStamp,
+    TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState, TestRunLiveness, TestRunRead,
+    test_run_check_dir_admission, test_run_dir_stamp, test_run_display_path, test_run_file_stamp,
+    test_run_has_dir_prefix, test_run_path_key, test_run_process_writer_may_be_alive,
+    test_runs_directories_cached_incremental, test_runs_git_common_dir,
+};
+#[cfg(test)]
+use crate::test_run::{
+    TEST_RUN_COLLECT_SCANNED_OFF_LOCK, TEST_RUN_LOCK_TRACKED_OPS, TEST_RUN_PROJECTION_SKIPPED_FAST,
+    TEST_RUN_REGISTRATION_DISCOVERY_VISITS, TEST_RUN_SCANNED_EVALUATIONS,
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE, TEST_RUN_UNKNOWN_PROBE_BUDGET_OVERRIDE,
+    TEST_RUN_WORKDIR_DOT_GIT_STATS,
 };
 use crate::test_run::{
-    TestRunCardFailureRead, TestRunCommandObservation, TestRunCommittedInput, TestRunCompacted,
-    TestRunCompactionPersistence, TestRunFirstSight, TestRunHistory,
+    TestRunCardFailureRead, TestRunCardRef, TestRunCommandObservation, TestRunCommittedInput,
+    TestRunCompacted, TestRunCompactionPersistence, TestRunFirstSight, TestRunHistory,
     TestRunNativeCompletionRefusal, TestRunObservationCursors, TestRunObservationPersistence,
-    TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource, TestRunRegistrationView,
-    TestRunRescanTrace, TestRunUnclassifiedCommand, TypedTestLaunchTurn,
-    test_run_artifact_fallback, test_run_card_failure, test_run_card_is_resident,
-    test_run_compact_artifact_matches, test_run_compact_is_installed, test_run_compacted_summary,
-    test_run_enrich_artifact_summary, test_run_enrich_artifact_summary_from_observations,
-    test_run_matching_registration, test_run_minimal_summary, test_run_observation_summary,
-    test_run_project_entries, test_run_registration_view_from_observations,
-    test_run_summaries_locked,
+    TestRunPendingCardWork, TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource,
+    TestRunRegistrationView, TestRunRescanTrace, TestRunUnclassifiedCommand, TypedTestLaunchTurn,
+    test_run_artifact_fallback, test_run_card_failure, test_run_cards_pending_work,
+    test_run_cold_card_run_ids, test_run_compact_artifact_matches, test_run_compact_is_installed,
+    test_run_compacted_summary, test_run_enrich_artifact_summary,
+    test_run_enrich_artifact_summary_from_observations, test_run_matching_registration,
+    test_run_minimal_summary, test_run_observation_summary, test_run_project_entries,
+    test_run_registration_view_from_observations, test_run_summaries_locked,
 };
 use crate::turns::LOCAL_REMOTE_ID;
-use crate::wire::{DeltaEvent, SessionStatus};
+use crate::wire::DeltaEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -271,6 +282,7 @@ pub(crate) struct TestRunEntry {
 pub(crate) struct TestRunEntries {
     pub(crate) entries: PersistTracked<Vec<TestRunEntry>>,
     pub(crate) positions: HashMap<String, Vec<usize>>,
+    pub(crate) running_count: usize,
 }
 
 impl Clone for TestRunEntries {
@@ -278,6 +290,7 @@ impl Clone for TestRunEntries {
         Self {
             entries: (*self.entries).clone().into(),
             positions: self.positions.clone(),
+            running_count: self.running_count,
         }
     }
 }
@@ -289,7 +302,11 @@ impl TestRunEntries {
 
     fn reposition(&mut self) {
         self.positions.clear();
+        self.running_count = 0;
         for (position, entry) in self.entries.iter().enumerate() {
+            if entry.summary.state == TestRunState::Running {
+                self.running_count += 1;
+            }
             self.positions
                 .entry(entry.summary.run_id.clone())
                 .or_default()
@@ -308,6 +325,9 @@ impl TestRunEntries {
 
     #[cfg(test)]
     pub(crate) fn push(&mut self, entry: TestRunEntry) {
+        if entry.summary.state == TestRunState::Running {
+            self.running_count += 1;
+        }
         self.positions
             .entry(entry.summary.run_id.clone())
             .or_default()
@@ -333,6 +353,7 @@ impl TestRunEntries {
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.positions.clear();
+        self.running_count = 0;
     }
 
     /// Test-only change of one entry in place; the lookup follows its run id.
@@ -353,6 +374,7 @@ impl TestRunEntries {
         let mut rebuilt = Self {
             entries: self.entries.clone().into(),
             positions: HashMap::new(),
+            running_count: 0,
         };
         rebuilt.reposition();
         rebuilt.positions
@@ -369,6 +391,7 @@ impl From<Vec<TestRunEntry>> for TestRunEntries {
         let mut indexed = Self {
             entries: entries.into(),
             positions: HashMap::new(),
+            running_count: 0,
         };
         indexed.reposition();
         indexed
@@ -396,173 +419,6 @@ impl<'a> IntoIterator for &'a TestRunEntries {
     }
 }
 
-/// Maximum compacted runs audited per steady-state background compacted-audit
-/// tick so filesystem metadata ops stay O(1) bounded regardless of total
-/// historical compacted-run count.
-pub(crate) const TEST_RUN_COMPACTED_AUDIT_BATCH: usize = 64;
-/// Maximum cold historical worktree `review-runs` directories probed per idle
-/// `test_run_tracked_dirs_changed` tick (in addition to every repo's
-/// `.git/worktrees`, main `review-runs`, hot/session worktrees, and pending
-/// `test-*` run directories).
-pub(crate) const TEST_RUN_IDLE_PROBE_COLD_BUDGET: usize = 16;
-/// Maximum immediate retries (active or idle ticks) for a newly registered
-/// `review-runs` directory after a transient `read_dir` failure before falling
-/// back to periodic backstop sweeps.
-pub(crate) const TEST_RUN_REGISTERED_DIR_RETRY_LIMIT: u8 = 4;
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static TEST_RUN_LOCK_COMPACTED_SCANS: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
-    pub(crate) static TEST_RUN_LOCK_TRACKED_OPS: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
-    pub(crate) static TEST_RUN_REGISTRATION_DISCOVERY_VISITS: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(0) };
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct CompactedDirTarget {
-    pub(crate) run_id: String,
-    pub(crate) run_dir: String,
-    pub(crate) parent_dir_key: Option<String>,
-    pub(crate) request_stamp: TestRunFileStamp,
-    pub(crate) results_stamp: TestRunFileStamp,
-    pub(crate) artifact_unavailable: bool,
-    pub(crate) artifact_conflict: bool,
-    pub(crate) observation_ids: Vec<String>,
-}
-
-/// Persistent off-lock index of durable compacted runs keyed by normalized
-/// `run_dir` key and parent `review-runs` key, invalidated automatically when
-/// `StateInner::test_run_compacted.stamp()` or `compactions_durable` changes.
-/// Steady-state ticks move this cache out of `StateInner` in O(1) without
-/// iterating all historical compacted rows under the state lock.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct TestRunCompactedTargetsCache {
-    pub(crate) compacted_stamp: Option<PersistMetadataStamp>,
-    pub(crate) compactions_durable_stamp: Option<PersistMetadataStamp>,
-    /// Incremented ONLY when the set of compacted `(run_id, run_dir_key)`
-    /// memberships changes, never on status-only flag updates or uncompacted
-    /// live-run identity inserts.
-    pub(crate) membership_generation: u64,
-    pub(crate) durable_len: usize,
-    pub(crate) non_durable_ids: Vec<String>,
-    pub(crate) targets: HashMap<String, CompactedDirTarget>,
-    pub(crate) dir_key_by_run_id: HashMap<String, String>,
-    pub(crate) by_parent: HashMap<String, Vec<String>>,
-    pub(crate) by_observation_id: HashMap<String, Vec<String>>,
-    pub(crate) audit_order: Vec<String>,
-    pub(crate) audit_cursor: usize,
-}
-
-impl TestRunCompactedTargetsCache {
-    fn is_valid(&self, inner: &StateInner) -> bool {
-        self.compacted_stamp
-            .as_ref()
-            .is_some_and(|stamp| *stamp == inner.test_run_compacted.stamp())
-            && (self
-                .compactions_durable_stamp
-                .as_ref()
-                .is_some_and(|stamp| *stamp == inner.test_runs.compactions_durable.stamp())
-                || (self.durable_len == inner.test_runs.compactions_durable.len()
-                    && self
-                        .non_durable_ids
-                        .iter()
-                        .all(|id| !inner.test_runs.compactions_durable.contains(id))))
-    }
-
-    fn rebuild(&mut self, inner: &StateInner) {
-        #[cfg(test)]
-        TEST_RUN_LOCK_COMPACTED_SCANS
-            .with(|count| count.set(count.get() + inner.test_run_compacted.len()));
-        let previous_membership = std::mem::take(&mut self.dir_key_by_run_id);
-        self.targets.clear();
-        self.by_parent.clear();
-        self.by_observation_id.clear();
-        self.audit_order.clear();
-        self.non_durable_ids.clear();
-        for row in inner.test_run_compacted.values() {
-            if !row.compacted || row.summary.run_dir.is_empty() {
-                continue;
-            }
-            if !inner
-                .test_runs
-                .compactions_durable
-                .contains(&row.summary.run_id)
-            {
-                self.non_durable_ids.push(row.summary.run_id.clone());
-                continue;
-            }
-            let key = test_run_path_key(&row.summary.run_dir);
-            let parent_dir_key = FsPath::new(&row.summary.run_dir)
-                .parent()
-                .map(|parent| test_run_path_key(&test_run_display_path(parent)));
-            if let Some(parent) = &parent_dir_key {
-                self.by_parent
-                    .entry(parent.clone())
-                    .or_default()
-                    .push(key.clone());
-            }
-            for obs in &row.observations {
-                self.by_observation_id
-                    .entry(obs.execution_id.clone())
-                    .or_default()
-                    .push(key.clone());
-            }
-            self.dir_key_by_run_id
-                .insert(row.summary.run_id.clone(), key.clone());
-            self.audit_order.push(key.clone());
-            self.targets.insert(
-                key,
-                CompactedDirTarget {
-                    run_id: row.summary.run_id.clone(),
-                    run_dir: row.summary.run_dir.clone(),
-                    parent_dir_key,
-                    request_stamp: row.request_stamp,
-                    results_stamp: row.results_stamp,
-                    artifact_unavailable: row.artifact_unavailable,
-                    artifact_conflict: row.artifact_conflict,
-                    observation_ids: row
-                        .observations
-                        .iter()
-                        .map(|obs| obs.execution_id.clone())
-                        .collect(),
-                },
-            );
-        }
-        self.audit_order.sort();
-        if self.audit_order.is_empty() {
-            self.audit_cursor = 0;
-        } else {
-            self.audit_cursor %= self.audit_order.len();
-        }
-        if self.membership_generation == 0 || previous_membership != self.dir_key_by_run_id {
-            self.membership_generation = self.membership_generation.saturating_add(1).max(1);
-        }
-        self.compacted_stamp = Some(inner.test_run_compacted.stamp());
-        self.compactions_durable_stamp = Some(inner.test_runs.compactions_durable.stamp());
-        self.durable_len = inner.test_runs.compactions_durable.len();
-    }
-
-    fn next_audit_batch(&mut self, budget: usize) -> Vec<String> {
-        let total = self.audit_order.len();
-        if total == 0 || budget == 0 {
-            return Vec::new();
-        }
-        if self.audit_cursor >= total {
-            self.audit_cursor = 0;
-        }
-        let take = budget.min(total);
-        let mut batch = Vec::with_capacity(take);
-        for offset in 0..take {
-            let idx = (self.audit_cursor + offset) % total;
-            batch.push(self.audit_order[idx].clone());
-        }
-        self.audit_cursor = (self.audit_cursor + take) % total;
-        batch
-    }
-}
-
 pub(crate) struct TestRunTrackedRepoUpdate {
     pub(crate) common_dir: PathBuf,
     pub(crate) full_scan: bool,
@@ -578,8 +434,13 @@ pub(crate) struct TestRunTrackedRepoUpdate {
 ///   historical worktrees under `StateInner`.
 /// - `hot_dirs`: always-probed subset (`.git/worktrees`, main `review-runs`,
 ///   and hot/session worktree `review-runs`).
-/// - `pending`: `test-*` run directories waiting for `request.json` or
-///   `results.json`.
+/// - `pending`: incomplete `test-*` run directories waiting for `request.json`
+///   or `results.json` (plus bounded inconclusive-admission retries).
+/// - `recoverable_unknown` + `recoverable_unknown_cursor`: settled
+///   confirmed-`Unknown` run directories probed in bounded round-robin slices
+///   (`TEST_RUN_UNKNOWN_PROBE_BUDGET` per active or idle tick) via direct
+///   `BTreeMap` range rotation without rebuilding an auxiliary order vector or
+///   heating their parent `review-runs` directory.
 /// - `cold_order` + `cold_cursor`: round-robin slice for bounded O(1) idle
 ///   probing in `test_run_tracked_dirs_changed`.
 /// - `dirty_probe_dirs`: cold directories noticed as changed by an idle probe
@@ -596,16 +457,22 @@ pub(crate) struct TestRunTrackedDirs {
     pub(crate) by_common: BTreeMap<PathBuf, BTreeMap<PathBuf, Option<std::time::SystemTime>>>,
     pub(crate) hot_dirs: BTreeMap<PathBuf, Option<std::time::SystemTime>>,
     pub(crate) pending: BTreeMap<PathBuf, Option<std::time::SystemTime>>,
+    pub(crate) recoverable_unknown: BTreeMap<PathBuf, Option<std::time::SystemTime>>,
+    pub(crate) recoverable_unknown_by_parent: HashMap<PathBuf, HashSet<PathBuf>>,
+    pub(crate) recoverable_unknown_cursor: Option<PathBuf>,
     pub(crate) cold_order: Vec<(PathBuf, PathBuf)>,
     pub(crate) cold_cursor: usize,
     pub(crate) dirty_probe_dirs: HashSet<PathBuf>,
     pub(crate) registered_retry_remaining: BTreeMap<PathBuf, u8>,
+    pub(crate) inconclusive_admission_retries: HashMap<PathBuf, u8>,
 }
 
 impl TestRunTrackedDirs {
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.by_common.values().all(BTreeMap::is_empty)
+        self.pending.is_empty()
+            && self.recoverable_unknown.is_empty()
+            && self.by_common.values().all(BTreeMap::is_empty)
     }
 
     #[cfg(test)]
@@ -614,6 +481,7 @@ impl TestRunTrackedDirs {
             .values()
             .flat_map(|dirs| dirs.iter())
             .chain(self.pending.iter())
+            .chain(self.recoverable_unknown.iter())
     }
 
     #[cfg(test)]
@@ -636,6 +504,12 @@ impl TestRunTrackedDirs {
                 updated = true;
             }
         }
+        for (dir, stamp) in &mut self.recoverable_unknown {
+            if predicate(dir) {
+                *stamp = new_stamp;
+                updated = true;
+            }
+        }
         for (dir, stamp) in &mut self.hot_dirs {
             if predicate(dir) {
                 *stamp = new_stamp;
@@ -653,10 +527,55 @@ impl TestRunTrackedDirs {
         updated
     }
 
-    pub(crate) fn pending_dirs(&self) -> Vec<PathBuf> {
+    pub(crate) fn pending_entries(&self) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
         #[cfg(test)]
         TEST_RUN_LOCK_TRACKED_OPS.with(|count| count.set(count.get() + self.pending.len()));
-        self.pending.keys().cloned().collect()
+        self.pending
+            .iter()
+            .map(|(dir, stamp)| (dir.clone(), *stamp))
+            .collect()
+    }
+
+    fn take_unknown_probe_entries(
+        &mut self,
+        budget: usize,
+    ) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+        let total = self.recoverable_unknown.len();
+        if total == 0 || budget == 0 {
+            return Vec::new();
+        }
+        let take = budget.min(total);
+        let mut batch = Vec::with_capacity(take);
+        if let Some(cursor) = &self.recoverable_unknown_cursor {
+            for (dir, stamp) in self
+                .recoverable_unknown
+                .range((
+                    std::ops::Bound::Excluded(cursor.clone()),
+                    std::ops::Bound::Unbounded,
+                ))
+                .take(take)
+            {
+                batch.push((dir.clone(), *stamp));
+            }
+        }
+        if batch.len() < take {
+            let remaining = take - batch.len();
+            for (dir, stamp) in self.recoverable_unknown.iter().take(remaining) {
+                batch.push((dir.clone(), *stamp));
+            }
+        }
+        self.recoverable_unknown_cursor = batch.last().map(|(dir, _)| dir.clone());
+        batch
+    }
+
+    pub(crate) fn next_unknown_probe_batch(
+        &mut self,
+        budget: usize,
+    ) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+        let batch = self.take_unknown_probe_entries(budget);
+        #[cfg(test)]
+        TEST_RUN_LOCK_TRACKED_OPS.with(|count| count.set(count.get() + batch.len()));
+        batch
     }
 
     pub(crate) fn note_registered_review_dir(&mut self, review_dir: PathBuf) {
@@ -671,7 +590,7 @@ impl TestRunTrackedDirs {
 
     pub(crate) fn reconcile_registered_dir_retries(
         &mut self,
-        active_review_dirs: &HashSet<PathBuf>,
+        is_known_review_dir: impl Fn(&FsPath) -> bool,
         visited_review_dirs: &HashSet<PathBuf>,
         failed_review_dirs: &HashSet<PathBuf>,
         failed_worktree_roots: &HashMap<PathBuf, Option<std::time::SystemTime>>,
@@ -702,7 +621,7 @@ impl TestRunTrackedDirs {
                     }
                     to_remove.push(dir.clone());
                 }
-            } else if visited_review_dirs.contains(dir) || !active_review_dirs.contains(dir) {
+            } else if visited_review_dirs.contains(dir) || !is_known_review_dir(dir) {
                 to_remove.push(dir.clone());
             }
         }
@@ -719,19 +638,23 @@ impl TestRunTrackedDirs {
     pub(crate) fn next_idle_probe_batch(
         &mut self,
         cold_budget: usize,
-    ) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+        unknown_budget: usize,
+    ) -> Vec<(PathBuf, Option<std::time::SystemTime>, bool)> {
         let mut batch = Vec::with_capacity(
-            self.hot_dirs.len() + self.pending.len() + cold_budget.min(self.cold_order.len()),
+            self.hot_dirs.len()
+                + self.pending.len()
+                + cold_budget.min(self.cold_order.len())
+                + unknown_budget.min(self.recoverable_unknown.len()),
         );
         let mut seen = HashSet::with_capacity(self.hot_dirs.len() + self.pending.len());
         for (dir, stamp) in &self.hot_dirs {
             if seen.insert(dir.clone()) {
-                batch.push((dir.clone(), *stamp));
+                batch.push((dir.clone(), *stamp, false));
             }
         }
         for (dir, stamp) in &self.pending {
             if seen.insert(dir.clone()) {
-                batch.push((dir.clone(), *stamp));
+                batch.push((dir.clone(), *stamp, true));
             }
         }
         let total = self.cold_order.len();
@@ -747,16 +670,43 @@ impl TestRunTrackedDirs {
                 let (common, dir) = &self.cold_order[idx];
                 if let Some(stamp) = self.by_common.get(common).and_then(|map| map.get(dir)) {
                     if seen.insert(dir.clone()) {
-                        batch.push((dir.clone(), *stamp));
+                        batch.push((dir.clone(), *stamp, false));
                         added += 1;
                     }
                 }
             }
             self.cold_cursor = (self.cold_cursor + visited) % total;
         }
+        for (dir, stamp) in self.take_unknown_probe_entries(unknown_budget) {
+            if seen.insert(dir.clone()) {
+                batch.push((dir, stamp, true));
+            }
+        }
         #[cfg(test)]
         TEST_RUN_LOCK_TRACKED_OPS.with(|count| count.set(count.get() + batch.len()));
         batch
+    }
+
+    fn insert_recoverable_unknown(&mut self, dir: PathBuf, stamp: Option<std::time::SystemTime>) {
+        if let Some(parent) = dir.parent() {
+            self.recoverable_unknown_by_parent
+                .entry(parent.to_path_buf())
+                .or_default()
+                .insert(dir.clone());
+        }
+        self.recoverable_unknown.insert(dir, stamp);
+    }
+
+    fn remove_recoverable_unknown(&mut self, dir: &FsPath) {
+        if self.recoverable_unknown.remove(dir).is_some()
+            && let Some(parent) = dir.parent()
+            && let Some(children) = self.recoverable_unknown_by_parent.get_mut(parent)
+        {
+            children.remove(dir);
+            if children.is_empty() {
+                self.recoverable_unknown_by_parent.remove(parent);
+            }
+        }
     }
 
     pub(crate) fn apply_scan(
@@ -764,10 +714,19 @@ impl TestRunTrackedDirs {
         current_common_dirs: &HashSet<PathBuf>,
         repo_updates: Vec<TestRunTrackedRepoUpdate>,
         pending_dirs: BTreeMap<PathBuf, Option<std::time::SystemTime>>,
+        replace_recoverable_unknown: bool,
+        recoverable_unknown_add: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+        recoverable_unknown_remove: Vec<PathBuf>,
     ) {
+        let mut removed_parents = HashSet::<PathBuf>::new();
         let before_repos = self.by_common.len();
-        self.by_common
-            .retain(|common, _| current_common_dirs.contains(common));
+        self.by_common.retain(|common, repo_dirs| {
+            let keep = current_common_dirs.contains(common);
+            if !keep {
+                removed_parents.extend(repo_dirs.keys().cloned());
+            }
+            keep
+        });
         let mut rebuild_cold_order = self.by_common.len() != before_repos;
 
         let mut next_hot = BTreeMap::new();
@@ -790,6 +749,7 @@ impl TestRunTrackedDirs {
                     if entry.remove(&removed_dir).is_some() {
                         rebuild_cold_order = true;
                     }
+                    removed_parents.insert(removed_dir);
                     #[cfg(test)]
                     {
                         lock_ops += 1;
@@ -808,6 +768,48 @@ impl TestRunTrackedDirs {
         }
         self.hot_dirs = next_hot;
         self.pending = pending_dirs;
+        if replace_recoverable_unknown {
+            self.recoverable_unknown.clear();
+            self.recoverable_unknown_by_parent.clear();
+            for (dir, stamp) in recoverable_unknown_add {
+                self.insert_recoverable_unknown(dir, stamp);
+                #[cfg(test)]
+                {
+                    lock_ops += 1;
+                }
+            }
+        } else {
+            // Apply removals before additions so a run re-classified as
+            // settled confirmed-Unknown in the same scan stays tracked.
+            for dir in recoverable_unknown_remove {
+                self.remove_recoverable_unknown(&dir);
+                #[cfg(test)]
+                {
+                    lock_ops += 1;
+                }
+            }
+            for parent in removed_parents {
+                if let Some(children) = self.recoverable_unknown_by_parent.remove(&parent) {
+                    for dir in children {
+                        self.recoverable_unknown.remove(&dir);
+                        #[cfg(test)]
+                        {
+                            lock_ops += 1;
+                        }
+                    }
+                }
+            }
+            for (dir, stamp) in recoverable_unknown_add {
+                self.insert_recoverable_unknown(dir, stamp);
+                #[cfg(test)]
+                {
+                    lock_ops += 1;
+                }
+            }
+        }
+        if self.recoverable_unknown.is_empty() {
+            self.recoverable_unknown_cursor = None;
+        }
         if rebuild_cold_order {
             self.cold_order.clear();
             for (common, dirs) in &self.by_common {
@@ -874,6 +876,19 @@ pub(crate) struct TestRunIndex {
     /// worktrees and `review-runs` directories are not re-enumerated on every
     /// rescan.
     pub(crate) dir_cache: TestRunDirCache,
+    /// Cached live session workdirs and carried-check indices invalidated in
+    /// O(1) by `StateInner::sessions.stamp()`.
+    pub(crate) hot_session_workdirs_cache: TestRunHotSessionWorkdirsCache,
+    /// Persistent incremental scan state so steady-state partial ticks evaluate
+    /// only active/changed/rotating runs instead of the entire historical corpus.
+    pub(crate) incremental_scan: TestRunIncrementalScanState,
+    /// Exact `StateInner` stamps from the last clean committed scan for the
+    /// zero-projection fast commit path when nothing changed.
+    pub(crate) last_commit_stamps: Option<TestRunCommitCutStamps>,
+    /// Actionable pending card work (transient failure-excerpt retry, resident
+    /// unindexed card transition, or earliest late-sight card expiry) requiring
+    /// `sync_test_run_cards_traced_locked` even without index changes.
+    pub(crate) last_scan_pending_card_work: TestRunPendingCardWork,
     /// Monotonic time of the last full directory sweep across all linked
     /// worktrees, used to bound fast `active` ticks without starving new
     /// worktree discovery.
@@ -917,14 +932,13 @@ impl TestRunIndex {
     /// Whether the host judges some indexed run `running`. An `unknown` run
     /// does not count: nothing it does needs the fast rescan.
     fn any_running(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.summary.state == TestRunState::Running)
+        self.entries.running_count > 0
     }
 }
 
 /// A run read from disk with its state and project, before session
 /// attribution, which needs the state lock.
+#[derive(Clone, Debug)]
 pub(crate) struct TestRunScanned {
     pub(crate) disk: Arc<TestRunDisk>,
     pub(crate) state: TestRunState,
@@ -1103,7 +1117,7 @@ pub(crate) fn test_run_summary_from_observations<'a>(
         run_id: disk.run_id.clone(),
         project_id,
         worktree: disk.worktree.clone(),
-        run_dir: test_run_display_path(&disk.run_dir),
+        run_dir: disk.run_dir_display().to_owned(),
         preset: disk.preset,
         command: disk.command.clone(),
         command_truncated: disk.command_truncated,
@@ -1183,7 +1197,7 @@ pub(crate) fn test_run_settle_entries(
 }
 
 /// Newest first by start time, then by run id.
-fn test_run_list_order(left: &TestRunDisk, right: &TestRunDisk) -> std::cmp::Ordering {
+pub(crate) fn test_run_list_order(left: &TestRunDisk, right: &TestRunDisk) -> std::cmp::Ordering {
     right
         .started_at
         .cmp(&left.started_at)
@@ -1209,7 +1223,7 @@ impl AppState {
         scan_clock: &dyn Fn() -> std::time::Instant,
     ) -> bool {
         self.refresh_test_runs_at_from(
-            chrono::Utc::now(),
+            &chrono::Utc::now,
             origin,
             &test_run_process_writer_may_be_alive,
             &|inner, event| self.publish_delta_locked(inner, event.clone()),
@@ -1228,7 +1242,13 @@ impl AppState {
         writer_may_be_alive: &TestRunLiveness,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> bool {
-        self.refresh_test_runs_at_with(chrono::Utc::now(), writer_may_be_alive, publish)
+        self.refresh_test_runs_at_from(
+            &chrono::Utc::now,
+            "direct",
+            writer_may_be_alive,
+            publish,
+            &std::time::Instant::now,
+        )
     }
 
     /// One observation time for the scan, including cached parses and
@@ -1241,7 +1261,7 @@ impl AppState {
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> bool {
         self.refresh_test_runs_at_from(
-            now,
+            &|| now,
             "direct",
             writer_may_be_alive,
             publish,
@@ -1249,14 +1269,31 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn refresh_test_runs_from_with_liveness_and_clock(
+        &self,
+        origin: &'static str,
+        writer_may_be_alive: &TestRunLiveness,
+        scan_clock: &dyn Fn() -> std::time::Instant,
+    ) -> bool {
+        self.refresh_test_runs_at_from(
+            &chrono::Utc::now,
+            origin,
+            writer_may_be_alive,
+            &|_, _| {},
+            scan_clock,
+        )
+    }
+
     fn refresh_test_runs_at_from(
         &self,
-        now: chrono::DateTime<chrono::Utc>,
+        wall_clock: &dyn Fn() -> chrono::DateTime<chrono::Utc>,
         origin: &'static str,
         writer_may_be_alive: &TestRunLiveness,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
         scan_clock: &dyn Fn() -> std::time::Instant,
     ) -> bool {
+        let now = wall_clock();
         let trace = self.test_run_phase_traces.begin(
             "rescan",
             None,
@@ -1291,29 +1328,39 @@ impl AppState {
         // Project roots and the previous parses, taken under the lock; all
         // disk reads happen without it. The parse cache is moved out, not
         // copied: rescans are serialized, so only this one uses it.
-        // The card map and the published detail versions are copied too: they
-        // decide the retention exemption and which failure excerpts to read
-        // before the lock.
+        // Card refs, cold-card exclusions, and published detail versions are
+        // captured later at the projection cut, and only on the non-fast path.
         let scan_started = scan_clock();
         let scan_system_now = std::time::SystemTime::now();
         points.mark("roots_requested");
+        let unknown_probe_budget = {
+            #[cfg(test)]
+            {
+                TEST_RUN_UNKNOWN_PROBE_BUDGET_OVERRIDE
+                    .with(std::cell::Cell::get)
+                    .unwrap_or(TEST_RUN_UNKNOWN_PROBE_BUDGET)
+            }
+            #[cfg(not(test))]
+            {
+                TEST_RUN_UNKNOWN_PROBE_BUDGET
+            }
+        };
         let (
             roots,
             mut previous,
-            card_refs,
-            _retained_runs,
-            published_versions,
             reevaluate_cards,
             mut compacted_cache,
-            excluded_compacted_ids,
-            live_observation_ids,
             mut compact_stamps,
             mut dir_cache,
-            pending_tracked_dirs,
+            mut incremental,
+            pending_tracked_entries,
+            unknown_probe_entries,
+            mut inconclusive_retries,
             dirty_probe_dirs,
             session_workdirs,
             last_full_dir_scan,
             last_compacted_audit,
+            last_scan_pending_card_work,
         ) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             points.mark("roots_acquired");
@@ -1323,58 +1370,6 @@ impl AppState {
                 .filter(|project| project.remote_id == LOCAL_REMOTE_ID)
                 .map(|project| (project.id.clone(), project.root_path.clone()))
                 .collect();
-            let published_versions: HashMap<String, Option<String>> = inner
-                .test_runs
-                .entries
-                .iter()
-                .map(|entry| {
-                    (
-                        entry.summary.run_id.clone(),
-                        entry.summary.detail_version.clone(),
-                    )
-                })
-                .collect();
-            // Only a card that can still take its terminal snapshot keeps its
-            // run indexed: one in its session's in-memory window. A card out
-            // of that window is not updated yet (tm-ncc6.13.4), so exempting
-            // its run would keep it past the retention cap for good.
-            // A run a pending wait names stays too, so the wait settles with
-            // its verdict, not as not indexed.
-            let retained_runs: HashSet<String> = inner
-                .test_run_cards
-                .iter()
-                .filter(|(_, card)| !card.terminal && test_run_card_is_resident(&inner, card))
-                .map(|(run_id, _)| run_id.clone())
-                .chain(
-                    inner
-                        .test_run_waits
-                        .iter()
-                        .flat_map(|wait| wait.run_ids.iter().cloned()),
-                )
-                .chain(inner.test_run_registrations.keys().cloned())
-                .chain(
-                    inner
-                        .sessions
-                        .iter()
-                        .flat_map(|record| &record.engram.carried_checks)
-                        .filter_map(|carried| carried.run_directory.as_ref())
-                        .filter_map(|directory| {
-                            directory
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .map(str::to_owned)
-                        }),
-                )
-                .collect();
-            let excluded_compacted_ids: HashSet<String> = inner
-                .test_runs
-                .entries
-                .iter()
-                .map(|entry| entry.summary.run_id.clone())
-                .chain(inner.test_run_registrations.keys().cloned())
-                .collect();
-            let live_observation_ids: HashSet<String> =
-                inner.test_run_observations.keys().cloned().collect();
             if !inner.test_runs.compacted_targets_cache.is_valid(&inner) {
                 let mut rebuilt = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
                 rebuilt.rebuild(&inner);
@@ -1385,8 +1380,15 @@ impl AppState {
                     .compacted_targets_cache
                     .compactions_durable_stamp = Some(inner.test_runs.compactions_durable.stamp());
             }
-            let compacted_cache = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
-            let pending_tracked_dirs = inner.test_runs.tracked_dirs.pending_dirs();
+            let mut compacted_cache = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
+            compacted_cache.refresh_uninstalled_if_needed(&inner);
+            let pending_tracked_entries = inner.test_runs.tracked_dirs.pending_entries();
+            let unknown_probe_entries = inner
+                .test_runs
+                .tracked_dirs
+                .next_unknown_probe_batch(unknown_probe_budget);
+            let inconclusive_retries =
+                std::mem::take(&mut inner.test_runs.tracked_dirs.inconclusive_admission_retries);
             // Seed bounded retry tracking once on the initial boot scan for any
             // registrations restored from persistence; steady-state ticks stay
             // event-driven via `note_registered_review_dir` with zero lock-held
@@ -1413,56 +1415,31 @@ impl AppState {
                 }
             }
             let dirty_probe_dirs = inner.test_runs.tracked_dirs.take_dirty_probe_dirs();
-            let session_workdirs: Vec<String> = inner
-                .sessions
-                .iter()
-                .filter(|record| {
-                    record.is_local_session()
-                        && (record.session.status == SessionStatus::Active
-                            || !record.engram.active_turn_checks.is_empty()
-                            || !record.engram.carried_checks.is_empty()
-                            || record.engram.observed_source_root().is_some())
-                })
-                .flat_map(|record| {
-                    let mut dirs = Vec::new();
-                    if !record.session.workdir.trim().is_empty() {
-                        dirs.push(record.session.workdir.clone());
-                    }
-                    if let Some(source) = record.engram.observed_source_root() {
-                        if !source.root.trim().is_empty() {
-                            dirs.push(source.root.clone());
-                        }
-                    }
-                    dirs
-                })
-                .collect();
+            let mut hot_session_cache =
+                std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+            hot_session_cache.refresh_if_needed(&inner, wall_clock());
+            let session_workdirs = hot_session_cache.workdirs.clone();
+            inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
             let last_full_dir_scan = inner.test_runs.last_full_dir_scan;
             let last_compacted_audit = inner.test_runs.last_compacted_audit;
+            let last_scan_pending_card_work = inner.test_runs.last_scan_pending_card_work;
             (
                 roots,
                 std::mem::take(&mut inner.test_runs.parsed),
-                inner.test_run_cards.clone(),
-                retained_runs,
-                published_versions,
                 inner.test_runs.cards_enabled && inner.test_runs.cards_reevaluate,
                 compacted_cache,
-                excluded_compacted_ids,
-                live_observation_ids,
                 std::mem::take(&mut inner.test_runs.compaction_stamps),
                 std::mem::take(&mut inner.test_runs.dir_cache),
-                pending_tracked_dirs,
+                std::mem::take(&mut inner.test_runs.incremental_scan),
+                pending_tracked_entries,
+                unknown_probe_entries,
+                inconclusive_retries,
                 dirty_probe_dirs,
                 session_workdirs,
                 last_full_dir_scan,
                 last_compacted_audit,
+                last_scan_pending_card_work,
             )
-        };
-        let is_compacted_installed = |target: &CompactedDirTarget| -> bool {
-            !excluded_compacted_ids.contains(&target.run_id)
-                && target
-                    .observation_ids
-                    .iter()
-                    .all(|id| !live_observation_ids.contains(id))
         };
         let forced_full_scan = matches!(origin, "direct" | "wait-forced" | "initial");
         let direct_directory_change = origin == "directory-change" && dirty_probe_dirs.is_empty();
@@ -1483,61 +1460,79 @@ impl AppState {
         } else {
             Some(0)
         };
+        let hot_window = {
+            #[cfg(test)]
+            {
+                TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE
+                    .with(std::cell::Cell::get)
+                    .unwrap_or(TEST_RUN_HOT_REVIEW_DIR_WINDOW)
+            }
+            #[cfg(not(test))]
+            {
+                TEST_RUN_HOT_REVIEW_DIR_WINDOW
+            }
+        };
+        let mut dirty_pending_run_dirs = Vec::<PathBuf>::new();
+        let mut dirty_reconcile_review_dirs = HashSet::<PathBuf>::new();
         // Always compute the hot review-dir set (even on forced scans) so
         // `TestRunTrackedDirs::hot_dirs` preserves active/recent/session
         // worktrees immediately after forced/initial scans as well.
         let hot_review_dirs = {
-            let hot_window = {
-                #[cfg(test)]
-                {
-                    TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE
-                        .with(std::cell::Cell::get)
-                        .unwrap_or(TEST_RUN_HOT_REVIEW_DIR_WINDOW)
-                }
-                #[cfg(not(test))]
-                {
-                    TEST_RUN_HOT_REVIEW_DIR_WINDOW
-                }
-            };
             let mut hot = HashSet::<PathBuf>::new();
-            for (run_dir, disk) in &previous {
-                let clean_terminal = disk.read_failures == 0
-                    && disk.locator_identity.is_some()
-                    && disk
-                        .results
-                        .as_ref()
-                        .and_then(|results| results.terminal_state)
-                        .is_some();
-                if !clean_terminal {
+            if incremental.valid {
+                for run_dir in &incremental.active_dirs {
                     if let Some(parent) = run_dir.parent() {
                         hot.insert(parent.to_path_buf());
                     }
                 }
+            } else {
+                for (run_dir, disk) in &previous {
+                    if disk.needs_hot_tracking() {
+                        if let Some(parent) = run_dir.parent() {
+                            hot.insert(parent.to_path_buf());
+                        }
+                    }
+                }
             }
-            for dir in &pending_tracked_dirs {
-                if let Some(parent) = dir.parent() {
+            // Only pending run directories whose run genuinely needs hot
+            // tracking heat their parent `review-runs` directory; settled
+            // confirmed-Unknown runs stay tracked by their own run directory
+            // without heating closed parent worktrees.
+            for (dir, _) in &pending_tracked_entries {
+                if previous
+                    .get(dir)
+                    .is_none_or(|disk| disk.needs_hot_tracking())
+                    && let Some(parent) = dir.parent()
+                {
                     hot.insert(parent.to_path_buf());
                 }
             }
             for dir in &dirty_probe_dirs {
-                if dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("test-"))
-                {
-                    if let Some(parent) = dir.parent() {
+                if dir.file_name().is_some_and(test_run_has_dir_prefix) {
+                    dirty_pending_run_dirs.push(dir.clone());
+                    if previous
+                        .get(dir)
+                        .is_none_or(|disk| disk.needs_hot_tracking())
+                        && let Some(parent) = dir.parent()
+                    {
                         hot.insert(parent.to_path_buf());
                     }
                 } else {
+                    dirty_reconcile_review_dirs.insert(dir.clone());
                     if let Some(cached) = dir_cache.review_dirs.get_mut(dir) {
                         cached.settled_when_enumerated = false;
                         cached.compacted_only_at_gen = None;
                     }
                     if let Some(worktrees_dir) = dir.parent().and_then(|admin| admin.parent()) {
-                        let missing_from_cache = dir_cache
-                            .worktrees
-                            .get(worktrees_dir)
-                            .is_none_or(|cached| cached.entries.binary_search(dir).is_err());
+                        let missing_from_cache =
+                            dir_cache.worktree_sets.get(worktrees_dir).map_or_else(
+                                || {
+                                    dir_cache.worktrees.get(worktrees_dir).is_none_or(|cached| {
+                                        cached.entries.binary_search(dir).is_err()
+                                    })
+                                },
+                                |set| !set.contains(dir),
+                            );
                         if missing_from_cache {
                             dir_cache.failed_worktrees_stamps.remove(worktrees_dir);
                             if let Some(cached_worktrees) =
@@ -1573,6 +1568,8 @@ impl AppState {
                     continue;
                 }
                 let dot_git = FsPath::new(workdir).join(".git");
+                #[cfg(test)]
+                TEST_RUN_WORKDIR_DOT_GIT_STATS.with(|count| count.set(count.get() + 1));
                 let dot_git_stamp = fs::metadata(&dot_git)
                     .ok()
                     .filter(|meta| meta.is_file())
@@ -1617,43 +1614,23 @@ impl AppState {
             dir_cache
                 .workdir_review_dirs
                 .retain(|workdir, _| seen_workdirs.contains(workdir));
-            if !hot_window.is_zero() {
-                for (review_dir, cached) in &dir_cache.review_dirs {
-                    if cached.stamp.is_some_and(|modified| {
-                        scan_system_now
-                            .duration_since(modified)
-                            .is_ok_and(|age| age < hot_window)
-                    }) {
+            if hot_window.is_zero() {
+                dir_cache.recent_review_dirs.clear();
+            } else {
+                dir_cache.recent_review_dirs.retain(|review_dir, modified| {
+                    let keep = scan_system_now
+                        .duration_since(*modified)
+                        .is_ok_and(|age| age < hot_window);
+                    if keep {
                         hot.insert(review_dir.clone());
                     }
-                }
+                    keep
+                });
             }
             hot
         };
-        // Identify any review-runs directory containing a compacted run that is
-        // currently uninstalled (present in `entries`, `test_run_registrations`,
-        // or `test_run_observations`) so `compacted_only_at_gen` never hides it.
-        let mut uninstalled_compacted_dirs = HashSet::<PathBuf>::new();
-        for run_id in &excluded_compacted_ids {
-            if let Some(dir_key) = compacted_cache.dir_key_by_run_id.get(run_id) {
-                if let Some(target) = compacted_cache.targets.get(dir_key) {
-                    if let Some(parent) = FsPath::new(&target.run_dir).parent() {
-                        uninstalled_compacted_dirs.insert(normalize_user_facing_path(parent));
-                    }
-                }
-            }
-        }
-        for obs_id in &live_observation_ids {
-            if let Some(dir_keys) = compacted_cache.by_observation_id.get(obs_id) {
-                for dir_key in dir_keys {
-                    if let Some(target) = compacted_cache.targets.get(dir_key) {
-                        if let Some(parent) = FsPath::new(&target.run_dir).parent() {
-                            uninstalled_compacted_dirs.insert(normalize_user_facing_path(parent));
-                        }
-                    }
-                }
-            }
-        }
+        let uninstalled_compacted_dirs = compacted_cache.uninstalled_dirs.clone();
+        let compacted_changed_parents = std::mem::take(&mut compacted_cache.changed_parent_dirs);
         points.mark("roots_taken");
         work.roots = roots.len();
         trace.flush(&mut points, Some(&work));
@@ -1682,11 +1659,86 @@ impl AppState {
             }
             projects.push((id, test_run_path_key(&root), common_key));
         }
-        let mut scanned = Vec::new();
-        let mut parsed = HashMap::new();
-        let mut seen = HashSet::new();
+
+        let incremental_mode = !forced_full_scan
+            && !direct_directory_change
+            && incremental.valid
+            && incremental.projects_key == projects;
+        let mut scan_delta_changed = !incremental_mode;
+
+        let mut reconcile_review_dirs = dirty_reconcile_review_dirs;
+        let mut pending_promoted = HashSet::<PathBuf>::new();
+        let mut recoverable_unknown_remove = Vec::<PathBuf>::new();
+        let mut prior_scanned_by_dir = HashMap::<PathBuf, TestRunScanned>::new();
+        let mut prior_unsupported_dirs = HashSet::<PathBuf>::new();
+        if incremental_mode {
+            reconcile_review_dirs.extend(compacted_changed_parents.iter().cloned());
+            for dir in uninstalled_compacted_dirs
+                .symmetric_difference(&incremental.last_uninstalled_compacted_dirs)
+            {
+                reconcile_review_dirs.insert(dir.clone());
+            }
+            // If compacted membership changed, immediately prune any newly
+            // installed compacted runs from incremental state without scanning
+            // unaffected directories.
+            if incremental.compacted_membership_generation != compacted_cache.membership_generation
+                || !reconcile_review_dirs.is_empty()
+            {
+                let mut compacted_to_prune = Vec::new();
+                if !compacted_changed_parents.is_empty() {
+                    for parent in &compacted_changed_parents {
+                        if let Some(children) = incremental.dirs_by_parent.get(parent) {
+                            for run_dir in children {
+                                if let Some(entry) = incremental.entries_by_dir.get(run_dir) {
+                                    if compacted_cache
+                                        .targets
+                                        .get(entry.scanned.disk.run_dir_key())
+                                        .is_some_and(|target| compacted_cache.is_installed(target))
+                                    {
+                                        compacted_to_prune.push(run_dir.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if incremental.compacted_membership_generation
+                    != compacted_cache.membership_generation
+                {
+                    for (run_dir, entry) in &incremental.entries_by_dir {
+                        if compacted_cache
+                            .targets
+                            .get(entry.scanned.disk.run_dir_key())
+                            .is_some_and(|target| compacted_cache.is_installed(target))
+                        {
+                            compacted_to_prune.push(run_dir.clone());
+                        }
+                    }
+                }
+                for run_dir in compacted_to_prune {
+                    inconclusive_retries.remove(&run_dir);
+                    recoverable_unknown_remove.push(run_dir.clone());
+                    let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                    previous.remove(&run_dir);
+                    if winner_changed {
+                        scan_delta_changed = true;
+                    }
+                    if let Some(dir) = promoted {
+                        pending_promoted.insert(dir);
+                    }
+                }
+            }
+        } else {
+            prior_scanned_by_dir = std::mem::take(&mut incremental.entries_by_dir)
+                .into_iter()
+                .map(|(dir, entry)| (dir, entry.scanned))
+                .collect();
+            prior_unsupported_dirs = incremental.unsupported_dirs.keys().cloned().collect();
+            incremental.clear_entries();
+        }
+
         let mut repo_tracked_updates = Vec::<TestRunTrackedRepoUpdate>::new();
         let mut pending_tracked_updates = BTreeMap::<PathBuf, Option<std::time::SystemTime>>::new();
+        let mut recoverable_unknown_add = Vec::<(PathBuf, Option<std::time::SystemTime>)>::new();
         let mut audited_compacted_ids = HashSet::new();
         let mut changed_review_dir_keys = HashSet::new();
         let mut compacted_unavailable_updates = HashMap::<String, bool>::new();
@@ -1723,14 +1775,15 @@ impl AppState {
         };
         let mut remaining_cold_budget = cold_sweep_budget;
         let mut next_repo_cursor = repo_start;
-        // Phase 1: rotate cold-sweep budget allocation across repositories so
-        // every repository gets fair coverage without starving later repos.
+        let mut repo_cursor_advanced = false;
+        // Phase 1: rotate the cold-sweep budget across repositories so total
+        // work stays bounded across all repos combined.
         let mut repo_scans = Vec::<(usize, TestRunDirectoryScan)>::with_capacity(repo_count);
         for offset in 0..repo_count {
             let repo_idx = (repo_start + offset) % repo_count;
             let (_common_key, common_dir) = &common_dir_list[repo_idx];
             current_common_dirs.insert(common_dir.clone());
-            let dir_scan = test_runs_directories_cached(
+            let dir_scan = test_runs_directories_cached_incremental(
                 common_dir,
                 &mut dir_cache,
                 scan_system_now,
@@ -1741,11 +1794,15 @@ impl AppState {
                 bypass_periodic_cache,
                 compacted_only_gen,
                 &uninstalled_compacted_dirs,
+                incremental_mode,
+                &reconcile_review_dirs,
+                hot_window,
             );
             if let Some(remaining) = &mut remaining_cold_budget {
                 *remaining = remaining.saturating_sub(dir_scan.cold_dirs_probed);
-                if dir_scan.cold_dirs_probed > 0 {
+                if dir_scan.cold_dirs_probed > 0 && !repo_cursor_advanced {
                     next_repo_cursor = (repo_idx + 1) % repo_count;
+                    repo_cursor_advanced = true;
                 }
             }
             repo_scans.push((repo_idx, dir_scan));
@@ -1755,17 +1812,55 @@ impl AppState {
         } else {
             dir_cache.repo_sweep_cursor = next_repo_cursor;
         }
+
+        // Select a bounded rotating batch of settled uncompacted runs (and
+        // correctable `Unsupported` directories) on due periodic sweeps so
+        // in-place edits/deletions/repairs under unchanged parent mtimes are
+        // still caught without re-statting every terminal run.
+        let terminal_revalidation_budget = {
+            #[cfg(test)]
+            {
+                TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE
+                    .with(std::cell::Cell::get)
+                    .unwrap_or(TEST_RUN_TERMINAL_REVALIDATION_BATCH)
+            }
+            #[cfg(not(test))]
+            {
+                TEST_RUN_TERMINAL_REVALIDATION_BATCH
+            }
+        };
+        let revalidation_batch: HashSet<PathBuf> = if periodic_dir_sweep_due && !forced_full_scan {
+            incremental
+                .next_revalidation_batch(terminal_revalidation_budget)
+                .into_iter()
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let unsupported_revalidation_batch: Vec<PathBuf> =
+            if periodic_dir_sweep_due && !forced_full_scan {
+                incremental.next_unsupported_revalidation_batch(terminal_revalidation_budget)
+            } else {
+                Vec::new()
+            };
+
         // Phase 2: sort scans back into canonical `BTreeMap` repository order
-        // before processing runs so duplicate `run_id` resolution via `seen`
-        // stays deterministic across rotated sweeps.
+        // before processing runs so duplicate `run_id` resolution stays
+        // deterministic across rotated sweeps.
         repo_scans.sort_by_key(|(repo_idx, _)| *repo_idx);
+        let mut full_parsed = if incremental_mode {
+            HashMap::new()
+        } else {
+            HashMap::with_capacity(previous.len())
+        };
         for (repo_idx, dir_scan) in repo_scans {
             let (common_key, common_dir) = &common_dir_list[repo_idx];
+            let main_review_dir = common_dir.join("review-runs");
             repo_tracked_updates.push(TestRunTrackedRepoUpdate {
                 common_dir: common_dir.clone(),
                 full_scan: dir_scan.full_scan_performed,
                 tracked: dir_scan.tracked.into_iter().collect(),
-                removed: dir_scan.removed_review_dirs,
+                removed: dir_scan.removed_review_dirs.clone(),
                 hot_tracked: dir_scan.hot_tracked,
             });
             all_common_dirs_full_scanned &= dir_scan.full_scan_performed;
@@ -1773,22 +1868,402 @@ impl AppState {
                 failed_worktree_roots
                     .insert(dir_scan.worktrees_dir.clone(), dir_scan.worktrees_stamp);
             }
-            active_worktree_dirs.insert(dir_scan.worktrees_dir);
-            active_review_dirs.extend(dir_scan.active_review_dirs);
+            active_worktree_dirs.insert(dir_scan.worktrees_dir.clone());
+            active_review_dirs.extend(dir_scan.active_review_dirs.iter().cloned());
             visited_review_dirs_all.extend(dir_scan.visited_review_dirs.iter().cloned());
             failed_review_dirs_all.extend(dir_scan.failed_review_dirs.iter().cloned());
             for changed_dir in &dir_scan.changed_review_dirs {
                 changed_review_dir_keys
                     .insert(test_run_path_key(&test_run_display_path(changed_dir)));
             }
-            let mut non_compacted_parent_dirs = HashSet::<PathBuf>::new();
+
+            let mut promoted_to_evaluate = Vec::<PathBuf>::new();
+            let mut promoted_dirs = HashSet::<PathBuf>::new();
+            if incremental_mode {
+                let mut still_pending_promoted = HashSet::<PathBuf>::new();
+                for dir in pending_promoted.drain() {
+                    if incremental
+                        .entries_by_dir
+                        .get(&dir)
+                        .is_some_and(|entry| entry.common_key == *common_key)
+                    {
+                        promoted_dirs.insert(dir.clone());
+                        promoted_to_evaluate.push(dir);
+                    } else {
+                        still_pending_promoted.insert(dir);
+                    }
+                }
+                pending_promoted = still_pending_promoted;
+                if dir_scan.active_partial_scan {
+                    // Remove runs under deleted review-runs directories.
+                    for removed_dir in &dir_scan.removed_review_dirs {
+                        if let Some(children) =
+                            incremental.unsupported_by_parent.get(removed_dir).cloned()
+                        {
+                            for run_dir in children {
+                                incremental.remove_unsupported_dir(&run_dir);
+                            }
+                        }
+                        if let Some(children) = incremental.dirs_by_parent.get(removed_dir).cloned()
+                        {
+                            for run_dir in children {
+                                inconclusive_retries.remove(&run_dir);
+                                recoverable_unknown_remove.push(run_dir.clone());
+                                let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                                previous.remove(&run_dir);
+                                if winner_changed {
+                                    scan_delta_changed = true;
+                                }
+                                if let Some(dir) = promoted {
+                                    if incremental
+                                        .entries_by_dir
+                                        .get(&dir)
+                                        .is_some_and(|entry| entry.common_key == *common_key)
+                                    {
+                                        promoted_dirs.insert(dir.clone());
+                                        promoted_to_evaluate.push(dir);
+                                    } else {
+                                        pending_promoted.insert(dir);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Remove runs missing from re-enumerated directories.
+                    for (review_dir, fresh_runs) in &dir_scan.re_enumerated_review_dirs {
+                        let fresh_set: HashSet<&PathBuf> = fresh_runs.iter().collect();
+                        if let Some(existing_unsupported) =
+                            incremental.unsupported_by_parent.get(review_dir).cloned()
+                        {
+                            for run_dir in existing_unsupported {
+                                if !fresh_set.contains(&run_dir) {
+                                    incremental.remove_unsupported_dir(&run_dir);
+                                }
+                            }
+                        }
+                        if let Some(existing) = incremental.dirs_by_parent.get(review_dir).cloned()
+                        {
+                            for run_dir in existing {
+                                if !fresh_set.contains(&run_dir) {
+                                    inconclusive_retries.remove(&run_dir);
+                                    recoverable_unknown_remove.push(run_dir.clone());
+                                    let (winner_changed, promoted) =
+                                        incremental.remove_dir(&run_dir);
+                                    previous.remove(&run_dir);
+                                    if winner_changed {
+                                        scan_delta_changed = true;
+                                    }
+                                    if let Some(dir) = promoted {
+                                        if incremental
+                                            .entries_by_dir
+                                            .get(&dir)
+                                            .is_some_and(|entry| entry.common_key == *common_key)
+                                        {
+                                            promoted_dirs.insert(dir.clone());
+                                            promoted_to_evaluate.push(dir);
+                                        } else {
+                                            pending_promoted.insert(dir);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // This repo ran a full scan (e.g. `.git/worktrees` mtime changed).
+                    // Prune any previously tracked runs of this repo that are no longer
+                    // present (excluding directories whose `read_dir` failed).
+                    let fresh_set: HashSet<&PathBuf> = dir_scan.runs.iter().collect();
+                    let stale_unsupported: Vec<PathBuf> = incremental
+                        .unsupported_dirs
+                        .iter()
+                        .filter(|(run_dir, owner_common)| {
+                            *owner_common == common_key
+                                && !fresh_set.contains(run_dir)
+                                && run_dir.parent().is_none_or(|parent| {
+                                    !dir_scan.failed_review_dirs.contains(parent)
+                                })
+                        })
+                        .map(|(run_dir, _)| run_dir.clone())
+                        .collect();
+                    for run_dir in stale_unsupported {
+                        incremental.remove_unsupported_dir(&run_dir);
+                    }
+                    let stale: Vec<PathBuf> = incremental
+                        .entries_by_dir
+                        .iter()
+                        .filter(|(run_dir, entry)| {
+                            entry.common_key == *common_key
+                                && !fresh_set.contains(run_dir)
+                                && run_dir.parent().is_none_or(|parent| {
+                                    !dir_scan.failed_review_dirs.contains(parent)
+                                })
+                        })
+                        .map(|(run_dir, _)| run_dir.clone())
+                        .collect();
+                    for run_dir in stale {
+                        inconclusive_retries.remove(&run_dir);
+                        recoverable_unknown_remove.push(run_dir.clone());
+                        let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                        previous.remove(&run_dir);
+                        if winner_changed {
+                            scan_delta_changed = true;
+                        }
+                        if let Some(dir) = promoted {
+                            if incremental
+                                .entries_by_dir
+                                .get(&dir)
+                                .is_some_and(|entry| entry.common_key == *common_key)
+                            {
+                                promoted_dirs.insert(dir.clone());
+                                promoted_to_evaluate.push(dir);
+                            } else {
+                                pending_promoted.insert(dir);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let mut candidate_set = HashSet::<PathBuf>::new();
+            let mut admitted_run_dirs = HashSet::<PathBuf>::new();
+            let freshly_enumerated_runs = dir_scan.freshly_enumerated_runs;
+            let mut candidates = Vec::<PathBuf>::new();
             for run_dir in dir_scan.runs {
-                let run_dir_key = test_run_path_key(&test_run_display_path(&run_dir));
+                if candidate_set.insert(run_dir.clone()) {
+                    candidates.push(run_dir);
+                }
+            }
+            if incremental_mode {
+                let repo_owns_parent = |parent: &FsPath| -> bool {
+                    parent == main_review_dir
+                        || dir_cache
+                            .worktree_sets
+                            .get(&dir_scan.worktrees_dir)
+                            .is_some_and(|set| set.contains(parent))
+                };
+                for run_dir in &incremental.active_dirs {
+                    if incremental
+                        .entries_by_dir
+                        .get(run_dir)
+                        .is_some_and(|entry| entry.common_key == *common_key)
+                        && candidate_set.insert(run_dir.clone())
+                    {
+                        candidates.push(run_dir.clone());
+                    }
+                }
+                enum TrackedRunProbeKind {
+                    Pending,
+                    UnknownProbe,
+                    DirtyPending,
+                }
+                let dirty_pending_set: HashSet<&PathBuf> = dirty_pending_run_dirs.iter().collect();
+                let mut handled_tracked_dirs = HashSet::<PathBuf>::new();
+                let mut handled_inconclusive_dirs = HashSet::<PathBuf>::new();
+                let mut admit_tracked_run_dir =
+                    |run_dir: &PathBuf,
+                     recorded_stamp: Option<std::time::SystemTime>,
+                     kind: TrackedRunProbeKind| {
+                        if candidate_set.contains(run_dir)
+                            || handled_tracked_dirs.contains(run_dir)
+                            || !run_dir.parent().is_some_and(repo_owns_parent)
+                        {
+                            return;
+                        }
+                        handled_tracked_dirs.insert(run_dir.clone());
+                        let is_unknown_entry = match kind {
+                            TrackedRunProbeKind::Pending => false,
+                            TrackedRunProbeKind::UnknownProbe => true,
+                            TrackedRunProbeKind::DirtyPending => previous
+                                .get(run_dir)
+                                .is_some_and(|disk| !disk.needs_hot_tracking()),
+                        };
+                        // Enforce no-follow directory admission BEFORE calling
+                        // metadata-following stamp helpers on the run directory
+                        // or its `results.json`.
+                        match test_run_check_dir_admission(run_dir) {
+                            TestRunDirAdmission::Admitted => {
+                                inconclusive_retries.remove(run_dir);
+                                // Settled confirmed-Unknown runs are probed in bounded
+                                // slices (`TEST_RUN_UNKNOWN_PROBE_BUDGET`): skip full
+                                // evaluation and PID probes while both stamps are unchanged.
+                                if matches!(kind, TrackedRunProbeKind::UnknownProbe)
+                                    && !dirty_pending_set.contains(run_dir)
+                                    && let Some(disk) = previous.get(run_dir)
+                                    && !disk.needs_hot_tracking()
+                                {
+                                    let current_dir_stamp = test_run_dir_stamp(run_dir);
+                                    let current_results_stamp =
+                                        test_run_file_stamp(&run_dir.join("results.json"));
+                                    if current_dir_stamp.is_some()
+                                        && current_dir_stamp == recorded_stamp
+                                        && current_results_stamp == disk.results_stamp
+                                    {
+                                        return;
+                                    }
+                                }
+                                admitted_run_dirs.insert(run_dir.clone());
+                                if candidate_set.insert(run_dir.clone()) {
+                                    candidates.push(run_dir.clone());
+                                }
+                            }
+                            TestRunDirAdmission::Rejected => {
+                                inconclusive_retries.remove(run_dir);
+                                recoverable_unknown_remove.push(run_dir.clone());
+                                incremental.remove_unsupported_dir(run_dir);
+                                let (winner_changed, promoted) = incremental.remove_dir(run_dir);
+                                previous.remove(run_dir);
+                                if winner_changed {
+                                    scan_delta_changed = true;
+                                }
+                                if let Some(dir) = promoted {
+                                    if incremental
+                                        .entries_by_dir
+                                        .get(&dir)
+                                        .is_some_and(|entry| entry.common_key == *common_key)
+                                    {
+                                        promoted_dirs.insert(dir.clone());
+                                        promoted_to_evaluate.push(dir);
+                                    } else {
+                                        pending_promoted.insert(dir);
+                                    }
+                                }
+                            }
+                            TestRunDirAdmission::Inconclusive => {
+                                handled_inconclusive_dirs.insert(run_dir.clone());
+                                let retries =
+                                    inconclusive_retries.entry(run_dir.clone()).or_insert(0);
+                                *retries = retries.saturating_add(1);
+                                if *retries <= TEST_RUN_REGISTERED_DIR_RETRY_LIMIT {
+                                    if !is_unknown_entry {
+                                        pending_tracked_updates
+                                            .insert(run_dir.clone(), recorded_stamp);
+                                    }
+                                    if let Some(parent) = run_dir.parent() {
+                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
+                                        {
+                                            cached.settled_when_enumerated = false;
+                                        }
+                                    }
+                                } else {
+                                    // Exhausted retries: evict live state so a
+                                    // persistent error cannot pin Running forever,
+                                    // but park the path in bounded periodic
+                                    // revalidation so restoring access surfaces
+                                    // terminal artifacts without a forced scan.
+                                    inconclusive_retries.remove(run_dir);
+                                    recoverable_unknown_remove.push(run_dir.clone());
+                                    let (winner_changed, promoted) =
+                                        incremental.remove_dir(run_dir);
+                                    previous.remove(run_dir);
+                                    incremental
+                                        .note_unsupported_dir(common_key.clone(), run_dir.clone());
+                                    if winner_changed {
+                                        scan_delta_changed = true;
+                                    }
+                                    if let Some(dir) = promoted {
+                                        if incremental
+                                            .entries_by_dir
+                                            .get(&dir)
+                                            .is_some_and(|entry| entry.common_key == *common_key)
+                                        {
+                                            promoted_dirs.insert(dir.clone());
+                                            promoted_to_evaluate.push(dir);
+                                        } else {
+                                            pending_promoted.insert(dir);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                for (run_dir, recorded_stamp) in &pending_tracked_entries {
+                    admit_tracked_run_dir(run_dir, *recorded_stamp, TrackedRunProbeKind::Pending);
+                }
+                for (run_dir, recorded_stamp) in &unknown_probe_entries {
+                    admit_tracked_run_dir(
+                        run_dir,
+                        *recorded_stamp,
+                        TrackedRunProbeKind::UnknownProbe,
+                    );
+                }
+                for run_dir in &dirty_pending_run_dirs {
+                    admit_tracked_run_dir(run_dir, None, TrackedRunProbeKind::DirtyPending);
+                }
+                for run_dir in &revalidation_batch {
+                    if !handled_inconclusive_dirs.contains(run_dir)
+                        && incremental
+                            .entries_by_dir
+                            .get(run_dir)
+                            .is_some_and(|entry| entry.common_key == *common_key)
+                        && candidate_set.insert(run_dir.clone())
+                    {
+                        candidates.push(run_dir.clone());
+                    }
+                }
+                for run_dir in &unsupported_revalidation_batch {
+                    if incremental
+                        .unsupported_dirs
+                        .get(run_dir)
+                        .is_some_and(|owner_common| owner_common == common_key)
+                        && candidate_set.insert(run_dir.clone())
+                    {
+                        candidates.push(run_dir.clone());
+                    }
+                }
+                for run_dir in promoted_to_evaluate {
+                    if incremental
+                        .entries_by_dir
+                        .get(&run_dir)
+                        .is_some_and(|entry| entry.common_key == *common_key)
+                        && candidate_set.insert(run_dir.clone())
+                    {
+                        candidates.push(run_dir);
+                    }
+                }
+                candidates.sort();
+            }
+
+            let mut non_compacted_parent_dirs = HashSet::<PathBuf>::new();
+            let mut processed_dirs = HashSet::<PathBuf>::new();
+            let mut candidate_queue = std::collections::VecDeque::from(candidates);
+            while let Some(run_dir) = candidate_queue.pop_front() {
+                processed_dirs.insert(run_dir.clone());
+                let earlier = previous.remove(&run_dir);
+                let run_dir_key = earlier
+                    .as_ref()
+                    .map(|disk| disk.run_dir_key().to_owned())
+                    .unwrap_or_else(|| test_run_path_key(&test_run_display_path(&run_dir)));
                 if let Some(compacted) = compacted_cache
                     .targets
                     .get(&run_dir_key)
-                    .filter(|target| is_compacted_installed(target))
+                    .filter(|target| compacted_cache.is_installed(target))
                 {
+                    inconclusive_retries.remove(&run_dir);
+                    recoverable_unknown_remove.push(run_dir.clone());
+                    if incremental_mode {
+                        incremental.remove_unsupported_dir(&run_dir);
+                        let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                        if winner_changed {
+                            scan_delta_changed = true;
+                        }
+                        if let Some(dir) = promoted {
+                            if incremental
+                                .entries_by_dir
+                                .get(&dir)
+                                .is_some_and(|entry| entry.common_key == *common_key)
+                            {
+                                let newly_promoted = promoted_dirs.insert(dir.clone());
+                                if candidate_set.insert(dir.clone())
+                                    || (newly_promoted && processed_dirs.contains(&dir))
+                                {
+                                    candidate_queue.push_back(dir);
+                                }
+                            } else {
+                                pending_promoted.insert(dir);
+                            }
+                        }
+                    }
                     let in_changed_dir = compacted
                         .parent_dir_key
                         .as_ref()
@@ -1841,36 +2316,198 @@ impl AppState {
                 if let Some(parent) = run_dir.parent() {
                     non_compacted_parent_dirs.insert(parent.to_path_buf());
                 }
-                let earlier = previous.remove(&run_dir);
                 let parent_changed = run_dir
                     .parent()
                     .is_some_and(|parent| dir_scan.changed_review_dirs.contains(parent));
-                let parent_visited_for_revalidation = periodic_dir_sweep_due
-                    && run_dir
-                        .parent()
-                        .is_some_and(|parent| dir_scan.visited_review_dirs.contains(parent));
+                let in_revalidation_batch = revalidation_batch.contains(&run_dir);
+                let promoted_for_revalidation = promoted_dirs.contains(&run_dir);
                 let fast_terminal_reuse = dir_scan.active_partial_scan
                     && !parent_changed
-                    && !parent_visited_for_revalidation
-                    && earlier.as_ref().is_some_and(|disk| {
-                        disk.read_failures == 0
-                            && disk.locator_identity.is_some()
-                            && disk
-                                .results
-                                .as_ref()
-                                .and_then(|results| results.terminal_state)
-                                .is_some()
-                    });
-                let (dir_stamp, disk) = if fast_terminal_reuse {
-                    (None, earlier.expect("fast_terminal_reuse verified Some"))
+                    && !in_revalidation_batch
+                    && !promoted_for_revalidation
+                    && earlier
+                        .as_ref()
+                        .is_some_and(|disk| disk.is_clean_terminal());
+                let (dir_stamp, disk, disk_reused_unchanged) = if fast_terminal_reuse {
+                    (
+                        None,
+                        earlier.expect("fast_terminal_reuse verified Some"),
+                        true,
+                    )
                 } else {
-                    // A run directory still waiting for a file is stamped before
-                    // its files are read: the launcher creates the directory, then
-                    // renames `request.json` and then `results.json` into it, so a
-                    // file arriving after this rescan's read changes the stamp.
+                    if !freshly_enumerated_runs.contains(&run_dir)
+                        && !admitted_run_dirs.contains(&run_dir)
+                    {
+                        match test_run_check_dir_admission(&run_dir) {
+                            TestRunDirAdmission::Admitted => {
+                                inconclusive_retries.remove(&run_dir);
+                            }
+                            TestRunDirAdmission::Rejected => {
+                                inconclusive_retries.remove(&run_dir);
+                                recoverable_unknown_remove.push(run_dir.clone());
+                                if in_revalidation_batch
+                                    || promoted_for_revalidation
+                                    || incremental.unsupported_dirs.contains_key(&run_dir)
+                                {
+                                    if let Some(parent) = run_dir.parent() {
+                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
+                                        {
+                                            cached.settled_when_enumerated = false;
+                                        }
+                                    }
+                                }
+                                incremental.remove_unsupported_dir(&run_dir);
+                                let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                                if winner_changed {
+                                    scan_delta_changed = true;
+                                }
+                                if let Some(dir) = promoted {
+                                    if incremental
+                                        .entries_by_dir
+                                        .get(&dir)
+                                        .is_some_and(|entry| entry.common_key == *common_key)
+                                    {
+                                        let newly_promoted = promoted_dirs.insert(dir.clone());
+                                        if candidate_set.insert(dir.clone())
+                                            || (newly_promoted && processed_dirs.contains(&dir))
+                                        {
+                                            candidate_queue.push_back(dir);
+                                        }
+                                    } else {
+                                        pending_promoted.insert(dir);
+                                    }
+                                }
+                                continue;
+                            }
+                            TestRunDirAdmission::Inconclusive => {
+                                // Already parked in bounded periodic revalidation
+                                // after retry exhaustion: keep parked without
+                                // re-heating the parent or re-entering `pending`.
+                                if earlier.is_none()
+                                    && (incremental.unsupported_dirs.contains_key(&run_dir)
+                                        || prior_unsupported_dirs.contains(&run_dir))
+                                {
+                                    incremental
+                                        .note_unsupported_dir(common_key.clone(), run_dir.clone());
+                                    continue;
+                                }
+                                // Transient metadata error (e.g. `PermissionDenied`):
+                                // preserve cached parse and indexed entry up to a
+                                // bounded retry limit so transient faults recover
+                                // while permanent EACCES does not pin Running forever.
+                                let retries =
+                                    inconclusive_retries.entry(run_dir.clone()).or_insert(0);
+                                *retries = retries.saturating_add(1);
+                                if *retries <= TEST_RUN_REGISTERED_DIR_RETRY_LIMIT {
+                                    let keep_in_pending = earlier
+                                        .as_ref()
+                                        .is_none_or(|disk| disk.needs_hot_tracking());
+                                    if let Some(disk) = earlier {
+                                        if incremental_mode {
+                                            previous.insert(run_dir.clone(), disk);
+                                        } else {
+                                            // Carry forward the cached scanned verdict
+                                            // verbatim across bounded full-mode grace
+                                            // instead of recomputing `state_at` against
+                                            // stale bytes, while refreshing project
+                                            // attribution from the current project roots.
+                                            let settled = !disk.needs_hot_tracking();
+                                            let project_id = test_run_project_id(
+                                                disk.worktree_key(),
+                                                &projects,
+                                                common_key,
+                                            );
+                                            let entry_scanned = if let Some(mut cached) =
+                                                prior_scanned_by_dir.remove(&run_dir)
+                                            {
+                                                cached.project_id = project_id;
+                                                cached
+                                            } else {
+                                                let state = if settled
+                                                    && disk.confirmed_unknown.is_some()
+                                                {
+                                                    TestRunState::Unknown
+                                                } else {
+                                                    disk.state_at(writer_may_be_alive, now)
+                                                };
+                                                TestRunScanned {
+                                                    unknown_reason: test_run_unknown_reason(
+                                                        &disk, state, false, now,
+                                                    ),
+                                                    disk: disk.clone(),
+                                                    state,
+                                                    project_id,
+                                                }
+                                            };
+                                            if entry_scanned.state == TestRunState::Unknown
+                                                && settled
+                                            {
+                                                recoverable_unknown_add
+                                                    .push((run_dir.clone(), None));
+                                            }
+                                            full_parsed.insert(run_dir.clone(), disk);
+                                            incremental.upsert_dir(
+                                                common_key.clone(),
+                                                run_dir.clone(),
+                                                entry_scanned,
+                                                settled,
+                                            );
+                                        }
+                                    }
+                                    if keep_in_pending {
+                                        pending_tracked_updates.insert(run_dir.clone(), None);
+                                    }
+                                    if let Some(parent) = run_dir.parent() {
+                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
+                                        {
+                                            cached.settled_when_enumerated = false;
+                                        }
+                                    }
+                                } else {
+                                    // Exhausted retries: stop pinning live state, but
+                                    // keep the path in bounded periodic revalidation
+                                    // so restoring access surfaces terminal artifacts
+                                    // without requiring a forced scan.
+                                    inconclusive_retries.remove(&run_dir);
+                                    recoverable_unknown_remove.push(run_dir.clone());
+                                    let (winner_changed, promoted) =
+                                        incremental.remove_dir(&run_dir);
+                                    incremental
+                                        .note_unsupported_dir(common_key.clone(), run_dir.clone());
+                                    if winner_changed {
+                                        scan_delta_changed = true;
+                                    }
+                                    if let Some(dir) = promoted {
+                                        if incremental
+                                            .entries_by_dir
+                                            .get(&dir)
+                                            .is_some_and(|entry| entry.common_key == *common_key)
+                                        {
+                                            let newly_promoted = promoted_dirs.insert(dir.clone());
+                                            if candidate_set.insert(dir.clone())
+                                                || (newly_promoted && processed_dirs.contains(&dir))
+                                            {
+                                                candidate_queue.push_back(dir);
+                                            }
+                                        } else {
+                                            pending_promoted.insert(dir);
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    } else {
+                        inconclusive_retries.remove(&run_dir);
+                    }
+                    // A run directory still waiting for a file or still
+                    // non-terminal (including recoverable `Unknown` runs) is
+                    // stamped before its files are read: the launcher creates
+                    // the directory, renames `request.json` and `results.json`,
+                    // and `recover` rewrites terminal `results.json` inside it.
                     let dir_stamp = earlier
                         .as_ref()
-                        .is_none_or(|disk| disk.results.is_none() || disk.read_failures > 0)
+                        .is_none_or(|disk| !disk.is_clean_terminal())
                         .then(|| test_run_dir_stamp(&run_dir));
                     let request_stamp = test_run_file_stamp(&run_dir.join("request.json"));
                     let results_stamp = test_run_file_stamp(&run_dir.join("results.json"));
@@ -1882,43 +2519,110 @@ impl AppState {
                     // every pass would defeat the history projection cache and
                     // republish all state. It stays unknown (results unreadable),
                     // and any stamp change reads it again.
-                    let disk = match earlier {
+                    let (disk, reused) = match earlier {
                         Some(disk)
                             if (disk.read_failures == 0 || disk.results_malformed)
                                 && disk.locator_identity.is_some()
                                 && disk.request_stamp == request_stamp
                                 && disk.results_stamp == results_stamp =>
                         {
-                            disk
+                            (disk, true)
                         }
                         earlier => match TestRunDisk::read_classified(&run_dir, earlier.as_deref())
                         {
-                            TestRunRead::Run(disk) => Arc::new(disk),
+                            TestRunRead::Run(disk) => (Arc::new(disk), false),
                             TestRunRead::Pending => {
+                                recoverable_unknown_remove.push(run_dir.clone());
+                                incremental.remove_unsupported_dir(&run_dir);
                                 if let Some(stamp) = dir_stamp {
                                     pending_tracked_updates.insert(run_dir.clone(), stamp);
+                                } else if in_revalidation_batch
+                                    || promoted_for_revalidation
+                                    || !run_dir.exists()
+                                {
+                                    // A vanished run directory discovered under an
+                                    // unchanged parent mtime invalidates its parent's
+                                    // settled listing so the next scan prunes it.
+                                    if let Some(parent) = run_dir.parent() {
+                                        if let Some(cached) = dir_cache.review_dirs.get_mut(parent)
+                                        {
+                                            cached.settled_when_enumerated = false;
+                                        }
+                                    }
+                                }
+                                let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                                if winner_changed {
+                                    scan_delta_changed = true;
+                                }
+                                if let Some(dir) = promoted {
+                                    if incremental
+                                        .entries_by_dir
+                                        .get(&dir)
+                                        .is_some_and(|entry| entry.common_key == *common_key)
+                                    {
+                                        let newly_promoted = promoted_dirs.insert(dir.clone());
+                                        if candidate_set.insert(dir.clone())
+                                            || (newly_promoted && processed_dirs.contains(&dir))
+                                        {
+                                            candidate_queue.push_back(dir);
+                                        }
+                                    } else {
+                                        pending_promoted.insert(dir);
+                                    }
                                 }
                                 continue;
                             }
-                            TestRunRead::Unsupported => continue,
+                            TestRunRead::Unsupported => {
+                                recoverable_unknown_remove.push(run_dir.clone());
+                                let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                                incremental.note_unsupported_dir(common_key.clone(), run_dir);
+                                if winner_changed {
+                                    scan_delta_changed = true;
+                                }
+                                if let Some(dir) = promoted {
+                                    if incremental
+                                        .entries_by_dir
+                                        .get(&dir)
+                                        .is_some_and(|entry| entry.common_key == *common_key)
+                                    {
+                                        let newly_promoted = promoted_dirs.insert(dir.clone());
+                                        if candidate_set.insert(dir.clone())
+                                            || (newly_promoted && processed_dirs.contains(&dir))
+                                        {
+                                            candidate_queue.push_back(dir);
+                                        }
+                                    } else {
+                                        pending_promoted.insert(dir);
+                                    }
+                                }
+                                continue;
+                            }
                         },
                     };
-                    (dir_stamp, disk)
+                    (dir_stamp, disk, reused)
                 };
-                parsed.insert(run_dir.clone(), disk.clone());
-                // Run ids are random, so a repeat means a copied directory. The
-                // first in sorted order wins on every scan; nothing is logged,
-                // since the rescan would repeat the line every few seconds.
-                if !seen.insert(disk.run_id.clone()) {
-                    continue;
-                }
+                #[cfg(test)]
+                TEST_RUN_SCANNED_EVALUATIONS.with(|count| count.set(count.get() + 1));
                 let mut disk = disk;
-                let mut state = disk.state_at(writer_may_be_alive, now);
+                // An unchanged confirmed-Unknown run with no heartbeat skips
+                // OS PID liveness probes on ordinary incremental/directory-change
+                // scans, while explicit forced refreshes and bounded rotating
+                // periodic revalidation still re-check liveness so a corrected
+                // wall-clock / restored liveness observation can clear ProcessGone.
+                let mut state = if disk_reused_unchanged
+                    && !forced_full_scan
+                    && !in_revalidation_batch
+                    && !disk.needs_hot_tracking()
+                    && disk.confirmed_unknown.is_some()
+                {
+                    TestRunState::Unknown
+                } else {
+                    disk.state_at(writer_may_be_alive, now)
+                };
                 // An earlier disappearance confirmation cannot settle a
                 // later observation after renewed heartbeat/PID liveness.
                 if state == TestRunState::Running && disk.confirmed_unknown.is_some() {
                     Arc::make_mut(&mut disk).confirmed_unknown = None;
-                    parsed.insert(run_dir.clone(), disk.clone());
                 }
                 let mut read_after_check_failed = false;
                 // Unknown from results read before the check that found the
@@ -1944,18 +2648,29 @@ impl AppState {
                     state = fresh.state_at(writer_may_be_alive, now);
                     fresh.confirmed_unknown = (state == TestRunState::Unknown).then_some(checked);
                     disk = Arc::new(fresh);
-                    parsed.insert(run_dir.clone(), disk.clone());
                 }
-                // Indexed before its results were written: tracked until they
-                // read, so they are seen within a tick, not at the backstop.
+                if incremental_mode {
+                    previous.insert(run_dir.clone(), disk.clone());
+                } else {
+                    full_parsed.insert(run_dir.clone(), disk.clone());
+                }
+                // Incomplete runs stay in `pending`; settled confirmed-Unknown
+                // runs go into the bounded rotating `recoverable_unknown` slice
+                // so abandoned history stays O(1) per tick while CLI `recover`
+                // is still discovered promptly without heating closed worktrees.
                 if disk.results.is_none() {
                     if let Some(stamp) = dir_stamp {
                         pending_tracked_updates.insert(run_dir.clone(), stamp);
                     }
+                    recoverable_unknown_remove.push(run_dir.clone());
+                } else if state == TestRunState::Unknown && !disk.needs_hot_tracking() {
+                    recoverable_unknown_add.push((run_dir.clone(), dir_stamp.flatten()));
+                } else {
+                    recoverable_unknown_remove.push(run_dir.clone());
                 }
-                let project_id =
-                    test_run_project_id(&test_run_path_key(&disk.worktree), &projects, common_key);
-                scanned.push(TestRunScanned {
+                let project_id = test_run_project_id(disk.worktree_key(), &projects, common_key);
+                let settled = !disk.needs_hot_tracking();
+                let entry_scanned = TestRunScanned {
                     unknown_reason: test_run_unknown_reason(
                         &disk,
                         state,
@@ -1965,79 +2680,90 @@ impl AppState {
                     disk,
                     state,
                     project_id,
-                });
+                };
+                incremental.remove_unsupported_dir(&run_dir);
+                let (winner_changed, promoted) =
+                    incremental.upsert_dir(common_key.clone(), run_dir, entry_scanned, settled);
+                if winner_changed {
+                    scan_delta_changed = true;
+                }
+                if let Some(dir) = promoted {
+                    if incremental
+                        .entries_by_dir
+                        .get(&dir)
+                        .is_some_and(|entry| entry.common_key == *common_key)
+                    {
+                        let newly_promoted = promoted_dirs.insert(dir.clone());
+                        if candidate_set.insert(dir.clone())
+                            || (newly_promoted && processed_dirs.contains(&dir))
+                        {
+                            candidate_queue.push_back(dir);
+                        }
+                    } else {
+                        pending_promoted.insert(dir);
+                    }
+                }
             }
             for review_dir in &dir_scan.visited_review_dirs {
+                let has_non_compacted = non_compacted_parent_dirs.contains(review_dir)
+                    || incremental
+                        .dirs_by_parent
+                        .get(review_dir)
+                        .is_some_and(|children| !children.is_empty())
+                    || incremental
+                        .unsupported_by_parent
+                        .get(review_dir)
+                        .is_some_and(|children| !children.is_empty());
                 if let Some(cached) = dir_cache.review_dirs.get_mut(review_dir) {
                     if cached.settled_when_enumerated
                         && !cached.entries.is_empty()
-                        && !non_compacted_parent_dirs.contains(review_dir)
+                        && !has_non_compacted
                         && !uninstalled_compacted_dirs.contains(review_dir)
                         && compacted_cache.membership_generation > 0
                     {
-                        cached.compacted_only_at_gen = Some(compacted_cache.membership_generation);
-                    } else if non_compacted_parent_dirs.contains(review_dir)
-                        || uninstalled_compacted_dirs.contains(review_dir)
-                    {
+                        if cached.compacted_only_at_gen
+                            != Some(compacted_cache.membership_generation)
+                            && cached.entries.iter().all(|run_dir| {
+                                let key = test_run_path_key(&test_run_display_path(run_dir));
+                                compacted_cache
+                                    .targets
+                                    .get(&key)
+                                    .is_some_and(|target| compacted_cache.is_installed(target))
+                            })
+                        {
+                            cached.compacted_only_at_gen =
+                                Some(compacted_cache.membership_generation);
+                        }
+                    } else if has_non_compacted || uninstalled_compacted_dirs.contains(review_dir) {
                         cached.compacted_only_at_gen = None;
                     }
                 }
             }
         }
-        scanned.sort_by(|left, right| test_run_list_order(&left.disk, &right.disk));
-        // Every non-terminal run stays; terminal runs are kept newest first, a
-        // bounded number per project. A run whose card has not yet stored its
-        // terminal snapshot stays too, so the card gets its verdict (only a
-        // card in its session's in-memory window, see above). Only the kept
-        // runs get summaries.
-        // Retention is decided after the evidence projection under the lock.
-        // Artifact terminal state alone cannot prove restart-safe settlement.
-        // Failure excerpts, read without the lock: only for a failed run whose
-        // card was built from other results, or an uncarded one with an owner
-        // whose results this index has not published yet (or every uncarded
-        // one with an owner, on the scan that re-evaluates them).
-        let failures: HashMap<String, TestRunCardFailureRead> = scanned
-            .iter()
-            .filter_map(|run| {
-                if compacted_cache
-                    .targets
-                    .get(&test_run_path_key(&test_run_display_path(
-                        &run.disk.run_dir,
-                    )))
-                    .is_some_and(is_compacted_installed)
-                {
-                    return None;
-                }
-                let results = run.disk.results.as_ref()?;
-                if results.terminal_state != Some(TestRunState::Failed) {
-                    return None;
-                }
-                let digest = Some(results.digest.as_str());
-                let needed = match card_refs.get(&run.disk.run_id) {
-                    Some(card) => card.failure_detail_version.as_deref() != digest,
-                    None => {
-                        run.disk.owner.is_some()
-                            && (reevaluate_cards
-                                || published_versions
-                                    .get(&run.disk.run_id)
-                                    .map(Option::as_deref)
-                                    != Some(digest))
-                    }
-                };
-                needed.then(|| {
-                    (
-                        run.disk.run_id.clone(),
-                        test_run_card_failure(&run.disk.run_dir),
-                    )
-                })
-            })
-            .collect();
+        let parsed = if incremental_mode {
+            previous
+        } else {
+            inconclusive_retries.retain(|dir, _| {
+                full_parsed.contains_key(dir) || pending_tracked_updates.contains_key(dir)
+            });
+            full_parsed
+        };
+        incremental.valid = true;
+        incremental.projects_key = projects;
+        incremental.compacted_membership_generation = compacted_cache.membership_generation;
+        incremental.last_uninstalled_compacted_dirs = uninstalled_compacted_dirs;
         if all_common_dirs_full_scanned {
             dir_cache
                 .worktrees
                 .retain(|dir, _| active_worktree_dirs.contains(dir));
             dir_cache
+                .worktree_sets
+                .retain(|dir, _| active_worktree_dirs.contains(dir));
+            dir_cache
                 .review_dirs
+                .retain(|dir, _| active_review_dirs.contains(dir));
+            dir_cache
+                .recent_review_dirs
                 .retain(|dir, _| active_review_dirs.contains(dir));
             dir_cache
                 .cold_sweep_cursors
@@ -2073,7 +2799,7 @@ impl AppState {
             let Some(target) = compacted_cache.targets.get(&key) else {
                 continue;
             };
-            if !is_compacted_installed(target)
+            if !compacted_cache.is_installed(target)
                 || !audited_compacted_ids.insert(target.run_id.clone())
             {
                 continue;
@@ -2114,11 +2840,114 @@ impl AppState {
             ));
         }
         points.mark("reads_done");
-        work.scanned = scanned.len();
-        let projection_scope = TestRunProjectionScope::new(&scanned);
+
+        let test_projection_hooks_armed = {
+            #[cfg(test)]
+            {
+                TEST_RUN_PROJECTION_STARTED.with(|slot| slot.borrow().is_some())
+                    || TEST_RUN_SUMMARY_STARTED.with(|slot| slot.borrow().is_some())
+                    || TEST_RUN_PROJECTION_PREPARED.with(|slot| slot.borrow().is_some())
+            }
+            #[cfg(not(test))]
+            {
+                false
+            }
+        };
+        let eligible_for_fast_commit = !forced_full_scan
+            && !scan_delta_changed
+            && !reevaluate_cards
+            && !last_scan_pending_card_work.is_due(now)
+            && !test_projection_hooks_armed;
+        // Build the sorted winner list and projection scope off-lock whenever
+        // this scan already knows it cannot fast-commit, keeping the StateInner
+        // lock free of O(N log N) sorting and cloning on active/changed ticks.
+        let pre_collected_projection = (!eligible_for_fast_commit
+            || !compacted_unavailable_updates.is_empty()
+            || !compacted_conflict_updates.is_empty())
+        .then(|| {
+            let scanned = incremental.collect_scanned();
+            let scope = TestRunProjectionScope::new(&scanned);
+            (scanned, scope)
+        });
+
         points.mark("projection_cut_requested");
-        let projection_cut = {
+        enum CutOutcome {
+            FastCommitted(bool),
+            CollectOffLock(TestRunIncrementalScanState),
+            NeedsProjection {
+                scanned: Vec<TestRunScanned>,
+                projection_cut: TestRunProjectionCut,
+                card_refs: BTreeMap<String, TestRunCardRef>,
+                cold_card_run_ids: HashSet<String>,
+                published_versions: HashMap<String, Option<String>>,
+                compacted_dir_keys: HashSet<String>,
+            },
+        }
+        let capture_projection_inputs =
+            |inner: &StateInner,
+             scanned: &[TestRunScanned],
+             projection_scope: TestRunProjectionScope| {
+                let projection_cut = TestRunProjectionCut::capture(inner, projection_scope);
+                let card_refs = (*inner.test_run_cards).clone();
+                let cold_card_run_ids = test_run_cold_card_run_ids(inner);
+                let published_versions: HashMap<String, Option<String>> = inner
+                    .test_runs
+                    .entries
+                    .iter()
+                    .map(|entry| {
+                        (
+                            entry.summary.run_id.clone(),
+                            entry.summary.detail_version.clone(),
+                        )
+                    })
+                    .collect();
+                let compacted_dir_keys: HashSet<String> = scanned
+                    .iter()
+                    .filter_map(|run| {
+                        let key = run.disk.run_dir_key();
+                        inner
+                            .test_runs
+                            .compacted_targets_cache
+                            .targets
+                            .get(key)
+                            .is_some_and(|target| {
+                                inner.test_runs.compacted_targets_cache.is_installed(target)
+                            })
+                            .then(|| key.to_owned())
+                    })
+                    .collect();
+                (
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                )
+            };
+        #[cfg(test)]
+        thread_local! {
+            static TEST_RUN_SCAN_HOLDS_STATE_LOCK: std::cell::Cell<bool> =
+                const { std::cell::Cell::new(false) };
+        }
+        #[cfg(test)]
+        struct ScanStateLockMarker;
+        #[cfg(test)]
+        impl ScanStateLockMarker {
+            fn enter() -> Self {
+                TEST_RUN_SCAN_HOLDS_STATE_LOCK.with(|held| held.set(true));
+                Self
+            }
+        }
+        #[cfg(test)]
+        impl Drop for ScanStateLockMarker {
+            fn drop(&mut self) {
+                TEST_RUN_SCAN_HOLDS_STATE_LOCK.with(|held| held.set(false));
+            }
+        }
+        let cut_outcome = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
+            #[cfg(test)]
+            let _scan_lock_marker = ScanStateLockMarker::enter();
             points.mark("projection_cut_acquired");
             for (run_id, request_stamp, results_stamp, disk) in compacted_conflict_candidates {
                 let Some(compacted) = inner.test_run_compacted.get(&run_id) else {
@@ -2193,20 +3022,25 @@ impl AppState {
             }
             inner.test_runs.parsed = parsed;
             inner.test_runs.dir_cache = dir_cache;
+            inner.test_runs.tracked_dirs.inconclusive_admission_retries = inconclusive_retries;
             inner.test_runs.tracked_dirs.apply_scan(
                 &current_common_dirs,
                 repo_tracked_updates,
                 pending_tracked_updates,
+                !incremental_mode,
+                recoverable_unknown_add,
+                recoverable_unknown_remove,
             );
-            let exhausted_worktree_roots = inner
-                .test_runs
-                .tracked_dirs
-                .reconcile_registered_dir_retries(
-                    &active_review_dirs,
+            let exhausted_worktree_roots = {
+                let test_runs = &mut inner.test_runs;
+                let dir_cache_ref = &test_runs.dir_cache;
+                test_runs.tracked_dirs.reconcile_registered_dir_retries(
+                    |dir| dir_cache_ref.is_known_review_dir(dir, &current_common_dirs),
                     &visited_review_dirs_all,
                     &failed_review_dirs_all,
                     &failed_worktree_roots,
-                );
+                )
+            };
             for worktrees_dir in exhausted_worktree_roots {
                 if let Some(stamp) = failed_worktree_roots.get(&worktrees_dir) {
                     inner
@@ -2222,8 +3056,207 @@ impl AppState {
             if audit_compacted_due {
                 inner.test_runs.last_compacted_audit = Some(scan_started);
             }
-            TestRunProjectionCut::capture(&inner, projection_scope)
+            {
+                let mut hot_session_cache =
+                    std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                hot_session_cache.refresh_if_needed(&inner, wall_clock());
+                inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
+            }
+            let current_commit_stamps = TestRunCommitCutStamps::capture(&inner);
+            if eligible_for_fast_commit
+                && !compact_metadata_changed
+                && inner.test_runs.last_commit_stamps.as_ref() == Some(&current_commit_stamps)
+            {
+                inner.test_runs.incremental_scan = incremental;
+                #[cfg(test)]
+                TEST_RUN_PROJECTION_SKIPPED_FAST.with(|count| count.set(count.get() + 1));
+                work.indexed_before = inner.test_runs.entries.len();
+                work.sessions = inner.sessions.len();
+                work.registrations = inner.test_run_registrations.len();
+                work.observations = inner.test_run_observations.len();
+                work.compacted = inner.test_run_compacted.len();
+                let transport_revision = inner.revision;
+                let mut compacted_or_retained = false;
+                self.retain_test_command_artifact_terminals_locked(&mut inner);
+                work.persistence.unobserved_helpers += 1;
+                inner.test_run_scan_generation += 1;
+                if inner.test_runs.compaction_examined_revision.is_none() {
+                    let compaction = self.compact_test_runs_traced_locked(&mut inner);
+                    work.compaction_population = compaction.population;
+                    work.compaction_eligible = compaction.eligible;
+                    work.persistence.merge(compaction.persistence);
+                    compacted_or_retained = true;
+                }
+                {
+                    let mut hot_session_cache =
+                        std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                    hot_session_cache.refresh_if_needed(&inner, wall_clock());
+                    inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
+                }
+                let post_commit_stamps = TestRunCommitCutStamps::capture(&inner);
+                if post_commit_stamps != current_commit_stamps {
+                    compacted_or_retained = true;
+                }
+                let transport_version_current = !compacted_or_retained
+                    && inner.revision == transport_revision
+                    && inner
+                        .state_projection_cache
+                        .lock()
+                        .expect("projection cache mutex poisoned")
+                        .test_runs
+                        .as_ref()
+                        .is_some_and(|saved| {
+                            saved.version
+                                == inner.test_runs.transport_version.load(Ordering::Relaxed)
+                        });
+                if !transport_version_current {
+                    let projection = self.test_run_history_projection_locked(&inner);
+                    if projection.version
+                        != inner.test_runs.transport_version.load(Ordering::Relaxed)
+                    {
+                        let can_publish = inner.revision != transport_revision || {
+                            work.persistence.unobserved_helpers += 1;
+                            self.commit_delta_locked(&mut inner).is_ok()
+                        };
+                        if can_publish {
+                            inner
+                                .test_runs
+                                .transport_version
+                                .store(projection.version, Ordering::Relaxed);
+                            self.publish_state_locked(&inner);
+                        }
+                    }
+                }
+                inner.test_runs.last_commit_stamps = Some(TestRunCommitCutStamps::capture(&inner));
+                CutOutcome::FastCommitted(inner.test_runs.any_running())
+            } else if let Some((scanned, projection_scope)) = pre_collected_projection {
+                inner.test_runs.incremental_scan = incremental;
+                let (
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                ) = capture_projection_inputs(&inner, &scanned, projection_scope);
+                CutOutcome::NeedsProjection {
+                    scanned,
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                }
+            } else {
+                // State-only invalidation (e.g. delegations/session metadata
+                // changed with unchanged disk): release `StateInner` before
+                // sorting winners and building `TestRunProjectionScope`.
+                CutOutcome::CollectOffLock(incremental)
+            }
         };
+        let (
+            scanned,
+            projection_cut,
+            card_refs,
+            cold_card_run_ids,
+            published_versions,
+            compacted_dir_keys,
+        ) = match cut_outcome {
+            CutOutcome::FastCommitted(running) => {
+                points.mark("commit_released");
+                work.published_events = published_events.get();
+                trace.flush(&mut points, Some(&work));
+                return running;
+            }
+            CutOutcome::CollectOffLock(incremental) => {
+                #[cfg(test)]
+                {
+                    debug_assert!(
+                        !TEST_RUN_SCAN_HOLDS_STATE_LOCK.with(std::cell::Cell::get),
+                        "CollectOffLock must run after releasing this scan's StateInner guard"
+                    );
+                    TEST_RUN_COLLECT_SCANNED_OFF_LOCK.with(|count| count.set(count.get() + 1));
+                }
+                let scanned = incremental.collect_scanned();
+                let projection_scope = TestRunProjectionScope::new(&scanned);
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                inner.test_runs.incremental_scan = incremental;
+                {
+                    let mut hot_session_cache =
+                        std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                    hot_session_cache.refresh_if_needed(&inner, wall_clock());
+                    inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
+                }
+                let (
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                ) = capture_projection_inputs(&inner, &scanned, projection_scope);
+                (
+                    scanned,
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                )
+            }
+            CutOutcome::NeedsProjection {
+                scanned,
+                projection_cut,
+                card_refs,
+                cold_card_run_ids,
+                published_versions,
+                compacted_dir_keys,
+            } => (
+                scanned,
+                projection_cut,
+                card_refs,
+                cold_card_run_ids,
+                published_versions,
+                compacted_dir_keys,
+            ),
+        };
+        work.scanned = scanned.len();
+        // Failure excerpts, read without the lock: only for a failed run whose
+        // resident card was built from other results, or an uncarded one with
+        // an owner whose results this index has not published yet (or every
+        // uncarded one with an owner, on the scan that re-evaluates them).
+        // Cold cards are skipped here and woken when `message_start_index`
+        // changes on transcript reload.
+        let failures: HashMap<String, TestRunCardFailureRead> = scanned
+            .iter()
+            .filter_map(|run| {
+                if compacted_dir_keys.contains(run.disk.run_dir_key())
+                    || cold_card_run_ids.contains(&run.disk.run_id)
+                {
+                    return None;
+                }
+                let results = run.disk.results.as_ref()?;
+                if results.terminal_state != Some(TestRunState::Failed) {
+                    return None;
+                }
+                let digest = Some(results.digest.as_str());
+                let needed = match card_refs.get(&run.disk.run_id) {
+                    Some(card) => card.failure_detail_version.as_deref() != digest,
+                    None => {
+                        run.disk.owner.is_some()
+                            && (reevaluate_cards
+                                || published_versions
+                                    .get(&run.disk.run_id)
+                                    .map(Option::as_deref)
+                                    != Some(digest))
+                    }
+                };
+                needed.then(|| {
+                    (
+                        run.disk.run_id.clone(),
+                        test_run_card_failure(&run.disk.run_dir),
+                    )
+                })
+            })
+            .collect();
         points.mark("projection_cut_taken");
         let prepared = test_run_project_entries(&projection_cut, &scanned);
         points.mark("projection_ready");
@@ -2245,6 +3278,12 @@ impl AppState {
             // publication. Validate actual inputs, including unstamped changes,
             // at the locked commit. A changed cut uses the existing live projector
             // once; it neither retries nor publishes stale authority/evidence.
+            {
+                let mut hot_session_cache =
+                    std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                hot_session_cache.refresh_if_needed(&inner, wall_clock());
+                inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
+            }
             let matches = projection_cut.matches(&inner);
             points.mark("validation_done");
             let entries = if matches {
@@ -2540,6 +3579,20 @@ impl AppState {
                 }
             }
             points.mark("published");
+            if !failed {
+                let tail_now = wall_clock();
+                {
+                    let mut hot_session_cache =
+                        std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                    hot_session_cache.refresh_if_needed(&inner, tail_now);
+                    inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
+                }
+                inner.test_runs.last_scan_pending_card_work =
+                    test_run_cards_pending_work(&inner, &failures, tail_now);
+                inner.test_runs.last_commit_stamps = Some(TestRunCommitCutStamps::capture(&inner));
+            } else {
+                inner.test_runs.last_commit_stamps = None;
+            }
             let running = inner.test_runs.any_running();
             points.mark("tail_done");
             running
@@ -2579,6 +3632,18 @@ impl AppState {
     /// registration never suppresses same-tick discovery of a standalone run in
     /// the current idle probe batch.
     pub(crate) fn test_run_tracked_dirs_changed(&self) -> bool {
+        let unknown_budget = {
+            #[cfg(test)]
+            {
+                TEST_RUN_UNKNOWN_PROBE_BUDGET_OVERRIDE
+                    .with(std::cell::Cell::get)
+                    .unwrap_or(TEST_RUN_UNKNOWN_PROBE_BUDGET)
+            }
+            #[cfg(not(test))]
+            {
+                TEST_RUN_UNKNOWN_PROBE_BUDGET
+            }
+        };
         let (has_dirty, probe_batch) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             (
@@ -2586,12 +3651,22 @@ impl AppState {
                 inner
                     .test_runs
                     .tracked_dirs
-                    .next_idle_probe_batch(TEST_RUN_IDLE_PROBE_COLD_BUDGET),
+                    .next_idle_probe_batch(TEST_RUN_IDLE_PROBE_COLD_BUDGET, unknown_budget),
             )
         };
         let changed_dirs: Vec<PathBuf> = probe_batch
             .into_iter()
-            .filter_map(|(dir, stamp)| (test_run_dir_stamp(&dir) != stamp).then_some(dir))
+            .filter_map(|(dir, stamp, is_run_dir)| {
+                let changed = if is_run_dir {
+                    match test_run_check_dir_admission(&dir) {
+                        TestRunDirAdmission::Admitted => test_run_dir_stamp(&dir) != stamp,
+                        TestRunDirAdmission::Rejected | TestRunDirAdmission::Inconclusive => true,
+                    }
+                } else {
+                    test_run_dir_stamp(&dir) != stamp
+                };
+                changed.then_some(dir)
+            })
             .collect();
         if !changed_dirs.is_empty() {
             self.inner
