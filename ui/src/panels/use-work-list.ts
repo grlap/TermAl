@@ -23,7 +23,7 @@ export function useWorkList(projectId: string, search = "") {
   const [needsReload, setNeedsReload] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [generationSearch, setGenerationSearch] = useState(search);
-  const owner = useRef<{ controller: AbortController; busy: boolean; failed: boolean } | null>(null);
+  const owner = useRef<{ controller: AbortController; busy: boolean; failed: boolean; seenIds: Set<string> } | null>(null);
   const current = useRef<WorkListResult | null>(null);
 
   const load = useCallback(async (identity: NonNullable<typeof owner.current>, more: boolean, retry = false) => {
@@ -35,14 +35,16 @@ export function useWorkList(projectId: string, search = "") {
       let next: WorkListResult = await readProjectWork(projectId, { search, label: "", availability: "" }, identity.controller.signal,
         more ? { after: previous!.page!.after!, readerId: previous!.readerId! } : undefined);
       if (owner.current !== identity || identity.controller.signal.aborted) return;
+      const addedItems = next.page?.items ?? [];
       if (more) {
         const oldPage = previous?.page;
         const page = next.page;
         if (!oldPage || !page || next.readerId !== previous.readerId
           || page.total !== oldPage.total || page.shownBefore !== oldPage.items.length
-          || page.items.some(row => oldPage.items.some(old => old.id === row.id))) {
+          || page.items.some(row => identity.seenIds.has(row.id))) {
           const message = "Work page generation changed. Refresh to read a fresh list.";
           const kept = withoutEngramGeneration(previous, message);
+          identity.seenIds.clear();
           current.current = kept; setResult(kept);
           setNeedsReload(true);
           throw new Error(message);
@@ -52,6 +54,7 @@ export function useWorkList(projectId: string, search = "") {
         }
         next = { ...next, page: { ...page, items: [...oldPage.items, ...page.items] } };
       }
+      for (const row of addedItems) identity.seenIds.add(row.id);
       current.current = next; setResult(next);
     } catch (e) {
       if (owner.current !== identity || identity.controller.signal.aborted) return;
@@ -59,6 +62,7 @@ export function useWorkList(projectId: string, search = "") {
       identity.failed = true;
       if (e instanceof ApiRequestError && e.status === 409) {
         const kept = withoutEngramGeneration(previous, "Work list changed. Reload the list to continue.");
+        identity.seenIds.clear();
         current.current = kept; setResult(kept);
         setNeedsReload(true);
         setError(`Work list changed. Reload the list to continue. ${message}`);
@@ -72,7 +76,7 @@ export function useWorkList(projectId: string, search = "") {
   }, [projectId, search]);
 
   useEffect(() => {
-    const identity = { controller: new AbortController(), busy: false, failed: false };
+    const identity = { controller: new AbortController(), busy: false, failed: false, seenIds: new Set<string>() };
     owner.current = identity; current.current = null; setResult(null); setError(null); setBusy(false); setNeedsReload(false);
     setGenerationSearch(search);
     if (projectId) void load(identity, false);
