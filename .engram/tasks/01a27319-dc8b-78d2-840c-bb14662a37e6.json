@@ -1,0 +1,30 @@
+{
+  "id": "01a27319-dc8b-78d2-840c-bb14662a37e6",
+  "external_ref": null,
+  "title": "P0 CRITICAL: termal-test-runs still causes 1.5k-5.3k OtherOps/s and 15-35% CPU from hot historical session_workdirs, 10s terminal re-stats, and 2s full uncompacted rescans",
+  "outcome": "Eliminate remaining 1.5k-5.3k OtherOps/s, 225-494 ReadOps/s, and 15-35% continuous CPU in termal-test-runs (and evaluate retiring historical worktree polling)",
+  "acceptance": [
+    "`termal-test-runs` steady-state scanning performs O(1) bounded filesystem stats and in-memory work relative to total historical sessions, historical worktrees, and historical terminal/compacted test runs: idle/historical sessions with `observed_source_root` or stale `carried_checks` do not keep closed worktrees permanently hot, periodic sweeps do not re-stat terminal runs in directories whose modification time did not change, and unchanged runs in unchanged directories are not re-normalized/re-scanned on every 2s tick.",
+    "Deterministic operation-count unit tests prove bounded filesystem stat/read calls and bounded in-memory run processing independent of the number of historical sessions, historical worktrees, and historical terminal runs, while preserving live discovery of active, registered, and standalone runs.",
+    "Independent two-vendor review has no outstanding Medium-or-higher finding and the full gate passes on the exact committed tree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "io-reads",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

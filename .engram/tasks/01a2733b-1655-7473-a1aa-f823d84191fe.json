@@ -1,0 +1,29 @@
+{
+  "id": "01a2733b-1655-7473-a1aa-f823d84191fe",
+  "external_ref": null,
+  "title": "Diagnose sccache temporary residue failing the TermAl Cargo profile FULL",
+  "outcome": "Explain the retained sccache entry in the Rust test-run root and restore the ordinary exact-profile gate without bypassing the temporary-root cleanup check.",
+  "acceptance": [
+    "Record the observed owner, lifecycle or bounded remaining uncertainty for the artifact using the original failed gate and retained path.",
+    "Apply a supported isolated recovery for the implicated condition, keep the cleanup guard, and obtain the ordinary gate on exact eligible input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "full-gate",
+    "sccache",
+    "test-temp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

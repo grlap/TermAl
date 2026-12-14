@@ -1,0 +1,28 @@
+{
+  "id": "01a27305-5621-7253-bbed-c6be3d9cea5e",
+  "external_ref": null,
+  "title": "Deterministically detect unintended shared Codex process kill in session_lifecycle tests",
+  "outcome": "Deterministically detect any mistaken shared Codex process kill in the three interrupt-failure kill tests in src/tests/session_lifecycle.rs without reintroducing a per-test real-time wait.",
+  "acceptance": [
+    "The three shared-Codex kill tests in src/tests/session_lifecycle.rs deterministically detect an unintended shared Codex process kill without using a fixed short sleep or timeout, keeping the shared deadlock guard as the sole time limit",
+    "Focused tests covering src/tests/session_lifecycle.rs pass with clean independent review pair and applicable landing gate on exact input"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

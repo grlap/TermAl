@@ -1,0 +1,29 @@
+{
+  "id": "01a2734e-71cb-7fb0-846b-cdb7ae8732ff",
+  "external_ref": null,
+  "title": "Remove the TermAl launcher post-run TEMP residue audit from gate results",
+  "outcome": "Remove end-of-run TEMP directory content audits and before/after TEMP comparisons, so file residue alone does not turn a successful test into failure. Retain source_id boundary comparison, ordinary owned private TEMP cleanup after process completion and actual command outcomes.",
+  "acceptance": [
+    "The TermAl test-temp-root launcher no longer audits residual TEMP contents, compares TEMP directory contents before and after execution, or fails a passing command due only to file residue; no replacement scan, hash, filename exception, or sccache setting is introduced.",
+    "Normal safe cleanup of the launcher's own temporary tree and process lifecycle, actual exit outcomes, and source_id before/after evidence remain intact. Focused coverage, independent review and the ordinary FULL use the exact candidate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "test-launcher",
+    "test-temp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

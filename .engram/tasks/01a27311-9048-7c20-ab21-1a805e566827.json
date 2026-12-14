@@ -1,0 +1,29 @@
+{
+  "id": "01a27311-9048-7c20-ab21-1a805e566827",
+  "external_ref": null,
+  "title": "Reclaim DL560 disk space from verified expired build artifacts",
+  "outcome": "Reclaim disk on DL560 in the TermAl and Engram-owned workspaces, preserving all live work and retained recovery or verification evidence.",
+  "acceptance": [
+    "Record filesystem free space before and after, exact removed paths and measured space reclaimed by each project.",
+    "Remove only verified eligible artifacts with no active use or retention need, using the repository's cleanup procedure. Record blockers for anything relevant retained."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "cleanup",
+    "disk",
+    "dl560"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

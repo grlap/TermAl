@@ -1,0 +1,29 @@
+{
+  "id": "01a27315-bf04-7820-8ecb-a13b29418733",
+  "external_ref": null,
+  "title": "Consolidate the exact named-root recovery flow outside the large naming handler",
+  "outcome": "Reduce the size and branching of the named-root naming handler by moving cohesive recovery validation and control flow into its existing exact-recovery module while preserving the published authority, persistence and request behavior.",
+  "acceptance": [
+    "Consolidate the exact-recovery control flow and reduce the size of the existing naming handler without introducing a separate authority or publication path.",
+    "Existing exact-recovery, ordinary naming, lifecycle and durability fixtures continue to pass on the final input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "maintainability",
+    "named-roots"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
