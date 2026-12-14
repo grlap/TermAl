@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published and installed automatic WAL checkpoint observation. State-writer diagnostics separate checkpoint work from the SQLite COMMIT remainder and record observed frames, results and phase attempts. Exact WinB FULL, adopted independent review pair, landed focused check and independent revision-2 evaluation pass. Separate four-case metadata fixture found one 133 B write at k=1 and n-dependent work within the selected collection without extra DML. WAL maintenance design remains deferred pending passive runtime observations after Greg's restart.",
+    "completed_at": "2026-12-14T19:38:47.998049500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

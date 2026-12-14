@@ -1,0 +1,27 @@
+{
+  "id": "01a27618-d54c-75f3-b0e0-8823c2fbedb5",
+  "external_ref": null,
+  "title": "Pass registered_dirty_run_dirs into directory scan instead of pre-evicting cached review-runs entries before read_dir",
+  "outcome": "Registered run-directory hints preserve cached listing membership across equal-stamp removals and transient read_dir failures",
+  "acceptance": [
+    "Registered run-directory hints are passed into `test_runs_directories_cached_incremental` and treated as membership additions only after a successful `read_dir`, preserving the original cached `review-runs` listing for both equal-stamp removal detection and transient `read_dir` failure preservation on forced/non-incremental scans.",
+    "Deterministic regression tests cover (1) exact registration replay + concurrent equal-stamp run-directory removal pruning on the next hinted scan and (2) forced/non-incremental scan + transient `read_dir` failure preserving an already-indexed registered run, and refresh the `note_registered_run_dir` comment in `src/tests/test_run_same_stamp_audit.rs` plus `changed_run_dirs` doc comment in `src/test_run/disk.rs`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
