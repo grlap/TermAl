@@ -1,0 +1,30 @@
+{
+  "id": "01a27485-21e2-76d0-adce-305f0ce02326",
+  "external_ref": null,
+  "title": "WinB FULL aborts in state broadcast serialization after a slice precondition panic",
+  "outcome": "Identify and fix or isolate the state-broadcast abort observed during the exact WinB UI recovery gate, preserving the failed gate and its original artifacts.",
+  "acceptance": [
+    "Use retained logs and artifacts to establish the triggering operation and cause, or document the missing observation and a narrowly scoped diagnostic. Keep the launcher, Rust process and wrapper exit values distinct.",
+    "Demonstrate the approved correction or isolation with deterministic checks or applicable exact integration evidence, preserving state broadcast behavior and gate integrity."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "full-gate",
+    "rust",
+    "state-broadcast",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
