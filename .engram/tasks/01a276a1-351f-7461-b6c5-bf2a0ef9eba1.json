@@ -1,0 +1,28 @@
+{
+  "id": "01a276a1-351f-7461-b6c5-bf2a0ef9eba1",
+  "external_ref": null,
+  "title": "Stop revisiting completed local refusals on verification ticks while preserving restart presentation",
+  "outcome": "Avoid visiting or copying an already-presented LocalUnclassified refusal on every ordinary process tick while preserving presentation after restart and handling of a changed refusal.",
+  "acceptance": [
+    "An ordinary tick adds no visits, clones or filesystem probes for unchanged LocalUnclassified entries whose presentation has completed in this process.",
+    "A new or changed refusal and a fresh process cursor preserve refusal presentation and never grant verification credit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "performance",
+    "verification-records"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

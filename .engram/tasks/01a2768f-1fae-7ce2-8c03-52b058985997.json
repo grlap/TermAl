@@ -1,0 +1,29 @@
+{
+  "id": "01a2768f-1fae-7ce2-8c03-52b058985997",
+  "external_ref": null,
+  "title": "Preserve exact Codex launcher observations when final output is truncated",
+  "outcome": "Use bounded streamed Codex output to preserve genuine launcher observation when final output omits its run line. Tie the completion to the same proven execution without consuming or finishing a different command.",
+  "acceptance": [
+    "A genuine registered launcher whose final output is truncated can use its own streamed output to preserve exact execution and registration correlation; unsupported or ambiguous cases remain explicitly uncredited.",
+    "Focused regressions preserve command matching before consuming a capture, closed successor handling, and isolation of a live successor with a reused key from late ambient completion."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "codex",
+    "provider-observation",
+    "test-run-verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

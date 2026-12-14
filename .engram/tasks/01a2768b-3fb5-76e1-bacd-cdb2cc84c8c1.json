@@ -1,0 +1,30 @@
+{
+  "id": "01a2768b-3fb5-76e1-bacd-cdb2cc84c8c1",
+  "external_ref": null,
+  "title": "P0 CRITICAL: Any .git/worktrees mtime change forces full_repo_scan across all ~1,780 historical worktrees (reads_done spikes 1.68-3.89 s)",
+  "outcome": "A single .git/worktrees creation or removal probes only the added/removed worktree(s) plus normal hot/bounded-cold sets instead of triggering a full_repo_scan across all ~1,780 historical worktrees",
+  "acceptance": [
+    "Creating or removing a worktree under .git/worktrees (changing worktrees mtime) does not trigger full_repo_scan across all unchanged historical worktrees; only newly discovered/removed worktrees, hot dirs, and the normal bounded cold-sweep batch are probed.",
+    "Focused regression tests assert directory stat/read_dir counts remain O(changed + hot + cold_budget) — independent of total historical worktree count — when .git/worktrees mtime changes due to adding or removing one worktree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

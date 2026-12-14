@@ -1,0 +1,31 @@
+{
+  "id": "01a2768b-3f59-7d91-9511-977d33f358ea",
+  "external_ref": null,
+  "title": "P0 CRITICAL: termal-persist clones & JSON-serializes full collections (5,883 observations / 9,181 registrations / eager federation+obligations) and scans 21,224 delegations every tick",
+  "outcome": "termal-persist performs O(changed) metadata/delegation/session capture and serialization instead of full-collection clones, whole-map JSON serialization, no-op observation stamp bumps, and 21,224-delegation scans on every tick",
+  "acceptance": [
+    "TrackedIndexedMap::update and update_unindexed_fields do not advance the PersistTracked collection stamp when the key is missing or when no serialized field changes.",
+    "Single-entry updates to large tracked collections (testRunRegistrations, testRunObservations, testRunCompacted, engramWorkNamingHistory, engramSourceSightings) clone under StateInner and JSON-serialize only dirty/changed entries instead of cloning and serializing the full collection.",
+    "Unchanged revision-only persist ticks do not scan all historical delegations/sessions under StateInner or clone and JSON-serialize unchanged federation, engramSessionObligations, codex, or preferences metadata; focused regression tests verify operation/serialization counts stay bounded to changed records regardless of total historical count."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "host-persistence",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

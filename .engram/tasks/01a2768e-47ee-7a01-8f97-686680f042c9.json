@@ -1,0 +1,30 @@
+{
+  "id": "01a2768e-47ee-7a01-8f97-686680f042c9",
+  "external_ref": null,
+  "title": "termal-test-runs: eliminate remaining post-R4 FAST-commit invalidations and locked full-scan fallback (w-e110d11e21bc Part b)",
+  "outcome": "Eliminate remaining post-R4 fast-commit invalidations (all_refs_exact_ids=false delegation/session fallback, observation marker dirty-log overflow, card/revalidation FullFallback) and locked full-scan fallback in termal-test-runs",
+  "acceptance": [
+    "Unrelated delegation churn, non-exact or historical missing session references on unrelated runs, high-frequency host-observed-only observation marker churn (`observations_durable` / `observations_failed`), and single-card or no-op `lifecycle_revalidated` updates do not force `TestRunCommitDelta::FullFallback` in `classify_state_delta`; unchanged scans continue to take `CutOutcome::FastCommitted` and localized state changes stay on the delta projection path.",
+    "A concurrent registration or observation mutation arriving during a full scan's off-lock projection window (`delta_run_ids.is_none()`) does not re-project the entire indexed run population under `StateInner` lock in `refresh_test_runs_at_from` (`index.rs:3832`); re-projection under lock is bounded to affected runs or retries off-lock.",
+    "Focused deterministic regression tests verify fast-commit hit counts, bounded delta projection counts, and bounded locked fallback work across unrelated delegations with historical non-exact/missing refs, >64 host-observed-only observation marker updates, card/revalidation updates, and concurrent registration during a full scan while preserving exact summary and session-resolution semantics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "performance",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

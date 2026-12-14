@@ -1,0 +1,29 @@
+{
+  "id": "01a27699-3ccb-7200-8dd1-42c6942d3dae",
+  "external_ref": null,
+  "title": "Verify TermAl SQLite WAL connection ownership and upgrade past WAL-reset exposure",
+  "outcome": "Verify whether current TermAl writer or checkpoint connections can overlap on the same WAL store and select a supported patched bundled SQLite release before enabling new checkpoint concurrency.",
+  "acceptance": [
+    "Document bundled version and current writer/checkpoint/last-close serialization per store using source and ordinary diagnostics. Record whether the published WAL-reset conditions can arise today without inducing them.",
+    "Qualify a bundled SQLite build with the WAL-reset fix and validate ordinary boot, persistence, and recovery on disposable data before any rollout."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "data-integrity",
+    "persistence",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
