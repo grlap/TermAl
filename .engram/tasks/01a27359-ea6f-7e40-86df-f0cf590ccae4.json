@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and installed 25c5f437. Normal current and activated-import SQLite startup now uses one ordered session query and zero dedicated mirror scans. It preserves ledger checks, quarantine, refusal before maintenance, history and upgrade compatibility. No schema change. Historical dependencies identified for separate consideration. Exact Central focused 176 passed, 0 failed, 1 opt-in ignored. Clean Codex and Claude R4 reviews carried by identical rows. Exact WinB FULL passed all 6 stages and 3 preflights. On returned binding 5890 the registered boot counter and quarantine check passed, verification 63e710dba11e4989af82e66a49a5b45a. Fresh independent evaluation 96646cef33b549038c922f9e701bc08b passed 3/3.",
+    "completed_at": "2026-12-14T13:59:31.901026200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
